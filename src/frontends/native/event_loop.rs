@@ -1477,6 +1477,10 @@ mod tests {
                 .expect("load recording");
         assert_eq!(recording.frames.len(), AUTORUN_GB_FRAMES);
         assert_eq!(recording.checkpoints.len(), 3, "two periodic and the final");
+        // The keyboard's presses reach the recording as player 1 (Start is bit 3, A bit 0).
+        assert_eq!(recording.frames[130].player1, 0b1000, "Start held");
+        assert_eq!(recording.frames[200].player1, 0b0001, "A tapped");
+        assert_eq!(recording.frames[210].player1, 0, "nothing held");
 
         let mut player = autorun_gb_loop(&rom_path, hardware);
         player
@@ -1489,6 +1493,21 @@ mod tests {
                 AutorunFormat::default(),
             )
             .expect("start playback");
+        if let Some(cp) = from_checkpoint {
+            // The console now holds the checkpoint's state, not a fresh power-on:
+            // a static screen after the checkpoint would otherwise hide a lost restore.
+            // The CPU's registers and cycle count identify the moment exactly.
+            let cpu_of = |bytes: &[u8]| {
+                serde_json::from_slice::<serde_json::Value>(bytes).expect("GB state is JSON")["cpu"]
+                    .clone()
+            };
+            let checkpoint = &recording.checkpoints[cp as usize];
+            assert_eq!(
+                cpu_of(&player.console.save_state_bytes().expect("save state")),
+                cpu_of(&checkpoint.state_bytes),
+                "playback starts from the restored checkpoint state"
+            );
+        }
         let exit = player
             .run_headless_frames()
             .expect_err("playback ends with an exit string");
