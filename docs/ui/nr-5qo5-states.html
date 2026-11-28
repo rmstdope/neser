@@ -1,0 +1,223 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The states — one window, button outside fullscreen, badge in fullscreen · Recording and replaying runs from the game screen</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.sc{background:#0c1420;color:#dbe6f3;font:14px system-ui,sans-serif;border-radius:12px;overflow:hidden;max-width:760px;margin:0 auto;border:1px solid #1d2c42}
+.sc-top{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid rgba(130,170,215,.14);flex-wrap:wrap}
+.sc-logo{font-weight:800;letter-spacing:.08em;color:#b9dcff}
+.sc-game{color:#7d8fa6;font-size:13px}
+.sc-sp{flex:1}
+.sc-b{border:1px solid rgba(130,170,215,.32);border-radius:8px;padding:4px 10px;font-size:13px;color:#dbe6f3;background:#122036;white-space:nowrap}
+.sc-b.on{box-shadow:0 0 0 1px rgba(127,176,227,.35),0 0 14px rgba(80,150,230,.35);border-color:#7fb0e3}
+.sc-b.pri{background:#7fb0e3;color:#04111f;border-color:#7fb0e3;font-weight:600}
+.sc-b.ghost{background:transparent}
+.sc-b.dis{opacity:.4}
+.sc-body{position:relative;padding:16px;min-height:300px;display:flex;justify-content:center}
+.sc-pic{width:320px;height:240px;background:repeating-linear-gradient(45deg,#13233a 0 8px,#101d30 8px 16px);border-radius:6px;opacity:.5}
+.sc-win{position:absolute;right:14px;top:8px;width:320px;max-width:calc(100% - 28px);background:#0e1826;border:1px solid #7fb0e3;border-radius:14px;padding:14px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+.sc-win h3{margin:0 0 4px;font-size:16px;display:flex;justify-content:space-between}
+.sc-x{color:#7d8fa6}
+.sc-note{color:#7d8fa6;font-size:12.5px;margin:2px 0 10px}
+.sc-card{border:1px solid rgba(130,170,215,.32);border-radius:10px;padding:10px;margin-top:8px}
+.sc-card b{display:block;margin-bottom:2px}
+.sc-row{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.sc-sel{border:1px solid rgba(130,170,215,.32);border-radius:8px;padding:4px 8px;font-size:13px;flex:1;min-width:150px}
+.sc-file{font-size:13px;color:#b9dcff}
+.sc-tabs{display:flex;gap:4px;margin:6px 0 4px}
+.sc-tab{padding:4px 12px;border-radius:8px;font-size:13px;color:#7d8fa6}
+.sc-tab.on{background:#1d2c42;color:#dbe6f3}
+.sc-menu{position:absolute;right:120px;top:4px;width:220px;background:#0e1826;border:1px solid #7fb0e3;border-radius:10px;padding:6px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+.sc-menu div{padding:8px 10px;border-radius:6px}
+.sc-menu div:first-child{background:#1d2c42}
+.sc-tall{min-height:480px}
+@media (max-width:600px){.sc-win{position:static;width:auto;max-width:none}.sc-tall .sc-pic{display:none}}
+.sc-cap{color:#7d8fa6;font-size:12px;text-align:center;padding:6px 0 10px}
+
+.sc-b.rec{border-color:#f2718a;color:#f2718a;box-shadow:0 0 14px rgba(242,113,138,.35)}
+.sc-b.rep{border-color:#5fd3b0;color:#5fd3b0;box-shadow:0 0 14px rgba(95,211,176,.3)}
+.sc-b.danger{color:#f2718a;border-color:rgba(242,113,138,.5);background:transparent}
+.sc-badge{position:absolute;font:600 12px ui-monospace,monospace;padding:3px 8px;border-radius:6px;background:rgba(0,0,0,.6)}
+.sc-badge.rec{color:#f2718a;border:1px solid #f2718a}
+.sc-wrap{position:relative}
+.sc-err{color:#f2718a;font-size:13px;margin-top:8px}
+.sc-warn{color:#e9b65f;font-size:13px;margin-top:8px}
+.sc-tip{position:absolute;top:8px;right:120px;background:#1d2c42;border:1px solid rgba(130,170,215,.32);border-radius:8px;padding:8px 10px;font-size:12.5px;max-width:280px}
+.sc-toast{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);background:#1d2c42;border:1px solid rgba(130,170,215,.32);border-radius:10px;padding:8px 14px;font-size:13px;max-width:90%}
+.sc-fs{background:#000;border-radius:12px;padding:16px;display:flex;justify-content:center;max-width:760px;margin:0 auto}
+@media (max-width:600px){.sc-tip{right:8px;left:8px}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Recording and replaying runs from the game screen</div>
+<h1 class="ux-heading">The states — one window, button outside fullscreen, badge in fullscreen</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="1" id="ux-tab-1" aria-controls="ux-panel-1" aria-selected="true" tabindex="0">Nothing chosen</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="2" id="ux-tab-2" aria-controls="ux-panel-2" aria-selected="false" tabindex="-1">Run chosen</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="3" id="ux-tab-3" aria-controls="ux-panel-3" aria-selected="false" tabindex="-1">Couldn&#39;t read</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="4" id="ux-tab-4" aria-controls="ux-panel-4" aria-selected="false" tabindex="-1">Another game&#39;s run</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="5" id="ux-tab-5" aria-controls="ux-panel-5" aria-selected="false" tabindex="-1">Can&#39;t record</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="6" id="ux-tab-6" aria-controls="ux-panel-6" aria-selected="false" tabindex="-1">Recording</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="7" id="ux-tab-7" aria-controls="ux-panel-7" aria-selected="false" tabindex="-1">Replaying</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="8" id="ux-tab-8" aria-controls="ux-panel-8" aria-selected="false" tabindex="-1">Fullscreen</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="9" id="ux-tab-9" aria-controls="ux-panel-9" aria-selected="false" tabindex="-1">Ended</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-1" aria-labelledby="ux-tab-1">
+<div class="ux-intro">
+<h2 class="ux-name">Nothing chosen</h2>
+<p class="ux-cost">What opens from ● Record. Replay a run shows only its file button until a run is chosen.</p>
+</div>
+<div class="ux-draw">
+<div class="sc"><div class="sc-top"><span class="sc-logo">NESER</span><span class="sc-game">NES · Zelda</span><span class="sc-sp"></span><span class="sc-b">Play together</span><span class="sc-b on">● Record</span><span class="sc-b">Library</span><span class="sc-b">⚙</span><span class="sc-b">?</span></div><div class="sc-body sc-tall"><div class="sc-pic"></div><div class="sc-win"><h3>Record a run <span class="sc-x">✕</span></h3><div class="sc-note">The game pauses while this is open.</div><div class="sc-card"><b>Record from the start</b><span class="sc-note">Zelda restarts from the beginning. Everything you press is recorded until you stop.</span><div class="sc-row"><span class="sc-b pri">● Start recording</span></div></div><div class="sc-card"><b>Replay a run</b><span class="sc-note">Play back a run you saved earlier.</span><div class="sc-row"><span class="sc-b">Choose a run…</span></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-2" aria-labelledby="ux-tab-2" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Run chosen</h2>
+<p class="ux-cost">Start at lists the run&#39;s checkpoints by time (Checkpoint 1 · 0:27, Checkpoint 2 · 0:54 …). A run with no checkpoints has no Start at row.</p>
+</div>
+<div class="ux-draw">
+<div class="sc"><div class="sc-top"><span class="sc-logo">NESER</span><span class="sc-game">NES · Zelda</span><span class="sc-sp"></span><span class="sc-b">Play together</span><span class="sc-b on">● Record</span><span class="sc-b">Library</span><span class="sc-b">⚙</span><span class="sc-b">?</span></div><div class="sc-body sc-tall"><div class="sc-pic"></div><div class="sc-win"><h3>Record a run <span class="sc-x">✕</span></h3><div class="sc-note">The game pauses while this is open.</div><div class="sc-card"><b>Record from the start</b><span class="sc-note">Zelda restarts from the beginning. Everything you press is recorded until you stop.</span><div class="sc-row"><span class="sc-b pri">● Start recording</span></div></div><div class="sc-card"><b>Replay a run</b><span class="sc-note">Play back a run you saved earlier.</span><div class="sc-row"><span class="sc-b">Choose another…</span><span class="sc-file">Zelda.autorun · 2:14</span></div><div class="sc-row"><span class="sc-note" style="margin:0">Start at</span><span class="sc-sel">The beginning ▾</span></div><div class="sc-row"><label>☐ Keep recording when the replay ends</label></div><div class="sc-row"><span class="sc-b pri">▶ Replay</span></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-3" aria-labelledby="ux-tab-3" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Couldn&#39;t read</h2>
+<p class="ux-cost">The file is not a run NESER saved. Replay stays greyed until another file is chosen.</p>
+</div>
+<div class="ux-draw">
+<div class="sc"><div class="sc-top"><span class="sc-logo">NESER</span><span class="sc-game">NES · Zelda</span><span class="sc-sp"></span><span class="sc-b">Play together</span><span class="sc-b on">● Record</span><span class="sc-b">Library</span><span class="sc-b">⚙</span><span class="sc-b">?</span></div><div class="sc-body sc-tall"><div class="sc-pic"></div><div class="sc-win"><h3>Record a run <span class="sc-x">✕</span></h3><div class="sc-note">The game pauses while this is open.</div><div class="sc-card"><b>Record from the start</b><span class="sc-note">Zelda restarts from the beginning. Everything you press is recorded until you stop.</span><div class="sc-row"><span class="sc-b pri">● Start recording</span></div></div><div class="sc-card"><b>Replay a run</b><span class="sc-note">Play back a run you saved earlier.</span><div class="sc-row"><span class="sc-b">Choose another…</span><span class="sc-file">notes.txt</span></div><div class="sc-err">Couldn&#8217;t read this file. Choose a run saved by NESER.</div><div class="sc-row"><span class="sc-b pri dis">▶ Replay</span></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-4" aria-labelledby="ux-tab-4" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Another game&#39;s run</h2>
+<p class="ux-cost">Replaying is still allowed, as today; the warning moves from a passing note into the window.</p>
+</div>
+<div class="ux-draw">
+<div class="sc"><div class="sc-top"><span class="sc-logo">NESER</span><span class="sc-game">NES · Zelda</span><span class="sc-sp"></span><span class="sc-b">Play together</span><span class="sc-b on">● Record</span><span class="sc-b">Library</span><span class="sc-b">⚙</span><span class="sc-b">?</span></div><div class="sc-body sc-tall"><div class="sc-pic"></div><div class="sc-win"><h3>Record a run <span class="sc-x">✕</span></h3><div class="sc-note">The game pauses while this is open.</div><div class="sc-card"><b>Record from the start</b><span class="sc-note">Zelda restarts from the beginning. Everything you press is recorded until you stop.</span><div class="sc-row"><span class="sc-b pri">● Start recording</span></div></div><div class="sc-card"><b>Replay a run</b><span class="sc-note">Play back a run you saved earlier.</span><div class="sc-row"><span class="sc-b">Choose another…</span><span class="sc-file">Mario.autorun · 4:02</span></div><div class="sc-warn">⚠ This run was recorded on Mario.nes. It may not play correctly on Zelda.</div><div class="sc-row"><span class="sc-note" style="margin:0">Start at</span><span class="sc-sel">The beginning ▾</span></div><div class="sc-row"><label>☐ Keep recording when the replay ends</label></div><div class="sc-row"><span class="sc-b pri">▶ Replay</span></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-5" aria-labelledby="ux-tab-5" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Can&#39;t record</h2>
+<p class="ux-cost">Greyed in place; the tip shows on hover and on Tab. Other reasons use the same place: no game — &quot;Start an NES game to record or replay a run.&quot;; playing together — &quot;Not while playing together.&quot;</p>
+</div>
+<div class="ux-draw">
+<div class="sc"><div class="sc-top"><span class="sc-logo">NESER</span><span class="sc-game">SNES · Super Metroid</span><span class="sc-sp"></span><span class="sc-b">Play together</span><span class="sc-b dis">● Record</span><span class="sc-b">Library</span><span class="sc-b">⚙</span><span class="sc-b">?</span></div><div class="sc-body"><div class="sc-pic"></div><div class="sc-tip">Recording works for NES games opened from a file.</div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-6" aria-labelledby="ux-tab-6" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Recording</h2>
+<p class="ux-cost">Outside fullscreen only the button shows it; the clock counts up. On a phone the chip is just ● 01:23.</p>
+</div>
+<div class="ux-draw">
+<div class="sc"><div class="sc-top"><span class="sc-logo">NESER</span><span class="sc-game">NES · Zelda</span><span class="sc-sp"></span><span class="sc-b">Play together</span><span class="sc-b rec">● Recording 01:23</span><span class="sc-b">Library</span><span class="sc-b">⚙</span><span class="sc-b">?</span></div><div class="sc-body"><div class="sc-pic" style="opacity:1"></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-7" aria-labelledby="ux-tab-7" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Replaying</h2>
+<p class="ux-cost">Time played of the run&#39;s length. With Keep recording ticked, it turns into ● Recording when the replay ends. Phone chip: ▶ 01:02.</p>
+</div>
+<div class="ux-draw">
+<div class="sc"><div class="sc-top"><span class="sc-logo">NESER</span><span class="sc-game">NES · Zelda</span><span class="sc-sp"></span><span class="sc-b">Play together</span><span class="sc-b rep">▶ Replaying 01:02 / 2:14</span><span class="sc-b">Library</span><span class="sc-b">⚙</span><span class="sc-b">?</span></div><div class="sc-body"><div class="sc-pic" style="opacity:1"></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-8" aria-labelledby="ux-tab-8" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Fullscreen</h2>
+<p class="ux-cost">The top bar is hidden, so the badge shows in the game&#39;s corner. Replaying reads ▶ REPLAY 01:02 / 2:14. Outside fullscreen, today&#39;s badge goes away.</p>
+</div>
+<div class="ux-draw">
+<div class="sc-fs"><div class="sc-wrap"><div class="sc-pic" style="opacity:1;width:420px;max-width:75vw;height:315px"></div><span class="sc-badge rec" style="left:8px;top:8px">● REC 01:23</span></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-9" aria-labelledby="ux-tab-9" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Ended</h2>
+<p class="ux-cost">The game stops as it does today, and a passing note says what happened: &quot;Run saved: Zelda.autorun&quot;, &quot;Replay finished.&quot; or, after Reset or Throw away, &quot;Recording cancelled&quot;.</p>
+</div>
+<div class="ux-draw">
+<div class="sc"><div class="sc-top"><span class="sc-logo">NESER</span><span class="sc-game">NES · Zelda</span><span class="sc-sp"></span><span class="sc-b">Play together</span><span class="sc-b on">● Record</span><span class="sc-b">Library</span><span class="sc-b">⚙</span><span class="sc-b">?</span></div><div class="sc-body"><div class="sc-pic"></div><div class="sc-toast">Run saved: Zelda.autorun</div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
