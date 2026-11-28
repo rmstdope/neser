@@ -58,23 +58,11 @@ impl WasmAutorunState {
         let autorun = parse_autorun_bytes(bytes)?;
 
         if extend {
-            return Ok(Self::new_extend(autorun));
+            return Self::new_extend(autorun, checkpoint_idx);
         }
 
-        // Pure playback
-        let (frame_index, playback_checkpoint_idx, pending) = if let Some(cp_idx) = checkpoint_idx {
-            let cp_idx = cp_idx as usize;
-            let cp = autorun.checkpoints.get(cp_idx).ok_or_else(|| {
-                format!(
-                    "Checkpoint index {cp_idx} out of range (recording has {} checkpoints)",
-                    autorun.checkpoints.len()
-                )
-            })?;
-            let pending = cp.state_bytes.clone();
-            (cp.frame_index as usize + 1, cp_idx + 1, Some(pending))
-        } else {
-            (0, 0, None)
-        };
+        let (frame_index, playback_checkpoint_idx, pending) =
+            Self::start_point(&autorun, checkpoint_idx)?;
 
         Ok((
             WasmAutorunState {
@@ -91,31 +79,19 @@ impl WasmAutorunState {
         ))
     }
 
-    /// Build extend state: restore from a checkpoint and optionally replay.
+    /// Build extend state: replay the run from the chosen point, then record on after its end.
     ///
-    /// - n ≥ 2 checkpoints: restore from second-to-last, replay toward last.
-    /// - n = 1 checkpoint:  restore from the single checkpoint, record immediately.
-    /// - n = 0 checkpoints: start from frame 0 with nothing to restore.
-    fn new_extend(autorun: AutorunFile) -> (Self, Option<Vec<u8>>) {
-        let n = autorun.checkpoints.len();
-        let (frame_index, playback_checkpoint_idx, pending, extending_playback) = if n >= 2 {
-            let second_to_last = &autorun.checkpoints[n - 2];
-            let pending = second_to_last.state_bytes.clone();
-            (
-                second_to_last.frame_index as usize + 1,
-                n - 1,
-                Some(pending),
-                true,
-            )
-        } else if n == 1 {
-            let cp = &autorun.checkpoints[0];
-            let pending = cp.state_bytes.clone();
-            (cp.frame_index as usize + 1, 1, Some(pending), false)
-        } else {
-            (0, 0, None, false)
-        };
-
-        (
+    /// `checkpoint_idx` is where the replay starts, as for pure playback: `None` is power-on,
+    /// `Some(k)` restores checkpoint `k` and replays the frames after it (nr-5qo5; before, extend
+    /// ignored the choice and always restored the second-to-last checkpoint).
+    fn new_extend(
+        autorun: AutorunFile,
+        checkpoint_idx: Option<u32>,
+    ) -> Result<(Self, Option<Vec<u8>>), String> {
+        let (frame_index, playback_checkpoint_idx, pending) =
+            Self::start_point(&autorun, checkpoint_idx)?;
+        let extending_playback = frame_index < autorun.frames.len();
+        Ok((
             WasmAutorunState {
                 autorun,
                 frame_index,
@@ -127,7 +103,30 @@ impl WasmAutorunState {
                 current_frame_prerecorded: false,
             },
             pending,
-        )
+        ))
+    }
+
+    /// Where a replay starts: the next frame, the next checkpoint to verify, and the state to
+    /// restore first (none from power-on).
+    fn start_point(
+        autorun: &AutorunFile,
+        checkpoint_idx: Option<u32>,
+    ) -> Result<(usize, usize, Option<Vec<u8>>), String> {
+        let Some(cp_idx) = checkpoint_idx else {
+            return Ok((0, 0, None));
+        };
+        let cp_idx = cp_idx as usize;
+        let cp = autorun.checkpoints.get(cp_idx).ok_or_else(|| {
+            format!(
+                "Checkpoint index {cp_idx} out of range (recording has {} checkpoints)",
+                autorun.checkpoints.len()
+            )
+        })?;
+        Ok((
+            cp.frame_index as usize + 1,
+            cp_idx + 1,
+            Some(cp.state_bytes.clone()),
+        ))
     }
 
     /// Signal the start of a new frame cycle.  Must be called before [`next_playback_frame`].
@@ -209,6 +208,19 @@ impl WasmAutorunState {
     /// True while in extend mode and still replaying the existing recording.
     pub fn is_extending_playback(&self) -> bool {
         self.extending_playback && self.frame_index < self.autorun.frames.len()
+    }
+
+    /// True while input comes from the run: pure playback, or extend still inside the
+    /// recorded part. The web chip says Replaying exactly then.
+    pub fn is_replaying(&self) -> bool {
+        self.is_playback() || self.is_extending_playback()
+    }
+
+    /// True when the frame just run is a new one to record: recording, and its input did not
+    /// come from the run (the last replayed frame of an extend was recorded a second time
+    /// before, shifting every input after it by a frame).
+    pub fn should_record_frame(&self) -> bool {
+        self.is_recording() && !self.current_frame_prerecorded
     }
 
     /// True when the state is in recording mode (original or extend).
@@ -488,6 +500,86 @@ mod tests {
         assert!(pending.is_none());
         assert!(!state.is_extending_playback());
         assert_eq!(state.current_frame_index(), 0);
+    }
+
+    /// Drains one frame cycle the way the web frame loop does and says whether it records it.
+    fn run_frame(state: &mut WasmAutorunState) -> bool {
+        state.begin_frame();
+        if state.is_replaying() {
+            state.next_playback_frame();
+        }
+        let record = state.should_record_frame();
+        if record {
+            state.record_frame(0, 0);
+        }
+        record
+    }
+
+    #[test]
+    fn extend_from_beginning_replays_every_frame_then_records() {
+        let bytes = make_autorun_bytes(600, 2);
+        let (mut state, pending) = WasmAutorunState::new_playback(&bytes, None, true).unwrap();
+        assert!(
+            pending.is_none(),
+            "the beginning is a power-on: nothing to restore"
+        );
+        assert_eq!(state.current_frame_index(), 0);
+        for _ in 0..600 {
+            assert!(state.is_replaying());
+            assert!(
+                !run_frame(&mut state),
+                "a replayed frame is not recorded again"
+            );
+        }
+        assert!(!state.is_replaying());
+        assert!(
+            run_frame(&mut state),
+            "the first frame after the run is recorded"
+        );
+    }
+
+    #[test]
+    fn extend_from_checkpoint_restores_it_and_replays_the_rest() {
+        let bytes = make_autorun_bytes(600, 2);
+        let (state, pending) = WasmAutorunState::new_playback(&bytes, Some(0), true).unwrap();
+        assert_eq!(pending, Some(b"state0".to_vec()));
+        assert_eq!(state.current_frame_index(), 300);
+        assert!(state.is_replaying());
+        assert!(state.is_recording());
+    }
+
+    #[test]
+    fn extend_checkpoint_out_of_range_returns_error() {
+        let bytes = make_autorun_bytes(600, 2);
+        assert!(WasmAutorunState::new_playback(&bytes, Some(5), true).is_err());
+    }
+
+    #[test]
+    fn extend_does_not_record_the_last_replayed_frame() {
+        let bytes = make_autorun_bytes(2, 0);
+        let (mut state, _) = WasmAutorunState::new_playback(&bytes, None, true).unwrap();
+        assert!(!run_frame(&mut state));
+        assert!(
+            !run_frame(&mut state),
+            "the last replayed frame is the run's, not a new one"
+        );
+        assert!(run_frame(&mut state));
+        assert_eq!(state.total_frames(), 3);
+    }
+
+    #[test]
+    fn pure_playback_is_replaying_and_never_records() {
+        let bytes = make_autorun_bytes(3, 1);
+        let (mut state, _) = WasmAutorunState::new_playback(&bytes, None, false).unwrap();
+        assert!(state.is_replaying());
+        assert!(!run_frame(&mut state));
+    }
+
+    #[test]
+    fn a_fresh_recording_is_not_replaying_and_records() {
+        let mut state = WasmAutorunState::new_recording();
+        assert!(!state.is_replaying());
+        assert!(run_frame(&mut state));
     }
 
     // ── CRC check ───────────────────────────────────────────────────────────

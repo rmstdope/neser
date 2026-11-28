@@ -197,7 +197,7 @@ impl WasmNes {
             state.begin_frame();
         }
         let prerecorded = if let Some(ref mut state) = self.autorun_state {
-            if state.is_extending_playback() || state.is_playback() {
+            if state.is_replaying() {
                 state.next_playback_frame()
             } else {
                 None
@@ -220,7 +220,7 @@ impl WasmNes {
             // ── Autorun post-frame: record or verify ─────────────────────────────────────────
             // Phase 1: record the frame or check the CRC; capture whether a checkpoint is needed.
             let needs_checkpoint = if let Some(ref mut state) = self.autorun_state {
-                if state.is_recording() && !state.is_extending_playback() {
+                if state.should_record_frame() {
                     let p1 = self.controller1_buttons;
                     let p2 = self.controller2_buttons;
                     state.record_frame(p1, p2)
@@ -417,6 +417,34 @@ impl WasmNes {
             .as_ref()
             .filter(|s| s.is_recording())
             .map(|s| s.current_frame_index() as u32)
+            .unwrap_or(0)
+    }
+
+    /// Returns `true` while the run's own input is being played: pure playback, or an
+    /// extend still inside the recorded part. The web Record chip says Replaying exactly then.
+    #[wasm_bindgen]
+    pub fn autorun_is_replaying(&self) -> bool {
+        self.autorun_state
+            .as_ref()
+            .map(|s| s.is_replaying())
+            .unwrap_or(false)
+    }
+
+    /// Frames of the run played or recorded so far, in any mode (0 with no run).
+    #[wasm_bindgen]
+    pub fn autorun_frame_index(&self) -> u32 {
+        self.autorun_state
+            .as_ref()
+            .map(|s| s.current_frame_index() as u32)
+            .unwrap_or(0)
+    }
+
+    /// The run's length in frames: what was recorded so far, or the loaded run's length.
+    #[wasm_bindgen]
+    pub fn autorun_total_frames(&self) -> u32 {
+        self.autorun_state
+            .as_ref()
+            .map(|s| s.total_frames() as u32)
             .unwrap_or(0)
     }
 
