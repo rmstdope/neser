@@ -137,16 +137,16 @@ describe("createSettingsPanel", () => {
 
 describe("the key list", () => {
     it("Given a console's key text, When split into rows, Then each row names the button and its keys", () => {
-        expect(keyBindingRows("W/A/S/D: D-Pad\nR: A\n4: Select")).toEqual([
+        expect(keyBindingRows("W/A/S/D: D-Pad\nT: A\n4: Select")).toEqual([
             { action: "D-Pad", keys: ["W", "A", "S", "D"] },
-            { action: "A", keys: ["R"] },
+            { action: "A", keys: ["T"] },
             { action: "Select", keys: ["4"] },
         ]);
     });
 
     it("Given a list element, When rendered, Then each button gets a row with one key cap per key", () => {
         const list = document.createElement("div");
-        renderKeyList(list, "W/A/S/D: D-Pad\nT: B");
+        renderKeyList(list, "W/A/S/D: D-Pad\nR: B");
         const rows = [...list.querySelectorAll(".settings-key-row")];
         expect(rows.map((r) => r.querySelector(".settings-key-action")!.textContent)).toEqual(["D-Pad", "B"]);
         expect([...rows[0].querySelectorAll("kbd")].map((k) => k.textContent)).toEqual(["W", "A", "S", "D"]);

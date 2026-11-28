@@ -10,7 +10,7 @@ export function gamepadLines(gamepads: (Gamepad | null)[]): string {
 /** One row of a console's key list: the button and the keyboard keys that press it. */
 export type KeyBindingRow = { action: string; keys: string[] };
 
-/** Splits a console's key text ("W/A/S/D: D-Pad\nR: A") into one row per button. */
+/** Splits a console's key text ("W/A/S/D: D-Pad\nR: B") into one row per button. */
 export function keyBindingRows(text: string): KeyBindingRow[] {
     return text
         .split("\n")

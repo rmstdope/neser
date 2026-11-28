@@ -1342,7 +1342,7 @@ mod tests {
     #[test]
     fn a_panel_key_changed_only_in_consoles_ts_is_named() {
         let source = consoles_ts();
-        let doctored = source.replacen("R: A\\nT: B", "R: B\\nT: A", 1);
+        let doctored = source.replacen("R: B\\nT: A\\n4", "R: A\\nT: B\\n4", 1);
         assert_ne!(doctored, source, "the NES player 1 string moved");
         let report = panel_mismatches(&doctored, &web_key_binding_rows()).join("\n");
         assert!(report.contains("nes player 1"), "{report}");
