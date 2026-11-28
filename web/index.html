@@ -25,6 +25,7 @@
         <span id="fps-counter" class="badge badge-neutral" style="display:none"></span>
         <button id="debugger-open" class="btn btn-ghost btn-sm btn-icon-only topbar-btn hidden" data-icon="bug" data-tip="Debugger" data-keys="F5" aria-keyshortcuts="F5" aria-label="Debugger" aria-pressed="false">Debugger</button>
         <button id="netplay-open" class="btn btn-ghost btn-sm topbar-btn-labeled" data-icon="people" data-tip="Play together with another browser" aria-controls="netplay-panel" aria-haspopup="dialog" aria-expanded="false">Play together</button>
+        <button id="record-open" class="btn btn-ghost btn-sm topbar-btn-labeled" data-icon="record" aria-controls="record-panel" aria-haspopup="dialog" aria-expanded="false">Record</button>
         <button id="library-open" class="btn btn-ghost btn-sm topbar-btn-labeled" data-icon="library" data-tip="Choose a game" aria-controls="library">Library</button>
         <button id="settings-open" class="btn btn-ghost btn-sm btn-icon-only topbar-btn" data-icon="gear" data-tip="Settings" aria-label="Settings" aria-controls="settings-panel" aria-haspopup="dialog" aria-expanded="false">Settings</button>
         <button id="help-open" class="btn btn-ghost btn-sm btn-icon-only topbar-btn" data-icon="help" data-tip="Keys and controls" data-keys="H" aria-keyshortcuts="H" aria-label="Keys and controls" aria-controls="help-panel" aria-expanded="false" aria-haspopup="dialog">Keys and controls</button>
@@ -65,7 +66,7 @@
               </div>
               <div id="recent-row" class="recent-row"></div>
             </section>
-            <!-- The last game, ready to start again (and to record an autorun from) -->
+            <!-- The last game, ready to start again -->
             <div id="library-again" class="library-again hidden">
               <span class="library-again-label">Last game</span>
               <span id="library-again-name" class="library-again-name"></span>
@@ -110,6 +111,7 @@
                 <!-- Canvas (center) -->
                 <div class="screen-wrap" id="screen-wrap">
                   <canvas id="screen" width="256" height="240" tabindex="0"></canvas>
+                  <!-- A run recording or replaying, shown on the picture only in fullscreen, where the top bar is hidden (nr-5qo5) -->
                   <div id="rec-overlay" class="rec-overlay hidden" aria-hidden="true"></div>
                   <!-- The running game stopped: said on its picture, with the ways on -->
                   <div id="game-error" class="game-error" role="alert" hidden>
@@ -259,18 +261,6 @@
           </div>
           <p id="settings-debugger-hint" class="settings-hint">Or press F5 at any time</p>
         </div>
-
-        <!-- Autorun controls -->
-        <div id="autorun-section" class="settings-group">
-          <h3 class="settings-group-title">Autorun</h3>
-          <label class="label cursor-pointer justify-start gap-2 p-0">
-            <input type="checkbox" id="autorun-create" class="checkbox checkbox-sm" disabled />
-            <span class="label-text text-sm">Create autorun</span>
-          </label>
-          <button id="autorun-load" class="btn btn-outline btn-sm w-full" disabled>Load autorun</button>
-          <ul id="autorun-status" class="text-xs list-none space-y-0.5"></ul>
-          <button id="autorun-cancel" class="btn btn-error btn-outline btn-sm w-full hidden" aria-label="Cancel autorun">✕ Cancel Autorun</button>
-        </div>
       </section>
     </dialog>
 
@@ -320,35 +310,13 @@
       <button type="button" id="hh-help" class="hh-row hh-row-button" data-icon="help"><span class="hh-row-label">Keys and controls</span><span class="hh-chevron" aria-hidden="true">›</span></button>
     </dialog>
 
-    <!-- Autorun modal dialog (native dialog element) -->
-    <dialog id="autorun-modal" class="modal" aria-labelledby="autorun-modal-label">
-      <div class="modal-box">
-        <h3 class="text-lg font-bold" id="autorun-modal-label">Configure Autorun</h3>
-        <div class="mt-4 flex flex-col gap-3">
-          <div>
-            <label for="autorun-file-input" class="label text-sm">Autorun file (.autorun)</label>
-            <input type="file" id="autorun-file-input" accept=".autorun" class="file-input file-input-bordered file-input-sm w-full" />
-          </div>
-          <div id="autorun-file-info" class="hidden">
-            <div class="alert alert-info text-sm" id="autorun-file-summary"></div>
-            <div class="mt-2">
-              <label for="autorun-checkpoint-select" class="label text-sm">Start from checkpoint</label>
-              <select id="autorun-checkpoint-select" class="select select-bordered select-sm w-full">
-                <option value="-1">From the beginning</option>
-              </select>
-            </div>
-            <label class="label cursor-pointer justify-start gap-2 mt-2">
-              <input type="checkbox" id="autorun-extend-check" class="checkbox checkbox-sm" />
-              <span class="label-text text-sm">Extend autorun (record after playback ends)</span>
-            </label>
-          </div>
-        </div>
-        <div class="modal-action">
-          <button type="button" id="autorun-modal-cancel" class="btn btn-ghost">Cancel</button>
-          <button type="button" id="autorun-use-btn" class="btn btn-primary" disabled>Use Autorun</button>
-        </div>
+    <!-- Record a run (nr-5qo5): record from power-on, or replay a saved run. The game pauses while it is open. -->
+    <dialog id="record-panel" class="netplay-sheet record-sheet" aria-labelledby="record-title">
+      <div class="netplay-head">
+        <h2 id="record-title">Record a run</h2>
+        <button type="button" id="record-close" class="btn btn-ghost btn-sm btn-icon-only" data-icon="close" aria-label="Close">Close</button>
       </div>
-      <form method="dialog" class="modal-backdrop"><button>close</button></form>
+      <div id="record-body" class="netplay-body"></div>
     </dialog>
 
     <!-- SNES firmware dialog: asks once for a chip's firmware; the words are set per chip (nr-auv, nr-608) -->

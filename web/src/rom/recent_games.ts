@@ -20,7 +20,7 @@ export type RecentGame = {
     name: string;
     /** The system badge it ran as (NES, GB, GBC, GBA, SNES). */
     system: string;
-    /** Chosen from a file (rather than the bundled list), which autorun recording needs. */
+    /** Chosen from a file (rather than the bundled list), which recording a run needs. */
     fromFile: boolean;
     /** When it was last started, in milliseconds since the epoch. */
     playedAt: number;

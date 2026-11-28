@@ -9,104 +9,154 @@ import {
     loadRomFromFileInput
 } from "../helpers/lifecycle.helpers";
 
-const AUTORUN_MODAL_SELECTOR = "#autorun-modal";
-const AUTORUN_LOAD_BUTTON_SELECTOR = "#autorun-load";
-const AUTORUN_FILE_INPUT_SELECTOR = "#autorun-file-input";
-const AUTORUN_FILE_INFO_SELECTOR = "#autorun-file-info";
-const AUTORUN_SUMMARY_SELECTOR = "#autorun-file-summary";
-const AUTORUN_CHECKPOINT_SELECTOR = "#autorun-checkpoint-select";
-const AUTORUN_EXTEND_SELECTOR = "#autorun-extend-check";
-const AUTORUN_USE_BUTTON_SELECTOR = "#autorun-use-btn";
-const AUTORUN_STATUS_SELECTOR = "#autorun-status";
-const AUTORUN_CANCEL_SELECTOR = "#autorun-cancel";
+const RECORD_BUTTON = "#record-open";
+const RECORD_PANEL = "#record-panel";
 const DEBUGGER_PANEL_SELECTOR = "#debugger-panel";
 
-function createValidAutorunBuffer() {
+/** A saved run of `seconds` (at the NES's 60 frames a second) with checkpoints after 5 and 10 seconds. */
+function runFile(seconds: number) {
     const payload = {
-        version: 2,
-        frames: [
-            { player1: 0, player2: 0 },
-            { player1: 1, player2: 0 },
-            { player1: 2, player2: 0 },
-            { player1: 3, player2: 0 }
-        ],
+        version: 3,
+        frames: [{ player1: 0, player2: 0, repeat: seconds * 60 }],
         checkpoints: [
-            { frame_index: 1, screen_crc: 10, state_bytes: [] },
-            { frame_index: 3, screen_crc: 20, state_bytes: [] }
+            { frame_index: 299, screen_crc: 10, state_bytes: [] },
+            { frame_index: 599, screen_crc: 20, state_bytes: [] }
         ]
     };
-
     return Buffer.from(JSON.stringify(payload), "utf8");
 }
 
-async function openAutorunModal(page: Page) {
+/** An NES game opened from a file, running: the game a run can be recorded on. */
+async function runGameFromFile(page: Page) {
+    await openApp(page);
     await loadRomFromFileInput(page);
-    // Loading a ROM auto-starts emulation; stop it so Load Autorun becomes enabled
-    await page.locator("#stop").click();
-    await expect(page.locator("#stop")).toBeDisabled();
-    // Autorun is a developer tool: it lives in Settings › Developer.
-    await openSettings(page, "Developer");
-    await page.locator(AUTORUN_LOAD_BUTTON_SELECTOR).click();
-    await expect(page.locator(AUTORUN_MODAL_SELECTOR)).toBeVisible();
+    await waitForRunningState(page);
 }
 
-async function uploadValidAutorunFile(page: Page) {
-    await page.locator(AUTORUN_FILE_INPUT_SELECTOR).setInputFiles({
-        name: "cpu.autorun",
-        mimeType: "application/json",
-        buffer: createValidAutorunBuffer()
-    });
+async function chooseRun(page: Page, name: string, buffer: Buffer) {
+    await page.locator(`${RECORD_PANEL} input[type="file"]`).setInputFiles({ name, mimeType: "application/json", buffer });
 }
 
 test.describe("Phase 3 extended UX", () => {
-    test("Given autorun modal is opened, when dialog is shown, then expected controls are present", async ({ page }) => {
-        await openApp(page);
-        await openAutorunModal(page);
+    test("Given an NES game from a file, when Record is pressed, then the Record a run window opens with the game paused and Start recording focused", async ({ page }) => {
+        await runGameFromFile(page);
+        await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
+        await page.locator(RECORD_BUTTON).click();
 
-        await expect(page.locator(AUTORUN_FILE_INPUT_SELECTOR)).toBeVisible();
-        await expect(page.locator(AUTORUN_CHECKPOINT_SELECTOR)).toBeVisible();
-        await expect(page.locator(AUTORUN_EXTEND_SELECTOR)).toBeVisible();
-        await expect(page.locator(AUTORUN_USE_BUTTON_SELECTOR)).toBeVisible();
-        await expect(page.locator(AUTORUN_USE_BUTTON_SELECTOR)).toBeDisabled();
+        await expect(page.locator(RECORD_PANEL)).toBeVisible();
+        await expect(page.locator("#record-title")).toHaveText("Record a run");
+        await expect(page.getByRole("button", { name: "● Start recording" })).toBeFocused();
+        await waitForPausedState(page);
+        await expect(page.getByRole("button", { name: "Choose a run…" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "▶ Replay" })).toHaveCount(0);
+
+        await page.keyboard.press("Escape");
+        await expect(page.locator(RECORD_PANEL)).toBeHidden();
+        await expect(page.locator(RECORD_BUTTON)).toBeFocused();
+        await waitForRunningState(page);
     });
 
-    test("Given autorun modal is open, when no valid file is provided, then use action stays disabled until valid file is loaded", async ({ page }) => {
-        await openApp(page);
-        await openAutorunModal(page);
+    test("Given a run chosen in the window, then its length, Start at and Keep recording show, and another game's run is warned of", async ({ page }) => {
+        await runGameFromFile(page);
+        await page.locator(RECORD_BUTTON).click();
+        await chooseRun(page, "other.autorun", runFile(12));
 
-        const autorunUseButton = page.locator(AUTORUN_USE_BUTTON_SELECTOR);
-        const autorunSummary = page.locator(AUTORUN_SUMMARY_SELECTOR);
+        await expect(page.locator(RECORD_PANEL)).toContainText("other.autorun · 0:12");
+        await expect(page.locator(`${RECORD_PANEL} select option`)).toHaveText(["The beginning", "Checkpoint 1 · 0:05", "Checkpoint 2 · 0:10"]);
+        await expect(page.locator(RECORD_PANEL)).toContainText("Keep recording when the replay ends");
+        await expect(page.locator(RECORD_PANEL)).toContainText("⚠ This run was recorded on other.nes. It may not play correctly on");
+        await expect(page.getByRole("button", { name: "▶ Replay" })).toBeEnabled();
+        await expect(page.getByRole("button", { name: "Choose another…" })).toBeVisible();
 
-        await expect(autorunUseButton).toBeDisabled();
-
-        await uploadValidAutorunFile(page);
-
-        await expect(page.locator(AUTORUN_FILE_INFO_SELECTOR)).toBeVisible();
-        await expect(autorunSummary).toContainText("cpu.autorun");
-        await expect(autorunSummary).toContainText("4 frames");
-        await expect(autorunSummary).toContainText("2 checkpoints");
-        await expect(page.locator(AUTORUN_CHECKPOINT_SELECTOR).locator("option")).toHaveCount(3);
-        await expect(autorunUseButton).toBeEnabled();
+        await chooseRun(page, "notes.txt", Buffer.from("hello", "utf8"));
+        await expect(page.locator(RECORD_PANEL)).toContainText("Couldn’t read this file. Choose a run saved by NESER.");
+        await expect(page.getByRole("button", { name: "▶ Replay" })).toBeDisabled();
     });
 
-    test("Given autorun has been configured, when autorun state changes, then cancel visibility transitions correctly", async ({ page }) => {
+    test("Given a recording started from the window, then the top bar shows a red clock and nothing is on the picture, and Stop and save downloads the run", async ({ page }) => {
+        await runGameFromFile(page);
+        await page.locator(RECORD_BUTTON).click();
+        await page.getByRole("button", { name: "● Start recording" }).click();
+
+        await expect(page.locator(RECORD_PANEL)).toBeHidden();
+        await expect(page.locator(RECORD_BUTTON)).toHaveAttribute("data-tone", "rec");
+        await expect(page.locator(RECORD_BUTTON)).toHaveText(/^Recording \d\d:\d\d$/);
+        await expect(page.locator("#rec-overlay")).toBeHidden();
+
+        await page.locator(RECORD_BUTTON).click();
+        await expect(page.locator("#record-title")).toHaveText("Recording");
+        await expect(page.locator(RECORD_PANEL)).toContainText("Stop and save downloads the run as cpu.autorun.");
+        await expect(page.getByRole("button", { name: "■ Stop and save" })).toBeFocused();
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: "■ Stop and save" }).click();
+        expect((await download).suggestedFilename()).toBe("cpu.autorun");
+
+        await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
+        await expect(page.locator(".neser-toast-container")).toContainText("Run saved: cpu.autorun");
+        await waitForRunningState(page);
+    });
+
+    test("Given a run replayed from the window, then the top bar shows a green clock of its length, and Stop replay ends it", async ({ page }) => {
+        await runGameFromFile(page);
+        await page.locator(RECORD_BUTTON).click();
+        await chooseRun(page, "cpu.autorun", runFile(30));
+        await page.getByRole("button", { name: "▶ Replay" }).click();
+
+        await expect(page.locator(RECORD_BUTTON)).toHaveAttribute("data-tone", "rep");
+        await expect(page.locator(RECORD_BUTTON)).toHaveText(/^▶ Replaying \d\d:\d\d \/ 0:30$/);
+
+        await page.locator(RECORD_BUTTON).click();
+        await expect(page.locator("#record-title")).toHaveText("Replaying");
+        await expect(page.locator(RECORD_PANEL)).toContainText("▶ Replaying cpu.autorun ·");
+        await page.getByRole("button", { name: "■ Stop replay" }).click();
+        await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
+    });
+
+    test("Given a run the window accepts but the game cannot play, when Replay is pressed, then the game plays on and the note says the file could not be read", async ({ page }) => {
+        await runGameFromFile(page);
+        await page.locator(RECORD_BUTTON).click();
+        // The window reads only the version and length; the core also needs each checkpoint's state.
+        const payload = { version: 3, frames: [{ player1: 0, player2: 0, repeat: 600 }], checkpoints: [{ frame_index: 299 }] };
+        await chooseRun(page, "cpu.autorun", Buffer.from(JSON.stringify(payload), "utf8"));
+        await page.getByRole("button", { name: "▶ Replay" }).click();
+
+        await expect(page.locator(".neser-toast-container")).toContainText("Couldn’t read this file. Choose a run saved by NESER.");
+        await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
+        await waitForRunningState(page);
+    });
+
+    test("Given a Keep-recording replay still in its recorded part, when the game is ejected, then nothing is saved", async ({ page }) => {
+        await runGameFromFile(page);
+        let downloads = 0;
+        page.on("download", () => (downloads += 1));
+        await page.locator(RECORD_BUTTON).click();
+        await chooseRun(page, "cpu.autorun", runFile(30));
+        await page.getByText("Keep recording when the replay ends").click();
+        await page.getByRole("button", { name: "▶ Replay" }).click();
+        await expect(page.locator(RECORD_BUTTON)).toHaveAttribute("data-tone", "rep");
+
+        await page.locator("#stop").click();
+        await expect(page.locator("#stop")).toBeDisabled();
+        await expect(page.locator(".neser-toast-container")).not.toContainText("Run saved");
+        expect(downloads).toBe(0);
+    });
+
+    test("Given a bundled test game, then Record is greyed in place and its tip says why", async ({ page }) => {
+        await startFromBundledRom(page);
+        const record = page.locator(RECORD_BUTTON);
+        await expect(record).toHaveAttribute("aria-disabled", "true");
+        await expect(record).toHaveAttribute("data-tip", "Recording works for NES games opened from a file.");
+        // Playwright will not press an aria-disabled button, so the press is sent as the page would get it.
+        await record.dispatchEvent("click");
+        await expect(page.locator(RECORD_PANEL)).toBeHidden();
+        await record.focus();
+        await expect(record).toBeFocused();
+    });
+
+    test("Given the settings, then no autorun control is left there", async ({ page }) => {
         await openApp(page);
-        await expect(page.locator(AUTORUN_CANCEL_SELECTOR)).toBeHidden();
-
-        await openAutorunModal(page);
-        await uploadValidAutorunFile(page);
-        await page.locator(AUTORUN_EXTEND_SELECTOR).check();
-        await page.locator(AUTORUN_CHECKPOINT_SELECTOR).selectOption("1");
-        await page.locator(AUTORUN_USE_BUTTON_SELECTOR).click();
-
-        await expect(page.locator(AUTORUN_STATUS_SELECTOR)).toContainText("From checkpoint 2");
-        await expect(page.locator(AUTORUN_STATUS_SELECTOR)).toContainText("Extending");
-        await expect(page.locator(AUTORUN_CANCEL_SELECTOR)).toBeVisible();
-
-        await page.locator(AUTORUN_CANCEL_SELECTOR).click();
-
-        await expect(page.locator(AUTORUN_STATUS_SELECTOR)).toHaveText("");
-        await expect(page.locator(AUTORUN_CANCEL_SELECTOR)).toBeHidden();
+        await openSettings(page, "Developer");
+        await expect(page.locator("#settings-panel")).not.toContainText(/autorun/i);
     });
 
     test("Given a game is running, when H is pressed, then the keys and controls panel opens with the game paused, and H closes it", async ({ page }) => {

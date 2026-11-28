@@ -2,7 +2,6 @@ export interface EmulationControlState {
     romLoaded: boolean;
     running: boolean;
     paused: boolean;
-    isRecording: boolean;
 }
 
 /** Where the emulation is in its life: rendered as `data-emulation-state` on `#emulation-controls`. */
@@ -25,7 +24,7 @@ export interface ButtonStates {
 }
 
 export function computeButtonStates(state: EmulationControlState): ButtonStates {
-    const { romLoaded, running, paused, isRecording } = state;
+    const { romLoaded, running, paused } = state;
     const emulationActive = running;
     const lifecycle = emulationLifecycle(running, paused);
     return {
@@ -34,9 +33,9 @@ export function computeButtonStates(state: EmulationControlState): ButtonStates 
         pauseEnabled: emulationActive,
         resetEnabled: emulationActive,
         stopEnabled: emulationActive,
-        startLabel: isRecording ? "Start Recording" : "Start",
+        startLabel: "Start",
         pauseLabel: lifecycle === "paused" ? "Resume" : "Pause",
-        stopLabel: isRecording ? "Stop Recording" : "Eject",
+        stopLabel: "Eject",
     };
 }
 
