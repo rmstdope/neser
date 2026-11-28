@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { expectCentred } from "../helpers/layout.helpers";
 import { openApp } from "../helpers/lifecycle.helpers";
 
@@ -67,6 +67,36 @@ test.describe("Dialogs open centred", () => {
             // Its place on screen is the dialog's own, whichever control opens it.
             await page.locator("#autorun-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal());
             await expectCentred(page, page.locator("#autorun-modal .modal-box"));
+        });
+    }
+
+    // A page longer than the window has a scrollbar wherever scrollbars take room (Linux, Windows;
+    // not macOS's overlay ones). daisyUI keeps that strip reserved while its .modal is open, which
+    // put the firmware and autorun dialogs half a scrollbar left of the middle (nr-7l3c, CI).
+    const OPENERS = [
+        { what: "Play together", box: "#netplay-panel", open: (page: Page) => page.locator("#netplay-open").click() },
+        { what: "Keys and controls", box: "#help-panel", open: (page: Page) => page.locator("#help-open").click() },
+        {
+            what: "the autorun dialog",
+            box: "#autorun-modal .modal-box",
+            open: (page: Page) => page.locator("#autorun-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal())
+        },
+        {
+            what: "the firmware dialog",
+            box: "#snes-firmware-modal .modal-box",
+            open: (page: Page) => page.locator("#snes-firmware-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal())
+        }
+    ];
+    for (const opener of OPENERS) {
+        test(`Given a page longer than the window, when ${opener.what} opens, then it is in the middle of the window`, async ({ page }) => {
+            await page.setViewportSize({ width: 900, height: 1100 });
+            await openApp(page);
+            await page.evaluate(() => {
+                document.body.style.minHeight = "300vh";
+            });
+            await opener.open(page);
+            await expect(page.locator(opener.box)).toBeVisible();
+            await expectCentred(page, page.locator(opener.box));
         });
     }
 

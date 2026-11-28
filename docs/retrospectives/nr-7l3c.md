@@ -19,3 +19,21 @@ does) before believing a failure; default workers flake under fleet load."
 
 **Seen before.** nr-1gg (local default workers failed, one worker passed) and nr-oi18 (CI's
 two workers starved Chromium). Neither reached `traps.md`, which is still empty.
+
+## Centred on macOS, half a scrollbar off on CI
+
+**What happened.** The pull request went red twice on CI: at 900×1100 the SNES firmware and
+autorun dialogs (daisyUI `.modal`) sat 7.5 px left of the window's middle. They passed locally on
+macOS and in the `mcr.microsoft.com/playwright:v1.60.0-noble` container.
+
+**Why.** CI's library lists 695 ROMs, so its page scrolls at 900×1100. When a `.modal` is open,
+daisyUI hides the page's overflow but keeps the scrollbar's strip reserved
+(`scrollbar-gutter: stable`), and the modal's `inset: 0` stops at that strip. macOS draws overlay
+scrollbars that take no room, so the strip is never there. The container's page did not scroll.
+Native `<dialog>` sheets do not get the reserved strip and were centred.
+
+**Cost.** Two CI rounds, and an hour spent reproducing it.
+
+**Prevent by.** A layout test that depends on scrollbars makes the page scroll on purpose
+(`body.style.minHeight = "300vh"`) and runs in the Linux Playwright container. Those tests are in
+the spec now ("Given a page longer than the window").
