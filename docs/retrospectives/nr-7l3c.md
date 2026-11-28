@@ -32,8 +32,8 @@ daisyUI hides the page's overflow and keeps the scrollbar's strip reserved
 with `--hide-scrollbars`: the bar takes no room, but the strip is still reserved, so it was empty
 and the modal centred half a bar to its left. Native `<dialog>` sheets get no reserved strip. With
 scrollbars drawn (Linux, Windows desktop) every dialog, the modals included, centres in the area
-beside the bar, and they always agreed. So the red was the hidden-bar case, which overlay
-scrollbars also produce, and not a desktop user's. Locally the bug never showed: macOS draws
+beside the bar, and they always agreed. So the red was the headless hidden-bar case,
+not a desktop user's. Locally the bug never showed: macOS draws
 overlay bars and reserves no strip, and the container's page did not scroll. The first
 explanation, that real classic scrollbars caused it, was wrong, and the cold review caught it by
 running the container with the bars drawn.

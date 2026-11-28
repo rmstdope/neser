@@ -30,7 +30,6 @@ function dspRom() {
     return rom;
 }
 
-
 test.describe("Dialogs open centred", () => {
     for (const size of WINDOW_SIZES) {
         const at = `${size.width}×${size.height}`;
@@ -72,8 +71,8 @@ test.describe("Dialogs open centred", () => {
     }
 
     // A page longer than the window, as the library is on CI. While a .modal is open, daisyUI hides
-    // the page's scrollbar and keeps its strip reserved. Where the bar takes no room (headless
-    // Chromium hides it; overlay bars) that strip was empty, and the firmware and autorun dialogs
+    // the page's scrollbar and keeps its strip reserved. Where the bar is hidden but its strip
+    // still reserved (headless Chromium) that strip was empty, and the firmware and autorun dialogs
     // sat half a scrollbar left of the middle (nr-7l3c, CI).
     for (const opener of DIALOG_OPENERS) {
         test(`Given a page longer than the window, when ${opener.what} opens, then it is in the middle of the window`, async ({ page }) => {

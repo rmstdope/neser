@@ -18,8 +18,10 @@ export async function expectCentred(page: Page, box: Locator) {
                     document.body.append(probe);
                     const bar = probe.offsetWidth - probe.clientWidth;
                     probe.remove();
-                    const scrolls = document.documentElement.scrollHeight > innerHeight;
-                    return { width: innerWidth - (scrolls ? bar : 0), height: innerHeight };
+                    const root = document.documentElement;
+                    const scrollsDown = root.scrollHeight > innerHeight;
+                    const scrollsAcross = root.scrollWidth > innerWidth;
+                    return { width: innerWidth - (scrollsDown ? bar : 0), height: innerHeight - (scrollsAcross ? bar : 0) };
                 });
                 const off = (start: number, length: number, window: number) => Math.abs(start + length / 2 - window / 2);
                 return Math.max(off(b.x, b.width, seen.width), off(b.y, b.height, seen.height));
