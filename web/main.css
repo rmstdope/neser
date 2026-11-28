@@ -2348,6 +2348,7 @@ body.handheld:not(.handheld-portrait).touch-running .screen-wrap canvas {
   --np-busy: #7fb0e3;
   width: min(440px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
+  /* Centred, as .help-sheet is (nr-7l3c); the phone's bottom sheet below sets margin: 0. */
   margin: auto;
   padding: 0;
   color: #dbe6f3;
