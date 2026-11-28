@@ -589,6 +589,12 @@ impl NativeEventLoop {
     /// Run in headless mode (no window, no GL, no audio). Returns when playback
     /// finishes or recording is interrupted.
     pub fn run_headless(mut self) -> Result<(), String> {
+        self.run_headless_frames()
+    }
+
+    /// The headless loop itself, borrowing the loop so a test can read the
+    /// autorun result once it returns.
+    fn run_headless_frames(&mut self) -> Result<(), String> {
         loop {
             match self.handle_autorun_before_frame() {
                 Ok(true) => {}
@@ -603,6 +609,8 @@ impl NativeEventLoop {
 
             if let Some(nes) = self.console.as_nes_mut() {
                 nes.run_one_frame_discarding_audio();
+            } else if let Some(gb) = self.console.as_gameboy_mut() {
+                gb.run_one_frame_discarding_audio();
             }
 
             self.handle_autorun_after_frame(checkpoint_due);
@@ -1398,5 +1406,113 @@ mod tests {
             !audio_should_be_paused(true, false),
             "audio must play when window is focused and emulator is running"
         );
+    }
+
+    // ── autorun on the Game Boy and Game Boy Color (nr-516e.1) ───────────────
+
+    const AUTORUN_GB_ROM: &str =
+        "roms/gb/automated_tests/blargg/cpu_instrs/individual/01-special.gb";
+    /// Past the second 300-frame checkpoint, so a recording carries two
+    /// periodic checkpoints and the final one.
+    const AUTORUN_GB_FRAMES: usize = 650;
+
+    /// A desktop loop for `rom_path` with deterministic RAM, no audio and no window.
+    fn autorun_gb_loop(
+        rom_path: &str,
+        hardware: Option<crate::gb::model::GbHardware>,
+    ) -> NativeEventLoop {
+        use crate::platform::app_context::{AppContext, IntoSharedAppContext};
+        use crate::platform::config::{Config, FrontendConfig, RamInitMode};
+
+        let mut config = Config {
+            frontend: FrontendConfig {
+                ram_init_mode: RamInitMode::Zero,
+                gamepads_enabled: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        config.gb.hardware = hardware;
+        let app_context = AppContext::new_with_config(config).into_shared();
+        let console = crate::platform::rom_loader::load_console(&app_context, rom_path)
+            .expect("load Game Boy ROM");
+        NativeEventLoop::new(app_context, console, None, Tracing::default(), true)
+    }
+
+    /// Record a run of the blargg ROM through the windowed frame path, pressing
+    /// buttons as a player would, then replay it headless and return the exit
+    /// string the desktop turns into its exit code.
+    fn record_then_replay_gb(
+        hardware: Option<crate::gb::model::GbHardware>,
+        from_checkpoint: Option<i64>,
+    ) -> (String, usize) {
+        use crate::platform::autorun::{AutorunFormat, autorun_path_for_rom, load_autorun_file};
+
+        let temp = tempfile::TempDir::new().expect("create temp dir");
+        let rom_path = temp.path().join("01-special.gb");
+        std::fs::copy(AUTORUN_GB_ROM, &rom_path).expect("copy ROM");
+        let rom_path = rom_path.to_str().expect("utf-8 path").to_string();
+
+        let mut recorder = autorun_gb_loop(&rom_path, hardware);
+        recorder
+            .init_autorun(
+                AutorunMode::Record,
+                &rom_path,
+                true,
+                false,
+                None,
+                AutorunFormat::default(),
+            )
+            .expect("start recording");
+        for frame in 0..AUTORUN_GB_FRAMES {
+            // A player holding Start for a while, then tapping A (the keyboard
+            // writes port 0, as the desktop's key handler does).
+            recorder
+                .console
+                .set_button(0, 3, (100..160).contains(&frame));
+            recorder.console.set_button(0, 0, frame % 40 < 5);
+            recorder.run_frame();
+        }
+        recorder.finish_recording().expect("save recording");
+
+        let recording =
+            load_autorun_file(&autorun_path_for_rom(std::path::Path::new(&rom_path)), None)
+                .expect("load recording");
+        assert_eq!(recording.frames.len(), AUTORUN_GB_FRAMES);
+        assert_eq!(recording.checkpoints.len(), 3, "two periodic and the final");
+
+        let mut player = autorun_gb_loop(&rom_path, hardware);
+        player
+            .init_autorun(
+                AutorunMode::Playback,
+                &rom_path,
+                false,
+                false,
+                from_checkpoint,
+                AutorunFormat::default(),
+            )
+            .expect("start playback");
+        let exit = player
+            .run_headless_frames()
+            .expect_err("playback ends with an exit string");
+        let verified = player
+            .autorun_state
+            .as_ref()
+            .map_or(0, AutorunState::total_checkpoints_verified);
+        (exit, verified)
+    }
+
+    #[test]
+    fn gb_recording_replays_headless_with_every_checkpoint_matching() {
+        let (exit, verified) = record_then_replay_gb(None, None);
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 3);
+    }
+
+    #[test]
+    fn cgb_recording_replays_headless_with_every_checkpoint_matching() {
+        let (exit, verified) = record_then_replay_gb(Some(crate::gb::model::GbHardware::Cgb), None);
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 3);
     }
 }
