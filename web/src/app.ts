@@ -56,7 +56,6 @@ import {
     webRomExtensionForName
 } from "./rom/rom_extensions";
 import { CONSOLES, type ConsoleKind } from "./console/consoles";
-import { createAutorunContext, parseAutorunFile } from "./rom/autorun_context";
 import { createFrameLimiter } from "./audio/frame_limiter";
 import { computePlaybackRate } from "./audio/audio_resampler";
 import { AUDIO_PROFILES, resolveAudioProfileName } from "./audio/audio_profiles";
@@ -97,6 +96,7 @@ import { createNetplaySession, type NetplayStart, type Role } from "./netplay/se
 import { createPlay, type CountLabel, type EndedHow, type Play, type PlayCore, type PlayView } from "./netplay/play";
 import { createPlayScreen, type PlayScreen } from "./ui/play_screen";
 import { createPlayTogether } from "./ui/play_together";
+import { createRecordRun, recordUnavailable, secondsOf, type RunStatus } from "./ui/record_run";
 import { createSlowNote } from "./ui/slow_note";
 import { runCountdown } from "./ui/countdown";
 import { createCrosshair } from "./display/crosshair";
@@ -377,11 +377,6 @@ const gbPass4FragmentSource = GB_PREC + gbPass4FragGlsl;
 type ShaderProgram = WebGLProgram & Record<string, unknown>;
 
 // Use the imported FilterDef type from filters.ts (re-exported for local use)
-
-interface AutorunFileInput extends HTMLInputElement {
-    _bytes: Uint8Array | null;
-    _fileName: string | null;
-}
 
 let currentFilter = "ntsc"; // Start with NTSC filter as requested
 /** The look the Filter button names; ahead of currentFilter (the drawn look) while a look's images load. */
@@ -1152,35 +1147,44 @@ function refreshAfterGbConsoleChange() {
     updateGbHardwareNote();
 }
 
-// ── Autorun context + DOM elements ───────────────────────────────────────────
-const autorunCtx = createAutorunContext();
-const autorunCreateCheckbox = document.getElementById("autorun-create") as HTMLInputElement | null;
-const autorunLoadBtn = document.getElementById("autorun-load") as HTMLButtonElement | null;
-const autorunStatusEl = document.getElementById("autorun-status");
-const autorunFileInput = document.getElementById("autorun-file-input") as AutorunFileInput | null;
-const autorunFileInfo = document.getElementById("autorun-file-info");
-const autorunFileSummary = document.getElementById("autorun-file-summary");
-const autorunCheckpointSelect = document.getElementById("autorun-checkpoint-select") as HTMLSelectElement | null;
-const autorunExtendCheck = document.getElementById("autorun-extend-check") as HTMLInputElement | null;
-const autorunUseBtn = document.getElementById("autorun-use-btn") as HTMLButtonElement | null;
-const autorunCancelBtn = document.getElementById("autorun-cancel");
-const autorunModalCancelBtn = document.getElementById("autorun-modal-cancel");
-const autorunModalEl = document.getElementById("autorun-modal") as HTMLDialogElement | null;
-const recOverlay = document.getElementById("rec-overlay");
+// ── Recording and replaying runs (nr-5qo5): the Record button, its window and the badge ──
+/** Made once Play together exists, since what it may do depends on playing together. */
+let recordRun: ReturnType<typeof createRecordRun> | null = null;
+/** The Record window paused the game, so its closing resumes it. */
+let pausedByRecord = false;
 
-/**
- * Update autorun-related UI controls based on current state.
- *
- * - Gates "Create autorun" checkbox: disabled when running or paused.
- * - Refreshes autorun status display.
- */
+/** What a run should do when the game restarts for it. */
+type RunRequest = { mode: "record" } | { mode: "replay"; bytes: Uint8Array; checkpoint: number | null; keep: boolean };
+
+/** Draws the Record button, its chip and the fullscreen badge again for the game as it is now. */
 function updateAutorunControls() {
-    // Gate "Create autorun" checkbox: only checkable when stopped and ROM came from file input
-    if (autorunCreateCheckbox) {
-        autorunCreateCheckbox.disabled = running || paused || !romFromFile;
-    }
+    recordRun?.refresh();
+}
 
-    updateAutorunStatus();
+/** The NES core while an NES game runs, the only one that records runs. */
+function runningNes(): WasmNes | null {
+    return running && emulator?.kind === "nes" ? nes : null;
+}
+
+/** What the core's run is doing, in the window's terms. */
+function recordStatus(): RunStatus {
+    const core = runningNes();
+    if (!core || !core.is_autorun_active()) return { kind: "idle" };
+    const fps = core.frame_rate_hz();
+    const seconds = secondsOf(core.autorun_frame_index(), fps);
+    if (core.autorun_is_replaying()) {
+        return { kind: "replaying", seconds, lengthSeconds: secondsOf(core.autorun_total_frames(), fps) };
+    }
+    return core.autorun_is_recording() ? { kind: "recording", seconds } : { kind: "idle" };
+}
+
+/** Restarts the game from power-on with a run armed: a recording, or a replay from its start point. */
+async function restartForRun(run: RunRequest) {
+    if (!runningNes() || !romBytes) return;
+    running = false;
+    paused = false;
+    startBtn!.disabled = false;
+    await start(run);
 }
 
 // ── Which view shows: the library (no game, or opened over a paused one) or the game ──
@@ -1388,7 +1392,6 @@ function updateEmulationButtons() {
         romLoaded: romBytes !== null,
         running,
         paused,
-        isRecording: autorunCtx.isCreateRecording(),
     });
     if (emulationControls) emulationControls.dataset.emulationState = states.lifecycle;
     startBtn.disabled = !states.startEnabled;
@@ -1427,10 +1430,6 @@ function updateEmulationButtons() {
         for (const button of [pauseBtn, stopBtn, resetBtn, document.getElementById("hh-pause")]) {
             if (button) (button as HTMLButtonElement).disabled = true;
         }
-    }
-    // Load autorun button: available when a ROM is loaded from file and emulation is stopped
-    if (autorunLoadBtn) {
-        autorunLoadBtn.disabled = romBytes === null || !romFromFile || running;
     }
     updateCgbColorButton();
     updatePaletteButton();
@@ -1484,11 +1483,6 @@ function updateEmulatorKindUI() {
     if (debuggerPanel) {
         debuggerPanel.style.display = isNes ? "" : "none";
     }
-    // Autorun controls are NES-only
-    const autorunSection = document.getElementById("autorun-section");
-    if (autorunSection) {
-        autorunSection.style.display = isNes ? "" : "none";
-    }
     // Save and Load stay in the bar; where save states are not supported they say why, disabled.
     const saveStateNote = emulator?.kind === "gba" && !supportsWebSaveState("gba")
         ? "Save states are not available for Game Boy Advance games yet"
@@ -1512,178 +1506,6 @@ function updateEmulatorKindUI() {
     }
     filterToggleBtn.disabled = false;
     updateFilterToggleButtonLabel();
-}
-
-/** Update the recording overlay (REC : MM:SS) on the canvas. */
-function updateRecOverlay() {
-    if (!recOverlay) return;
-    if (!nes || !nes.autorun_is_recording() || !running) {
-        recOverlay.classList.add("hidden");
-        recOverlay.setAttribute("aria-hidden", "true");
-        return;
-    }
-    const frames = nes.autorun_recording_frame_count();
-    const fps = nes.frame_rate_hz();
-    if (!(fps > 0 && Number.isFinite(fps))) {
-        recOverlay.classList.add("hidden");
-        recOverlay.setAttribute("aria-hidden", "true");
-        return;
-    }
-    const totalSec = Math.floor(frames / fps);
-    const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
-    const ss = String(totalSec % 60).padStart(2, "0");
-    const timeStr = `REC ${mm}:${ss}`;
-    // Only update DOM when the displayed text changes
-    if (recOverlay.dataset.recTime !== timeStr) {
-        recOverlay.dataset.recTime = timeStr;
-        recOverlay.textContent = "";
-        const dot = document.createElement("span");
-        dot.className = "rec-dot";
-        recOverlay.appendChild(dot);
-        recOverlay.appendChild(document.createTextNode(timeStr));
-    }
-    recOverlay.classList.remove("hidden");
-    recOverlay.setAttribute("aria-hidden", "false");
-}
-
-/** Update the small autorun status text and cancel button in the header. */
-function updateAutorunStatus() {
-    if (!autorunStatusEl) return;
-    const config = autorunCtx.getActiveConfig();
-    if (!config) {
-        autorunStatusEl.textContent = "";
-        autorunCancelBtn?.classList.add("hidden");
-    } else if (config.mode === "record") {
-        autorunStatusEl.textContent = "";
-        autorunCancelBtn?.classList.add("hidden");
-    } else {
-        const info = autorunCtx.getLoadedFile();
-        const cpText = config.checkpointIdx != null
-            ? `From checkpoint ${config.checkpointIdx + 1}`
-            : "From beginning";
-        const expectedRom = autorunCtx.getExpectedRomName();
-        const items = [
-            `▸ ${info?.frameCount ?? "?"} frames`,
-            `▸ ${cpText}`,
-            ...(config.extend ? ["▸ Extending"] : []),
-            ...(expectedRom ? [`▸ Load ${expectedRom}`] : []),
-        ];
-        autorunStatusEl.textContent = "";
-        for (const t of items) {
-            const li = document.createElement("li");
-            li.textContent = t;
-            autorunStatusEl.appendChild(li);
-        }
-        autorunCancelBtn?.classList.remove("hidden");
-    }
-}
-
-if (autorunCreateCheckbox) {
-    autorunCreateCheckbox.addEventListener("change", () => {
-        autorunCtx.setCreateRecording(autorunCreateCheckbox.checked);
-        if (autorunCreateCheckbox.checked) {
-            // Clear loaded file when switching to create-recording mode
-            autorunCtx.clearLoadedFile();
-        }
-        updateAutorunControls();
-        updateEmulationButtons();
-    });
-}
-
-if (autorunCancelBtn) {
-    autorunCancelBtn.addEventListener("click", () => {
-        autorunCtx.clearLoadedFile();
-        autorunCtx.setCreateRecording(false);
-        if (autorunCreateCheckbox) autorunCreateCheckbox.checked = false;
-        updateAutorunControls();
-        updateEmulationButtons();
-    });
-}
-
-// Close dialog on modal Cancel button click
-if (autorunModalCancelBtn) {
-    autorunModalCancelBtn.addEventListener("click", () => {
-        autorunModalEl?.close();
-    });
-}
-
-// Open modal on "Load autorun" button click
-if (autorunLoadBtn) {
-    autorunLoadBtn.addEventListener("click", () => {
-        // Reset modal state
-        if (autorunFileInput) autorunFileInput.value = "";
-        if (autorunFileSummary) {
-            autorunFileSummary.textContent = "Select an autorun file to inspect checkpoints and playback options.";
-        }
-        if (autorunFileInfo) autorunFileInfo.classList.remove("hidden");
-        if (autorunUseBtn) autorunUseBtn.disabled = true;
-        if (autorunExtendCheck) autorunExtendCheck.checked = false;
-        if (autorunCheckpointSelect) {
-            autorunCheckpointSelect.value = "-1";
-            while (autorunCheckpointSelect.options.length > 1) {
-                autorunCheckpointSelect.remove(1);
-            }
-        }
-        autorunModalEl?.showModal();
-    });
-}
-
-// Handle autorun file selection inside modal
-if (autorunFileInput) {
-    autorunFileInput.addEventListener("change", async (e) => {
-        const file = (e.target as HTMLInputElement).files?.[0];
-        if (!file || !autorunFileInfo || !autorunFileSummary || !autorunCheckpointSelect || !autorunUseBtn) return;
-        try {
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            const info = parseAutorunFile(bytes);
-            const expectedRom = file.name.replace(/\.autorun$/i, ".nes");
-            autorunFileSummary.textContent =
-                `${file.name} (${info.frameCount} frames, ${info.checkpointCount} checkpoints) · ROM: ${expectedRom}`;
-            // Populate checkpoint selector
-            while (autorunCheckpointSelect.options.length > 1) {
-                autorunCheckpointSelect.remove(1);
-            }
-            for (let i = 0; i < info.checkpointCount; i++) {
-                const opt = document.createElement("option");
-                opt.value = String(i);
-                opt.textContent = `Checkpoint ${i + 1} (frame ${Math.round((i + 1) * info.frameCount / info.checkpointCount)})`;
-                autorunCheckpointSelect.appendChild(opt);
-            }
-            autorunFileInfo.classList.remove("hidden");
-            autorunUseBtn.disabled = false;
-            // Store raw bytes and filename on the input element for the Use button
-            autorunFileInput._bytes = bytes;
-            autorunFileInput._fileName = file.name;
-        } catch (err: unknown) {
-            autorunFileSummary.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
-            autorunFileInfo.classList.remove("hidden");
-            autorunUseBtn.disabled = true;
-            autorunFileInput._bytes = null;
-            autorunFileInput._fileName = null;
-        }
-    });
-}
-
-// Handle "Use Autorun" button click
-if (autorunUseBtn) {
-    autorunUseBtn.addEventListener("click", () => {
-        const bytes = autorunFileInput?._bytes;
-        if (!bytes) return;
-        try {
-            autorunCtx.setLoadedFile(bytes, autorunFileInput?._fileName ?? null);
-            // Uncheck "Create autorun" since playback takes over
-            if (autorunCreateCheckbox) autorunCreateCheckbox.checked = false;
-            autorunCtx.setCreateRecording(false);
-            const cpVal = autorunCheckpointSelect?.value;
-            autorunCtx.setSelectedCheckpoint(cpVal != null && cpVal !== "-1" ? parseInt(cpVal, 10) : null);
-            autorunCtx.setExtend(autorunExtendCheck?.checked ?? false);
-            updateAutorunStatus();
-            // Close modal
-            autorunModalEl?.close();
-        } catch (err) {
-            console.error("Failed to configure autorun:", err);
-        }
-    });
 }
 
 /**
@@ -1880,7 +1702,6 @@ async function loadRomFile(file: File) {
     // Only now, with the new game in hand, is the one under the library left behind.
     romFromFile = true;
     leaveLibraryForNewGame();
-    warnIfAutorunExpectsAnother(file.name);
     await handleRomSelection({
         bytes,
         name: file.name,
@@ -1890,15 +1711,6 @@ async function loadRomFile(file: File) {
         start,
         focusCanvas: () => canvas.focus()
     });
-}
-
-/** A loaded autorun names the ROM it was recorded on; another one is allowed, with a warning. */
-function warnIfAutorunExpectsAnother(name: string) {
-    const expectedRom = autorunCtx.getExpectedRomName();
-    const file = name.slice(name.lastIndexOf("/") + 1);
-    if (expectedRom && file.toLowerCase() !== expectedRom.toLowerCase()) {
-        toastOverlay.show(`⚠ Autorun expects "${expectedRom}" but "${file}" was loaded — playback may not work correctly`);
-    }
 }
 
 /** Plays a game from the library's "Continue playing" row again, from the bytes kept for it. */
@@ -1915,7 +1727,6 @@ async function loadRecentGame(game: RecentGame) {
     romInput.value = "";
     romFromFile = game.fromFile;
     leaveLibraryForNewGame();
-    warnIfAutorunExpectsAnother(game.name);
     await handleRomSelection({
         bytes,
         name: game.name,
@@ -2055,7 +1866,8 @@ function playAudioSamples(samples: Float32Array, channels = 1) {
     if (play) audioFade?.chunk(now, start, nextAudioTime);
 }
 
-async function start(): Promise<boolean> {
+/** Starts the chosen game; `run` arms a recording or a replay from power-on (nr-5qo5). */
+async function start(run: RunRequest | null = null): Promise<boolean> {
     // Prevent concurrent starts by disabling the button immediately.
     if (startBtn!.disabled) {
         return true;
@@ -2100,14 +1912,10 @@ async function start(): Promise<boolean> {
             createEmulatorInstance(consoleKind);
         }
 
-        // ── NES-only: Autorun setup (configure before loading ROM) ──────────
+        // ── NES-only: a recording starts before the game is loaded, so its first frame is power-on ──
         if (nes) {
-            const autorunConfig = autorunCtx.getActiveConfig();
-            if (autorunConfig?.mode === "record") {
-                nes.start_autorun_recording();
-            } else {
-                nes.clear_autorun();
-            }
+            if (run?.mode === "record") nes.start_autorun_recording();
+            else nes.clear_autorun();
         }
 
         // A DSP game needs the player's firmware for its chip before it can load.
@@ -2147,24 +1955,17 @@ async function start(): Promise<boolean> {
         updatePaletteButton();
         drainNesToasts(emulator?.inst ?? null, toastOverlay);
 
-        // ── NES-only: Autorun setup (playback/extend – after ROM is loaded) ──
-        if (nes) {
-            const autorunConfig = autorunCtx.getActiveConfig();
-            if (autorunConfig?.mode === "playback") {
-                try {
-                    const pendingRestore = nes.load_autorun_playback(
-                        autorunConfig.bytes!,
-                        autorunConfig.checkpointIdx ?? -1,
-                        autorunConfig.extend ?? false
-                    );
-                    if (pendingRestore && pendingRestore.length > 0) {
-                        nes.load_state_bytes(pendingRestore);
-                    }
-                } catch (autorunErr) {
-                    console.error("Failed to load autorun for playback:", autorunErr);
-                    toastOverlay.show(`Autorun load failed: ${autorunErr}`);
-                    nes.clear_autorun();
+        // ── NES-only: a replay is armed after loading, restoring its checkpoint when it starts at one ──
+        if (nes && run?.mode === "replay") {
+            try {
+                const pendingRestore = nes.load_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
+                if (pendingRestore && pendingRestore.length > 0) {
+                    nes.load_state_bytes(pendingRestore);
                 }
+            } catch (autorunErr) {
+                console.error("Failed to load autorun for playback:", autorunErr);
+                toastOverlay.show(`Autorun load failed: ${autorunErr}`);
+                nes.clear_autorun();
             }
         }
 
@@ -2860,10 +2661,6 @@ function stop() {
         nes.clear_autorun();
     }
 
-    // Auto-uncheck "Create autorun" after recording stops
-    autorunCtx.setCreateRecording(false);
-    if (autorunCreateCheckbox) autorunCreateCheckbox.checked = false;
-
     running = false;
     paused = false;
     document.body.classList.remove("touch-running");
@@ -2878,10 +2675,15 @@ function stop() {
     windowFocused = true;
     pointerReleasedByEscape = false;
     setStatus("Stopped. You can restart or load a new ROM");
-    updateRecOverlay();
     updateAutorunControls();
     updateEmulationButtons();
     updateSaveStateButtons();
+}
+
+/** A saved run's file name without `.autorun`: the game's file name without its folder or `.nes`. */
+function autorunFileBase(romName: string | undefined): string {
+    const file = romName ? romName.slice(romName.lastIndexOf("/") + 1) : "";
+    return file.replace(/\.nes$/i, "") || "recording";
 }
 
 /**
@@ -2890,8 +2692,7 @@ function stop() {
  * @param {string|undefined} romName - ROM file name (used to derive the download file name).
  */
 function triggerAutorunDownload(bytes: Uint8Array, romName: string | undefined) {
-    const baseName = romName ? romName.replace(/\.nes$/i, "") : "recording";
-    const fileName = `${baseName}.autorun`;
+    const fileName = `${autorunFileBase(romName)}.autorun`;
     const blob = new Blob([bytes as BlobPart], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -2901,7 +2702,7 @@ function triggerAutorunDownload(bytes: Uint8Array, romName: string | undefined) 
     anchor.click();
     document.body.removeChild(anchor);
     URL.revokeObjectURL(url);
-    toastOverlay.show(`Autorun saved: ${fileName}`);
+    toastOverlay.show(`Run saved: ${fileName}`);
 }
 
 function bindQuadAttributes(program: ShaderProgram) {
@@ -3178,7 +2979,7 @@ function step(timestamp: number) {
         // Stop when pure NES autorun playback has consumed all recorded frames
         if (nes?.autorun_playback_finished()) {
             stop();
-            setStatus("Autorun playback complete.");
+            toastOverlay.show("Replay finished.");
             return;
         }
 
@@ -3206,7 +3007,7 @@ function step(timestamp: number) {
             playAudioSamples(audio.samples, audio.channels);
         }
 
-        updateRecOverlay();
+        updateAutorunControls();
 
         fpsFrames += 1;
         fpsWasmTimeAccMs += wasmElapsedMs;
@@ -3971,6 +3772,8 @@ function endReceivedGame() {
 
 netplaySession.onPlay((data) => play?.hear(data));
 netplaySession.subscribe((view) => {
+    // Recording is greyed while playing together.
+    updateAutorunControls();
     if (view.phase !== "connected") {
         cancelNetplayCount();
         // Once both are playing, an end stops both games on their last picture; before then, the
@@ -4025,6 +3828,50 @@ const playTogether = createPlayTogether({
 });
 // Leaving the page tells the other browser at once, rather than leaving it to notice the silence.
 window.addEventListener("pagehide", () => netplaySession.disconnect());
+
+recordRun = createRecordRun({
+    dialog: document.getElementById("record-panel") as HTMLDialogElement,
+    title: document.getElementById("record-title") as HTMLElement,
+    body: document.getElementById("record-body") as HTMLElement,
+    closeButton: document.getElementById("record-close") as HTMLButtonElement,
+    openButton: document.getElementById("record-open") as HTMLButtonElement,
+    badge: document.getElementById("rec-overlay") as HTMLElement,
+    status: recordStatus,
+    unavailable: () =>
+        recordUnavailable({
+            game: running && emulator !== null,
+            nes: emulator?.kind === "nes",
+            fromFile: romFromFile,
+            together: playing() || netplaySession.view().phase === "connected",
+        }),
+    game: () => {
+        const core = runningNes();
+        if (!core || !romMetadata) return null;
+        const romName = romMetadata.name.slice(romMetadata.name.lastIndexOf("/") + 1);
+        return { title: gameTitle(romMetadata.name, "nes").title, romName, fileBase: autorunFileBase(romMetadata.name), fps: core.frame_rate_hz() };
+    },
+    startRecording: () => void restartForRun({ mode: "record" }),
+    replay: (bytes, checkpoint, keep) => void restartForRun({ mode: "replay", bytes, checkpoint, keep }),
+    stopAndSave: () => {
+        const bytes = runningNes()?.stop_autorun();
+        if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
+        updateAutorunControls();
+    },
+    throwAway: () => cancelActiveRecording(),
+    stopReplay: () => {
+        runningNes()?.clear_autorun();
+        updateAutorunControls();
+    },
+    onOpen: () => {
+        pausedByRecord = running && !paused;
+        if (pausedByRecord) pauseResume();
+    },
+    onClose: () => {
+        const held = pausedByRecord;
+        pausedByRecord = false;
+        if (held && running && paused) pauseResume();
+    },
+});
 
 function updateFilterToggleButtonLabel() {
     filterToggleBtn.textContent = `Filter: ${filters[buttonFilterKey(filterSelection)].name}`;
@@ -4842,9 +4689,6 @@ async function restartGbaSession(status: string) {
 function cancelActiveRecording() {
     if (!nes || !nes.autorun_is_recording()) return;
     nes.clear_autorun();
-    autorunCtx.setCreateRecording(false);
-    if (autorunCreateCheckbox) autorunCreateCheckbox.checked = false;
-    updateRecOverlay();
     updateAutorunControls();
     updateEmulationButtons();
     toastOverlay.show("Recording cancelled");

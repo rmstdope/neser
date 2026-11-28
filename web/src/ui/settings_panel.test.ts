@@ -30,19 +30,32 @@ describe("the settings panel's markup", () => {
         expect(panel.querySelector("#settings-close")!.getAttribute("aria-label")).toBe("Close settings");
     });
 
-    it("Given the panel's tabs, When reading where things live, Then Game Boy and firmware are General, keys are Controls, autorun and the debugger are Developer", () => {
+    it("Given the panel's tabs, When reading where things live, Then Game Boy and firmware are General, keys are Controls, the debugger is Developer", () => {
         const doc = page();
         const tabPanel = (name: string) => doc.getElementById(`settings-tab-${name}`)!;
         expect(tabPanel("general").contains(doc.getElementById("gb-hardware"))).toBe(true);
         expect(doc.querySelector('label[for="gb-hardware"]')!.textContent).toBe("Game Boy games run on");
         expect(tabPanel("general").contains(doc.getElementById("snes-firmware-section"))).toBe(true);
         expect(tabPanel("controls").contains(doc.getElementById("settings-keys"))).toBe(true);
-        expect(tabPanel("developer").contains(doc.getElementById("autorun-section"))).toBe(true);
         expect(tabPanel("developer").contains(doc.getElementById("settings-debugger-button"))).toBe(true);
     });
 
+    it("Given the page, When looking for autorun, Then it is nowhere in the settings: it moved to the top bar's Record (nr-5qo5)", () => {
+        const doc = page();
+        const panel = doc.getElementById("settings-panel")!;
+        expect(panel.querySelector('[id^="autorun"]')).toBeNull();
+        expect(panel.textContent).not.toMatch(/autorun/i);
+        expect(doc.getElementById("autorun-modal")).toBeNull();
+    });
+
+    it("Given the top bar, When reading it, Then Record sits after Play together and before Library", () => {
+        const ids = [...page().querySelectorAll(".app-topbar button")].map((b) => b.id);
+        expect(ids.indexOf("record-open")).toBe(ids.indexOf("netplay-open") + 1);
+        expect(ids.indexOf("library-open")).toBe(ids.indexOf("record-open") + 1);
+    });
+
     it("Given the library, When reading it, Then the settings are not there", () => {
-        expect(page().querySelector("#library #gb-hardware, #library #autorun-section, #library #snes-firmware-section")).toBeNull();
+        expect(page().querySelector("#library #gb-hardware, #library #snes-firmware-section")).toBeNull();
     });
 });
 

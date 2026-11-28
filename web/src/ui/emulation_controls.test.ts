@@ -4,7 +4,7 @@ import { computeButtonStates, computeSaveStateButtons, emulationLifecycle } from
 describe("computeButtonStates", () => {
     // ── Stopped, no ROM ──────────────────────────────────────────────────
     it("disables all buttons when stopped with no ROM", () => {
-        const s = computeButtonStates({ romLoaded: false, running: false, paused: false, isRecording: false });
+        const s = computeButtonStates({ romLoaded: false, running: false, paused: false });
         expect(s.startEnabled).toBe(false);
         expect(s.pauseEnabled).toBe(false);
         expect(s.resetEnabled).toBe(false);
@@ -13,7 +13,7 @@ describe("computeButtonStates", () => {
 
     // ── Stopped, ROM loaded ──────────────────────────────────────────────
     it("enables only Start when stopped with a ROM loaded", () => {
-        const s = computeButtonStates({ romLoaded: true, running: false, paused: false, isRecording: false });
+        const s = computeButtonStates({ romLoaded: true, running: false, paused: false });
         expect(s.startEnabled).toBe(true);
         expect(s.pauseEnabled).toBe(false);
         expect(s.resetEnabled).toBe(false);
@@ -22,7 +22,7 @@ describe("computeButtonStates", () => {
 
     // ── Running ──────────────────────────────────────────────────────────
     it("disables Start and enables Pause/Reset/Stop when running", () => {
-        const s = computeButtonStates({ romLoaded: true, running: true, paused: false, isRecording: false });
+        const s = computeButtonStates({ romLoaded: true, running: true, paused: false });
         expect(s.startEnabled).toBe(false);
         expect(s.pauseEnabled).toBe(true);
         expect(s.resetEnabled).toBe(true);
@@ -31,7 +31,7 @@ describe("computeButtonStates", () => {
 
     // ── Paused ───────────────────────────────────────────────────────────
     it("keeps Pause/Reset/Stop enabled when paused", () => {
-        const s = computeButtonStates({ romLoaded: true, running: true, paused: true, isRecording: false });
+        const s = computeButtonStates({ romLoaded: true, running: true, paused: true });
         expect(s.startEnabled).toBe(false);
         expect(s.pauseEnabled).toBe(true);
         expect(s.resetEnabled).toBe(true);
@@ -40,30 +40,18 @@ describe("computeButtonStates", () => {
 
     // ── Pause label ──────────────────────────────────────────────────────
     it("shows 'Pause' label when running and not paused", () => {
-        const s = computeButtonStates({ romLoaded: true, running: true, paused: false, isRecording: false });
+        const s = computeButtonStates({ romLoaded: true, running: true, paused: false });
         expect(s.pauseLabel).toBe("Pause");
     });
 
     it("shows 'Resume' label when paused", () => {
-        const s = computeButtonStates({ romLoaded: true, running: true, paused: true, isRecording: false });
+        const s = computeButtonStates({ romLoaded: true, running: true, paused: true });
         expect(s.pauseLabel).toBe("Resume");
     });
 
-    // ── Recording mode labels ────────────────────────────────────────────
-    it("shows 'Start Recording' and 'Stop Recording' when isRecording is true and stopped", () => {
-        const s = computeButtonStates({ romLoaded: true, running: false, paused: false, isRecording: true });
-        expect(s.startLabel).toBe("Start Recording");
-        expect(s.stopLabel).toBe("Stop Recording");
-    });
-
-    it("shows 'Stop Recording' when recording and running", () => {
-        const s = computeButtonStates({ romLoaded: true, running: true, paused: false, isRecording: true });
-        expect(s.stopLabel).toBe("Stop Recording");
-    });
-
     // ── Default labels ───────────────────────────────────────────────────
-    it("shows default labels when not recording", () => {
-        const s = computeButtonStates({ romLoaded: true, running: false, paused: false, isRecording: false });
+    it("Given a run recording or not, Then Start and Eject keep their names (a run is stopped from the Record chip, nr-5qo5)", () => {
+        const s = computeButtonStates({ romLoaded: true, running: false, paused: false });
         expect(s.startLabel).toBe("Start");
         expect(s.stopLabel).toBe("Eject");
         expect(s.pauseLabel).toBe("Pause");
@@ -85,9 +73,9 @@ describe("emulationLifecycle", () => {
     });
 
     it("is carried on the button states, so the rendered state and the buttons agree", () => {
-        const idle = computeButtonStates({ romLoaded: true, running: false, paused: false, isRecording: false });
-        const running = computeButtonStates({ romLoaded: true, running: true, paused: false, isRecording: false });
-        const paused = computeButtonStates({ romLoaded: true, running: true, paused: true, isRecording: false });
+        const idle = computeButtonStates({ romLoaded: true, running: false, paused: false });
+        const running = computeButtonStates({ romLoaded: true, running: true, paused: false });
+        const paused = computeButtonStates({ romLoaded: true, running: true, paused: true });
         expect([idle.lifecycle, running.lifecycle, paused.lifecycle]).toEqual(["idle", "running", "paused"]);
         expect(paused.pauseLabel).toBe("Resume");
         expect(running.pauseLabel).toBe("Pause");

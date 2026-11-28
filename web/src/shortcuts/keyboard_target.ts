@@ -7,7 +7,7 @@ export function isEditableKeyboardTarget(target: EventTarget | null) {
     return target.isContentEditable || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-/** Inside an open dialog (the settings panel, autorun, firmware): its keys are the dialog's. */
+/** Inside an open dialog (the settings panel, Record a run, firmware): its keys are the dialog's. */
 export function belongsToOpenDialog(target: EventTarget | null) {
     return target instanceof Element && target.closest("dialog[open]") !== null;
 }

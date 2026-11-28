@@ -203,11 +203,13 @@ body {
 
 /* ── Recording overlay ───────────────────────────────────── */
 
+/* A run recording or replaying (nr-5qo5): on the picture only in fullscreen, where the top bar
+   and its Record chip are hidden; in the game's top-left corner, red recording, green replaying. */
 .rec-overlay {
   position: absolute;
   top: 24px;
-  right: 24px;
-  display: flex;
+  left: 24px;
+  display: none;
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
@@ -232,8 +234,14 @@ body {
   animation: rec-blink 1s step-end infinite;
 }
 
-.rec-overlay.hidden {
-  display: none;
+:fullscreen .rec-overlay:not(.hidden) {
+  display: flex;
+}
+
+.rec-overlay[data-tone="rep"] {
+  background: rgba(8, 36, 30, 0.75);
+  border-color: rgba(95, 211, 176, 0.5);
+  box-shadow: 0 0 14px rgba(95, 211, 176, 0.3);
 }
 
 @keyframes rec-blink {
@@ -320,6 +328,7 @@ canvas {
   --icon-gear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1'/%3E%3C/svg%3E");
   --icon-close: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E");
   --icon-people: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3.5'/%3E%3Cpath d='M2.5 20a6.5 6.5 0 0 1 13 0'/%3E%3Cpath d='M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8'/%3E%3C/svg%3E");
+  --icon-record: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='6' fill='black'/%3E%3C/svg%3E");
   --icon-fullscreen: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'/%3E%3C/svg%3E");
 }
 
@@ -404,6 +413,7 @@ canvas {
 [data-icon="chev"] { --icon: var(--icon-chev); }
 [data-icon="library"] { --icon: var(--icon-library); }
 [data-icon="people"] { --icon: var(--icon-people); }
+[data-icon="record"] { --icon: var(--icon-record); }
 [data-icon="file"] { --icon: var(--icon-file); }
 [data-icon="close"] { --icon: var(--icon-close); }
 #mute.volume-off { --icon: var(--icon-mute); }
@@ -2747,4 +2757,101 @@ body.handheld .netplay-screen .btn-primary {
   margin: 0 0 8px;
   color: var(--muted);
   font-size: 13px;
+}
+
+/* ── Record a run (nr-5qo5): the window of Play together's kind, and the top-bar chip ── */
+
+.record-card {
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: #1d2c42;
+}
+
+.record-card b {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.netplay-body p.record-note,
+.record-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.netplay-body p.record-lede {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.record-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.record-row select {
+  flex: 1;
+  min-width: 150px;
+}
+
+.record-file {
+  font-size: 13px;
+  color: #b9dcff;
+  overflow-wrap: anywhere;
+}
+
+.record-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.netplay-body p.record-alert {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.record-alert[data-tone="err"] { color: var(--np-err); }
+.record-alert[data-tone="warn"] { color: var(--np-warn); }
+
+#record-open[data-tone] {
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+#record-open[data-tone="rec"] {
+  color: #f2718a;
+  border-color: #f2718a;
+  box-shadow: 0 0 14px rgba(242, 113, 138, 0.35);
+}
+
+#record-open[data-tone="rep"] {
+  color: #5fd3b0;
+  border-color: #5fd3b0;
+  box-shadow: 0 0 14px rgba(95, 211, 176, 0.3);
+}
+
+.record-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* On a phone the idle button shows its dot alone, as Play together does. */
+body.handheld #record-open:not([data-tone]) {
+  width: 2.25rem;
+  padding: 0;
+  font-size: 0;
+  gap: 0;
 }
