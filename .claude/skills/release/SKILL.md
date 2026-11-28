@@ -5,11 +5,12 @@ description: "Cuts this project's release: a maintenance, minor or major release
 
 # Cutting a release
 
-A release is three things a player sees — a version number, release notes on the GitHub Releases
-page, and the sentence the web frontend scrolls while no game is loaded — and one thing the
-machines do: a `v*.*.*` tag that starts `.github/workflows/release.yml`, which builds every
-platform archive, publishes to crates.io and creates the GitHub Release. This skill produces the
-three, with the navigator's approval, and then pushes the tag. The navigator asks for a release
+A release is two things a player sees — a version number and release notes on the GitHub
+Releases page — and one thing the machines do: a `v*.*.*` tag that starts
+`.github/workflows/release.yml`, which builds every platform archive, publishes to crates.io and
+creates the GitHub Release. This skill produces the two, with the navigator's approval, and then
+pushes the tag. Release news lives in the notes and nowhere else: the release leaves the web
+frontend alone (the navigator's decision on nr-txrv, 2026-10-24). The navigator asks for a release
 and approves what it says; everything else is decided here.
 
 `scripts/prepare_release.py` makes the edits that have to be exact. The judgement — what the
@@ -62,27 +63,23 @@ the wording comes from: a release note says what changed for a player ("SNES gam
 chip run: Super Mario RPG, Kirby Super Star"), never what changed in the code ("SA-1 bus
 arbitration and the IRAM mirror"). Group the work:
 
-- **Highlights**: the three to five changes a player would tell a friend about. Their one-sentence
-  join becomes the scroll text, so make each a short clause that reads well after a dash.
+- **Highlights**: the three to five changes a player would tell a friend about, one line each.
 - **New**: every feature, one line each, naming the system and the frontend when it is not all
   of them.
 - **Fixed**: every fix a player could have noticed, as the symptom it removes.
 - **For developers**: tooling, CI, tests, refactoring — summarised in a few lines, not listed.
 
 Write the notes in the format of `docs/releases/README.md`, to a scratch file outside the tree.
-Then write the highlights sentence: the Highlights joined, full stops between, no double quotes
-(it becomes a TypeScript string literal), under about 200 characters so the scroller reads it in
-one pass.
 
 Hundreds of commits since the last tag is normal here; read them all rather than the last page.
 Sixty `docs(` commits are mockups and retrospectives and belong in no player section at all.
 
 ## 3. The navigator approves
 
-Show, in one message: the kind and the version, the scroll sentence exactly as it will read with
-today's date, and the full notes. Then ask with the question tool: approve as is, or edit (free
-text). Apply every edit and show the result again until they approve. Nothing below happens on an
-unapproved draft: the notes and the sentence are committed and tagged, and a tag is forever.
+Show, in one message: the kind and the version, and the full notes. Then ask with the question
+tool: approve as is, or edit (free text). Apply every edit and show the result again until they
+approve. Nothing below happens on an unapproved draft: the notes are committed and tagged, and a
+tag is forever.
 
 ## 4. Land it through a pull request
 
@@ -93,18 +90,17 @@ just read, so it gets CI and their approval, not a reviewer sub-agent (agreed 20
 .cerebro/cerebro/scripts/prepare-worktree --path .cerebro/worktrees/release-v<version> \
     --branch release-v<version> --from origin/main
 cd .cerebro/worktrees/release-v<version>
-.venv/bin/python -m scripts.prepare_release --kind <kind> --highlights "<sentence without the date and version>" --notes <scratch notes file>
-git status --porcelain            # exactly: Cargo.toml, Cargo.lock, web/src/app.ts, docs/releases/v<version>.md
+.venv/bin/python -m scripts.prepare_release --kind <kind> --notes <scratch notes file>
+git status --porcelain            # exactly: Cargo.toml, Cargo.lock, docs/releases/v<version>.md
 cargo metadata --format-version 1 --offline > /dev/null   # the lockfile still parses with the new version
 ./scripts/gate-full.sh            # every pull request runs the full gate before it is opened
 git add -A && git commit -m "chore(release): v<version>"
 git push -u origin release-v<version>
-gh pr create --title "chore(release): v<version>" --body "Release v<version>: version bump, scroll text and docs/releases/v<version>.md, approved by the navigator in the release session."
+gh pr create --title "chore(release): v<version>" --body "Release v<version>: version bump and docs/releases/v<version>.md, approved by the navigator in the release session."
 ```
 
-`--highlights` takes only the changes; the script prepends the date and the version. Then wait
-for every check, inside a tool call and not by ending the turn. Branch protection requires only
-two of the checks, so the skill waits for all of them itself. `bucket` is the field to read:
+Then wait for every check, inside a tool call and not by ending the turn. Branch protection
+requires only two of the checks, so the skill waits for all of them itself. `bucket` is the field to read:
 `state` says `IN_PROGRESS` or `QUEUED` while a check runs, and only `bucket` folds every
 unfinished state into `pending`:
 
@@ -154,8 +150,6 @@ needs prompting.
 
 ## Traps
 
-- **The scroll text is a string literal.** Double quotes in the highlights break `app.ts`; the
-  script refuses them. Keep an apostrophe rather than a typographic one.
 - **The notes file is the tag.** `docs/releases/v1.3.0.md` serves tag `v1.3.0` and nothing
   else; the script names it from the version it computed, so do not rename it.
 - **`Cargo.lock` carries the version too.** The script edits it; a `cargo build` after a manual
