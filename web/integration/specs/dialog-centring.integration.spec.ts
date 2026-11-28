@@ -1,5 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
-import { expectCentred } from "../helpers/layout.helpers";
+import { test, expect } from "@playwright/test";
+import { DIALOG_OPENERS, expectCentred } from "../helpers/layout.helpers";
 import { openApp } from "../helpers/lifecycle.helpers";
 
 // Every window-style dialog of the web frontend opens in the middle of the window, at any size
@@ -29,6 +29,7 @@ function dspRom() {
     rom[0] = 0xea;
     return rom;
 }
+
 
 test.describe("Dialogs open centred", () => {
     for (const size of WINDOW_SIZES) {
@@ -70,24 +71,11 @@ test.describe("Dialogs open centred", () => {
         });
     }
 
-    // A page longer than the window has a scrollbar wherever scrollbars take room (Linux, Windows;
-    // not macOS's overlay ones). daisyUI keeps that strip reserved while its .modal is open, which
-    // put the firmware and autorun dialogs half a scrollbar left of the middle (nr-7l3c, CI).
-    const OPENERS = [
-        { what: "Play together", box: "#netplay-panel", open: (page: Page) => page.locator("#netplay-open").click() },
-        { what: "Keys and controls", box: "#help-panel", open: (page: Page) => page.locator("#help-open").click() },
-        {
-            what: "the autorun dialog",
-            box: "#autorun-modal .modal-box",
-            open: (page: Page) => page.locator("#autorun-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal())
-        },
-        {
-            what: "the firmware dialog",
-            box: "#snes-firmware-modal .modal-box",
-            open: (page: Page) => page.locator("#snes-firmware-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal())
-        }
-    ];
-    for (const opener of OPENERS) {
+    // A page longer than the window, as the library is on CI. While a .modal is open, daisyUI hides
+    // the page's scrollbar and keeps its strip reserved. Where the bar takes no room (headless
+    // Chromium hides it; overlay bars) that strip was empty, and the firmware and autorun dialogs
+    // sat half a scrollbar left of the middle (nr-7l3c, CI).
+    for (const opener of DIALOG_OPENERS) {
         test(`Given a page longer than the window, when ${opener.what} opens, then it is in the middle of the window`, async ({ page }) => {
             await page.setViewportSize({ width: 900, height: 1100 });
             await openApp(page);

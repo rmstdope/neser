@@ -26,14 +26,25 @@ two workers starved Chromium). Neither reached `traps.md`, which is still empty.
 autorun dialogs (daisyUI `.modal`) sat 7.5 px left of the window's middle. They passed locally on
 macOS and in the `mcr.microsoft.com/playwright:v1.60.0-noble` container.
 
-**Why.** CI's library lists 695 ROMs, so its page scrolls at 900×1100. When a `.modal` is open,
-daisyUI hides the page's overflow but keeps the scrollbar's strip reserved
-(`scrollbar-gutter: stable`), and the modal's `inset: 0` stops at that strip. macOS draws overlay
-scrollbars that take no room, so the strip is never there. The container's page did not scroll.
-Native `<dialog>` sheets do not get the reserved strip and were centred.
+**Why.** CI's library lists 695 ROMs, so its page scrolls at 900×1100. While a `.modal` is open,
+daisyUI hides the page's overflow and keeps the scrollbar's strip reserved
+(`scrollbar-gutter: stable`), and the modal's `inset: 0` stops at that strip. Headless Chromium runs
+with `--hide-scrollbars`: the bar takes no room, but the strip is still reserved, so it was empty
+and the modal centred half a bar to its left. Native `<dialog>` sheets get no reserved strip. With
+scrollbars drawn (Linux, Windows desktop) every dialog, the modals included, centres in the area
+beside the bar, and they always agreed. So the red was the hidden-bar case, which overlay
+scrollbars also produce, and not a desktop user's. Locally the bug never showed: macOS draws
+overlay bars and reserves no strip, and the container's page did not scroll. The first
+explanation, that real classic scrollbars caused it, was wrong, and the cold review caught it by
+running the container with the bars drawn.
 
-**Cost.** Two CI rounds, and an hour spent reproducing it.
+**Cost.** Two CI rounds, an hour reproducing it, and one more round after a fix that rested on the
+wrong reason.
 
 **Prevent by.** A layout test that depends on scrollbars makes the page scroll on purpose
-(`body.style.minHeight = "300vh"`) and runs in the Linux Playwright container. Those tests are in
-the spec now ("Given a page longer than the window").
+(`body.style.minHeight = "300vh"`) and runs both ways in the Linux Playwright container: as
+Playwright launches by default (bars hidden) and with `ignoreDefaultArgs: ["--hide-scrollbars"]`
+(bars drawn; top level of its own file, since it needs a new browser). It measures against the
+window less the bar actually drawn, because a page's `clientWidth` reads the whole window while
+daisyUI's modal holds the strip. `dialog-centring.integration.spec.ts` and
+`dialog-centring-scrollbars.integration.spec.ts` do this.

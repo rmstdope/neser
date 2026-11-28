@@ -1,16 +1,46 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/** The box's centre is the window's centre, to within a pixel of rounding either way (nr-7l3c). */
+/**
+ * The box's centre is the centre of what the person sees of the page, to within a pixel of
+ * rounding either way (nr-7l3c). That is the window less any scrollbar that takes room: a browser
+ * centres a dialog beside such a bar, never under it.
+ */
 export async function expectCentred(page: Page, box: Locator) {
-    const viewport = page.viewportSize()!;
     await expect
         .poll(
             async () => {
                 const b = (await box.boundingBox())!;
+                // Measured from the bar a scrolling box draws, since the page's own clientWidth reads
+                // the whole window while a daisyUI .modal hides the page's bar and keeps its strip.
+                const seen = await page.evaluate(() => {
+                    const probe = document.createElement("div");
+                    probe.style.cssText = "position:absolute;top:0;width:100px;height:100px;overflow:scroll;visibility:hidden";
+                    document.body.append(probe);
+                    const bar = probe.offsetWidth - probe.clientWidth;
+                    probe.remove();
+                    const scrolls = document.documentElement.scrollHeight > innerHeight;
+                    return { width: innerWidth - (scrolls ? bar : 0), height: innerHeight };
+                });
                 const off = (start: number, length: number, window: number) => Math.abs(start + length / 2 - window / 2);
-                return Math.max(off(b.x, b.width, viewport.width), off(b.y, b.height, viewport.height));
+                return Math.max(off(b.x, b.width, seen.width), off(b.y, b.height, seen.height));
             },
-            { message: "distance in pixels from the window's centre" }
+            { message: "distance in pixels from the centre of the window, beside any scrollbar" }
         )
         .toBeLessThanOrEqual(1);
 }
+
+/** The window-style dialogs, each with what opens it and the box that must sit in the middle. */
+export const DIALOG_OPENERS = [
+    { what: "Play together", box: "#netplay-panel", open: (page: Page) => page.locator("#netplay-open").click() },
+    { what: "Keys and controls", box: "#help-panel", open: (page: Page) => page.locator("#help-open").click() },
+    {
+        what: "the autorun dialog",
+        box: "#autorun-modal .modal-box",
+        open: (page: Page) => page.locator("#autorun-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal())
+    },
+    {
+        what: "the firmware dialog",
+        box: "#snes-firmware-modal .modal-box",
+        open: (page: Page) => page.locator("#snes-firmware-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal())
+    }
+];

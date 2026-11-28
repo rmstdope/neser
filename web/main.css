@@ -288,9 +288,11 @@ canvas {
 
 /* ── Overlays ────────────────────────────────────────────── */
 
-/* daisyUI keeps the page's scrollbar strip reserved while a .modal is open, and its inset: 0 then
-   ends at that strip, so the box sat half a scrollbar left of the window's middle wherever
-   scrollbars take room (nr-7l3c). 100vw spans the whole window, the strip included. */
+/* While a .modal is open, daisyUI hides the page's scrollbar but keeps its strip reserved, and
+   inset: 0 ends at that strip. Where the bar takes no room (hidden, as headless Chromium does, or
+   overlay) the strip was empty and the box sat half a scrollbar left of the middle (nr-7l3c).
+   100vw is the whole window there, and beside a bar that takes room it is the same width as
+   100%, so the box is centred in what the person sees either way. */
 .modal {
   width: 100vw;
 }
