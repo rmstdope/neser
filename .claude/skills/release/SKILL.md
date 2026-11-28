@@ -76,9 +76,10 @@ Sixty `docs(` commits are mockups and retrospectives and belong in no player sec
 
 ## 3. The navigator approves
 
-Show, in one message: the kind and the version, and the full notes. Then ask with the question tool: approve as is, or edit (free
-text). Apply every edit and show the result again until they approve. Nothing below happens on an
-unapproved draft: the notes are committed and tagged, and a tag is forever.
+Show, in one message: the kind and the version, and the full notes. Then ask with the question
+tool: approve as is, or edit (free text). Apply every edit and show the result again until they
+approve. Nothing below happens on an unapproved draft: the notes are committed and tagged, and a
+tag is forever.
 
 ## 4. Land it through a pull request
 
@@ -98,8 +99,8 @@ git push -u origin release-v<version>
 gh pr create --title "chore(release): v<version>" --body "Release v<version>: version bump and docs/releases/v<version>.md, approved by the navigator in the release session."
 ```
 
-Then wait for every check, inside a tool call and not by ending the turn. Branch protection requires only
-two of the checks, so the skill waits for all of them itself. `bucket` is the field to read:
+Then wait for every check, inside a tool call and not by ending the turn. Branch protection
+requires only two of the checks, so the skill waits for all of them itself. `bucket` is the field to read:
 `state` says `IN_PROGRESS` or `QUEUED` while a check runs, and only `bucket` folds every
 unfinished state into `pending`:
 
