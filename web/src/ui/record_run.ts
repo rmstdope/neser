@@ -46,6 +46,22 @@ export function secondsOf(frames: number, fps: number): number {
     return fps > 0 && Number.isFinite(fps) ? Math.round(frames / fps) : 0;
 }
 
+/** What Eject and Reset read of the core's run: the core alone, since a game stopped on an error still holds its run. */
+export type RunCore = { is_autorun_active(): boolean; autorun_is_recording(): boolean; autorun_is_replaying(): boolean };
+
+/** Eject saves a recording; a replay, Keep-recording ones included until they record, just stops. */
+export function ejectSaves(core: RunCore): boolean {
+    return core.is_autorun_active() && core.autorun_is_recording() && !core.autorun_is_replaying();
+}
+
+/**
+ * Reset throws away a run that records or will record (a Keep-recording replay, whose recording
+ * would no longer follow the run after a reset); a pure replay plays on, as it always did.
+ */
+export function resetDiscards(core: RunCore): boolean {
+    return core.is_autorun_active() && core.autorun_is_recording();
+}
+
 /** Why a run cannot be recorded or replayed now, or null when it can. */
 export function recordUnavailable(s: { game: boolean; nes: boolean; fromFile: boolean; together: boolean }): string | null {
     if (s.together) return "Not while playing together.";

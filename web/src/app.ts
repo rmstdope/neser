@@ -96,7 +96,7 @@ import { createNetplaySession, type NetplayStart, type Role } from "./netplay/se
 import { createPlay, type CountLabel, type EndedHow, type Play, type PlayCore, type PlayView } from "./netplay/play";
 import { createPlayScreen, type PlayScreen } from "./ui/play_screen";
 import { createPlayTogether } from "./ui/play_together";
-import { createRecordRun, recordUnavailable, secondsOf, type RunStatus } from "./ui/record_run";
+import { createRecordRun, ejectSaves, recordUnavailable, resetDiscards, secondsOf, type RunStatus } from "./ui/record_run";
 import { createSlowNote } from "./ui/slow_note";
 import { runCountdown } from "./ui/countdown";
 import { createCrosshair } from "./display/crosshair";
@@ -1184,8 +1184,7 @@ function recordStatus(): RunStatus {
  */
 function endRun() {
     if (!nes) return;
-    const kind = recordStatus().kind;
-    const bytes = kind === "recording" ? nes.stop_autorun() : null;
+    const bytes = ejectSaves(nes) ? nes.stop_autorun() : null;
     nes.clear_autorun();
     if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
 }
@@ -1988,8 +1987,9 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
                     nes.load_state_bytes(pendingRestore);
                 }
             } catch (autorunErr) {
+                // A checkpoint's state the core cannot restore: the run is not one NESER can play.
                 console.error("Failed to load autorun for playback:", autorunErr);
-                toastOverlay.show(`Autorun load failed: ${autorunErr}`);
+                toastOverlay.show("Couldn’t read this file. Choose a run saved by NESER.");
                 nes.clear_autorun();
             }
         }
@@ -4709,9 +4709,9 @@ async function restartGbaSession(status: string) {
     }
 }
 
-/** Reset throws a recording away; a replay, Keep-recording ones included until they record, plays on. */
+/** Reset throws away a run that records or will record (`resetDiscards`); a pure replay plays on. */
 function cancelActiveRecording() {
-    if (!nes || recordStatus().kind !== "recording") return;
+    if (!nes || !resetDiscards(nes)) return;
     nes.clear_autorun();
     updateAutorunControls();
     updateEmulationButtons();

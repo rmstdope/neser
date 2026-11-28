@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clock, createRecordRun, length, recordUnavailable, type RecordGame, type RunStatus } from "./record_run";
+import { clock, createRecordRun, ejectSaves, length, recordUnavailable, resetDiscards, type RecordGame, type RunStatus } from "./record_run";
 
 const ZELDA: RecordGame = { title: "Zelda", romName: "Zelda.nes", fileBase: "Zelda", fps: 60 };
 
@@ -26,6 +26,32 @@ describe("the times", () => {
     it("Given seconds, When shown as a length, Then minutes are not padded", () => {
         expect(length(134)).toBe("2:14");
         expect(length(27)).toBe("0:27");
+    });
+});
+
+describe("what Eject and Reset do to a run", () => {
+    // Read from the core alone: a game stopped on an error is no longer running, but its recording is still there.
+    const core = (active: boolean, recording: boolean, replaying: boolean) => ({
+        is_autorun_active: () => active,
+        autorun_is_recording: () => recording,
+        autorun_is_replaying: () => replaying,
+    });
+
+    it("Given a recording, Then Eject saves it and Reset throws it away", () => {
+        expect(ejectSaves(core(true, true, false))).toBe(true);
+        expect(resetDiscards(core(true, true, false))).toBe(true);
+    });
+
+    it("Given a Keep-recording run still replaying, Then Eject saves nothing and Reset throws it away, since what it would record no longer follows the run", () => {
+        expect(ejectSaves(core(true, true, true))).toBe(false);
+        expect(resetDiscards(core(true, true, true))).toBe(true);
+    });
+
+    it("Given a pure replay or no run, Then neither saves nor throws away", () => {
+        expect(ejectSaves(core(true, false, true))).toBe(false);
+        expect(resetDiscards(core(true, false, true))).toBe(false);
+        expect(ejectSaves(core(false, false, false))).toBe(false);
+        expect(resetDiscards(core(false, false, false))).toBe(false);
     });
 });
 
