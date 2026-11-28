@@ -1437,12 +1437,15 @@ mod tests {
     }
 
     /// Record a run of the blargg ROM through the windowed frame path, pressing
-    /// buttons as a player would, then replay it headless and return the exit
-    /// string the desktop turns into its exit code.
-    fn record_then_replay_gb(
+    /// buttons as a player would. Returns the temp dir holding the ROM copy and
+    /// its `.autorun`, the ROM's path and the recording.
+    fn record_gb(
         hardware: Option<crate::gb::model::GbHardware>,
-        from_checkpoint: Option<i64>,
-    ) -> (String, usize) {
+    ) -> (
+        tempfile::TempDir,
+        String,
+        crate::platform::autorun::AutorunFile,
+    ) {
         use crate::platform::autorun::{AutorunFormat, autorun_path_for_rom, load_autorun_file};
 
         let temp = tempfile::TempDir::new().expect("create temp dir");
@@ -1481,18 +1484,49 @@ mod tests {
         assert_eq!(recording.frames[130].player1, 0b1000, "Start held");
         assert_eq!(recording.frames[200].player1, 0b0001, "A tapped");
         assert_eq!(recording.frames[210].player1, 0, "nothing held");
+        (temp, rom_path, recording)
+    }
 
-        let mut player = autorun_gb_loop(&rom_path, hardware);
+    /// A desktop loop that has started headless playback of `rom_path`'s recording.
+    fn start_headless_playback_gb(
+        rom_path: &str,
+        hardware: Option<crate::gb::model::GbHardware>,
+        from_checkpoint: Option<i64>,
+    ) -> NativeEventLoop {
+        let mut player = autorun_gb_loop(rom_path, hardware);
         player
             .init_autorun(
                 AutorunMode::Playback,
-                &rom_path,
+                rom_path,
                 false,
                 false,
                 from_checkpoint,
-                AutorunFormat::default(),
+                crate::platform::autorun::AutorunFormat::default(),
             )
             .expect("start playback");
+        player
+    }
+
+    /// Run a started headless playback to its end and return the exit string the
+    /// desktop turns into its exit code, and how many checkpoints it verified.
+    fn finish_headless_playback_gb(mut player: NativeEventLoop) -> (String, usize) {
+        let exit = player
+            .run_headless_frames()
+            .expect_err("playback ends with an exit string");
+        let verified = player
+            .autorun_state
+            .as_ref()
+            .map_or(0, AutorunState::total_checkpoints_verified);
+        (exit, verified)
+    }
+
+    /// Record a run, then replay it headless.
+    fn record_then_replay_gb(
+        hardware: Option<crate::gb::model::GbHardware>,
+        from_checkpoint: Option<i64>,
+    ) -> (String, usize) {
+        let (_temp, rom_path, recording) = record_gb(hardware);
+        let player = start_headless_playback_gb(&rom_path, hardware, from_checkpoint);
         if let Some(cp) = from_checkpoint {
             // The console now holds the checkpoint's state, not a fresh power-on:
             // a static screen after the checkpoint would otherwise hide a lost restore.
@@ -1508,14 +1542,60 @@ mod tests {
                 "playback starts from the restored checkpoint state"
             );
         }
-        let exit = player
-            .run_headless_frames()
-            .expect_err("playback ends with an exit string");
-        let verified = player
-            .autorun_state
-            .as_ref()
-            .map_or(0, AutorunState::total_checkpoints_verified);
-        (exit, verified)
+        finish_headless_playback_gb(player)
+    }
+
+    /// Record a run, spoil every checkpoint CRC (as an emulation change would),
+    /// check playback now fails, recalculate the CRCs the way
+    /// `--recalculate-autorun` does, and return the replay afterwards.
+    fn recalculate_stale_gb_recording(
+        hardware: Option<crate::gb::model::GbHardware>,
+    ) -> (String, usize) {
+        use crate::platform::autorun::{
+            AutorunFormat, autorun_path_for_rom, recalculate_console_checkpoint_crcs,
+            save_autorun_file,
+        };
+
+        let (_temp, rom_path, mut file) = record_gb(hardware);
+        let autorun_path = autorun_path_for_rom(std::path::Path::new(&rom_path));
+        for checkpoint in &mut file.checkpoints {
+            checkpoint.screen_crc ^= 0xFFFF_FFFF;
+        }
+        save_autorun_file(&autorun_path, &file, AutorunFormat::default(), None)
+            .expect("save spoiled recording");
+        assert_eq!(
+            finish_headless_playback_gb(start_headless_playback_gb(&rom_path, hardware, None)).0,
+            "AUTORUN_EXIT:1",
+            "spoiled CRCs fail playback"
+        );
+
+        let mut console = autorun_gb_loop(&rom_path, hardware).console;
+        let mut progress = Vec::new();
+        let updated = recalculate_console_checkpoint_crcs(&mut console, &mut file, |done, total| {
+            progress.push((done, total))
+        })
+        .expect("recalculate");
+        assert_eq!(updated, 3);
+        assert_eq!(progress, vec![(1, 3), (2, 3), (3, 3)]);
+        save_autorun_file(&autorun_path, &file, AutorunFormat::default(), None)
+            .expect("save recalculated recording");
+
+        finish_headless_playback_gb(start_headless_playback_gb(&rom_path, hardware, None))
+    }
+
+    #[test]
+    fn gb_recording_with_stale_crcs_verifies_after_recalculation() {
+        let (exit, verified) = recalculate_stale_gb_recording(None);
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 3);
+    }
+
+    #[test]
+    fn cgb_recording_with_stale_crcs_verifies_after_recalculation() {
+        let (exit, verified) =
+            recalculate_stale_gb_recording(Some(crate::gb::model::GbHardware::Cgb));
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 3);
     }
 
     #[test]
