@@ -112,6 +112,35 @@ test.describe("Phase 3 extended UX", () => {
         await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
     });
 
+    test("Given a run the window accepts but the game cannot play, when Replay is pressed, then the game plays on and the note says the file could not be read", async ({ page }) => {
+        await runGameFromFile(page);
+        await page.locator(RECORD_BUTTON).click();
+        // The window reads only the version and length; the core also needs each checkpoint's state.
+        const payload = { version: 3, frames: [{ player1: 0, player2: 0, repeat: 600 }], checkpoints: [{ frame_index: 299 }] };
+        await chooseRun(page, "cpu.autorun", Buffer.from(JSON.stringify(payload), "utf8"));
+        await page.getByRole("button", { name: "▶ Replay" }).click();
+
+        await expect(page.locator(".neser-toast-container")).toContainText("Couldn’t read this file. Choose a run saved by NESER.");
+        await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
+        await waitForRunningState(page);
+    });
+
+    test("Given a Keep-recording replay still in its recorded part, when the game is ejected, then nothing is saved", async ({ page }) => {
+        await runGameFromFile(page);
+        let downloads = 0;
+        page.on("download", () => (downloads += 1));
+        await page.locator(RECORD_BUTTON).click();
+        await chooseRun(page, "cpu.autorun", runFile(30));
+        await page.getByText("Keep recording when the replay ends").click();
+        await page.getByRole("button", { name: "▶ Replay" }).click();
+        await expect(page.locator(RECORD_BUTTON)).toHaveAttribute("data-tone", "rep");
+
+        await page.locator("#stop").click();
+        await expect(page.locator("#stop")).toBeDisabled();
+        await expect(page.locator(".neser-toast-container")).not.toContainText("Run saved");
+        expect(downloads).toBe(0);
+    });
+
     test("Given a bundled test game, then Record is greyed in place and its tip says why", async ({ page }) => {
         await startFromBundledRom(page);
         const record = page.locator(RECORD_BUTTON);

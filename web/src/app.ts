@@ -1178,9 +1178,34 @@ function recordStatus(): RunStatus {
     return core.autorun_is_recording() ? { kind: "recording", seconds } : { kind: "idle" };
 }
 
+/**
+ * Ends the run the way Eject does: a recording is saved, a replay stops. A Keep-recording run is
+ * a replay until its recorded part ends, as its chip says, so it is not saved before then.
+ */
+function endRun() {
+    if (!nes) return;
+    const kind = recordStatus().kind;
+    const bytes = kind === "recording" ? nes.stop_autorun() : null;
+    nes.clear_autorun();
+    if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
+}
+
 /** Restarts the game from power-on with a run armed: a recording, or a replay from its start point. */
 async function restartForRun(run: RunRequest) {
-    if (!runningNes() || !romBytes) return;
+    const core = runningNes();
+    if (!core || !romBytes) return;
+    if (run.mode === "replay") {
+        // The core reads a run more strictly than the window does: ask it first, so a run it
+        // refuses leaves the game playing rather than restarting it for nothing.
+        try {
+            core.load_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
+        } catch {
+            toastOverlay.show("Couldn’t read this file. Choose a run saved by NESER.");
+            return;
+        } finally {
+            core.clear_autorun();
+        }
+    }
     running = false;
     paused = false;
     startBtn!.disabled = false;
@@ -2651,15 +2676,8 @@ function stop() {
     // same NES core may run the next game.
     if (nes?.is_debugger_open()) nes.debugger_continue();
     hideDebuggerPanel();
-    // ── NES-only: Autorun teardown ────────────────────────────────────────
-    if (nes && nes.autorun_is_recording()) {
-        const recordingBytes = nes.stop_autorun();
-        if (recordingBytes && recordingBytes.length > 0) {
-            triggerAutorunDownload(recordingBytes, romMetadata?.name);
-        }
-    } else if (nes) {
-        nes.clear_autorun();
-    }
+    // ── NES-only: Eject saves a recording and stops a replay ──────────────
+    endRun();
 
     running = false;
     paused = false;
@@ -3504,6 +3522,12 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
         }
         updateView();
     }
+    // The host's run ends as Eject ends it (the joiner's ended with its game above): a replay's
+    // buttons would drive the shared game, and the shared game is not one player's run.
+    if (role === "host") {
+        endRun();
+        updateAutorunControls();
+    }
     const core = netplayCore();
     if (!core) return leavePlay();
     paused = true;
@@ -3696,7 +3720,7 @@ function backToLibraryAfterPlaying() {
 
 /** The controls playing together greys out in place, each saying why when hovered or reached by Tab. */
 const PLAY_LOCKED_BUTTONS = ["library-open", "stop", "debugger-open", "hh-eject"];
-const PLAY_LOCKED_GROUPS = ["snes-firmware-rows", "settings-debugger-button", "autorun-section"];
+const PLAY_LOCKED_GROUPS = ["snes-firmware-rows", "settings-debugger-button"];
 
 function updatePlayLocks() {
     const locked = playLocked();
@@ -4685,9 +4709,9 @@ async function restartGbaSession(status: string) {
     }
 }
 
-/** Cancel an active autorun recording (if any), updating UI and showing a toast. */
+/** Reset throws a recording away; a replay, Keep-recording ones included until they record, plays on. */
 function cancelActiveRecording() {
-    if (!nes || !nes.autorun_is_recording()) return;
+    if (!nes || recordStatus().kind !== "recording") return;
     nes.clear_autorun();
     updateAutorunControls();
     updateEmulationButtons();

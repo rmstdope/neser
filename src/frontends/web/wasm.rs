@@ -408,18 +408,6 @@ impl WasmNes {
             .unwrap_or(false)
     }
 
-    /// Returns the current recording frame index (0 when not recording).
-    ///
-    /// Used by the web frontend to display a "REC : MM:SS" overlay.
-    #[wasm_bindgen]
-    pub fn autorun_recording_frame_count(&self) -> u32 {
-        self.autorun_state
-            .as_ref()
-            .filter(|s| s.is_recording())
-            .map(|s| s.current_frame_index() as u32)
-            .unwrap_or(0)
-    }
-
     /// Returns `true` while the run's own input is being played: pure playback, or an
     /// extend still inside the recorded part. The web Record chip says Replaying exactly then.
     #[wasm_bindgen]

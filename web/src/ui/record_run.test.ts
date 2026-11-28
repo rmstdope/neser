@@ -51,7 +51,7 @@ describe("why the Record button is greyed", () => {
     });
 });
 
-function setup() {
+function setup(readFile = async (file: File) => (file as File & { bytes_: Uint8Array }).bytes_) {
     document.body.innerHTML = `
         <button id="record-open" data-icon="record">Record</button>
         <dialog id="record-panel"><div class="netplay-head"><h2 id="record-title">Record a run</h2>
@@ -76,7 +76,7 @@ function setup() {
         stopReplay: vi.fn(),
         onOpen: vi.fn(),
         onClose: vi.fn(),
-        readFile: async (file: File) => (file as File & { bytes_: Uint8Array }).bytes_,
+        readFile,
     };
     const run = createRecordRun(deps);
     return {
@@ -280,6 +280,19 @@ describe("the Record a run window", () => {
         expect(text()).toContain("notes.txt");
         expect(button("▶ Replay")!.disabled).toBe(true);
         expect(body().querySelector("select")).toBeNull();
+    });
+
+    it("Given a file the browser cannot read, Then it shows as one that is not a run", async () => {
+        const { run } = setup(async () => {
+            throw new Error("gone");
+        });
+        run.open();
+        const input = body().querySelector<HTMLInputElement>('input[type="file"]')!;
+        Object.defineProperty(input, "files", { value: [new File([], "lost.autorun")], configurable: true });
+        input.dispatchEvent(new Event("change"));
+        await new Promise((r) => setTimeout(r, 0));
+        expect(body().querySelector('[data-tone="err"]')!.textContent).toBe("Couldn’t read this file. Choose a run saved by NESER.");
+        expect(button("▶ Replay")!.disabled).toBe(true);
     });
 
     it("Given another game's run, Then an amber warning shows and replaying is still allowed", async () => {

@@ -145,11 +145,13 @@ export function createRecordRun({
     picker.addEventListener("change", async () => {
         const file = picker.files?.[0];
         if (!file) return;
-        const bytes = await readFile(file);
+        let bytes: Uint8Array = new Uint8Array();
         let info: AutorunFileInfo | null = null;
         try {
+            bytes = await readFile(file);
             info = parseAutorunFile(bytes);
         } catch {
+            // A file that cannot be read is shown as one that is not a run.
             info = null;
         }
         chosen = { name: file.name, bytes, info, startAt: null, keep: false };

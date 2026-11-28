@@ -540,12 +540,47 @@ mod tests {
 
     #[test]
     fn extend_from_checkpoint_restores_it_and_replays_the_rest() {
-        let bytes = make_autorun_bytes(600, 2);
-        let (state, pending) = WasmAutorunState::new_playback(&bytes, Some(0), true).unwrap();
+        // Three checkpoints, so the chosen first one is not the second-to-last one that
+        // extend used to restore whatever was chosen.
+        let bytes = make_autorun_bytes(900, 3);
+        let (mut state, pending) = WasmAutorunState::new_playback(&bytes, Some(0), true).unwrap();
         assert_eq!(pending, Some(b"state0".to_vec()));
         assert_eq!(state.current_frame_index(), 300);
         assert!(state.is_replaying());
         assert!(state.is_recording());
+        for _ in 300..900 {
+            assert!(!run_frame(&mut state));
+        }
+        assert!(!state.is_replaying());
+        assert_eq!(
+            state.current_frame_index(),
+            900,
+            "the frame index counts the replayed frames"
+        );
+        assert!(run_frame(&mut state));
+    }
+
+    #[test]
+    fn extend_from_the_last_checkpoint_records_at_once() {
+        let bytes = make_autorun_bytes(900, 3);
+        let (mut state, pending) = WasmAutorunState::new_playback(&bytes, Some(2), true).unwrap();
+        assert_eq!(pending, Some(b"state2".to_vec()));
+        assert!(!state.is_replaying());
+        assert!(run_frame(&mut state));
+    }
+
+    #[test]
+    fn finalizing_an_extend_keeps_checkpoints_in_frame_order() {
+        let bytes = make_autorun_bytes(600, 2);
+        let (mut state, _) = WasmAutorunState::new_playback(&bytes, None, true).unwrap();
+        for _ in 0..610 {
+            run_frame(&mut state);
+        }
+        let out = state.finalize_recording(0, vec![]);
+        let file = parse_autorun_bytes(&out).unwrap();
+        let frames: Vec<u32> = file.checkpoints.iter().map(|c| c.frame_index).collect();
+        assert!(frames.windows(2).all(|w| w[0] <= w[1]), "{frames:?}");
+        assert_eq!(file.frames.len(), 610);
     }
 
     #[test]
