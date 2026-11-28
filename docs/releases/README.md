@@ -16,8 +16,7 @@ release.
     One or two sentences a player understands: what this release is about.
 
     ## Highlights
-    - The three to five changes that matter most, one line each. The same list, joined into a
-      sentence, is the web frontend's idle scroll text for this release.
+    - The three to five changes that matter most, one line each.
 
     ## New
     - Every feature a player or developer can use, in their words. Say which system

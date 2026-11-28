@@ -1,19 +1,18 @@
-"""Prepare a NESER release: next version, Cargo versions, scroll text and notes.
+"""Prepare a NESER release: next version, Cargo versions and notes.
 
 The release skill (.claude/skills/release/SKILL.md) decides what a release says; this script
 makes the edits that must be exact. ``--print-version`` answers "what would the next version
-be"; ``--highlights`` and ``--notes`` apply the release to the tree:
+be"; ``--notes`` applies the release to the tree:
 
     python -m scripts.prepare_release --kind minor --print-version
-    python -m scripts.prepare_release --kind minor --highlights "..." --notes /tmp/notes.md
+    python -m scripts.prepare_release --kind minor --notes /tmp/notes.md
 
-Applying a release changes ``Cargo.toml`` and ``Cargo.lock`` (the ``neser`` package only), the
-``SCROLLER_TEXT`` sentence in ``web/src/app.ts``, and copies the notes to
-``docs/releases/v<version>.md``, which the release workflow uses as the GitHub Release body.
+Applying a release changes ``Cargo.toml`` and ``Cargo.lock`` (the ``neser`` package only) and
+copies the notes to ``docs/releases/v<version>.md``, which the release workflow uses as the GitHub
+Release body. Release news lives in those notes and nowhere else in the tree.
 """
 
 import argparse
-import datetime
 import enum
 import re
 import shutil
@@ -31,7 +30,6 @@ class ReleaseKind(enum.Enum):
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _CARGO_TOML_VERSION_RE = re.compile(r'(?m)^(\[package\]\n(?:(?!\[).*\n)*?version = ")(\d+\.\d+\.\d+)(")')
 _CARGO_LOCK_VERSION_RE = re.compile(r'(?m)^(name = "neser"\nversion = ")(\d+\.\d+\.\d+)(")')
-_SCROLLER_RE = re.compile(r'(?m)^(const SCROLLER_TEXT = ")([^"\n]*)(";)')
 
 
 def bump_version(version: str, kind: ReleaseKind) -> str:
@@ -49,21 +47,6 @@ def bump_version(version: str, kind: ReleaseKind) -> str:
     if kind is ReleaseKind.MINOR:
         return f"{major}.{minor + 1}.0"
     return f"{major + 1}.0.0"
-
-
-def format_release_date(day: datetime.date) -> str:
-    """``September 7, 2026``: the shape the scroll text has always used."""
-    return f"{day.strftime('%B')} {day.day}, {day.year}"
-
-
-def render_scroller_sentence(day: datetime.date, version: str, highlights: str) -> str:
-    """The one sentence the idle scroller shows: date, version, and the release's highlights."""
-    text = highlights.strip()
-    if '"' in text:
-        raise ValueError("highlights cannot contain a double quote: they are written into a TypeScript string literal")
-    if not text:
-        raise ValueError("highlights must not be empty")
-    return f"{format_release_date(day)}: Version {version} - {text}"
 
 
 def _replace_once(pattern: re.Pattern[str], text: str, version: str, what: str) -> str:
@@ -85,11 +68,6 @@ def update_cargo_lock(text: str, version: str) -> str:
     return _replace_once(_CARGO_LOCK_VERSION_RE, text, version, 'the "neser" package in Cargo.lock')
 
 
-def update_scroller_text(text: str, sentence: str) -> str:
-    """Replace the whole ``SCROLLER_TEXT`` sentence in ``web/src/app.ts``."""
-    return _replace_once(_SCROLLER_RE, text, sentence, "SCROLLER_TEXT in web/src/app.ts")
-
-
 def current_version(repo_root: Path) -> str:
     """The version ``Cargo.toml`` carries now."""
     match = _CARGO_TOML_VERSION_RE.search((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
@@ -102,31 +80,21 @@ def apply_release(
     repo_root: Path,
     kind: ReleaseKind,
     *,
-    highlights: str,
     notes_path: Path,
-    today: datetime.date | None = None,
 ) -> str:
     """Write the release into the tree and return the new version.
 
     Every edit is computed before any file is written, so a missing anchor or an existing notes
     file leaves the tree untouched.
     """
-    day = today or datetime.date.today()
     version = bump_version(current_version(repo_root), kind)
     cargo_toml = repo_root / "Cargo.toml"
     cargo_lock = repo_root / "Cargo.lock"
-    app_ts = repo_root / "web" / "src" / "app.ts"
     notes_target = repo_root / "docs" / "releases" / f"v{version}.md"
 
     edits = [
         (cargo_toml, update_cargo_toml(cargo_toml.read_text(encoding="utf-8"), version)),
         (cargo_lock, update_cargo_lock(cargo_lock.read_text(encoding="utf-8"), version)),
-        (
-            app_ts,
-            update_scroller_text(
-                app_ts.read_text(encoding="utf-8"), render_scroller_sentence(day, version, highlights)
-            ),
-        ),
     ]
     if notes_target.exists():
         raise FileExistsError(f"{notes_target} already exists; a release's notes are written once")
@@ -149,9 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         "--current-version",
         help="bump from this version instead of the tree's Cargo.toml (with --print-version, e.g. main's version)",
     )
-    parser.add_argument("--highlights", help="the short list of the most important changes, one sentence or a few")
     parser.add_argument("--notes", type=Path, help="the approved release notes, copied to docs/releases/v<version>.md")
-    parser.add_argument("--date", type=datetime.date.fromisoformat, help="release date (default: today)")
     args = parser.parse_args(argv)
 
     kind = ReleaseKind(args.kind)
@@ -160,10 +126,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.current_version:
         parser.error("--current-version only goes with --print-version; applying reads the tree")
-    if not args.highlights or not args.notes:
-        parser.error("--highlights and --notes are required to apply a release (or pass --print-version)")
+    if not args.notes:
+        parser.error("--notes is required to apply a release (or pass --print-version)")
 
-    version = apply_release(args.repo_root, kind, highlights=args.highlights, notes_path=args.notes, today=args.date)
+    version = apply_release(args.repo_root, kind, notes_path=args.notes)
     print(version)
     return 0
 
