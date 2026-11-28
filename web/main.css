@@ -1428,6 +1428,9 @@ body.handheld .app-topbar {
 .help-sheet {
   width: min(900px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
+  /* Tailwind's base reset zeroes every margin, which takes away the browser's own centring of a
+     modal dialog and leaves it in the top-left corner (nr-7l3c). */
+  margin: auto;
   padding: 0;
   color: #dbe6f3;
   border-radius: 22px;
@@ -2345,6 +2348,7 @@ body.handheld:not(.handheld-portrait).touch-running .screen-wrap canvas {
   --np-busy: #7fb0e3;
   width: min(440px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
+  margin: auto;
   padding: 0;
   color: #dbe6f3;
   border-radius: 18px;
