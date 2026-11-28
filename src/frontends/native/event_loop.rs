@@ -446,13 +446,10 @@ impl NativeEventLoop {
             let (state, pending) =
                 AutorunState::new(mode, rom_path, overwrite, extend, from_checkpoint, format)?;
             if let Some(restore) = pending {
-                let save_state =
-                    crate::nes::console::SaveState::from_bytes(&restore.state_bytes)
-                        .map_err(|e| format!("Failed to deserialize checkpoint state: {e}"))?;
-                if let Some(nes) = self.console.as_nes_mut() {
-                    nes.load_state(&save_state)
-                        .map_err(|e| format!("Failed to restore checkpoint state: {e}"))?;
-                }
+                // Each console reads its own checkpoint state format.
+                self.console
+                    .load_state_bytes(&restore.state_bytes)
+                    .map_err(|e| format!("Failed to restore checkpoint state: {e}"))?;
             }
             self.autorun_state = Some(state);
         }
@@ -1514,5 +1511,20 @@ mod tests {
         let (exit, verified) = record_then_replay_gb(Some(crate::gb::model::GbHardware::Cgb), None);
         assert_eq!(exit, "AUTORUN_EXIT:0");
         assert_eq!(verified, 3);
+    }
+
+    #[test]
+    fn gb_recording_replays_headless_from_a_checkpoint() {
+        let (exit, verified) = record_then_replay_gb(None, Some(0));
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 2, "the checkpoints after the one restored");
+    }
+
+    #[test]
+    fn cgb_recording_replays_headless_from_a_checkpoint() {
+        let (exit, verified) =
+            record_then_replay_gb(Some(crate::gb::model::GbHardware::Cgb), Some(0));
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 2, "the checkpoints after the one restored");
     }
 }
