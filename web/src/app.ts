@@ -200,7 +200,7 @@ if (!gl) {
 // NES display dimensions after overscan removal (updated after NES instance is created).
 let width = 256 - 2 * 8; // default: horizontal_overscan=8 → 240
 let height = 240 - 2 * 8; // default: vertical_overscan=8  → 224
-const SCROLLER_TEXT = "September 29, 2026: Version 1.3.0 - Super Nintendo support on desktop and web. Star Fox, Super Mario RPG and Mega Man X2 run with their chips. Super Scope and SNES Mouse on your mouse. Game Boy palettes on F8";
+const SCROLLER_TEXT = "This is NESER - Nintendo Emulation System Engine in Rust - an NES, SNES, GB, CGB, and GBA emulator designed for both desktop and web play. The aim is set for hardware accuracy, and it shoots pretty close to the target. The web frontend supports network play for two players using WebRTC, either via a direct connection (if possible) or using a TURN server in Sweden. Happy gaming!";
 
 const toastContainer = createToastContainer(screenWrap);
 
