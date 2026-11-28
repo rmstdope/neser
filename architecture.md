@@ -512,7 +512,7 @@ The SNES (Super Nintendo Entertainment System) module now includes active 65816 
 | Directory/File | Description |
 | ---------------- | ------------- |
 | `src/autorun/` | Input recording and deterministic playback system. |
-| `src/autorun/types.rs` | `AutorunFile` format — stores per-frame joypad input with periodic CRC checkpoints for regression testing. Supports versioned format (currently v3 with run-length encoding). |
+| `src/autorun/types.rs` | `AutorunFile` format — stores per-frame joypad input with periodic CRC checkpoints for regression testing. Supports versioned format (currently v3 with run-length encoding). Each frame holds one input byte per player; a GBA recording, having one pad with ten buttons, keeps the eight NES-convention buttons in the first byte and L/R in the second (the GBA core's joypad port 2). |
 | `src/nes/autorun/headless_playback.rs` | NES headless playback engine — replays input without rendering for automated verification. Compares CRC checksums at each checkpoint. |
 | `src/autorun/utils.rs` | Utilities for loading, saving, converting, and trimming autorun files. |
 | `src/frontends/native/event_loop.rs` (autorun) | The desktop's record/playback flags drive any `Console` through its generic joypad bitmask, screen CRC and save-state bytes, so NES, Game Boy and Game Boy Color recordings record, replay windowed or headless, and replay from a checkpoint the same way (nr-516e.1). Headless playback steps NES and Game Boy frames. |

@@ -608,6 +608,13 @@ impl NativeEventLoop {
                 nes.run_one_frame_discarding_audio();
             } else if let Some(gb) = self.console.as_gameboy_mut() {
                 gb.run_one_frame_discarding_audio();
+            } else if self.console.system_type() == SystemType::Gba {
+                // The same frame boundary as the windowed frame runner, without audio
+                // (the GBA APU's pending-sample queue is bounded).
+                while !self.console.is_ready_to_render() {
+                    let _ = self.console.run_tick();
+                }
+                self.console.clear_ready_to_render();
             }
 
             self.handle_autorun_after_frame(checkpoint_due);
@@ -1290,6 +1297,176 @@ fn nes_catalog_lines(content: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── GBA autorun record and replay (nr-gghl.1) ─────────────────────────────
+
+    mod gba_autorun {
+        use super::*;
+        use crate::platform::app_context::AppContext;
+        use crate::platform::autorun::{
+            AutorunFormat, CHECKPOINT_INTERVAL_FRAMES, autorun_path_for_rom, load_autorun_file,
+        };
+        use crate::platform::config::Config;
+        use std::cell::RefCell;
+        use std::path::{Path, PathBuf};
+        use std::rc::Rc;
+
+        const ROM: &str = "roms/gba/automated_tests/armwrestler/armwrestler.gba";
+        /// Long enough for two interval checkpoints and the final one.
+        const FRAMES: u32 = CHECKPOINT_INTERVAL_FRAMES * 2 + 40;
+        const BUTTON_A: u8 = 0;
+        const BUTTON_START: u8 = 3;
+        const BUTTON_DOWN: u8 = 5;
+        const BUTTON_L: u8 = 8;
+        const BUTTON_R: u8 = 9;
+
+        /// Copy the ROM into its own directory, since the recording lives beside it.
+        fn rom_in_tempdir() -> (tempfile::TempDir, PathBuf) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let rom = dir.path().join("armwrestler.gba");
+            std::fs::copy(ROM, &rom).expect("copy GBA ROM");
+            (dir, rom)
+        }
+
+        fn event_loop_for(rom: &Path, headless: bool) -> NativeEventLoop {
+            let mut config = Config::default();
+            config.gba.bios_path = Some("embedded".to_string());
+            config.gba.skip_bios_intro = true;
+            config.frontend.gamepads_enabled = false;
+            let app_context = Rc::new(RefCell::new(AppContext::new_with_config(config)));
+            let console = crate::platform::rom_loader::load_console(
+                &app_context,
+                rom.to_str().expect("utf-8 path"),
+            )
+            .expect("load GBA console");
+            assert_eq!(console.system_type(), SystemType::Gba);
+            NativeEventLoop::new(app_context, console, None, Tracing::default(), headless)
+        }
+
+        /// The buttons a player holds on frame `frame`, L and R included.
+        fn scripted_buttons(frame: u32) -> [(u8, bool); 5] {
+            [
+                (BUTTON_START, (20..24).contains(&frame)),
+                (BUTTON_DOWN, frame % 60 < 4),
+                (BUTTON_A, (400..404).contains(&frame)),
+                (
+                    BUTTON_L,
+                    (100..160).contains(&frame) || (500..520).contains(&frame),
+                ),
+                (BUTTON_R, (200..260).contains(&frame)),
+            ]
+        }
+
+        /// Record `FRAMES` frames of scripted play through the windowed frame path.
+        fn record(rom: &Path) {
+            let mut lp = event_loop_for(rom, false);
+            lp.init_autorun(
+                AutorunMode::Record,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("init recording");
+            for frame in 0..FRAMES {
+                for (button, pressed) in scripted_buttons(frame) {
+                    lp.console.set_button(0, button, pressed);
+                }
+                lp.run_frame();
+            }
+            lp.finish_recording().expect("save recording");
+        }
+
+        fn play_headless(rom: &Path, from_checkpoint: Option<i64>) -> Result<(), String> {
+            let mut lp = event_loop_for(rom, true);
+            lp.init_autorun(
+                AutorunMode::Playback,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                from_checkpoint,
+                AutorunFormat::Binary,
+            )?;
+            lp.run_headless()
+        }
+
+        #[test]
+        fn gba_recording_keeps_l_and_r() {
+            let (_dir, rom) = rom_in_tempdir();
+            record(&rom);
+            let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
+            assert_eq!(file.frames.len(), FRAMES as usize);
+            assert_eq!(file.frames[120].player2, 0b01, "L held on frame 120");
+            assert_eq!(file.frames[220].player2, 0b10, "R held on frame 220");
+            assert_eq!(
+                file.frames[300].player2, 0,
+                "no shoulder button on frame 300"
+            );
+            assert!(
+                file.checkpoints.len() >= 3,
+                "two interval checkpoints and a final one"
+            );
+        }
+
+        #[test]
+        fn gba_recording_replays_headless_with_checkpoints() {
+            let (_dir, rom) = rom_in_tempdir();
+            record(&rom);
+            assert_eq!(
+                play_headless(&rom, None),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "every checkpoint CRC must match"
+            );
+        }
+
+        #[test]
+        fn gba_recording_replays_headless_from_checkpoint() {
+            let (_dir, rom) = rom_in_tempdir();
+            record(&rom);
+            assert_eq!(
+                play_headless(&rom, Some(1)),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "playback restored from checkpoint 1 must match the rest"
+            );
+        }
+
+        #[test]
+        fn gba_recording_extends_from_its_checkpoints() {
+            let (_dir, rom) = rom_in_tempdir();
+            record(&rom);
+            let mut lp = event_loop_for(&rom, false);
+            lp.init_autorun(
+                AutorunMode::Record,
+                rom.to_str().unwrap(),
+                false,
+                true,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("extend restores a GBA checkpoint");
+            // Replay the stretch between the last two checkpoints, then record more.
+            for _ in 0..(FRAMES + 60) {
+                lp.run_frame();
+            }
+            let state = lp.autorun_state.as_ref().expect("autorun state");
+            assert_eq!(
+                state.crc_mismatches(),
+                0,
+                "the replayed stretch must not diverge"
+            );
+            assert!(
+                state.total_frames() > FRAMES as usize,
+                "new frames were recorded"
+            );
+            lp.finish_recording().expect("save extended recording");
+            assert_eq!(
+                play_headless(&rom, None),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "the extended recording replays from the start"
+            );
+        }
+    }
 
     // ── cartridge switch dialog catalog filter ────────────────────────────────
 

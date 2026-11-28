@@ -496,12 +496,24 @@ impl Emulator for Gba {
             .set_button(button_id, pressed, &mut self.bus.ic);
     }
 
-    fn set_joypad_button_states(&mut self, _port: u8, state: u8) {
-        self.bus.keypad.set_states(state, &mut self.bus.ic);
+    /// The GBA has one pad, spread over two bytes: ports 0 and 1 carry the
+    /// eight NES-convention buttons, port 2 the shoulder buttons (bit 0 = L,
+    /// bit 1 = R), so an autorun recording's second-player byte keeps L and R.
+    /// Other ports are ignored.
+    fn set_joypad_button_states(&mut self, port: u8, state: u8) {
+        match port {
+            0 | 1 => self.bus.keypad.set_states(state, &mut self.bus.ic),
+            2 => self.bus.keypad.set_shoulder_states(state, &mut self.bus.ic),
+            _ => {}
+        }
     }
 
-    fn get_joypad_button_states(&self, _port: u8) -> u8 {
-        self.bus.keypad.get_states()
+    fn get_joypad_button_states(&self, port: u8) -> u8 {
+        match port {
+            0 | 1 => self.bus.keypad.get_states(),
+            2 => self.bus.keypad.get_shoulder_states(),
+            _ => 0,
+        }
     }
 
     fn save_state_bytes(&self) -> Result<Vec<u8>, String> {
@@ -998,6 +1010,45 @@ mod tests {
         let mut gba = make_gba();
         gba.set_joypad_button_states(0, 0b1010_0101);
         assert_eq!(gba.get_joypad_button_states(0), 0b1010_0101);
+    }
+
+    #[test]
+    fn joypad_port_2_carries_shoulder_buttons() {
+        use crate::gba::input::KEYS_MASK;
+        let mut gba = make_gba();
+        // Port 2 byte: bit 0 = L (button id 8), bit 1 = R (button id 9).
+        gba.set_joypad_button_states(2, 0b11);
+        // KEYINPUT is active-low: L is bit 9, R is bit 8.
+        assert_eq!(gba.bus.keypad.read_keyinput(), KEYS_MASK & !0x0300);
+        assert_eq!(gba.get_joypad_button_states(2), 0b11);
+        gba.set_joypad_button_states(2, 0b01);
+        assert_eq!(gba.get_joypad_button_states(2), 0b01, "only L held");
+        assert_eq!(gba.bus.keypad.read_keyinput() & 0x0300, 0x0100);
+    }
+
+    #[test]
+    fn joypad_ports_keep_each_others_buttons() {
+        let mut gba = make_gba();
+        gba.set_joypad_button_states(2, 0b11);
+        gba.set_joypad_button_states(1, 0b1010_0101);
+        assert_eq!(gba.get_joypad_button_states(2), 0b11, "port 1 keeps L/R");
+        gba.set_joypad_button_states(2, 0);
+        assert_eq!(
+            gba.get_joypad_button_states(1),
+            0b1010_0101,
+            "port 2 keeps the eight low buttons"
+        );
+        assert_eq!(gba.get_joypad_button_states(0), 0b1010_0101);
+    }
+
+    #[test]
+    fn joypad_ports_above_2_are_ignored() {
+        let mut gba = make_gba();
+        gba.set_joypad_button_states(1, 0b0000_0001);
+        gba.set_joypad_button_states(3, 0xFF);
+        assert_eq!(gba.get_joypad_button_states(1), 0b0000_0001);
+        assert_eq!(gba.get_joypad_button_states(2), 0);
+        assert_eq!(gba.get_joypad_button_states(3), 0);
     }
 
     #[test]
