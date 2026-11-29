@@ -200,11 +200,25 @@ function side(player: 1 | 2, other: () => Side): Side {
     return me;
 }
 
+/** The first whole millisecond after `now` at which `run` ticks side `s`: `t - lastTick >= tickEvery`. */
+function nextTick(s: Side, now: number): number {
+    let t = Math.max(now + 1, Math.ceil(s.lastTick + s.tickEvery));
+    // Against float rounding in `lastTick + tickEvery`, settle on the rule `run` tests itself.
+    while (t > now + 1 && t - 1 - s.lastTick >= s.tickEvery) t--;
+    while (t - s.lastTick < s.tickEvery) t++;
+    return t;
+}
+
 /** Plays `ms` of wall time: each visible page ticks at its own rate, as its animation frames come. */
 async function run(ms: number) {
     const end = performance.now() + ms;
     while (performance.now() < end) {
-        await vi.advanceTimersByTimeAsync(1);
+        // Straight to the first whole millisecond a visible side is due to tick, the messages in
+        // between delivered on the way: the same ticks a millisecond at a time would give, in a
+        // step per tick rather than one per millisecond (nr-7i5o, as nr-9ckh did for runSteady).
+        const now = performance.now();
+        const to = Math.min(end, ...[host, join].filter((s) => !s.hidden).map((s) => nextTick(s, now)));
+        await vi.advanceTimersByTimeAsync(to - now);
         const t = performance.now();
         for (const s of [host, join]) {
             if (s.hidden || t - s.lastTick < s.tickEvery) continue;
@@ -924,7 +938,17 @@ describe("resyncing", () => {
         await run(1000);
         host.play.ended("left");
         join.play.ended("left");
-        await run(20_000);
+        // Each clock step is an awaited turn of the event loop: one per millisecond made these
+        // 20 s cost seconds of CPU, near the test timeout on a loaded machine (nr-7i5o).
+        const steps = vi.spyOn(vi, "advanceTimersByTimeAsync");
+        let stepped: number;
+        try {
+            await run(20_000);
+            stepped = steps.mock.calls.length;
+        } finally {
+            steps.mockRestore();
+        }
+        expect(stepped).toBeLessThanOrEqual((2 * 20_000) / FRAME_MS + 2);
         expect(host.play.view()).toMatchObject({ phase: "ended", ended: "left" });
         expect(join.play.view()).toMatchObject({ phase: "ended", ended: "left" });
         expect(host.gaveUp + join.gaveUp).toBe(0);
