@@ -50,7 +50,7 @@ async function runSystem(checkpoints: unknown[]): Promise<RunSystem> {
     const last = checkpoints[checkpoints.length - 1] as { state_bytes?: unknown } | undefined;
     const stored = last?.state_bytes;
     if (!Array.isArray(stored) || stored.length === 0) return "nes";
-    let bytes = Uint8Array.from(stored as number[]);
+    let bytes: Uint8Array = Uint8Array.from(stored as number[]);
     if (PACKED_STATE_MAGIC.every((b, i) => bytes[i] === b)) {
         try {
             bytes = await inflate(bytes.subarray(PACKED_STATE_MAGIC.length));
