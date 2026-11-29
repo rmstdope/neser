@@ -262,6 +262,7 @@ pub(crate) mod tests {
 
     /// Run `frames`, applying each script entry at its absolute frame, and
     /// capture at `capture_interval` (or, when 0, the last frame of `frames`).
+    /// `script` must be sorted by frame; entries outside `frames` are ignored.
     fn run_scripted_frames(
         nes: &mut Nes,
         script: &[ScriptEntry],
