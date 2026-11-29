@@ -1362,7 +1362,9 @@ mod tests {
     /// skips the banking `read_prg` applies, and the `read_prg` tests still pass: mappers 199,
     /// 121 and 292 each shipped that way. For every registered mapper, after each of a run of
     /// pseudo-random register writes, every PRG-ROM byte the bus drives (one that does not
-    /// follow the open-bus value) must be the byte `read_prg` returns.
+    /// follow the open-bus value) must be the byte `read_prg` returns. A byte the bus drives
+    /// only partly (some bits from open bus) is skipped whole, so a wrong bank in its driven
+    /// bits would go unseen; no mapper answers PRG-ROM that way today.
     #[test]
     fn bus_read_of_prg_rom_agrees_with_read_prg_for_every_mapper() {
         const PROBES: [u16; 8] = [
@@ -1415,7 +1417,14 @@ mod tests {
             match outcome {
                 Ok(None) => {}
                 Ok(Some(violation)) => violations.push(violation),
-                Err(_) => violations.push(format!("mapper {id}: panicked")),
+                Err(payload) => {
+                    let message = payload
+                        .downcast_ref::<&str>()
+                        .map(|m| m.to_string())
+                        .or_else(|| payload.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "non-string payload".to_string());
+                    violations.push(format!("mapper {id}: panicked: {message}"));
+                }
             }
         }
         assert!(
