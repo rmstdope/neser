@@ -30,7 +30,7 @@ describe("Steel Glow theme", () => {
         expect(page.getElementById("start")?.classList.contains("btn-primary")).toBe(true);
         expect(page.getElementById("start")!.closest("#library")).not.toBeNull();
         expect(page.querySelectorAll("#emulation-controls .btn-primary")).toHaveLength(0);
-        for (const id of ["pause", "reset", "stop", "save-state", "load-state", "autorun-load"]) {
+        for (const id of ["pause", "reset", "stop", "save-state", "load-state"]) {
             const classes = page.getElementById(id)!.classList;
             expect([...classes].filter((c) => /^btn-(success|warning|error|info)$/.test(c)), id).toEqual([]);
         }

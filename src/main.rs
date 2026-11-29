@@ -95,12 +95,14 @@ fn trim_autorun_checkpoints_for_rom(
     ))
 }
 
-fn recalculate_autorun_for_rom(rom_path: &str, format: AutorunFormat) -> Result<String, String> {
-    use neser::nes::autorun::headless_playback::recalculate_checkpoint_crcs_with_progress;
-    use neser::nes::cartridge::Cartridge;
-    use neser::nes::console::RamInitMode;
+fn recalculate_autorun_for_rom(
+    app_context: &Rc<RefCell<AppContext>>,
+    rom_path: &str,
+    format: AutorunFormat,
+) -> Result<String, String> {
     use neser::platform::autorun::{autorun_path_for_rom, load_autorun_file, save_autorun_file};
-    use neser::platform::config::FrontendConfig;
+    use neser::platform::emulator::SystemType;
+    use neser::platform::rom_loader::{detect_system_type, load_console};
     use std::io::{self, Write};
 
     let path = autorun_path_for_rom(&PathBuf::from(rom_path));
@@ -113,6 +115,50 @@ fn recalculate_autorun_for_rom(rom_path: &str, format: AutorunFormat) -> Result<
     }
 
     let mut file = load_autorun_file(&path, None)?;
+
+    let mut progress_printed = false;
+    let print_progress = |done: usize, total: usize| {
+        progress_printed = true;
+        print!("\rRecalculating checkpoint CRC(s): {done}/{total}");
+        let _ = io::stdout().flush();
+    };
+    let updated = match detect_system_type(rom_path) {
+        // The console the desktop plays the recording back on: the player's own
+        // configuration (`--gb-hardware`, zero RAM forced by this flag).
+        SystemType::GameBoy => {
+            let mut console = load_console(app_context, rom_path)?;
+            neser::platform::autorun::recalculate_console_checkpoint_crcs(
+                &mut console,
+                &mut file,
+                print_progress,
+            )?
+        }
+        _ => recalculate_nes_checkpoint_crcs(rom_path, &mut file, print_progress)?,
+    };
+
+    if progress_printed {
+        println!("\n");
+    }
+    save_autorun_file(&path, &file, format, None)?;
+
+    Ok(format!(
+        "Recalculated {} checkpoint CRC(s) in {}",
+        updated,
+        path.display()
+    ))
+}
+
+/// Replay `file` on the NES cartridge `rom_path` and rewrite its checkpoint CRCs.
+fn recalculate_nes_checkpoint_crcs(
+    rom_path: &str,
+    file: &mut neser::platform::autorun::AutorunFile,
+    on_progress: impl FnMut(usize, usize),
+) -> Result<usize, String> {
+    use neser::nes::autorun::headless_playback::recalculate_checkpoint_crcs_with_progress;
+    use neser::nes::cartridge::Cartridge;
+    use neser::nes::console::RamInitMode;
+    use neser::platform::config::FrontendConfig;
+
     let rom_bytes =
         fs::read(rom_path).map_err(|e| format!("Failed to read ROM {}: {e}", rom_path))?;
 
@@ -130,24 +176,7 @@ fn recalculate_autorun_for_rom(rom_path: &str, format: AutorunFormat) -> Result<
         .map_err(|e| format!("Failed to load cartridge {}: {e}", rom_path))?;
     nes.load_cartridge(cart);
 
-    let mut progress_printed = false;
-    let updated =
-        recalculate_checkpoint_crcs_with_progress(&mut nes, &mut file, None, |done, total| {
-            progress_printed = true;
-            print!("\rRecalculating checkpoint CRC(s): {done}/{total}");
-            let _ = io::stdout().flush();
-        })?;
-
-    if progress_printed {
-        println!("\n");
-    }
-    save_autorun_file(&path, &file, format, None)?;
-
-    Ok(format!(
-        "Recalculated {} checkpoint CRC(s) in {}",
-        updated,
-        path.display()
-    ))
+    recalculate_checkpoint_crcs_with_progress(&mut nes, file, None, on_progress)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -223,7 +252,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if recalculate_autorun_requested {
         let rom_path = recalculate_rom_path
             .ok_or_else(|| "--recalculate-autorun requires a ROM path".to_string())?;
-        let message = recalculate_autorun_for_rom(&rom_path, recalculate_format)?;
+        let message = recalculate_autorun_for_rom(&app_context, &rom_path, recalculate_format)?;
         println!("{message}");
         return Ok(());
     }
@@ -483,7 +512,9 @@ mod tests {
         let temp_dir = TempDir::new().expect("create temp dir");
         let rom_path = temp_dir.path().join("missing.nes");
 
+        let app_context = Rc::new(RefCell::new(AppContext::new_with_config(Config::default())));
         let result = recalculate_autorun_for_rom(
+            &app_context,
             rom_path.to_str().expect("rom path to str"),
             AutorunFormat::default(),
         );
