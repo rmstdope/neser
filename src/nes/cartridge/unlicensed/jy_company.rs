@@ -83,6 +83,10 @@ pub(super) const D003_WRITTEN: u8 = 0x40;
 /// with bits 3-4 selecting CHR A19-A20.
 ///
 /// Until $D003 is first written CHR keeps the whole 16-bit bank number, as Mesen2 does.
+///
+/// With bit 5 set this follows the spec, not Mesen2: Mesen2 stops masking CHR altogether
+/// there (`_chrBlockMode = (value & 0x20) == 0`), while the spec masks to 512 KiB and keeps
+/// bits 3-4 as CHR A19-A20.
 pub struct Board209;
 
 impl JyBoard for Board209 {
