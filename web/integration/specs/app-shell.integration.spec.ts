@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
 import { loadRomFromFileInput, startFromBundledRom, waitForIdleState, waitForPausedState, waitForRunningState } from "../helpers/lifecycle.helpers";
+import { recordToasts, toastsShown } from "../helpers/toast.helpers";
 
 const ESSENTIAL_CONTROL_SELECTORS = ["#library", "#library-choose", "#library-open", "#settings-open"];
 
@@ -302,6 +303,8 @@ test.describe("errors where you are", () => {
     });
 
     test("Given a DSP game whose firmware dialog is cancelled, then the library says so in a brief note, not as a file it couldn't open", async ({ page }) => {
+        // The note lives 3 s; a slow runner can look only after that, so what was shown is recorded.
+        await recordToasts(page);
         await page.goto("/");
         // The smallest LoROM with a DSP-1 cartridge header, as the core's own tests build it.
         const rom = Buffer.alloc(0x10000);
@@ -317,10 +320,11 @@ test.describe("errors where you are", () => {
         rom[0] = 0xea;
         await page.locator("#rom").setInputFiles({ name: "Pilotwings.sfc", mimeType: "application/octet-stream", buffer: rom });
         // Esc cancels it as Cancel does, without aiming at a button while the dialog still animates in.
-        await expect(page.locator("#snes-firmware-modal")).toBeVisible();
+        // The dialog opens only once the core has loaded, which a busy runner can take past 5 s for.
+        await expect(page.locator("#snes-firmware-modal")).toBeVisible({ timeout: 15_000 });
         await page.keyboard.press("Escape");
+        await expect.poll(() => toastsShown(page), { timeout: 15_000 }).toContainEqual(expect.stringMatching(/^Not started: .* needs the DSP-1 firmware$/));
         await expect(page.locator("#library")).toBeVisible();
-        await expect(page.locator(".neser-toast", { hasText: /^Not started: .* needs the DSP-1 firmware$/ })).toBeVisible();
         await expect(page.locator("#library-error")).toBeHidden();
     });
 
