@@ -1571,10 +1571,11 @@ mod tests {
 
         let mut console = autorun_gb_loop(&rom_path, hardware).console;
         let mut progress = Vec::new();
-        let updated = recalculate_console_checkpoint_crcs(&mut console, &mut file, |done, total| {
-            progress.push((done, total))
-        })
-        .expect("recalculate");
+        let updated =
+            recalculate_console_checkpoint_crcs(&mut console, &mut file, |done, total| {
+                progress.push((done, total))
+            })
+            .expect("recalculate");
         assert_eq!(updated, 3);
         assert_eq!(progress, vec![(1, 3), (2, 3), (3, 3)]);
         save_autorun_file(&autorun_path, &file, AutorunFormat::default(), None)
