@@ -38,10 +38,11 @@
 //!   for frames 64N+8 through 64N+71, N >= 1; level 0 from frame 1;
 //!   full-brightness hold to frame 1159; force-blank from frame 1160),
 //!   sampled mid-plateau at frame 64N+32. All 17 samples match Mesen2
-//!   pixel-exactly (approved goldens). Level 0 and force-blank both
-//!   render all-black, so those two goldens share a CRC by design.
+//!   pixel-exactly (approved goldens) and are taken from one power-on
+//!   run. Level 0 and force-blank both render all-black, so those two
+//!   goldens share a CRC by design.
 
-use super::rom_runner::{RunConfig, RunOracle, run_rom_with_oracle};
+use super::rom_runner::{RunConfig, RunOracle, run_rom_screen_crcs, run_rom_with_oracle};
 use std::fs;
 use std::path::Path;
 
@@ -51,29 +52,23 @@ const COLORMATH_ROOT: &str = "roms/snes/automated_tests/snes_test_roms/neser-col
 /// margin as the neser-obj suite.
 const SAMPLE_FRAME: u32 = 66;
 
-fn run_colormath_screen_crc(file: &str, label: &str, sample_frame: u32, expected_crc: u32) {
+fn run_colormath_screen_crc(file: &str, expected_crc: u32) {
     let path = Path::new(COLORMATH_ROOT).join(file);
     let rom = fs::read(&path)
         .unwrap_or_else(|err| panic!("failed to read ROM {}: {err}", path.display()));
-    let name = if label.is_empty() {
-        file.to_string()
-    } else {
-        let stem = file.trim_end_matches(".sfc");
-        format!("{stem}-{label}.sfc")
-    };
     let result = run_rom_with_oracle(
         &rom,
-        &name,
+        file,
         "neser_color_math_tests",
         RunConfig::new(2_000_000_000, 0),
         RunOracle::ScreenCrc {
-            frames: sample_frame,
+            frames: SAMPLE_FRAME,
             expected_crc,
         },
     );
     assert_eq!(
         result.screen_crc32, expected_crc,
-        "{name}: rendered screen at frame {sample_frame} no longer matches \
+        "{file}: rendered screen at frame {SAMPLE_FRAME} no longer matches \
          the Mesen2-approved golden CRC (got 0x{:08X}); if this is an \
          intentional rendering change, re-approve the golden per \
          README-SNES.md",
@@ -89,7 +84,7 @@ mod tests {
         ($name:ident, $file:expr, $crc:expr) => {
             #[test]
             fn $name() {
-                run_colormath_screen_crc($file, "", SAMPLE_FRAME, $crc);
+                run_colormath_screen_crc($file, $crc);
             }
         };
     }
@@ -116,33 +111,60 @@ mod tests {
     colormath_test!(window_clip, "cm-window-clip.sfc", 0xEF59_1B0E);
     colormath_test!(layer_masks, "win-layer-masks.sfc", 0x822C_63E8);
 
-    macro_rules! brightness_test {
-        ($name:ident, $label:expr, $sample_frame:expr, $crc:expr) => {
-            #[test]
-            fn $name() {
-                run_colormath_screen_crc("brightness-steps.sfc", $label, $sample_frame, $crc);
-            }
-        };
-    }
+    /// `brightness-steps.sfc` samples as (label, frame, golden CRC): one
+    /// mid-plateau sample per INIDISP brightness level (level N is shown for
+    /// frames 64N+8 through 64N+71; frame 64N+32 has at least 24 frames of
+    /// margin on both sides), plus the force-blank cut.
+    const BRIGHTNESS_SAMPLES: [(&str, u32, u32); 17] = [
+        ("l00", 32, 0x6E8D_8520),
+        ("l01", 96, 0x0755_F8F8),
+        ("l02", 64 * 2 + 32, 0xE0BF_8749),
+        ("l03", 64 * 3 + 32, 0x8C14_E8EE),
+        ("l04", 64 * 4 + 32, 0x808D_D75B),
+        ("l05", 64 * 5 + 32, 0x0A3C_27FC),
+        ("l06", 64 * 6 + 32, 0xA51D_1A04),
+        ("l07", 64 * 7 + 32, 0xB707_E4FC),
+        ("l08", 64 * 8 + 32, 0x7722_8A91),
+        ("l09", 64 * 9 + 32, 0x9930_6105),
+        ("l10", 64 * 10 + 32, 0x9CC8_1CA6),
+        ("l11", 64 * 11 + 32, 0x9B79_2FD3),
+        ("l12", 64 * 12 + 32, 0x383C_3B27),
+        ("l13", 64 * 13 + 32, 0x8188_1AE6),
+        ("l14", 64 * 14 + 32, 0x9AB3_879C),
+        ("l15", 64 * 15 + 32, 0x5A5B_F43E),
+        ("fblank", 1184, 0x6E8D_8520),
+    ];
 
-    // One mid-plateau sample per INIDISP brightness level (level N is
-    // shown for frames 64N+8 through 64N+71; frame 64N+32 has at least
-    // 24 frames of margin on both sides), plus the force-blank cut.
-    brightness_test!(brightness_level_0, "l00", 32, 0x6E8D_8520);
-    brightness_test!(brightness_level_1, "l01", 96, 0x0755_F8F8);
-    brightness_test!(brightness_level_2, "l02", 64 * 2 + 32, 0xE0BF_8749);
-    brightness_test!(brightness_level_3, "l03", 64 * 3 + 32, 0x8C14_E8EE);
-    brightness_test!(brightness_level_4, "l04", 64 * 4 + 32, 0x808D_D75B);
-    brightness_test!(brightness_level_5, "l05", 64 * 5 + 32, 0x0A3C_27FC);
-    brightness_test!(brightness_level_6, "l06", 64 * 6 + 32, 0xA51D_1A04);
-    brightness_test!(brightness_level_7, "l07", 64 * 7 + 32, 0xB707_E4FC);
-    brightness_test!(brightness_level_8, "l08", 64 * 8 + 32, 0x7722_8A91);
-    brightness_test!(brightness_level_9, "l09", 64 * 9 + 32, 0x9930_6105);
-    brightness_test!(brightness_level_10, "l10", 64 * 10 + 32, 0x9CC8_1CA6);
-    brightness_test!(brightness_level_11, "l11", 64 * 11 + 32, 0x9B79_2FD3);
-    brightness_test!(brightness_level_12, "l12", 64 * 12 + 32, 0x383C_3B27);
-    brightness_test!(brightness_level_13, "l13", 64 * 13 + 32, 0x8188_1AE6);
-    brightness_test!(brightness_level_14, "l14", 64 * 14 + 32, 0x9AB3_879C);
-    brightness_test!(brightness_level_15, "l15", 64 * 15 + 32, 0x5A5B_F43E);
-    brightness_test!(brightness_force_blank, "fblank", 1184, 0x6E8D_8520);
+    /// All 17 brightness samples from one power-on run; a mismatch names
+    /// every failing level by its label.
+    #[test]
+    fn brightness_steps_every_level_and_force_blank() {
+        let file = "brightness-steps.sfc";
+        let path = Path::new(COLORMATH_ROOT).join(file);
+        let rom = fs::read(&path)
+            .unwrap_or_else(|err| panic!("failed to read ROM {}: {err}", path.display()));
+        let frames: Vec<u32> = BRIGHTNESS_SAMPLES.iter().map(|s| s.1).collect();
+        let actual = run_rom_screen_crcs(
+            &rom,
+            file,
+            "neser_color_math_tests",
+            RunConfig::new(2_000_000_000, 0),
+            &frames,
+        );
+        let failures: Vec<String> = BRIGHTNESS_SAMPLES
+            .iter()
+            .zip(&actual)
+            .filter(|((_, _, want), (_, got))| want != got)
+            .map(|((label, frame, want), (_, got))| {
+                format!("{label} (frame {frame}): expected 0x{want:08X}, got 0x{got:08X}")
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{file}: rendered screen no longer matches the Mesen2-approved golden \
+             CRC at {}; if this is an intentional rendering change, re-approve the \
+             golden per README-SNES.md",
+            failures.join("; ")
+        );
+    }
 }
