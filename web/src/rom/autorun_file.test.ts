@@ -162,3 +162,20 @@ it("Given no state or one that is not JSON, Then the run counts as an NES run, a
     expect(parseAutorunFile(new TextEncoder().encode(JSON.stringify(file))).system).toBe("nes");
     expect(parseAutorunFile(new TextEncoder().encode(JSON.stringify({ version: 3, frames: [], checkpoints: [] }))).system).toBe("nes");
 });
+
+// ── a Game Boy Advance run (nr-gghl.2) ────────────────────────────────────────
+
+/** A run whose last checkpoint holds `stateBytes` exactly. */
+function runWithStateBytes(stateBytes: number[]): Uint8Array {
+    const file = { version: 3, frames: [{ player1: 0, player2: 0, repeat: 60 }], checkpoints: [{ frame_index: 59, screen_crc: 0, state_bytes: stateBytes }] };
+    return new TextEncoder().encode(JSON.stringify(file));
+}
+
+it("Given a packed state in the last checkpoint, Then the run is a Game Boy Advance run, the only web console that packs its states", () => {
+    const packed = [..."NSZ1"].map((c) => c.charCodeAt(0)).concat([0x78, 0x01, 0x02]);
+    expect(parseAutorunFile(runWithStateBytes(packed)).system).toBe("gba");
+});
+
+it("Given a plain Game Boy Advance state, Then the run is a Game Boy Advance run", () => {
+    expect(parseAutorunFile(runWithState({ version: 1, cpu: {}, bus: { ewram: [0, 0], iwram: [] } })).system).toBe("gba");
+});

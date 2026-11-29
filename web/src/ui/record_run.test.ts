@@ -29,6 +29,19 @@ function gbRunBytes(busType: "Dmg" | "Cgb"): Uint8Array {
     return new TextEncoder().encode(JSON.stringify(file));
 }
 
+const FUSION: RecordGame = { title: "Metroid Fusion", romName: "Metroid Fusion.gba", fileBase: "Metroid Fusion", fps: 60, system: "gba" };
+
+/** A 30-second run recorded on a Game Boy Advance, whose checkpoint state is packed (nr-gghl.2). */
+function gbaRunBytes(): Uint8Array {
+    const state = [..."NSZ1"].map((c) => c.charCodeAt(0)).concat([0x78, 0x01]);
+    const file = {
+        version: 3,
+        frames: [{ player1: 0, player2: 0, repeat: 30 * 60 }],
+        checkpoints: [{ frame_index: 599, screen_crc: 0, state_bytes: state }],
+    };
+    return new TextEncoder().encode(JSON.stringify(file));
+}
+
 describe("the times", () => {
     it("Given seconds, When shown as a clock, Then it is mm:ss padded", () => {
         expect(clock(83)).toBe("01:23");
@@ -80,7 +93,7 @@ describe("why the Record button is greyed", () => {
     });
 
     it("Given another system or a bundled game, Then the tip lists where recording works", () => {
-        const tip = "Recording works for NES, Game Boy and Game Boy Color games opened from a file.";
+        const tip = "Recording works for NES, Game Boy, Game Boy Color and Game Boy Advance games opened from a file.";
         expect(recordUnavailable({ ...ok, recordable: false })).toBe(tip);
         expect(recordUnavailable({ ...ok, fromFile: false })).toBe(tip);
     });
@@ -461,6 +474,58 @@ describe("a run from another console (nr-516e.2)", () => {
         await choose("tetris.autorun", gbRunBytes("Cgb"));
         expect(body().querySelector('[data-tone="warn"]')).toBeNull();
         expect(body().querySelector('[data-tone="err"]')).toBeNull();
+    });
+
+    // ── the Game Boy Advance (nr-gghl.2) ──
+
+    it("Given an NES run while a Game Boy Advance game runs, Then it is refused in red", async () => {
+        const { run } = setup(bytesOf, FUSION);
+        run.open();
+        await choose("Zelda.autorun", runBytes(30, [10]));
+        expectRefused("This run was recorded on an NES game, so it can’t be replayed on a Game Boy Advance game.");
+        expect(text()).toContain("Zelda.autorun · 0:30");
+    });
+
+    it("Given a Game Boy run while a Game Boy Advance game runs, Then it is refused in red", async () => {
+        const { run } = setup(bytesOf, FUSION);
+        run.open();
+        await choose("Tetris.autorun", gbRunBytes("Dmg"));
+        expectRefused("This run was recorded on a Game Boy game, so it can’t be replayed on a Game Boy Advance game.");
+    });
+
+    it("Given a Game Boy Advance run while a Game Boy Color game runs, Then it is refused in red", async () => {
+        const { run } = setup(bytesOf, CRYSTAL);
+        run.open();
+        await choose("Minish Cap.autorun", gbaRunBytes());
+        expectRefused("This run was recorded on a Game Boy Advance game, so it can’t be replayed on a Game Boy Color game.");
+    });
+
+    it("Given a Game Boy Advance run while an NES game runs, Then it is refused in red", async () => {
+        const { run } = setup();
+        run.open();
+        await choose("Minish Cap.autorun", gbaRunBytes());
+        expectRefused("This run was recorded on a Game Boy Advance game, so it can’t be replayed on an NES game.");
+    });
+
+    it("Given a Game Boy Advance run of another game, Then the amber warning names its .gba and it can be replayed", async () => {
+        const { run, deps } = setup(bytesOf, FUSION);
+        run.open();
+        const bytes = gbaRunBytes();
+        await choose("Other.autorun", bytes);
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
+        expect(body().querySelector('[data-tone="warn"]')!.textContent).toBe("⚠ This run was recorded on Other.gba. It may not play correctly on Metroid Fusion.");
+        expect(text()).toContain("Keep recording when the replay ends");
+        button("▶ Replay")!.click();
+        expect(deps.replay).toHaveBeenCalledWith(bytes, null, false);
+    });
+
+    it("Given the Game Boy Advance game's own run, Then there is no warning and no refusal", async () => {
+        const { run } = setup(bytesOf, FUSION);
+        run.open();
+        await choose("Metroid Fusion.autorun", gbaRunBytes());
+        expect(body().querySelector('[data-tone="warn"]')).toBeNull();
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
+        expect(button("▶ Replay")!.disabled).toBe(false);
     });
 });
 

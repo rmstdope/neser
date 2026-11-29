@@ -66,19 +66,19 @@ export function resetDiscards(core: RunCore): boolean {
 
 /**
  * Why a run cannot be recorded or replayed now, or null when it can. `recordable` is whether the
- * running game's console records runs: the NES, the Game Boy and the Game Boy Color.
+ * running game's console records runs: the NES, the Game Boy, the Game Boy Color and the Game Boy Advance.
  */
 export function recordUnavailable(s: { game: boolean; recordable: boolean; fromFile: boolean; together: boolean }): string | null {
     if (s.together) return "Not while playing together.";
     if (!s.game) return "Start a game to record or replay a run.";
-    if (!s.recordable || !s.fromFile) return "Recording works for NES, Game Boy and Game Boy Color games opened from a file.";
+    if (!s.recordable || !s.fromFile) return "Recording works for NES, Game Boy, Game Boy Color and Game Boy Advance games opened from a file.";
     return null;
 }
 
-const CONSOLE_NAME: Record<RunSystem, string> = { nes: "an NES", gb: "a Game Boy", cgb: "a Game Boy Color" };
-const RUN_EXTENSION: Record<RunSystem, string> = { nes: ".nes", gb: ".gb", cgb: ".gbc" };
+const CONSOLE_NAME: Record<RunSystem, string> = { nes: "an NES", gb: "a Game Boy", cgb: "a Game Boy Color", gba: "a Game Boy Advance" };
+const RUN_EXTENSION: Record<RunSystem, string> = { nes: ".nes", gb: ".gb", cgb: ".gbc", gba: ".gba" };
 /** The Game Boy and the Game Boy Color count as one console: a run plays on either. */
-const family = (system: RunSystem) => (system === "nes" ? "nes" : "gb");
+const family = (system: RunSystem) => (system === "cgb" ? "gb" : system);
 
 /** Why a run recorded on `run` cannot play on `game`'s console, or null when it can. */
 export function otherConsole(run: RunSystem, game: RunSystem): string | null {
@@ -88,13 +88,14 @@ export function otherConsole(run: RunSystem, game: RunSystem): string | null {
 
 /**
  * The ROM a run was recorded on, named from its file name and console ("Mario.autorun" on the
- * NES → "Mario.nes"), or null when that is the running game's ROM. A Game Boy run is the game's
- * own whatever its extension, since either Game Boy may have played a Game Boy game.
+ * NES → "Mario.nes", on the Game Boy Advance → "Mario.gba"), or null when that is the running
+ * game's ROM. A Game Boy run is the game's own whatever its extension, since either Game Boy may
+ * have played a Game Boy game.
  */
 function recordedOnOther(fileName: string, run: RunSystem, game: RecordGame): string | null {
     const base = fileName.replace(/\.autorun$/i, "");
     const named = base + RUN_EXTENSION[run];
-    if (run === "nes") return named.toLowerCase() === game.romName.toLowerCase() ? null : named;
+    if (family(run) !== "gb") return named.toLowerCase() === game.romName.toLowerCase() ? null : named;
     const gameBase = game.romName.replace(/\.(gb|gbc|cgb)$/i, "");
     return base.toLowerCase() === gameBase.toLowerCase() ? null : named;
 }

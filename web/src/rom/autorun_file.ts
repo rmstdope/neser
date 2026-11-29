@@ -25,23 +25,30 @@ export type AutorunFileInfo = {
  * The consoles a run can be recorded on: the hardware, not the web console that ran it, so the
  * Game Boy Color is its own (the console table's `gb` runs both Game Boys).
  */
-const RUN_SYSTEMS = ["nes", "gb", "cgb"] as const;
+const RUN_SYSTEMS = ["nes", "gb", "cgb", "gba"] as const;
 export type RunSystem = (typeof RUN_SYSTEMS)[number];
 
+/** The prefix of a checkpoint state stored deflated (`platform::autorun::PACKED_STATE_MAGIC`). */
+const PACKED_STATE_MAGIC = [..."NSZ1"].map((c) => c.charCodeAt(0));
+
 /**
- * The console a run was recorded on, from the state its last checkpoint saved: a Game Boy state
- * names its console in `bus.bus_type`; any other run, every one saved before the Game Boy could
- * record included, is an NES run. The file format carries no system of its own.
+ * The console a run was recorded on, from the state its last checkpoint saved: a packed state is a
+ * Game Boy Advance one, the only web console that packs its states (nr-gghl.2); a plain Game Boy
+ * Advance state holds `bus.ewram`; a Game Boy state names its console in `bus.bus_type`; any other
+ * run, every one saved before the Game Boy could record included, is an NES run. The file format
+ * carries no system of its own.
  */
 function runSystem(checkpoints: unknown[]): RunSystem {
     const last = checkpoints[checkpoints.length - 1] as { state_bytes?: unknown } | undefined;
     const bytes = last?.state_bytes;
     if (!Array.isArray(bytes) || bytes.length === 0) return "nes";
+    if (PACKED_STATE_MAGIC.every((b, i) => bytes[i] === b)) return "gba";
     try {
         const state = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes as number[])));
-        const busType = (state as { bus?: { bus_type?: unknown } } | null)?.bus?.bus_type;
-        if (busType === "Dmg") return "gb";
-        if (busType === "Cgb") return "cgb";
+        const bus = (state as { bus?: { bus_type?: unknown; ewram?: unknown } } | null)?.bus;
+        if (bus?.bus_type === "Dmg") return "gb";
+        if (bus?.bus_type === "Cgb") return "cgb";
+        if (bus?.ewram !== undefined) return "gba";
     } catch {
         // Not a JSON state: no Game Boy state, so an NES run.
     }
