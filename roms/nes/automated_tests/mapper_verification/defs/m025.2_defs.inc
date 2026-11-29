@@ -13,7 +13,7 @@
 
 PRG_ROM_16K   = 4        ; 64KB = 4 × 16KB (= 8 × 8KB banks)
 CHR_ROM_8K    = 2        ; 16KB = 16 × 1KB banks
-PRG_RAM_SHIFT = 0        ; No PRG-RAM for test
+PRG_RAM_SHIFT = 7        ; 8KB for status byte protocol
 CHR_RAM_SHIFT = 0
 
 ; Capability flags
