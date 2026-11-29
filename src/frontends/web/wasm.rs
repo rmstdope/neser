@@ -1179,7 +1179,7 @@ mod tests {
         // WasmNes::set_button and the GB/GBA/SNES set_button take platform ids.
         assert_eq!(row("w", "nes", "pad")[0].button, 4);
         assert_eq!(row("y", "snes", "pad")[0].button, 10); // X
-        assert_eq!(row("b", "gba", "pad")[0].button, 9); // R
+        assert_eq!(row("e", "gba", "pad")[0].button, 9); // R
         // WasmNes::set_snes_button takes its own order: 0=B, 1=Y, …, 8=A, 9=X, 10=L, 11=R.
         assert_eq!(row("r", "nes", "snesPad")[0].button, 0); // B
         assert_eq!(row("t", "nes", "snesPad")[0].button, 8); // A
