@@ -26,9 +26,10 @@ pub struct WebConsole<E: Emulator> {
     /// game keeps it, since a recording is armed before its game loads so that it starts at
     /// power-on.
     autorun: Option<WasmAutorunState>,
-    /// What the player holds on pads 1 and 2 while a replay holds them instead, or while a
-    /// press waits for the next frame ([`Self::hold_player_button`]); `None` when the pads are
-    /// the player's. Given back the moment the run's input stops (nr-edea).
+    /// What the player holds, as a run's frame holds it ([`Self::joypads`]), while a replay
+    /// holds the pads instead, or while a press waits for the next frame
+    /// ([`Self::hold_player_button`]); `None` when the pads are the player's. Given back the
+    /// moment the run's input stops (nr-edea).
     player_pads: Option<[u8; 2]>,
 }
 
@@ -187,10 +188,7 @@ impl<E: Emulator> WebConsole<E> {
         if self.autorun.is_none() {
             return (0, 0);
         }
-        (
-            self.core.get_joypad_button_states(1),
-            self.core.get_joypad_button_states(2),
-        )
+        self.core.autorun_input()
     }
 
     fn end_autorun_frame(&mut self, (player1, player2): (u8, u8)) {
@@ -250,16 +248,17 @@ impl<E: Emulator> WebConsole<E> {
         }
     }
 
+    /// The pads as a run's frame holds them: the core's two autorun bytes, which on the SNES
+    /// are player 1's twelve buttons and elsewhere joypads 1 and 2 (nr-u0d4).
     fn joypads(&self) -> [u8; 2] {
-        [
-            self.core.get_joypad_button_states(1),
-            self.core.get_joypad_button_states(2),
-        ]
+        let (player1, player2) = self.core.autorun_input();
+        [player1, player2]
     }
 
+    /// Puts a run's frame on the pads: the inverse of [`Self::joypads`]. On the SNES it also
+    /// releases the second controller, which a run does not record.
     fn set_joypads(&mut self, [player1, player2]: [u8; 2]) {
-        self.core.set_joypad_button_states(1, player1);
-        self.core.set_joypad_button_states(2, player2);
+        self.core.apply_autorun_input(player1, player2);
     }
 
     /// Arms a recording: every frame from now on is recorded, until [`Self::stop_autorun`].
@@ -1263,5 +1262,94 @@ mod tests {
         for pixel in rgba.as_chunks::<4>().0 {
             assert_eq!(pixel, &[0, 0, 0, 0xFF]);
         }
+    }
+
+    // ── nr-u0d4: a SNES run is player 1's twelve buttons, as the desktop records it ──
+
+    /// SNES platform button ids (`crate::snes::input::button_from_id`) and core ports.
+    const SNES_A: u8 = 0;
+    const SNES_START: u8 = 3;
+    const SNES_LEFT: u8 = 6;
+    const SNES_L: u8 = 8;
+    const SNES_Y: u8 = 11;
+    const SNES_PLAYER1: u8 = 0;
+    const SNES_PLAYER2: u8 = 1;
+
+    fn snes_rom() -> Vec<u8> {
+        crate::snes::test_support::minimal_lorom(b"AUTORUN")
+    }
+
+    fn web_snes() -> WebConsole<crate::snes::console::Snes> {
+        WebConsole::new(crate::snes::console::Snes::new(
+            crate::snes::test_support::snes_test_app_context(),
+        ))
+    }
+
+    /// Records two frames: player 1 holds A and L, then Left and Y, while player 2 holds
+    /// Start throughout; returns the saved run.
+    fn record_snes() -> Vec<u8> {
+        let mut web = web_snes();
+        web.start_autorun_recording();
+        web.load_rom(&snes_rom(), "game.sfc").expect("loads");
+        let press = |web: &mut WebConsole<_>, port, id, pressed| {
+            web.with_player_pads(|snes: &mut crate::snes::console::Snes| {
+                snes.set_button(port, id, pressed)
+            })
+        };
+        press(&mut web, SNES_PLAYER2, SNES_START, true);
+        press(&mut web, SNES_PLAYER1, SNES_A, true);
+        press(&mut web, SNES_PLAYER1, SNES_L, true);
+        web.run_until_frame_ready();
+        press(&mut web, SNES_PLAYER1, SNES_A, false);
+        press(&mut web, SNES_PLAYER1, SNES_L, false);
+        press(&mut web, SNES_PLAYER1, SNES_LEFT, true);
+        press(&mut web, SNES_PLAYER1, SNES_Y, true);
+        web.run_until_frame_ready();
+        web.stop_autorun()
+    }
+
+    /// Player 1's twelve buttons as the core's autorun input packs them: the eight
+    /// NES-convention buttons, then L, R, X and Y in bits 0..=3.
+    const SNES_FRAME0: (u8, u8) = (1 << SNES_A, 0b0001);
+    const SNES_FRAME1: (u8, u8) = (1 << SNES_LEFT, 0b1000);
+
+    #[test]
+    fn a_snes_replay_plays_player_1s_twelve_buttons_as_recorded() {
+        let run = record_snes();
+        let mut web = web_snes();
+        web.load_rom(&snes_rom(), "game.sfc").expect("loads");
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        web.run_until_frame_ready();
+        assert_eq!(web.core().autorun_input(), SNES_FRAME0, "frame 0");
+        web.run_until_frame_ready();
+        assert_eq!(web.core().autorun_input(), SNES_FRAME1, "frame 1");
+        assert_eq!(
+            web.core().get_joypad_button_states(SNES_PLAYER2),
+            0,
+            "player 2 is not recorded, so a replay holds it released"
+        );
+    }
+
+    #[test]
+    fn during_a_snes_replay_player_1s_presses_do_not_reach_the_core() {
+        let run = record_snes();
+        let mut web = web_snes();
+        web.load_rom(&snes_rom(), "game.sfc").expect("loads");
+        web.load_autorun_playback(&run, None, true).expect("plays");
+        web.run_until_frame_ready();
+        for (port, id) in [(SNES_PLAYER1, SNES_START), (SNES_PLAYER1, SNES_Y)] {
+            web.with_player_pads(|snes| snes.set_button(port, id, true));
+        }
+        web.with_player_pads(|snes| snes.set_button(SNES_PLAYER2, SNES_A, true));
+        assert_eq!(web.core().autorun_input(), SNES_FRAME0, "the run's input");
+        assert_eq!(web.core().get_joypad_button_states(SNES_PLAYER2), 0);
+        web.run_until_frame_ready();
+        assert_eq!(web.core().autorun_input(), SNES_FRAME1, "the run's input");
+        web.run_until_frame_ready();
+        assert_eq!(
+            web.core().autorun_input(),
+            (1 << SNES_START, 0b1000),
+            "once the run's input stops, player 1 holds what they pressed during it"
+        );
     }
 }
