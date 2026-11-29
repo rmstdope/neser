@@ -13,9 +13,9 @@ pub(crate) use utils::{
 };
 #[allow(unused_imports)]
 pub use utils::{
-    BINARY_MAGIC, PACKED_STATE_MAGIC, autorun_path_for_rom, backup_autorun_file,
-    convert_autorun_file, crc32, load_autorun_file, pack_state, save_autorun_file, trim_recording,
-    unpack_state,
+    BINARY_MAGIC, PACKED_STATE_MAGIC, autorun_from_bytes, autorun_path_for_rom, autorun_to_bytes,
+    backup_autorun_file, convert_autorun_file, crc32, load_autorun_file, pack_state,
+    save_autorun_file, trim_recording, unpack_state,
 };
 mod replay;
 #[cfg(feature = "native")]
