@@ -335,7 +335,7 @@ mod tests {
         }
     }
 
-    /// $A000–$BFFF uses MMC3 R7 (unaffected by prot_reg).
+    /// $A000–$BFFF uses MMC3 R7 (unaffected by the Extra Index Register).
     #[test]
     fn mmc3_r7_selects_a000_prg_bank() {
         let mut mapper = make_mapper();
@@ -359,22 +359,22 @@ mod tests {
         );
     }
 
-    // ── CHR banking – sprite bank A ($0000–$07FF) ────────────────────────────
+    // ── CHR banking – $0000–$07FF: Extra Data #0 XOR (MMC3 R0 >> 1) ────────────────────────────
 
-    /// Power-on: sprite_xor=0, R0=0 → 2KB bank 0 at $0000.
+    /// Power-on: Extra Data #0=0, R0=0 → 2KB bank 0 at $0000.
     #[test]
     fn power_on_chr_0000_maps_to_bank_0() {
         let mut mapper = make_mapper();
         assert_eq!(
             mapper.read_chr(0x0000),
             0,
-            "At power-on PPU $0000 must read CHR bank 0 (sprite_xor=0, R0=0)"
+            "At power-on PPU $0000 must read CHR bank 0 (Extra Data #0=0, R0=0)"
         );
     }
 
-    /// MMC3 R0 selects the base 2KB sprite bank A (even-aligned, no XOR).
+    /// MMC3 R0 selects the 2 KiB bank at $0000 (even-aligned, no XOR).
     #[test]
-    fn mmc3_r0_selects_sprite_bank_a_base() {
+    fn mmc3_r0_selects_0000_bank_base() {
         let mut mapper = make_mapper();
         // Set R0 = 4 (even-aligned): base 2KB = 4/2 = 2 → 1KB bank 4 at $0000
         mapper.write_prg(0x8000, 0b0000_0000); // select R0
@@ -391,31 +391,31 @@ mod tests {
         );
     }
 
-    /// sprite_xor XORs the 2KB bank index from R0 for the $0000–$07FF region.
+    /// Extra Data #0 XORs the 2KB bank index from R0 for the $0000–$07FF region.
     #[test]
-    fn sprite_xor_modifies_0000_chr_bank() {
+    fn extra_data_0_xors_0000_chr_bank() {
         let mut mapper = make_mapper();
         // R0 = 8 → base 2KB bank = 8/2 = 4
         mapper.write_prg(0x8000, 0b0000_0000); // R0
         mapper.write_prg(0x8001, 8);
 
-        // Set sprite mode (prot_reg bit5=0), cpu_latch = 6
-        // sprite_xor = 6 → actual 2KB bank = 4 XOR 6 = 2 → 1KB bank 4
-        mapper.write_prg(0x6000, 0x00); // prot_reg: mode=sprite (bit5=0)
-        mapper.write_prg(0x6001, 0x06); // cpu_latch = 6 (any write in $6000-$FFFF)
-        mapper.read_prg_open_bus(0x6000, 0xFF); // trigger protection read → sprite_xor=6
+        // Set Extra Index R=0, latch = 6
+        // Extra Data #0 = 6 → actual 2KB bank = 4 XOR 6 = 2 → 1KB bank 4
+        mapper.write_prg(0x6000, 0x00); // Extra Index R=0
+        mapper.write_prg(0x6001, 0x06); // latch = 6 (any write in $6000-$FFFF)
+        mapper.read_prg_open_bus(0x6000, 0xFF); // trigger the read → Extra Data #0=6
 
         // 2KB bank = 4 XOR 6 = 2; 1KB bank at $0000 = 2*2 = 4
         assert_eq!(
             mapper.read_chr(0x0000),
             4,
-            "With R0=8, sprite_xor=6: 2KB bank=(8/2)^6=2, 1KB bank=4 at $0000"
+            "With R0=8, Extra Data #0=6: 2KB bank=(8/2)^6=2, 1KB bank=4 at $0000"
         );
     }
 
-    // ── CHR banking – sprite bank B ($0800–$0FFF) ────────────────────────────
+    // ── CHR banking – $0800–$0FFF: Extra Data #1 bit 6 is CHR A18 ────────────────────────────
 
-    /// Power-on: sprite_or=0, R1=0 → bank 0 at $0800.
+    /// Power-on: Extra Data #1 = 0, R1 = 0 → bank 0 at $0800.
     #[test]
     fn power_on_chr_0800_maps_to_bank_0() {
         let mut mapper = make_mapper();
@@ -426,9 +426,9 @@ mod tests {
         );
     }
 
-    /// MMC3 R1 selects the base 2KB sprite bank B.
+    /// MMC3 R1 selects the 2 KiB bank at $0800.
     #[test]
-    fn mmc3_r1_selects_sprite_bank_b_base() {
+    fn mmc3_r1_selects_0800_bank_base() {
         let mut mapper = make_mapper();
         mapper.write_prg(0x8000, 0b0000_0001); // R1
         mapper.write_prg(0x8001, 10); // R1 = 10 (even-aligned → 10/2=5)
@@ -439,21 +439,21 @@ mod tests {
         );
     }
 
-    /// sprite_or (bit 7) XORs the 2KB bank index for $0800–$0FFF.
+    /// Extra Data #1 bit 6 (as bit 7) XORs the 2KB bank index for $0800–$0FFF.
     #[test]
-    fn sprite_or_bit7_flips_0800_chr_bank() {
+    fn extra_data_1_bit6_flips_0800_chr_a18() {
         let mut mapper = make_mapper();
         // R1 = 4 → base 2KB = 4/2 = 2
         mapper.write_prg(0x8000, 0b0000_0001); // R1
         mapper.write_prg(0x8001, 4);
 
-        // Set BG mode (bit5=1), cpu_latch with bit6 set → sprite_or = 0x80
-        // sprite_or = (0x40 << 1) = 0x80 → actual 2KB = 2 XOR 0x80 = 130
+        // Extra Index R=1, latch 0x40 → Extra Data #1 bit 6 set → CHR A18:
+        // (0x40 << 1) = 0x80 → actual 2KB = 2 XOR 0x80 = 130
         // 130 % CHR_BANKS_1K/2 = 130 % 48 = 34 → 1KB bank = 68
-        mapper.write_prg(0x6000, 0x20); // prot_reg: mode=BG (bit5=1)
-        // Use $C000 (IRQ latch) to set cpu_latch without changing CHR registers
-        mapper.write_prg(0xC000, 0x40); // cpu_latch = 0x40 (bit6=1), prot_reg unchanged
-        mapper.read_prg_open_bus(0x6000, 0xFF); // trigger → sprite_or=0x80, bg_chr=0
+        mapper.write_prg(0x6000, 0x20); // Extra Index R=1
+        // Use $C000 (IRQ latch) to set latch without changing CHR registers
+        mapper.write_prg(0xC000, 0x40); // latch = 0x40 (bit6=1), Extra Index unchanged
+        mapper.read_prg_open_bus(0x6000, 0xFF); // fills Extra Data #1 = 0x40
 
         let expected_2k = 2_usize ^ 0x80_usize; // = 130
         let chr_banks_2k = CHR_BANKS_1K / 2;
@@ -462,109 +462,109 @@ mod tests {
         assert_eq!(
             mapper.read_chr(0x0800),
             expected_1k,
-            "sprite_or=0x80 must XOR 2KB bank index for $0800"
+            "Extra Data #1 bit 6 must XOR bit 7 of the 2KB bank index for $0800"
         );
     }
 
-    // ── CHR banking – BG bank ($1000–$1FFF) ──────────────────────────────────
+    // ── CHR banking – $1000–$1FFF: Extra Data #1 bits 5:0 ──────────────────
 
-    /// Power-on: bg_chr=0 → 4KB BG bank 0 at $1000.
+    /// Power-on: Extra Data #1=0 → 4KB BG bank 0 at $1000.
     #[test]
     fn power_on_chr_1000_maps_to_bank_0() {
         let mut mapper = make_mapper();
         assert_eq!(
             mapper.read_chr(0x1000),
             0,
-            "At power-on PPU $1000 must read CHR bank 0 (bg_chr=0)"
+            "At power-on PPU $1000 must read CHR bank 0 (Extra Data #1=0)"
         );
     }
 
-    /// bg_chr selects the 4KB BG bank for $1000–$1FFF.
+    /// Extra Data #1 selects the 4KB BG bank for $1000–$1FFF.
     #[test]
-    fn bg_chr_selects_1000_bank() {
+    fn extra_data_1_selects_1000_bank() {
         let mut mapper = make_mapper();
-        // Set BG mode, cpu_latch = 5 → bg_chr = 5 & 0x3F = 5
+        // Set Extra Index R=1, latch = 5 → Extra Data #1 = 5 & 0x3F = 5
         // 4KB bank 5 → 1KB banks 20..23; $1000 → 1KB bank 20
-        mapper.write_prg(0x6000, 0x20); // BG mode
-        mapper.write_prg(0x8001, 0x05); // cpu_latch = 5, prot_reg unchanged
-        mapper.read_prg_open_bus(0x6000, 0xFF); // trigger → bg_chr=5
+        mapper.write_prg(0x6000, 0x20); // Extra Index R=1
+        mapper.write_prg(0x8001, 0x05); // latch = 5, Extra Index unchanged
+        mapper.read_prg_open_bus(0x6000, 0xFF); // trigger → Extra Data #1=5
 
         assert_eq!(
             mapper.read_chr(0x1000),
             20, // 4KB bank 5 → 1KB bank 20 (5*4=20)
-            "bg_chr=5 must map $1000 to 1KB CHR bank 20"
+            "Extra Data #1=5 must map $1000 to 1KB CHR bank 20"
         );
         assert_eq!(
             mapper.read_chr(0x1400),
             21, // 1KB bank 21
-            "bg_chr=5 must map $1400 to 1KB CHR bank 21"
+            "Extra Data #1=5 must map $1400 to 1KB CHR bank 21"
         );
         assert_eq!(
             mapper.read_chr(0x1800),
             22, // 1KB bank 22
-            "bg_chr=5 must map $1800 to 1KB CHR bank 22"
+            "Extra Data #1=5 must map $1800 to 1KB CHR bank 22"
         );
         assert_eq!(
             mapper.read_chr(0x1C00),
             23, // 1KB bank 23
-            "bg_chr=5 must map $1C00 to 1KB CHR bank 23"
+            "Extra Data #1=5 must map $1C00 to 1KB CHR bank 23"
         );
     }
 
-    /// bg_chr bits 5:0 only; bit 6 does not affect bg_chr.
+    /// Only Extra Data #1 bits 5:0 select the $1000 bank; bit 6 is CHR A18 at $0800.
     #[test]
-    fn bg_chr_masked_to_6_bits() {
+    fn extra_data_1_bits_5_0_select_1000_bank() {
         let mut mapper = make_mapper();
-        // cpu_latch = 0x47 = 0b0100_0111; bg_chr = 0x47 & 0x3F = 0x07
-        mapper.write_prg(0x6000, 0x20); // BG mode
-        mapper.write_prg(0x8001, 0x47); // cpu_latch = 0x47, prot_reg unchanged
+        // latch = 0x47 = 0b0100_0111; Extra Data #1 = 0x47 & 0x3F = 0x07
+        mapper.write_prg(0x6000, 0x20); // Extra Index R=1
+        mapper.write_prg(0x8001, 0x47); // latch = 0x47, Extra Index unchanged
         mapper.read_prg_open_bus(0x6000, 0xFF);
 
         // 4KB bank 7 → 1KB bank 28 at $1000
         assert_eq!(
             mapper.read_chr(0x1000),
             28,
-            "bg_chr = 0x47 & 0x3F = 7 → 1KB bank 28 at $1000"
+            "Extra Data #1 = 0x47 & 0x3F = 7 → 1KB bank 28 at $1000"
         );
     }
 
-    // ── Protection mechanism: sprite vs BG mode ───────────────────────────────
+    // ── NESdev §Extra Registers: the R bit picks the Extra Data Register ───────────────────────────────
 
-    /// When prot_reg bit5=0 (sprite mode), reading $6000 sets sprite_xor.
+    /// When Extra Index R=0, reading $6000 fills Extra Data #0.
     #[test]
-    fn protection_read_sprite_mode_sets_sprite_xor() {
+    fn read_with_index_r0_fills_extra_data_0() {
         let mut mapper = make_mapper();
-        mapper.write_prg(0x6000, 0x00); // prot_reg: sprite mode (bit5=0)
-        mapper.write_prg(0x6001, 0x07); // cpu_latch = 7
+        mapper.write_prg(0x6000, 0x00); // Extra Index R=0
+        mapper.write_prg(0x6001, 0x07); // latch = 7
         mapper.read_prg_open_bus(0x6000, 0); // trigger
 
-        // Verify sprite_xor was applied: R0=0 → base_2k=0; xor 7 → 2KB bank 7; 1KB bank 14
+        // Verify Extra Data #0 was applied: R0=0 → base_2k=0; xor 7 → 2KB bank 7; 1KB bank 14
         assert_eq!(
             mapper.read_chr(0x0000),
             14,
-            "sprite mode: sprite_xor=7 with R0=0 → 2KB bank 7 → 1KB bank 14"
+            "Extra Data #0=7 with R0=0 → 2KB bank 7 → 1KB bank 14"
         );
     }
 
-    /// When prot_reg bit5=1 (BG mode), reading $6000 sets bg_chr.
+    /// When Extra Index R=1, reading $6000 fills Extra Data #1.
     #[test]
-    fn protection_read_bg_mode_sets_bg_chr() {
+    fn read_with_index_r1_fills_extra_data_1() {
         let mut mapper = make_mapper();
-        mapper.write_prg(0x6000, 0x20); // prot_reg: BG mode (bit5=1)
-        mapper.write_prg(0x8001, 0x03); // cpu_latch = 3, prot_reg unchanged
+        mapper.write_prg(0x6000, 0x20); // Extra Index R=1
+        mapper.write_prg(0x8001, 0x03); // latch = 3, Extra Index unchanged
         mapper.read_prg_open_bus(0x6000, 0); // trigger
 
         // 4KB bank 3 → 1KB bank 12 at $1000
         assert_eq!(
             mapper.read_chr(0x1000),
             12,
-            "BG mode: bg_chr=3 → 4KB bank 3 → 1KB bank 12 at $1000"
+            "Extra Data #1=3 → 4KB bank 3 → 1KB bank 12 at $1000"
         );
     }
 
-    /// Protection read returns open bus value.
+    /// An extra-register read returns open bus value.
     #[test]
-    fn protection_read_returns_open_bus() {
+    fn extra_register_read_returns_open_bus() {
         let mapper = make_mapper();
         let open_bus = 0xAB;
         assert_eq!(
@@ -576,7 +576,7 @@ mod tests {
 
     /// $6000–$7FFF writes do not produce readable PRG-RAM.
     #[test]
-    fn protection_region_has_no_prg_ram() {
+    fn extra_register_window_has_no_prg_ram() {
         let mut mapper = make_mapper();
         mapper.write_prg(0x6000, 0xAA);
         assert_eq!(
@@ -785,9 +785,9 @@ mod tests {
         // Set up some state
         mapper.write_prg(0x8000, 0b0000_0110); // R6
         mapper.write_prg(0x8001, 3); // R6 = 3
-        mapper.write_prg(0x6000, 0x20); // BG mode
-        mapper.write_prg(0x6001, 0x05); // cpu_latch = 5
-        mapper.read_prg_open_bus(0x6000, 0); // trigger → bg_chr=5
+        mapper.write_prg(0x6000, 0x20); // Extra Index R=1
+        mapper.write_prg(0x6001, 0x05); // latch = 5
+        mapper.read_prg_open_bus(0x6000, 0); // trigger → Extra Data #1=5
 
         let snap = mapper.registers_snapshot();
 
@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(
             mapper2.read_chr(0x1000),
             mapper.read_chr(0x1000),
-            "CHR bg_chr state must survive snapshot round-trip"
+            "CHR Extra Data #1 state must survive snapshot round-trip"
         );
     }
 
@@ -863,19 +863,37 @@ mod tests {
 
     // ── Reset ─────────────────────────────────────────────────────────────────
 
+    /// MMC3 registers survive reset, A001's PRG-RAM enable among them, so a
+    /// board disabled before reset still ignores $6000–$7FFF reads after it.
     #[test]
-    fn reset_clears_protection_state() {
+    fn reset_keeps_a001_prg_ram_disabled() {
         let mut mapper = make_mapper();
-        mapper.write_prg(0x6000, 0x20); // BG mode
+        mapper.write_prg(0xA001, 0x00); // disabled
+        mapper.reset();
+        mapper.write_prg(0x6000, 0xE0); // R=1: ignored while disabled
+        mapper.write_prg(0xC000, 0x05); // latch = 5
+        mapper.read_prg_open_bus(0x6000, 0xFF);
+
+        assert_eq!(
+            mapper.read_chr(0x1000),
+            0,
+            "still disabled after reset: no fill"
+        );
+    }
+
+    #[test]
+    fn reset_clears_extra_registers() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x6000, 0x20); // Extra Index R=1
         mapper.write_prg(0x6001, 0x05);
-        mapper.read_prg_open_bus(0x6000, 0); // set bg_chr=5
+        mapper.read_prg_open_bus(0x6000, 0); // set Extra Data #1=5
 
         mapper.reset();
 
         assert_eq!(
             mapper.read_chr(0x1000),
             0,
-            "After reset bg_chr must be 0 → CHR bank 0 at $1000"
+            "After reset Extra Data #1 must be 0 → CHR bank 0 at $1000"
         );
     }
 }
