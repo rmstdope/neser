@@ -5,6 +5,7 @@
 //! declared and parsed in `platform::config`.
 
 use crate::nes::console::TimingMode;
+use crate::nes::cpu::BranchNmiRule;
 use crate::nes::input::ControllerType;
 use crate::nes::ppu::NesPalette;
 use bitflags::bitflags;
@@ -188,6 +189,9 @@ pub struct NesConfig {
     pub vertical_overscan: u8,
     /// Selected preset system (RGB) palette used for composite NTSC output.
     pub palette: NesPalette,
+    /// Debug: which rule the CPU follows for an NMI in a taken same-page branch's last
+    /// cycle (`--nes-debug-nmi-rule`, command line only). NESdev unless set (nr-dt39).
+    pub branch_nmi_rule: BranchNmiRule,
 }
 
 impl Default for NesConfig {
@@ -213,6 +217,7 @@ impl Default for NesConfig {
             horizontal_overscan: 0,
             vertical_overscan: 8,
             palette: NesPalette::default(),
+            branch_nmi_rule: BranchNmiRule::default(),
         }
     }
 }

@@ -36,6 +36,13 @@ pub(crate) const CLI_FLAGS: &[CliFlag] = &[
         has_value: true,
     },
     CliFlag {
+        flag: "--nes-debug-nmi-rule",
+        help: Some(
+            "Debug: NMI timing on a taken same-page branch, nesdev or mesen2 (default: nesdev); mesen2 matches Mesen2 for comparisons",
+        ),
+        has_value: true,
+    },
+    CliFlag {
         flag: "--nes-controller-port1",
         help: Some(
             "Controller type for port 1: joypad, snes-controller, snes-mouse, zapper, arkanoid, power-pad",
@@ -346,6 +353,18 @@ impl NesConfig {
                 format!(
                     "Invalid --nes-palette value: '{palette}'. Valid options are: {}",
                     NesPalette::config_id_list()
+                )
+            })?;
+        }
+
+        // Debug switch for comparisons with Mesen2 (nr-dt39)
+        if let Some(rule) =
+            crate::platform::config::parse_cli_string_arg(args, "--nes-debug-nmi-rule")
+        {
+            self.branch_nmi_rule = BranchNmiRule::from_cli_value(&rule).ok_or_else(|| {
+                format!(
+                    "Invalid --nes-debug-nmi-rule value: '{rule}'. Valid options are: {}",
+                    BranchNmiRule::CLI_VALUES
                 )
             })?;
         }
@@ -2884,6 +2903,61 @@ mod tests {
         ]);
         assert!(config.frontend.headless_capture.is_some());
         assert_eq!(config.nes.palette, NesPalette::Mesen);
+    }
+
+    #[test]
+    fn test_branch_nmi_rule_defaults_to_nesdev() {
+        let config = parse_config(vec!["neser".to_string(), "game.nes".to_string()]);
+        assert_eq!(config.nes.branch_nmi_rule, BranchNmiRule::Nesdev);
+    }
+
+    #[test]
+    fn test_cli_nes_debug_nmi_rule_takes_mesen2_in_either_spelling() {
+        let spaced = parse_config(vec![
+            "neser".to_string(),
+            "--nes-debug-nmi-rule".to_string(),
+            "mesen2".to_string(),
+            "game.nes".to_string(),
+        ]);
+        assert_eq!(spaced.nes.branch_nmi_rule, BranchNmiRule::Mesen2);
+        // compare_mesen2 passes it as one argument: --neser-arg=--nes-debug-nmi-rule=mesen2.
+        let joined = parse_config(vec![
+            "neser".to_string(),
+            "--headless".to_string(),
+            "--output".to_string(),
+            "shot.png".to_string(),
+            "--nes-debug-nmi-rule=MESEN2".to_string(),
+            "game.nes".to_string(),
+        ]);
+        assert_eq!(joined.nes.branch_nmi_rule, BranchNmiRule::Mesen2);
+    }
+
+    #[test]
+    fn test_cli_nes_debug_nmi_rule_nesdev() {
+        let config = parse_config(vec![
+            "neser".to_string(),
+            "--nes-debug-nmi-rule=nesdev".to_string(),
+            "game.nes".to_string(),
+        ]);
+        assert_eq!(config.nes.branch_nmi_rule, BranchNmiRule::Nesdev);
+    }
+
+    #[test]
+    fn test_cli_nes_debug_nmi_rule_invalid_names_the_rules() {
+        let result = config_new(vec![
+            "--nes-debug-nmi-rule".to_string(),
+            "bogus".to_string(),
+        ]);
+        assert_eq!(
+            result.unwrap_err(),
+            "Invalid --nes-debug-nmi-rule value: 'bogus'. Valid options are: nesdev, mesen2"
+        );
+    }
+
+    #[test]
+    fn test_help_lists_nes_debug_nmi_rule() {
+        let help = crate::platform::config::cli::help_text();
+        assert!(help.contains("--nes-debug-nmi-rule"), "help text:\n{help}");
     }
 
     #[test]

@@ -14614,6 +14614,21 @@ fn nmi_taken_after_one_instruction(
     zero_flag: bool,
     dots_before_vblank: u32,
 ) -> bool {
+    nmi_taken_after_one_instruction_under(
+        BranchNmiRule::Nesdev,
+        program,
+        zero_flag,
+        dots_before_vblank,
+    )
+}
+
+/// [`nmi_taken_after_one_instruction`] with the CPU under `rule`.
+fn nmi_taken_after_one_instruction_under(
+    rule: BranchNmiRule,
+    program: &[u8],
+    zero_flag: bool,
+    dots_before_vblank: u32,
+) -> bool {
     let (ppu, apu, memory) = create_test_memory();
     let mut cpu = Cpu::new(
         TimingMode::Ntsc,
@@ -14621,6 +14636,7 @@ fn nmi_taken_after_one_instruction(
         Rc::clone(&ppu),
         Rc::clone(&apu),
     );
+    cpu.set_branch_nmi_rule(rule);
     let mut prg_rom = vec![0xEA; 0x4000];
     prg_rom[0x3FFA] = 0x00; // NMI vector -> $9000
     prg_rom[0x3FFB] = 0x90;
@@ -14684,4 +14700,115 @@ fn test_taken_branch_without_page_cross_delays_nmi_like_a_two_cycle_instruction(
         nmi_arrives_in_second_cycle,
         "the sweep must include an NMI that first appears in the second cycle"
     );
+}
+
+#[test]
+fn test_taken_branch_without_page_cross_takes_nmi_at_once_under_mesen2_rule() {
+    // Mesen2's BranchRelative delays only IRQ on a taken same-page branch, so an NMI that
+    // first appears during the branch's last cycle is taken straight after it, as after
+    // a three-cycle LDA zp. The debug switch for comparisons with Mesen2 (nr-dt39).
+    const BEQ_TAKEN_SAME_PAGE: &[u8] = &[0xF0, 0x00];
+    const NOP: &[u8] = &[0xEA];
+    const LDA_ZP: &[u8] = &[0xA5, 0x00];
+
+    let mut rules_differ = false;
+    for dots in 0..=30 {
+        let mesen2 = nmi_taken_after_one_instruction_under(
+            BranchNmiRule::Mesen2,
+            BEQ_TAKEN_SAME_PAGE,
+            true,
+            dots,
+        );
+        let nesdev = nmi_taken_after_one_instruction(BEQ_TAKEN_SAME_PAGE, true, dots);
+        let after_lda = nmi_taken_after_one_instruction(LDA_ZP, true, dots);
+        assert_eq!(
+            mesen2, after_lda,
+            "vblank {dots} dots ahead: under Mesen2's rule a taken same-page branch takes \
+             NMI where a three-cycle instruction does"
+        );
+        let after_nop_mesen2 =
+            nmi_taken_after_one_instruction_under(BranchNmiRule::Mesen2, NOP, true, dots);
+        assert_eq!(
+            after_nop_mesen2,
+            nmi_taken_after_one_instruction(NOP, true, dots),
+            "vblank {dots} dots ahead: the rule changes nothing but taken same-page branches"
+        );
+        rules_differ |= mesen2 != nesdev;
+    }
+    assert!(
+        rules_differ,
+        "the sweep must include an NMI the two rules take at different times"
+    );
+}
+
+#[test]
+fn test_mesen2_rule_still_delays_irq_on_taken_same_page_branch() {
+    // Mesen2 keeps the IRQ delay (blargg cpu_interrupts_v2/5-branch_delays_irq), so the
+    // rule must not touch the IRQ latch.
+    for rule in [BranchNmiRule::Nesdev, BranchNmiRule::Mesen2] {
+        let (ppu, apu, memory) = create_test_memory();
+        let mut cpu = Cpu::new(TimingMode::Ntsc, memory, ppu, apu);
+        cpu.set_branch_nmi_rule(rule);
+        let mut prg_rom = vec![0xEA; 0x4000];
+        prg_rom[0] = 0xF0; // BEQ +0, taken, same page
+        prg_rom[1] = 0x00;
+        prg_rom[0x3FFC] = 0x00; // reset vector -> $8000
+        prg_rom[0x3FFD] = 0x80;
+        prg_rom[0x3FFE] = 0x00; // IRQ vector -> $A000
+        prg_rom[0x3FFF] = 0xA0;
+        let cartridge =
+            Cartridge::from_parts(prg_rom, vec![0; 0x2000], NametableLayout::Horizontal);
+        cpu.bus.borrow_mut().map_cartridge(cartridge);
+        cpu.reset(true);
+        cpu.p |= FLAG_ZERO;
+        cpu.p &= !FLAG_INTERRUPT;
+        cpu.delayed_i_flag = None;
+        // Assert IRQ during the branch's last cycle: the skipped latch misses it.
+        cpu.skip_interrupt_latch_this_cycle = true;
+        cpu.set_irq_pending(true);
+        cpu.after_cpu_cycle(false);
+        assert!(
+            !cpu.run_irq,
+            "{rule:?}: the IRQ latch is still skipped on a taken same-page branch's last cycle"
+        );
+    }
+}
+
+#[test]
+fn test_branch_nmi_rule_defaults_to_nesdev() {
+    let (ppu, apu, memory) = create_test_memory();
+    let cpu = Cpu::new(TimingMode::Ntsc, memory, ppu, apu);
+    assert_eq!(cpu.branch_nmi_rule(), BranchNmiRule::Nesdev);
+    assert_eq!(BranchNmiRule::default(), BranchNmiRule::Nesdev);
+}
+
+#[test]
+fn test_branch_nmi_rule_is_a_setting_kept_across_reset_and_state_load() {
+    let (ppu, apu, memory) = create_test_memory();
+    let mut cpu = Cpu::new(TimingMode::Ntsc, memory, ppu, apu);
+    let cartridge = Cartridge::from_parts(
+        vec![0xEA; 0x4000],
+        vec![0; 0x2000],
+        NametableLayout::Horizontal,
+    );
+    cpu.bus.borrow_mut().map_cartridge(cartridge);
+    cpu.set_branch_nmi_rule(BranchNmiRule::Mesen2);
+    let state = cpu.capture_state();
+    cpu.reset(true);
+    assert_eq!(cpu.branch_nmi_rule(), BranchNmiRule::Mesen2);
+    cpu.restore_state(&state);
+    assert_eq!(cpu.branch_nmi_rule(), BranchNmiRule::Mesen2);
+}
+
+#[test]
+fn test_branch_nmi_rule_from_cli_value() {
+    assert_eq!(
+        BranchNmiRule::from_cli_value("nesdev"),
+        Some(BranchNmiRule::Nesdev)
+    );
+    assert_eq!(
+        BranchNmiRule::from_cli_value("Mesen2"),
+        Some(BranchNmiRule::Mesen2)
+    );
+    assert_eq!(BranchNmiRule::from_cli_value("bogus"), None);
 }

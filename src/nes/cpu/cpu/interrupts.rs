@@ -5,14 +5,20 @@ impl Cpu {
         self.interrupt_stack.last().copied()
     }
 
-    pub(super) fn end_cpu_cycle_latch_interrupt_lines(&mut self) {
-        // Capture previous-cycle state, then update
-        // edge/level detections based on the current end-of-cycle line status.
-
+    /// Latch the NMI line at the end of a CPU cycle: the edge detector's half of
+    /// [`Self::end_cpu_cycle_latch_interrupt_lines`].
+    pub(super) fn latch_nmi_line(&mut self) {
         self.prev_need_nmi = self.nmi_pending;
         if self.ppu.borrow_mut().poll_nmi() {
             self.nmi_pending = true;
         }
+    }
+
+    pub(super) fn end_cpu_cycle_latch_interrupt_lines(&mut self) {
+        // Capture previous-cycle state, then update
+        // edge/level detections based on the current end-of-cycle line status.
+
+        self.latch_nmi_line();
 
         self.prev_run_irq = self.run_irq;
 
