@@ -16,7 +16,9 @@
 //! each frame verified pixel-identical to a frame-skip-free Mesen2
 //! capture (a phase regression cannot slip past three spread samples).
 
-use super::rom_runner::{RunConfig, RunOracle, run_rom_with_oracle};
+use super::rom_runner::{
+    RunConfig, RunOracle, assert_screen_crcs, run_rom_screen_crcs, run_rom_with_oracle,
+};
 use std::fs;
 use std::path::Path;
 
@@ -49,6 +51,23 @@ mod tests {
              README-SNES.md",
             result.screen_crc32
         );
+    }
+
+    /// Runs an animated demo once and asserts the golden CRC at every
+    /// sampled `(frame, CRC)` pair, naming each frame that no longer matches.
+    fn run_mode7_screen_crc_frames(file: &str, expected: &[(u32, u32)]) {
+        let path = Path::new(UNDISBELIEVER_PPU_MODE7_ROOT).join(file);
+        let rom = fs::read(&path)
+            .unwrap_or_else(|err| panic!("failed to read ROM {}: {err}", path.display()));
+        let frames: Vec<u32> = expected.iter().map(|(frame, _)| *frame).collect();
+        let actual = run_rom_screen_crcs(
+            &rom,
+            file,
+            "undisbeliever_ppu_mode7_tests",
+            RunConfig::new(400_000_000, 0),
+            &frames,
+        );
+        assert_screen_crcs(file, expected, &actual);
     }
 
     macro_rules! undisbeliever_ppu_mode7_test {
@@ -87,40 +106,19 @@ mod tests {
         0x01C0_A94F
     );
 
-    undisbeliever_ppu_mode7_test!(
-        vmain_mode7_tilemap_columns_f120,
-        "vmain-mode7-tilemap-columns.sfc",
-        120,
-        0x3E99_C9A3
-    );
-    undisbeliever_ppu_mode7_test!(
-        vmain_mode7_tilemap_columns_f360,
-        "vmain-mode7-tilemap-columns.sfc",
-        360,
-        0x548F_9743
-    );
-    undisbeliever_ppu_mode7_test!(
-        vmain_mode7_tilemap_columns_f600,
-        "vmain-mode7-tilemap-columns.sfc",
-        600,
-        0xCED9_9433
-    );
-    undisbeliever_ppu_mode7_test!(
-        vmain_mode7_tilemap_rows_f120,
-        "vmain-mode7-tilemap-rows.sfc",
-        120,
-        0x2B58_4F59
-    );
-    undisbeliever_ppu_mode7_test!(
-        vmain_mode7_tilemap_rows_f360,
-        "vmain-mode7-tilemap-rows.sfc",
-        360,
-        0xA41A_4CC7
-    );
-    undisbeliever_ppu_mode7_test!(
-        vmain_mode7_tilemap_rows_f600,
-        "vmain-mode7-tilemap-rows.sfc",
-        600,
-        0x0ED7_C208
-    );
+    #[test]
+    fn vmain_mode7_tilemap_columns() {
+        run_mode7_screen_crc_frames(
+            "vmain-mode7-tilemap-columns.sfc",
+            &[(120, 0x3E99_C9A3), (360, 0x548F_9743), (600, 0xCED9_9433)],
+        );
+    }
+
+    #[test]
+    fn vmain_mode7_tilemap_rows() {
+        run_mode7_screen_crc_frames(
+            "vmain-mode7-tilemap-rows.sfc",
+            &[(120, 0x2B58_4F59), (360, 0xA41A_4CC7), (600, 0x0ED7_C208)],
+        );
+    }
 }
