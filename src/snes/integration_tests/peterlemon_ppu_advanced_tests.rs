@@ -39,7 +39,9 @@
 //!   write scheduling, which fixed its 4-px rightmost-column leak,
 //!   closing #3038).
 
-use super::rom_runner::{InputEvent, RunConfig, RunOracle, run_rom_with_oracle};
+use super::rom_runner::{
+    InputEvent, RunConfig, RunOracle, assert_screen_crcs, run_rom_screen_crcs, run_rom_with_oracle,
+};
 use crate::snes::input::SnesButton;
 use std::fs;
 use std::path::Path;
@@ -136,50 +138,40 @@ mod tests {
         );
     }
 
-    peterlemon_advanced_test!(
-        starwars_f120,
-        "SNES-PPU-Mode7/StarWars/StarWars.sfc",
-        120,
-        0x534A_F4DD
-    );
-
-    // Mesen2-approved golden, 0-px (#3050). The Logo phase advances its Mode 7 zoom once
-    // per NMI from a `$4210` poll loop; NESER's HDMA `SyncEndDma` pad used a fixed 8-clock
-    // CPU cycle instead of the upcoming access's speed, which pushed that 6-clock poll read
-    // two clocks past the 4-clock RDNMI hold window and dropped one zoom step per frame.
-    // Before the fix the crawl was 38 frames behind by f365 (1289 px here, 222 px at f600).
-    peterlemon_advanced_test!(
-        starwars_f360,
-        "SNES-PPU-Mode7/StarWars/StarWars.sfc",
-        360,
-        0xFE54_B575
-    );
-
-    // Mesen2-approved golden, 0-px (#3050) -- see `starwars_f360`.
-    peterlemon_advanced_test!(
-        starwars_f600,
-        "SNES-PPU-Mode7/StarWars/StarWars.sfc",
-        600,
-        0xDF0A_88E6
-    );
-
-    // Mesen2-approved golden, 0-px (#3021). The Scroller/crawl phase starts around frame 1130;
-    // f1200 and f1500 sample it at two spread-out points, completing the five-vector bar
-    // (f120/360/600/1200/1500) agreed during the #3021 investigation.
-    peterlemon_advanced_test!(
-        starwars_f1200,
-        "SNES-PPU-Mode7/StarWars/StarWars.sfc",
-        1200,
-        0xEF54_9E7F
-    );
-
-    // Mesen2-approved golden, 0-px (#3021) -- see `starwars_f1200`.
-    peterlemon_advanced_test!(
-        starwars_f1500,
-        "SNES-PPU-Mode7/StarWars/StarWars.sfc",
-        1500,
-        0xAA61_6763
-    );
+    /// StarWars runs without input, so one run is sampled at all five agreed
+    /// vectors (f120/360/600/1200/1500, from the #3021 investigation); every
+    /// golden is Mesen2-approved and 0-px.
+    #[test]
+    fn starwars() {
+        let file = "SNES-PPU-Mode7/StarWars/StarWars.sfc";
+        let path = Path::new(PETERLEMON_ROOT).join(file);
+        let rom = fs::read(&path)
+            .unwrap_or_else(|err| panic!("failed to read ROM {}: {err}", path.display()));
+        let expected = [
+            (120, 0x534A_F4DD),
+            // f360/f600 (#3050): the Logo phase advances its Mode 7 zoom once per NMI from a
+            // `$4210` poll loop; NESER's HDMA `SyncEndDma` pad used a fixed 8-clock CPU cycle
+            // instead of the upcoming access's speed, which pushed that 6-clock poll read two
+            // clocks past the 4-clock RDNMI hold window and dropped one zoom step per frame.
+            // Before the fix the crawl was 38 frames behind by f365 (1289 px at f360, 222 px
+            // at f600).
+            (360, 0xFE54_B575),
+            (600, 0xDF0A_88E6),
+            // f1200/f1500 (#3021): the Scroller/crawl phase starts around frame 1130; these
+            // sample it at two spread-out points.
+            (1200, 0xEF54_9E7F),
+            (1500, 0xAA61_6763),
+        ];
+        let frames: Vec<u32> = expected.iter().map(|(frame, _)| *frame).collect();
+        let actual = run_rom_screen_crcs(
+            &rom,
+            "StarWars.sfc",
+            "peterlemon_ppu_advanced_tests",
+            RunConfig::new(400_000_000, 0),
+            &frames,
+        );
+        assert_screen_crcs("StarWars.sfc", &expected, &actual);
+    }
 
     peterlemon_advanced_test!(
         perspective,

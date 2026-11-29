@@ -1003,7 +1003,7 @@ scratch:
 
   ```bash
   NESER_TRACE_CPU=2 NESER_TRACE_FROM=53605200 NESER_TRACE_TO=54900000 \
-    cargo test --no-default-features --lib starwars_f600 -- --ignored --nocapture
+    cargo test --no-default-features --lib starwars -- --ignored --nocapture
   ```
 
 - **Mesen2**: `Core/SNES/NeserBusLog.h` (a local, non-upstream hook) logs

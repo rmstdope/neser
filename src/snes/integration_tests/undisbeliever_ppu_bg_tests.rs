@@ -30,7 +30,9 @@
 //! CRC equals its no-remapping twin's previously approved golden (the demos
 //! draw the same screen through translated addresses).
 
-use super::rom_runner::{RunConfig, RunOracle, run_rom_with_oracle};
+use super::rom_runner::{
+    RunConfig, RunOracle, assert_screen_crcs, run_rom_screen_crcs, run_rom_with_oracle,
+};
 use std::fs;
 use std::path::Path;
 
@@ -72,6 +74,23 @@ mod tests {
              README-SNES.md",
             result.screen_crc32
         );
+    }
+
+    /// Runs an animated demo once and asserts the golden CRC at every
+    /// sampled `(frame, CRC)` pair, naming each frame that no longer matches.
+    fn run_ppu_bg_screen_crc_frames(file: &str, expected: &[(u32, u32)]) {
+        let path = Path::new(UNDISBELIEVER_PPU_BG_ROOT).join(file);
+        let rom = fs::read(&path)
+            .unwrap_or_else(|err| panic!("failed to read ROM {}: {err}", path.display()));
+        let frames: Vec<u32> = expected.iter().map(|(frame, _)| *frame).collect();
+        let actual = run_rom_screen_crcs(
+            &rom,
+            file,
+            "undisbeliever_ppu_bg_tests",
+            RunConfig::new(400_000_000, 0),
+            &frames,
+        );
+        assert_screen_crcs(file, expected, &actual);
     }
 
     macro_rules! undisbeliever_ppu_bg_test {
@@ -197,68 +216,29 @@ mod tests {
     // including vblanks that elapse while a long DMA is in flight (see
     // `Ppu::take_completed_frames`).
 
-    undisbeliever_ppu_bg_test!(
-        vmain_horizontal_scrolling_f120,
-        "vmain-horizontal-scrolling.sfc",
-        120,
-        0xA658_FD8B
-    );
+    #[test]
+    fn vmain_horizontal_scrolling() {
+        run_ppu_bg_screen_crc_frames(
+            "vmain-horizontal-scrolling.sfc",
+            &[(120, 0xA658_FD8B), (360, 0x4B94_FFD2), (600, 0xF4B9_4F56)],
+        );
+    }
 
-    undisbeliever_ppu_bg_test!(
-        vmain_horizontal_scrolling_f360,
-        "vmain-horizontal-scrolling.sfc",
-        360,
-        0x4B94_FFD2
-    );
+    #[test]
+    fn vmain_vertical_scrolling() {
+        run_ppu_bg_screen_crc_frames(
+            "vmain-vertical-scrolling.sfc",
+            &[(120, 0x0622_B19F), (360, 0x2B1C_23B9), (600, 0x9325_3E90)],
+        );
+    }
 
-    undisbeliever_ppu_bg_test!(
-        vmain_horizontal_scrolling_f600,
-        "vmain-horizontal-scrolling.sfc",
-        600,
-        0xF4B9_4F56
-    );
-
-    undisbeliever_ppu_bg_test!(
-        vmain_vertical_scrolling_f120,
-        "vmain-vertical-scrolling.sfc",
-        120,
-        0x0622_B19F
-    );
-
-    undisbeliever_ppu_bg_test!(
-        vmain_vertical_scrolling_f360,
-        "vmain-vertical-scrolling.sfc",
-        360,
-        0x2B1C_23B9
-    );
-
-    undisbeliever_ppu_bg_test!(
-        vmain_vertical_scrolling_f600,
-        "vmain-vertical-scrolling.sfc",
-        600,
-        0x9325_3E90
-    );
-
-    undisbeliever_ppu_bg_test!(
-        vmain_vertical_scrolling_2_rows_f120,
-        "vmain-vertical-scrolling-2-rows.sfc",
-        120,
-        0x9E07_7E8B
-    );
-
-    undisbeliever_ppu_bg_test!(
-        vmain_vertical_scrolling_2_rows_f360,
-        "vmain-vertical-scrolling-2-rows.sfc",
-        360,
-        0xC268_D0EB
-    );
-
-    undisbeliever_ppu_bg_test!(
-        vmain_vertical_scrolling_2_rows_f600,
-        "vmain-vertical-scrolling-2-rows.sfc",
-        600,
-        0xC1A0_6C42
-    );
+    #[test]
+    fn vmain_vertical_scrolling_2_rows() {
+        run_ppu_bg_screen_crc_frames(
+            "vmain-vertical-scrolling-2-rows.sfc",
+            &[(120, 0x9E07_7E8B), (360, 0xC268_D0EB), (600, 0xC1A0_6C42)],
+        );
+    }
 
     undisbeliever_ppu_bg_test!(
         textbuffer_hello_world,

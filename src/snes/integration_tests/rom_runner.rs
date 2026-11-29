@@ -282,6 +282,7 @@ pub(crate) fn run_rom(rom: &[u8], name: &str, config: RunConfig) -> RunResult {
         config,
         RunOracle::Marker,
         std::env::var_os("NESER_CAPTURE_SCREEN").is_some(),
+        &mut |_, _| {},
     )
 }
 
@@ -303,6 +304,7 @@ pub(crate) fn run_rom_with_oracle(
         config,
         oracle,
         std::env::var_os("NESER_CAPTURE_SCREEN").is_some(),
+        &mut |_, _| {},
     )
 }
 
@@ -342,6 +344,79 @@ pub(crate) fn assert_rom_screen_crc(
     );
 }
 
+/// Runs `rom` once from power-on and returns `(frame, screen CRC32)` for every
+/// frame in `frames` (non-empty, strictly ascending). The CRC at each frame is
+/// the one a separate [`RunOracle::ScreenCrc`] run to that frame would report,
+/// so a ROM that runs without input can be sampled at several frames for the
+/// cost of reaching the last. Under `NESER_CAPTURE_SCREEN` every sampled frame
+/// writes its own PNG (the file name carries the CRC). Panics naming the
+/// frames a run that ended early never reached.
+pub(crate) fn run_rom_screen_crcs(
+    rom: &[u8],
+    name: &str,
+    suite: &str,
+    config: RunConfig,
+    frames: &[u32],
+) -> Vec<(u32, u32)> {
+    assert!(
+        !frames.is_empty() && frames.windows(2).all(|pair| pair[0] < pair[1]),
+        "{name}: sample frames must be non-empty and strictly ascending, got {frames:?}"
+    );
+    let last = *frames.last().expect("checked non-empty above");
+    let capture_screen = std::env::var_os("NESER_CAPTURE_SCREEN").is_some();
+    let mut samples = Vec::with_capacity(frames.len());
+    run_rom_with_oracle_and_capture(
+        rom,
+        name,
+        suite,
+        config,
+        RunOracle::ScreenCrc {
+            frames: last,
+            expected_crc: 0,
+        },
+        false,
+        &mut |snes, frame| {
+            if frames.contains(&frame) {
+                let rgb = snes.screen_snapshot();
+                let crc = crate::platform::crc32::crc32(&[&rgb]);
+                maybe_write_capture_png(snes, name, suite, crc, capture_screen, &rgb);
+                samples.push((frame, crc));
+            }
+        },
+    );
+    let missing: Vec<u32> = frames[samples.len()..].to_vec();
+    assert!(
+        missing.is_empty(),
+        "{name}: sample frame(s) {missing:?} were never reached (the run ended first)"
+    );
+    samples
+}
+
+/// Asserts every `(frame, CRC)` sample in `actual` matches `expected`, and on
+/// a mismatch panics once, naming each failing frame with both CRCs.
+pub(crate) fn assert_screen_crcs(name: &str, expected: &[(u32, u32)], actual: &[(u32, u32)]) {
+    assert_eq!(
+        expected.iter().map(|(frame, _)| *frame).collect::<Vec<_>>(),
+        actual.iter().map(|(frame, _)| *frame).collect::<Vec<_>>(),
+        "{name}: sampled frames differ from the expected ones"
+    );
+    let failures: Vec<String> = expected
+        .iter()
+        .zip(actual)
+        .filter(|(want, got)| want.1 != got.1)
+        .map(|((frame, want), (_, got))| {
+            format!("frame {frame}: expected 0x{want:08X}, got 0x{got:08X}")
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{name}: rendered screen no longer matches the approved golden CRC at {}; \
+         if this is an intentional rendering change, re-approve the golden per \
+         README-SNES.md",
+        failures.join("; ")
+    );
+}
+
 fn run_rom_with_capture(
     rom: &[u8],
     name: &str,
@@ -355,6 +430,7 @@ fn run_rom_with_capture(
         config,
         RunOracle::Marker,
         capture_screen,
+        &mut |_, _| {},
     )
 }
 
@@ -397,6 +473,7 @@ fn run_rom_with_oracle_and_capture(
     config: RunConfig,
     oracle: RunOracle,
     capture_screen: bool,
+    on_frame: &mut dyn FnMut(&Snes, u32),
 ) -> RunResult {
     init_tracing_from_env();
 
@@ -490,6 +567,7 @@ fn run_rom_with_oracle_and_capture(
                 snes.load_state_bytes(&state)
                     .unwrap_or_else(|err| panic!("{name}: state restore failed: {err}"));
             }
+            on_frame(&snes, frames);
         }
 
         let pc = snes.cpu_pc_for_tests().unwrap_or(0);
@@ -1233,6 +1311,60 @@ mod tests {
         assert!(!result.passed);
         assert_eq!(result.exit_reason, RunExitReason::ScreenCrcFrame);
         assert_eq!(result.frames, 2);
+    }
+
+    #[test]
+    fn screen_crcs_match_single_frame_runs() {
+        // One run sampled at several frames must see exactly what a separate
+        // power-on run to each frame sees: the multi-frame tests rely on it.
+        let rom = pass_marker_rom();
+        let samples = run_rom_screen_crcs(
+            &rom,
+            "screen-crc-probe.sfc",
+            "rom_runner",
+            RunConfig::new(20_000_000, 0),
+            &[1, 2, 3],
+        );
+        let single: Vec<(u32, u32)> = [1, 2, 3]
+            .into_iter()
+            .map(|frames| {
+                let result = run_rom_with_oracle(
+                    &rom,
+                    "screen-crc-probe.sfc",
+                    "rom_runner",
+                    RunConfig::new(20_000_000, 0),
+                    RunOracle::ScreenCrc {
+                        frames,
+                        expected_crc: 0,
+                    },
+                );
+                assert_eq!(result.exit_reason, RunExitReason::ScreenCrcFrame);
+                (frames, result.screen_crc32)
+            })
+            .collect();
+        assert_eq!(samples, single);
+    }
+
+    #[test]
+    #[should_panic(expected = "frame 7: expected 0x00000002, got 0x00000009")]
+    fn assert_screen_crcs_names_every_failing_frame() {
+        assert_screen_crcs(
+            "demo.sfc",
+            &[(5, 0x1), (7, 0x2), (9, 0x3)],
+            &[(5, 0x1), (7, 0x9), (9, 0x3)],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "frame(s) [3] were never reached")]
+    fn screen_crcs_panic_naming_frames_the_run_never_reached() {
+        run_rom_screen_crcs(
+            &pass_marker_rom(),
+            "screen-crc-probe.sfc",
+            "rom_runner",
+            RunConfig::new(20_000_000, 2),
+            &[1, 3],
+        );
     }
 
     #[test]
