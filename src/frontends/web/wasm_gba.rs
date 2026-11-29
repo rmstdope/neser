@@ -31,7 +31,8 @@ impl WasmGba {
         let app_context: SharedAppContext =
             Rc::new(RefCell::new(AppContext::new_with_config(config)));
         WasmGba {
-            web: WebConsole::new(Gba::new(app_context)),
+            // A GBA save state is megabytes of JSON, so its runs keep it deflated (nr-gghl.2).
+            web: WebConsole::new(Gba::new(app_context)).pack_checkpoint_states(),
             frame_rgba_buffer: Vec::new(),
             frame_rgb_buffer: Vec::new(),
         }
