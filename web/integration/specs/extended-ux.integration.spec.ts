@@ -196,6 +196,8 @@ test.describe("Phase 3 extended UX", () => {
         const saved = await download;
         expect(saved.suggestedFilename()).toBe("dmg-acid2.autorun");
         const bytes = readFileSync(await saved.path());
+        // Saved in the desktop's binary form, so it also plays there (nr-ybmc).
+        expect(bytes.subarray(0, 6).toString("latin1")).toBe("NESRA3");
 
         await record.click();
         await chooseRun(page, "dmg-acid2.autorun", bytes);

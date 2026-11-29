@@ -2723,12 +2723,12 @@ function autorunFileBase(romName: string | undefined): string {
 
 /**
  * Trigger a browser download of an autorun recording.
- * @param {Uint8Array} bytes - The serialized AutorunFile JSON bytes.
+ * @param {Uint8Array} bytes - The run's file, in the binary form the desktop also saves (nr-ybmc).
  * @param {string|undefined} romName - ROM file name (used to derive the download file name).
  */
 function triggerAutorunDownload(bytes: Uint8Array, romName: string | undefined) {
     const fileName = `${autorunFileBase(romName)}.autorun`;
-    const blob = new Blob([bytes as BlobPart], { type: "application/json" });
+    const blob = new Blob([bytes as BlobPart], { type: "application/octet-stream" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
