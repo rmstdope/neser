@@ -1473,6 +1473,15 @@ function updateEmulationButtons() {
     updateGbHardwareNote();
 }
 
+/**
+ * Whether a GBA core starts past the BIOS intro. Only an integration test sets this flag, through
+ * an init script, so it can check the screen filters without waiting out the intro (nr-20cu);
+ * players always get the intro.
+ */
+function skipGbaBiosIntroForTests(): boolean {
+    return (window as { __neserSkipGbaBiosIntro?: unknown }).__neserSkipGbaBiosIntro === true;
+}
+
 /** Create a fresh emulator instance and update kind-dependent UI. */
 function createEmulatorInstance(kind: ConsoleKind): void {
     resetGamepadState();
@@ -1491,7 +1500,7 @@ function createEmulatorInstance(kind: ConsoleKind): void {
         gb.set_original_games_on_color(gbHardware === "cgb");
         emulator = { kind: "gb", inst: gb };
     } else if (kind === "gba") {
-        const gba = new WasmGba();
+        const gba = WasmGba.new_with_skip_bios_intro(skipGbaBiosIntroForTests());
         gba.set_color_correction(gbaColorCorrection);
         emulator = { kind: "gba", inst: gba };
     } else if (kind === "snes") {
