@@ -1188,6 +1188,28 @@ mod tests {
         assert_eq!(wasm.get_expansion_port(), "playchoice10");
     }
 
+    /// nr-r1ki: a frame the debugger holds does not run, so a run neither replays nor records
+    /// it; before, each held frame still took a frame of the replay and recorded one.
+    #[test]
+    fn a_frame_the_debugger_holds_is_not_part_of_the_run() {
+        let mut rom = vec![0u8; 16 + 16384 + 8192];
+        rom[0..4].copy_from_slice(b"NES\x1A");
+        rom[4] = 1; // 1 * 16KB PRG
+        rom[5] = 1; // 1 * 8KB CHR
+        let mut wasm = WasmNes::new();
+        let cart = Cartridge::load_from_file(&rom, "nrom.nes", None).expect("the ROM loads");
+        wasm.web.core_mut().insert_cartridge(cart);
+        wasm.web.core_mut().reset(true);
+        wasm.web.start_autorun_recording();
+
+        wasm.debugger_open();
+        wasm.run_until_frame_ready();
+        assert_eq!(wasm.web.autorun_frame_index(), 0, "held: nothing recorded");
+        wasm.debugger_continue();
+        wasm.run_until_frame_ready();
+        assert_eq!(wasm.web.autorun_frame_index(), 1);
+    }
+
     /// nr-use, failed on web: Vs. Duck Hunt needs a coin, and key 6 inserts one on desktop.
     /// The web shell reaches the core only through `WasmNes`, so it must offer the same
     /// coin insert: one call pulses coin slot 1 ($4016 bit 5) for four frames, as Mesen2.

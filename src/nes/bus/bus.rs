@@ -810,8 +810,12 @@ impl Bus {
         true
     }
 
-    /// Get joypad button states as a u8 bitmask (for autorun recording).
-    /// Returns 0 if the controller is not a joypad.
+    /// Get joypad button states as a u8 bitmask (for autorun recording): the buttons the
+    /// player holds on `port`, as [`Self::set_button`] takes them. On a VS System that is not
+    /// what the controller shows the game, since `set_button` swaps Start and Select and, on a
+    /// swapped cabinet, the ports of the other buttons; this undoes both, so a recorded mask
+    /// replays through `set_button` as it was pressed. Returns 0 if the controller is not a
+    /// joypad.
     pub fn get_joypad_button_states(&self, port: u8) -> u8 {
         if self.has_player34_serial_enabled() && (3..=4).contains(&port) {
             return self.four_score_extra_button_states.borrow()[(port - 3) as usize];
@@ -821,10 +825,27 @@ impl Bus {
             return 0;
         }
 
-        let controller = self.controllers[(port - 1) as usize].borrow();
-        let state = controller.capture_state();
+        let (is_vs, vs_swapped) = {
+            let config = self.app_context.borrow();
+            let cfg = config.config();
+            (Self::is_vs_system(cfg), cfg.nes.vs_controllers_swapped)
+        };
+        const START_SELECT: u8 = (1 << Button::Start as u8) | (1 << Button::Select as u8);
+        let other_port = if vs_swapped { 3 - port } else { port };
+        let start_select = self.physical_joypad_button_states(port) & START_SELECT;
+        let start_select = if is_vs {
+            ((start_select >> 1) & (1 << Button::Select as u8))
+                | ((start_select << 1) & (1 << Button::Start as u8))
+        } else {
+            start_select
+        };
+        (self.physical_joypad_button_states(other_port) & !START_SELECT) | start_select
+    }
 
-        match state {
+    /// The buttons controller `port` (1 or 2) shows the game, or 0 when it is not a joypad.
+    fn physical_joypad_button_states(&self, port: u8) -> u8 {
+        let controller = self.controllers[(port - 1) as usize].borrow();
+        match controller.capture_state() {
             crate::nes::input::ControllerState::Joypad(joypad_state) => joypad_state.button_states,
             _ => 0, // Not a joypad
         }
@@ -2981,6 +3002,52 @@ mod tests {
             bus.read(port_addr, false);
         }
         (bus.read(port_addr, false) & 0x01) != 0
+    }
+
+    /// Every button a player presses reads back as its own bit on its own port: the mask
+    /// autorun records is the one `Nes::set_joypad_button_states` replays through
+    /// `set_button`, which applies the VS remapping itself.
+    fn assert_joypad_states_read_back_logically(make_bus: fn() -> Bus) {
+        for port in 1..=2u8 {
+            for button in [
+                Button::A,
+                Button::B,
+                Button::Select,
+                Button::Start,
+                Button::Up,
+                Button::Down,
+                Button::Left,
+                Button::Right,
+            ] {
+                let mut bus = make_bus();
+                bus.set_button(port, button, true);
+                assert_eq!(
+                    bus.get_joypad_button_states(port),
+                    1 << (button as u8),
+                    "{button:?} on port {port}"
+                );
+                assert_eq!(
+                    bus.get_joypad_button_states(3 - port),
+                    0,
+                    "{button:?} on port {port}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn joypad_states_read_back_as_pressed() {
+        assert_joypad_states_read_back_logically(create_test_memory);
+    }
+
+    #[test]
+    fn vs_system_joypad_states_read_back_as_pressed() {
+        assert_joypad_states_read_back_logically(create_test_memory_with_vs_system);
+    }
+
+    #[test]
+    fn swapped_vs_system_joypad_states_read_back_as_pressed() {
+        assert_joypad_states_read_back_logically(create_test_memory_with_vs_system_swapped);
     }
 
     // --- Start↔Select swap (all VS games) ---

@@ -187,7 +187,8 @@ impl<E: Emulator> WebConsole<E> {
                 let state_bytes = self.core.save_state_bytes().unwrap_or_default();
                 state.record_checkpoint(self.core.screen_crc32(), state_bytes);
             }
-        } else {
+        } else if state.playback_checkpoint_due() {
+            // The CRC is taken only on a checkpoint's frame, one in an interval.
             state.check_playback_checkpoint(self.core.screen_crc32());
         }
     }
@@ -754,6 +755,16 @@ mod tests {
         let mut web = loaded_fake();
         web.load_autorun_playback(&run, None, false).expect("plays");
         assert_eq!(replay_to_the_end(&mut web), (1, 1));
+    }
+
+    #[test]
+    fn a_run_of_no_frames_replays_without_failing() {
+        let run = record(0);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert!(web.autorun_playback_finished());
+        web.run_until_frame_ready(); // the page draws one more frame before it stops
+        assert_eq!(web.autorun_frame_index(), 0);
     }
 
     #[test]
