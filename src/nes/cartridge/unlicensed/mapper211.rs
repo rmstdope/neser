@@ -8,7 +8,7 @@
 //! Mapper 211 is a variant of the J.Y. Company ASIC (mappers 90/209/211).
 //! Unlike mapper 90, the ROM-nametable jumper is NOT present, so extended
 //! (per-nametable CIRAM) mirroring is available via $D001 bit 3.  The outer
-//! PRG bank size is 512 KiB and $D003 has the layout of mappers 90 and 209.
+//! PRG bank size is 512 KiB, selected by $D003 as on mappers 90 and 209.
 //!
 //! Per NesDev, mapper 211 is a functional duplicate of mapper 209 with correct
 //! emulation (the distinction between 209 and 211 was a historical artefact).
@@ -40,7 +40,7 @@
 //! | $C006        | $F007  | IRQ XOR register                                    |
 //! | $D000        | $F803  | Mode select (PRG/CHR modes, PRG at $6000)           |
 //! | $D001        | $F803  | Mirroring / extended-mirroring enable ($D001 bit 3) |
-//! | $D003        | $F803  | Outer bank (the mapper 209 layout, [`Board209`])    |
+//! | $D003        | $F803  | Outer PRG bank (as mapper 209, [`Board209`])        |
 //!
 //! The ASIC is [`JyCompanyAsic`] in `jy_company.rs`; this file is the board wiring.
 

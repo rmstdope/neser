@@ -72,31 +72,20 @@ pub trait JyBoard {
     fn outer_windows(d003: u8) -> OuterWindows;
 }
 
-/// Mappers 035 / 090 / 160 / 209 / 211: a 512 KiB outer PRG bank. $D003:
+/// Mappers 090 / 160 / 209 / 211 (the $D003 layout the spec gives for 035/090/209/211):
+/// a 512 KiB outer PRG bank selected by $D003 bits 1-2 (PRG A19-A20).
 ///
-/// ```text
-/// 7654 3210
-/// ..Lc cPPC
-///   || |||+- C: 256 KiB outer CHR bank (CHR A18) when L=0, ignored when L=1
-///   || |++-- PP: 512 KiB outer PRG bank (PRG A19-A20)
-///   |+-+---- cc: 512 KiB outer CHR bank (CHR A19-A20)
-///   +------- L: 0 = mask $900x/$A00x to 256 KiB, 1 = to 512 KiB
-/// ```
+/// The CHR half of that register (bits 0 and 3-5) is not wired yet: CHR keeps the whole
+/// 16-bit bank number, as Mesen2 does until $D003 is first written.
 pub struct Board209;
 
 impl JyBoard for Board209 {
     fn outer_windows(d003: u8) -> OuterWindows {
-        let chr_512k = ((d003 as u16 >> 3) & 0x03) << 9;
-        let (chr_mask, chr_base) = if d003 & 0x20 == 0 {
-            (0x00FF, chr_512k | (d003 as u16 & 0x01) << 8)
-        } else {
-            (0x01FF, chr_512k)
-        };
         OuterWindows {
             prg_mask: 0x3F,
             prg_base: ((d003 >> 1) & 0x03) << 6,
-            chr_mask,
-            chr_base,
+            chr_mask: 0xFFFF,
+            chr_base: 0,
         }
     }
 }
@@ -811,7 +800,6 @@ mod tests {
             NametableLayout::Vertical,
         ));
         mapper.write_prg(0xD000, 0x18); // 1KB mode
-        mapper.write_prg(0xD003, 0x20); // mask CHR to 512 KiB instead of 256 KiB
         mapper.write_prg(0x9000, 0x00); // LSB = 0
         mapper.write_prg(0xA000, 0x01); // MSB = 1 → bank 256
         // Bank 256 marker = 256 >> 8 = 1; bank 0 marker = 0 >> 8 = 0
@@ -1354,31 +1342,18 @@ mod tests {
         }
     }
 
-    /// Spec, $D003 on mappers 035/090/209/211: bit 5 (L) "0: Mask $900x/$A00x to 256 KiB,
-    /// use C; 1: Mask $900x/$A00x to 512 KiB, ignore C", bit 0 (C) the 256 KiB outer CHR
-    /// bank, bits 3-4 the 512 KiB outer CHR bank (CHR A19-A20).
+    /// Spec: "3: 8 KiB banking, but with bank numbers bits 0-6 reversed" — the reversed
+    /// number is what the outer bank masks and what $6000 maps.
     #[test]
-    fn d003_selects_the_outer_chr_bank_on_mappers_90_209_211() {
-        let boards: [(&str, Box<dyn Mapper>); 3] = [
-            ("90", Box::new(spec_board::<Board209>(90, true))),
-            ("209", Box::new(spec_board::<Board209>(209, false))),
-            ("211", Box::new(spec_board::<Board211>(211, false))),
-        ];
-        // Each 1 KiB CHR page holds its page number >> 8.
-        for (board, mut m) in boards {
-            m.write_prg(0xD000, 0x18); // 1 KiB CHR mode
-            m.write_prg(0x9000, 0x00);
-            m.write_prg(0xA000, 0x01); // CHR bank 256
-            assert_eq!(m.read_chr(0x0000), 0, "mapper {board}: 256 KiB mask");
-            m.write_prg(0xD003, 0x01); // C=1
-            assert_eq!(m.read_chr(0x0000), 1, "mapper {board}: C selects A18");
-            m.write_prg(0xD003, 0x09); // C=1, outer 512 KiB bank 1
-            assert_eq!(m.read_chr(0x0000), 3, "mapper {board}: A19 with C");
-            m.write_prg(0xD003, 0x20); // L=1: 512 KiB mask
-            assert_eq!(m.read_chr(0x0000), 1, "mapper {board}: 512 KiB mask");
-            m.write_prg(0xD003, 0x29); // L=1, outer 512 KiB bank 1, C ignored
-            assert_eq!(m.read_chr(0x0000), 3, "mapper {board}: A19, C ignored");
-        }
+    fn prg_mode_3_reverses_bank_numbers_before_the_outer_bank_and_6000() {
+        on_every_board(|board, m, outer_pages| {
+            m.write_prg(0x8000, 0x40); // reversed: 1
+            m.write_prg(0x8003, 0x20); // reversed: 2
+            m.write_prg(0xD000, 0x83); // mode 3, last bank fixed, PRG at $6000
+            assert_eq!(m.read_prg(0x8000), 1, "mapper {board}");
+            assert_eq!(m.read_prg(0x6000), 2, "mapper {board}");
+            assert_eq!(m.read_prg(0xE000), outer_pages - 1, "mapper {board}");
+        });
     }
 
     /// Spec: mapper 211 "is a mere duplicate of INES Mapper 209 with correct emulation",
