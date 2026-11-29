@@ -3,9 +3,10 @@
  *
  * Adding a console to the web is one row here plus its wasm binding (and that binding's arm of
  * `ActiveEmulator` in app.ts). Its ROM extensions are not here: they are a row in Rust's
- * `platform::rom_extensions`, which reaches the page through the binding. Facts the core reports
- * at runtime — screen size, frame rate, the audio sample rate it is configured to — stay with the
- * binding and are not copied here.
+ * `platform::rom_extensions`, which reaches the page through the binding. Nor are the keys its
+ * players are shown: Rust renders them from `platform::key_bindings` (see player_keys.ts). Facts the
+ * core reports at runtime — screen size, frame rate, the audio sample rate it is configured to —
+ * stay with the binding and are not copied here.
  */
 
 export const CONSOLE_KINDS = ["nes", "gb", "gba", "snes"] as const;
@@ -25,8 +26,6 @@ export interface ConsoleProfile {
     filterFamily: "nes" | "gb" | "gba";
     /** The filter a game of this console starts on when the current one does not apply. */
     defaultFilter: string;
-    /** Keyboard bindings shown in the help overlay, one entry per player shown. */
-    playerKeyBindings: readonly string[];
     /** Whether the browser can save and load its state. */
     saveState: boolean;
     /** Whether every Start builds a new emulator instance, even for a game of the same console. */
@@ -37,19 +36,12 @@ export interface ConsoleProfile {
     colorCorrection: "never" | "color-only" | "always";
 }
 
-const PLAYER_1_KEYS = "W/A/S/D: D-Pad\nR: B\nT: A\n4: Select\n5: Start";
-const PLAYER_2_KEYS = "I/J/K/L: D-Pad\nO: B\nP: A\n9: Select\n0: Start";
-const AGB_KEYS = "W/A/S/D: D-Pad\nR: B\nT: A\nQ: L\nE: R\n4: Select\n5: Start";
-const SNES_KEYS = "W/A/S/D: D-Pad\nR: B\nT: A\nY: X\nG: Y\nQ: L\nE: R\n4: Select\n5: Start";
-const SNES_PLAYER_2_KEYS = "I/J/K/L: D-Pad\nP: B\nO: A\n9: Select\n0: Start";
-
 export const CONSOLES: Readonly<Record<ConsoleKind, ConsoleProfile>> = {
     nes: {
         frameFormat: "rgba",
         audio: { stereo: false, sampleScale: "nes" },
         filterFamily: "nes",
         defaultFilter: "ntsc",
-        playerKeyBindings: [PLAYER_1_KEYS, PLAYER_2_KEYS],
         saveState: true,
         freshInstanceOnStart: false,
         paletteButton: true,
@@ -60,7 +52,6 @@ export const CONSOLES: Readonly<Record<ConsoleKind, ConsoleProfile>> = {
         audio: { stereo: false, sampleScale: "gb" },
         filterFamily: "gb",
         defaultFilter: "gameboy",
-        playerKeyBindings: [PLAYER_1_KEYS],
         saveState: true,
         freshInstanceOnStart: false,
         paletteButton: true,
@@ -71,7 +62,6 @@ export const CONSOLES: Readonly<Record<ConsoleKind, ConsoleProfile>> = {
         audio: { stereo: true, sampleScale: "gba" },
         filterFamily: "gba",
         defaultFilter: "stock",
-        playerKeyBindings: [AGB_KEYS],
         saveState: false,
         freshInstanceOnStart: true,
         paletteButton: false,
@@ -82,7 +72,6 @@ export const CONSOLES: Readonly<Record<ConsoleKind, ConsoleProfile>> = {
         audio: { stereo: true, sampleScale: "gba" },
         filterFamily: "nes",
         defaultFilter: "stock",
-        playerKeyBindings: [SNES_KEYS, SNES_PLAYER_2_KEYS],
         saveState: true,
         freshInstanceOnStart: true,
         paletteButton: false,

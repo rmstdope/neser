@@ -1,10 +1,11 @@
-import { CONSOLES, type ConsoleKind } from "../console/consoles";
+import type { ConsoleKind } from "../console/consoles";
+import { playerKeyBindings } from "../console/player_keys";
 import { keyBindingRows } from "./settings_panel";
 
-/** The key text for one player of a console, as its row in the console table gives it. */
+/** The key text for one player of a console, as the key table renders it; empty before it is installed. */
 export function helpPadKeys(kind: ConsoleKind, player: number): string {
-    const players = CONSOLES[kind].playerKeyBindings;
-    return players[Math.min(player, players.length - 1)];
+    const players = playerKeyBindings(kind);
+    return players[Math.min(player, players.length - 1)] ?? "";
 }
 
 /** The shortcuts the keys and controls panel lists, in its words, with their keys as caps. */

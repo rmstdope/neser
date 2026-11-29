@@ -880,6 +880,41 @@ pub fn key_binding_table() -> js_sys::Array {
         .collect()
 }
 
+/// Each web console's joypad keys as the page shows them, one `"\n"`-joined text per keyboard
+/// player (`W/A/S/D: D-Pad\nR: B\n…`), rendered from `platform::key_bindings::KEY_BINDINGS`.
+pub fn web_player_key_texts() -> Vec<(&'static str, Vec<String>)> {
+    use crate::platform::emulator::SystemType;
+    use crate::platform::key_bindings::{Shell, pad_key_lines, pad_players};
+    [
+        SystemType::Nes,
+        SystemType::GameBoy,
+        SystemType::Gba,
+        SystemType::Snes,
+    ]
+    .into_iter()
+    .map(|console| {
+        let texts = pad_players(Shell::Web, console)
+            .into_iter()
+            .map(|player| pad_key_lines(Shell::Web, console, player).join("\n"))
+            .collect();
+        (console_key(console), texts)
+    })
+    .collect()
+}
+
+/// Every web console's key texts, as `[consoleKind, [player1Text, ...]]` arrays: what the
+/// Keys and controls panel and the Controls tab print.
+#[wasm_bindgen]
+pub fn player_key_table() -> js_sys::Array {
+    web_player_key_texts()
+        .into_iter()
+        .map(|(console, texts)| {
+            let texts: js_sys::Array = texts.iter().map(|text| JsValue::from_str(text)).collect();
+            js_sys::Array::of2(&JsValue::from_str(console), &texts)
+        })
+        .collect()
+}
+
 #[wasm_bindgen]
 pub fn gamepad_init_toast_message(gamepads_enabled: bool, detected_controllers: usize) -> String {
     shared_gamepad_init_toast_message(gamepads_enabled, detected_controllers)
@@ -963,190 +998,35 @@ mod tests {
         assert_eq!(row("5", "snes", "scopePause").len(), 1);
     }
 
-    // ── The Keys and controls panel against the key table (nr-ubcv) ──────────────
+    // ── The key texts the page shows, from the key table (nr-063h) ─────────────────
 
-    /// The text of the file whose `playerKeyBindings` the web Keys and controls panel prints.
-    /// Read at run time, not embedded: the file is not part of the published crate.
-    fn consoles_ts() -> String {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src/console/consoles.ts");
-        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
-    }
-
-    /// Where the panel's strings and `key_binding_table()` disagree, one line per difference;
-    /// empty when they agree. Only joypad (`pad`) rows are compared: they are what the panel
-    /// lists. A panel line or console entry this cannot read is a difference too, so a
-    /// reshaped consoles.ts fails here instead of passing with nothing compared.
-    fn panel_mismatches(source: &str, rows: &[WebKeyBinding]) -> Vec<String> {
-        // Indexed by `PadButton::id()`.
-        const BUTTONS: [&str; 12] = [
-            "A", "B", "Select", "Start", "Up", "Down", "Left", "Right", "L", "R", "X", "Y",
+    /// The page's Keys and controls panel and Controls tab print these, one text per player:
+    /// the web lines `platform::key_bindings` renders (whose tests pin the texts), for every
+    /// web console, NES and SNES with a second keyboard player.
+    #[test]
+    fn web_player_key_texts_are_the_key_tables_web_lines_per_player() {
+        use crate::platform::emulator::SystemType;
+        use crate::platform::key_bindings::{Player, Shell, pad_key_lines};
+        let web = |console, player| pad_key_lines(Shell::Web, console, player).join("\n");
+        let expected = vec![
+            (
+                "nes",
+                vec![
+                    web(SystemType::Nes, Player::One),
+                    web(SystemType::Nes, Player::Two),
+                ],
+            ),
+            ("gb", vec![web(SystemType::GameBoy, Player::One)]),
+            ("gba", vec![web(SystemType::Gba, Player::One)]),
+            (
+                "snes",
+                vec![
+                    web(SystemType::Snes, Player::One),
+                    web(SystemType::Snes, Player::Two),
+                ],
+            ),
         ];
-        // `W/A/S/D: D-Pad` names up, left, down and right, in that order.
-        const D_PAD: [u8; 4] = [4, 6, 5, 7];
-        let strings: std::collections::HashMap<&str, String> = source
-            .lines()
-            .filter_map(|line| {
-                let (name, value) = line.strip_prefix("const ")?.split_once(" = \"")?;
-                Some((name, value.strip_suffix("\";")?.replace("\\n", "\n")))
-            })
-            .collect();
-        let mut out = Vec::new();
-        for console in ["nes", "gb", "gba", "snes"] {
-            let header = format!("    {console}: {{");
-            let names: Vec<&str> = source
-                .lines()
-                .skip_while(|line| *line != header)
-                .take_while(|line| *line != "    },")
-                .find_map(|line| {
-                    line.trim()
-                        .strip_prefix("playerKeyBindings: [")?
-                        .strip_suffix("],")
-                })
-                .map(|list| list.split(", ").collect())
-                .unwrap_or_default();
-            if names.is_empty() {
-                out.push(format!(
-                    "{console}: cannot find playerKeyBindings on one line in its block of consoles.ts"
-                ));
-                continue;
-            }
-            let players = rows
-                .iter()
-                .filter(|r| r.console == console && r.input == "pad")
-                .map(|r| r.player as usize)
-                .max()
-                .unwrap_or(0);
-            if names.len() != players {
-                out.push(format!(
-                    "{console}: the panel lists {} player(s), but key_binding_table() binds \
-                     joypad keys for {players}",
-                    names.len()
-                ));
-            }
-            for (index, name) in names.iter().enumerate() {
-                let who = format!("{console} player {}", index + 1);
-                let Some(text) = strings.get(name) else {
-                    out.push(format!("{who}: cannot find the panel string `{name}`"));
-                    continue;
-                };
-                let bound: Vec<(&str, u8)> = rows
-                    .iter()
-                    .filter(|r| {
-                        r.console == console && r.input == "pad" && r.player as usize == index + 1
-                    })
-                    .map(|r| (r.key, r.button))
-                    .collect();
-                let mut shown: Vec<(String, u8)> = Vec::new();
-                for line in text.lines() {
-                    let pairs: Option<Vec<(String, u8)>> =
-                        line.split_once(": ").and_then(|(keys, button)| {
-                            let keys: Vec<String> =
-                                keys.split('/').map(str::to_lowercase).collect();
-                            if button == "D-Pad" && keys.len() == 4 {
-                                Some(keys.into_iter().zip(D_PAD).collect())
-                            } else {
-                                let id = BUTTONS.iter().position(|b| *b == button)? as u8;
-                                (keys.len() == 1).then(|| vec![(keys[0].clone(), id)])
-                            }
-                        });
-                    let Some(pairs) = pairs else {
-                        out.push(format!("{who}: cannot read the panel line `{line}`"));
-                        continue;
-                    };
-                    for (key, id) in pairs {
-                        if !bound.contains(&(key.as_str(), id)) {
-                            let actual: Vec<&str> = bound
-                                .iter()
-                                .filter(|(k, _)| *k == key)
-                                .map(|(_, b)| BUTTONS[*b as usize])
-                                .collect();
-                            let does = if actual.is_empty() {
-                                "binds nothing to it".to_string()
-                            } else {
-                                format!("binds it to {}", actual.join(", "))
-                            };
-                            out.push(format!(
-                                "{who}: the panel shows `{line}` for key {key}, but \
-                                 key_binding_table() {does}"
-                            ));
-                        }
-                        shown.push((key, id));
-                    }
-                }
-                for (key, id) in bound {
-                    if !shown.iter().any(|(k, i)| k == key && *i == id) {
-                        let button = BUTTONS[id as usize];
-                        out.push(format!(
-                            "{who}: key_binding_table() binds key {key} to {button}, but the \
-                             panel does not show `{}: {button}`",
-                            key.to_uppercase()
-                        ));
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// The panel and the keys the page applies are written in two places; this keeps them
-    /// in step. A change on one side only lands here, naming what differs.
-    #[test]
-    fn the_keys_panel_matches_the_core_key_table() {
-        let mismatches = panel_mismatches(&consoles_ts(), &web_key_binding_rows());
-        assert!(
-            mismatches.is_empty(),
-            "web/src/console/consoles.ts (the Keys and controls panel) and \
-             platform::key_bindings (what key_binding_table() gives the page) disagree:\n{}",
-            mismatches.join("\n")
-        );
-    }
-
-    #[test]
-    fn a_panel_key_changed_only_in_consoles_ts_is_named() {
-        let source = consoles_ts();
-        let doctored = source.replacen("R: B\\nT: A\\n4", "R: A\\nT: B\\n4", 1);
-        assert_ne!(doctored, source, "the NES player 1 string moved");
-        let report = panel_mismatches(&doctored, &web_key_binding_rows()).join("\n");
-        assert!(report.contains("nes player 1"), "{report}");
-        assert!(report.contains("`R: B`"), "{report}");
-    }
-
-    #[test]
-    fn a_binding_missing_from_the_panel_is_named() {
-        let rows: Vec<_> = web_key_binding_rows()
-            .into_iter()
-            .filter(|r| !(r.console == "snes" && r.key == "y"))
-            .collect();
-        let report = panel_mismatches(&consoles_ts(), &rows).join("\n");
-        assert!(report.contains("snes player 1"), "{report}");
-        assert!(report.contains("`Y: X`"), "{report}");
-    }
-
-    #[test]
-    fn a_console_list_this_cannot_read_is_named_for_its_own_console() {
-        let source = consoles_ts();
-        let doctored = source.replacen(
-            "playerKeyBindings: [PLAYER_1_KEYS],",
-            "playerKeyBindings: [\n            PLAYER_1_KEYS,\n        ],",
-            1,
-        );
-        assert_ne!(doctored, source, "gb's list moved");
-        let report = panel_mismatches(&doctored, &web_key_binding_rows()).join("\n");
-        assert!(
-            report.contains("gb: cannot find playerKeyBindings"),
-            "{report}"
-        );
-        assert!(!report.contains("gb player 1"), "{report}");
-    }
-
-    #[test]
-    fn an_unreadable_panel_line_is_reported() {
-        let source = consoles_ts();
-        let doctored = source.replacen("\\n4: Select", "\\n4 Select", 1);
-        assert_ne!(doctored, source);
-        let report = panel_mismatches(&doctored, &web_key_binding_rows()).join("\n");
-        assert!(report.contains("`4 Select`"), "{report}");
+        assert_eq!(web_player_key_texts(), expected);
     }
 
     #[test]

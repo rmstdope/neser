@@ -308,6 +308,8 @@ test.describe("Phase 3 extended UX", () => {
             if (gamepad) await expect(panel.locator("#help-pad .pad-gamepad")).toHaveText("Gamepad");
             for (const system of ["NES", "GBA", "SNES"]) {
                 await panel.locator("#help-chips button", { hasText: new RegExp(`^${system}( · Player 1)?$`) }).click();
+                // The pad is drawn once start-up has installed the key table; measure it only then.
+                await expect(panel.locator("#help-pad .pad-button").first()).toBeVisible();
                 const boxes = await panel.locator("#help-pad .pad-button, #help-pad .pad-gamepad").evaluateAll((els) =>
                     els.map((el) => {
                         const r = el.getBoundingClientRect();
