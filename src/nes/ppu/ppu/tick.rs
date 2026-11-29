@@ -63,9 +63,12 @@ pub(super) fn tick(ppu: &mut Ppu) {
 
     tick_timing(ppu);
     tick_vblank_and_nmi(ppu);
+    // The bus goes out before the fetches read it, so a mapper that switches banks on what it
+    // sees (mapper 165's MMC2-style latch) has done so by the read, as with `Memory::read_chr`
+    // notifying first before nr-42pa.
+    tick_bus(ppu);
     tick_background(ppu);
     tick_sprites(ppu);
-    tick_bus(ppu);
     tick_pixel_output(ppu);
     tick_delayed_updates(ppu);
 }
@@ -301,8 +304,11 @@ fn tick_background(ppu: &mut Ppu) {
 
         if pixel == DUMMY_NT_FETCH_1 || pixel == DUMMY_NT_FETCH_2 {
             // Two dummy nametable fetches at pixels 337 and 339
-            // (The NES PPU does these but they're not used)
+            // (The NES PPU does these but they're not used). Driven here rather than in
+            // `tick_bus`: the coarse X increment just above (dot 337) comes first.
             let v = ppu.registers.v();
+            ppu.drive_bus(0x2000 | (v & 0x0FFF), PpuBusAccess::NametableFetch);
+            let cartridge = &ppu.cartridge;
             let bg_pt = ppu.registers.bg_pattern_table_addr();
             ppu.background.fetch_nametable(v, bg_pt, |addr| {
                 ppu.memory.read_nametable_mapped(addr, cartridge)
@@ -482,21 +488,25 @@ fn tick_sprites(ppu: &mut Ppu) {
     }
 }
 
-/// Phase 4b: what the PPU puts on its address bus this dot (nr-42pa). This is the one place
+/// Phase 2b: what the PPU puts on its address bus this dot (nr-42pa). This is the one place
 /// a rendering dot changes the bus: `Ppu::drive_bus` keeps it, tells the mapper, and a $2007
-/// read during rendering refills its buffer from it (nr-6wgi). A fetch's address is on the
-/// bus for both of its dots; NESER drives it on the second, where the fetch reads it,
-/// because MMC3's IRQ timing is measured there (mmc3_test_2 4-scanline_timing fails a dot
-/// earlier). So: the nametable, attribute and two pattern fetches of each background tile at
-/// dots 8n+2, +4, +6 and +8; per sprite slot the garbage nametable and attribute fetches at
-/// 258+8k and 260+8k, and both pattern planes at 262+8k, low then high, as Mesen2 NesPpu.cpp
-/// LoadSprite fetches them; the dummy nametable fetches at 337 and 339; at dot 0 of a visible
-/// line, the pattern address of the tile the dot-339 fetch named (NESdev, PPU rendering,
-/// cycle 0; not at line 0 after an odd frame skipped the pre-render line's last dot), and v
-/// at dot 0 of the pre-render line. At the start of vblank (line 240, dot 1; Mesen2, after
-/// Visual NES) the bus goes back to v, so PPU A12 through vblank is bit 12 of v and MMC3 sees
-/// a vblank $2006/$2007 access as a rising edge only from there (nr-5ex). The register sites
-/// ($2001, $2006, $2007) drive it in `Ppu`.
+/// read during rendering refills its buffer from it (nr-6wgi). It runs before the fetch
+/// phases, so the mapper hears each address before it is read. A fetch's address is on the
+/// bus for both of its dots; NESER drives it on the second, where the fetch reads it, because
+/// MMC3's IRQ timing is measured there (mmc3_test_2 4-scanline_timing fails a dot earlier).
+/// So: the nametable, attribute and two pattern fetches of each background tile at dots
+/// 8n+2, +4, +6 and +8, from the v the fetch latched in its first dot; per sprite slot the
+/// garbage nametable and attribute fetches at 258+8k and 260+8k, and both pattern planes at
+/// 262+8k, low then high, as Mesen2 NesPpu.cpp LoadSprite fetches them, so the high plane
+/// goes out two dots before `fetch_sprite_pattern` reads it at 264+8k (A12 is the same for
+/// both planes); at dot 0 of a visible line, the
+/// pattern address of the tile the dot-339 fetch named (NESdev, PPU rendering, cycle 0; not
+/// at line 0 after an odd frame skipped the pre-render line's last dot), and v at dot 0 of
+/// the pre-render line. At the start of vblank (line 240, dot 1; Mesen2, after Visual NES)
+/// the bus goes back to v, so PPU A12 through vblank is bit 12 of v and MMC3 sees a vblank
+/// $2006/$2007 access as a rising edge only from there (nr-5ex). The register sites ($2001,
+/// $2006, $2007) drive it in `Ppu`, and the dummy nametable fetches at 337 and 339 drive it
+/// at their fetch site in `tick_background`, after that dot's coarse X increment.
 fn tick_bus(ppu: &mut Ppu) {
     let scanline = ppu.timing.scanline();
     let pixel = ppu.timing.pixel();
@@ -510,8 +520,11 @@ fn tick_bus(ppu: &mut Ppu) {
         return;
     }
     let v = ppu.registers.v();
-    let nametable = 0x2000 | (v & 0x0FFF);
-    let attribute = 0x23C0 | (v & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 0x07);
+    // A background fetch reads the v latched in its first dot, before a $2006 copy that lands
+    // at the end of that dot (nr-3jh), and the bus carries what it reads.
+    let fetch_v = ppu.background.fetch_address(v);
+    let nametable = |v: u16| 0x2000 | (v & 0x0FFF);
+    let attribute = |v: u16| 0x23C0 | (v & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 0x07);
     match pixel {
         0 if is_visible_scanline && !ppu.skipped_last_prerender_dot => {
             ppu.drive_bus(ppu.background.tile_addr(), PpuBusAccess::Idle);
@@ -519,8 +532,8 @@ fn tick_bus(ppu: &mut Ppu) {
         0 if is_visible_scanline => {}
         0 => ppu.drive_bus(v, PpuBusAccess::Idle),
         1..=256 | 321..=336 => match (pixel - 1) % 8 {
-            1 => ppu.drive_bus(nametable, PpuBusAccess::NametableFetch),
-            3 => ppu.drive_bus(attribute, PpuBusAccess::NametableFetch),
+            1 => ppu.drive_bus(nametable(fetch_v), PpuBusAccess::NametableFetch),
+            3 => ppu.drive_bus(attribute(fetch_v), PpuBusAccess::NametableFetch),
             5 => ppu.drive_bus(ppu.background.tile_addr(), PpuBusAccess::PatternFetch),
             7 => ppu.drive_bus(
                 ppu.background.tile_addr() | 0x08,
@@ -529,8 +542,8 @@ fn tick_bus(ppu: &mut Ppu) {
             _ => {}
         },
         257..=320 => match (pixel - 257) % 8 {
-            1 => ppu.drive_bus(nametable, PpuBusAccess::NametableFetch),
-            3 => ppu.drive_bus(attribute, PpuBusAccess::NametableFetch),
+            1 => ppu.drive_bus(nametable(v), PpuBusAccess::NametableFetch),
+            3 => ppu.drive_bus(attribute(v), PpuBusAccess::NametableFetch),
             5 => {
                 let low_plane = ppu.sprites.pattern_bus_address(
                     usize::from((pixel - 257) / 8),
@@ -544,7 +557,6 @@ fn tick_bus(ppu: &mut Ppu) {
             }
             _ => {}
         },
-        337 | 339 => ppu.drive_bus(nametable, PpuBusAccess::NametableFetch),
         _ => {}
     }
 }

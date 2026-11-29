@@ -2281,6 +2281,117 @@ mod tests {
         );
     }
 
+    /// A bus notification or a read, as a `BusAndReadSpyMapper` saw them, in order.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum BusEvent {
+        Bus(u16),
+        Read(u16),
+    }
+
+    /// Records every bus notification and every CHR or nametable read, in one sequence.
+    struct BusAndReadSpyMapper {
+        base: crate::nes::cartridge::BaseMapper,
+        events: Rc<RefCell<Vec<BusEvent>>>,
+    }
+
+    impl crate::nes::cartridge::Mapper for BusAndReadSpyMapper {
+        fn base(&self) -> &crate::nes::cartridge::BaseMapper {
+            &self.base
+        }
+
+        fn base_mut(&mut self) -> &mut crate::nes::cartridge::BaseMapper {
+            &mut self.base
+        }
+
+        fn read_prg(&self, _addr: u16) -> u8 {
+            0
+        }
+
+        fn write_prg(&mut self, _addr: u16, _value: u8) {}
+
+        fn read_chr(&mut self, addr: u16) -> u8 {
+            self.events.borrow_mut().push(BusEvent::Read(addr));
+            0
+        }
+
+        fn read_nametable(&mut self, addr: u16) -> Option<u8> {
+            self.events.borrow_mut().push(BusEvent::Read(addr));
+            None
+        }
+
+        fn ppu_bus_address(&mut self, addr: u16, _access: PpuBusAccess) {
+            self.events.borrow_mut().push(BusEvent::Bus(addr));
+        }
+
+        fn get_mirroring(&self) -> NametableLayout {
+            NametableLayout::Horizontal
+        }
+    }
+
+    /// nr-42pa (review of #3430): every rendering fetch reads the address the mapper was told,
+    /// and is told before it reads, as `Memory::read_chr` did before. A mapper that switches
+    /// banks on the address it hears (mapper 165's MMC2-style latch) must have heard it by
+    /// the read. A sprite's two planes go out together (Mesen2 LoadSprite), so its low-plane
+    /// read follows the high plane's address. The line has eight sprites, so no slot fetches
+    /// tile $FF (whose row the bus and the fetch take differently), and a $2006 copy lands
+    /// at the end of dot 97, the first dot of a nametable fetch, which reads the v it latched
+    /// before the copy (nr-3jh).
+    #[test]
+    fn test_every_rendering_fetch_reads_the_address_the_mapper_was_just_told() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let cart = Rc::new(RefCell::new(Cartridge::from_mapper_for_test(Box::new(
+            BusAndReadSpyMapper {
+                base: create_test_base_mapper(),
+                events: events.clone(),
+            },
+        ))));
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        ppu.set_cartridge(cart);
+        ppu.write_control(0x10); // background $1000, sprites $0000
+        ppu.write_oam_address(0);
+        for sprite in 0..8u8 {
+            for byte in [9, 0xF8 + sprite, 0, sprite * 16] {
+                ppu.write_oam_data(byte); // eight sprites on lines 10-17
+            }
+        }
+        ppu.write_mask(0x18);
+        while !(ppu.scanline() == 10 && ppu.pixel() == 0) {
+            ppu.run_ppu_cycles(1);
+        }
+        events.borrow_mut().clear();
+        ppu.run_ppu_cycles(94);
+        ppu.write_address(0x24, false);
+        ppu.write_address(0x00, false); // v=t lands three dots on, at the end of dot 97
+        ppu.run_ppu_cycles(341 - 94);
+
+        let events = events.borrow();
+        let mut reads = 0;
+        for (i, event) in events.iter().enumerate() {
+            let BusEvent::Read(read) = *event else {
+                continue;
+            };
+            reads += 1;
+            let told: Vec<u16> = events[..i]
+                .iter()
+                .filter_map(|e| match e {
+                    BusEvent::Bus(addr) => Some(*addr),
+                    BusEvent::Read(_) => None,
+                })
+                .collect();
+            let last = told.last().copied();
+            let sprite_low_plane = told.len() >= 2
+                && told[told.len() - 2] == read
+                && last == Some(read + 8)
+                && read < 0x1000;
+            assert!(
+                last == Some(read) || sprite_low_plane,
+                "read {read:04X} after the mapper was last told {last:04X?} (event {i})"
+            );
+        }
+        // 34 tiles x 4 fetches + 2 dummy nametable fetches + 8 sprites x 2 planes.
+        assert_eq!(reads, 34 * 4 + 2 + 16);
+    }
+
     /// nr-42pa: a $2007 read during rendering reads the address the mapper was last told is
     /// on the bus, and tells the mapper it is read there again, not v.
     #[test]
