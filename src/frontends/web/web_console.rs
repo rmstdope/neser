@@ -4,7 +4,7 @@
 //! (`WasmNes`, `WasmGb`, `WasmGba`, `WasmSnes`). Each holds a [`WebConsole`] in a field named
 //! `web`, and `web_console_bindings!` generates the exported methods that only forward to it.
 //! A new web-facing concept every console shares is written here once and added to that macro:
-//! running runs (record, replay, checkpoints and their status) is one of them.
+//! recording and replaying runs (autorun: record, replay, checkpoints, status) is one of them.
 //!
 //! This module does not depend on `wasm_bindgen`, so its tests run in the host build.
 
