@@ -556,8 +556,8 @@ impl BaseMapper {
         if data.len() != self.prg_pages.len() * 2 {
             return;
         }
-        for (page, bytes) in self.prg_pages.iter_mut().zip(data.chunks_exact(2)) {
-            *page = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+        for (page, bytes) in self.prg_pages.iter_mut().zip(data.as_chunks::<2>().0) {
+            *page = usize::from(u16::from_le_bytes(*bytes));
         }
     }
 
@@ -575,8 +575,8 @@ impl BaseMapper {
         if data.len() != self.chr_pages.len() * 2 {
             return;
         }
-        for (page, bytes) in self.chr_pages.iter_mut().zip(data.chunks_exact(2)) {
-            *page = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+        for (page, bytes) in self.chr_pages.iter_mut().zip(data.as_chunks::<2>().0) {
+            *page = usize::from(u16::from_le_bytes(*bytes));
         }
     }
 
