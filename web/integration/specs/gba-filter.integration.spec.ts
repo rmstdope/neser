@@ -57,10 +57,20 @@ async function loadShades(page: Page) {
         buffer: readFileSync(path.join(process.cwd(), "roms", "gba", "automated_tests", "gba-tests", "ppu", "shades.gba"))
     });
     await waitForRunningState(page);
-    // Past the boot logo: the top of the screen shows the game's blue bands. The web always plays
-    // the BIOS intro, about 290 frames: under 5 s at full speed, but a CI runner running several
-    // GBA games at once has taken over 20 s.
-    await expect.poll(async () => isBlue((await pictureAt(page, [TOP_RIGHT]))[0]), { timeout: 100_000 }).toBe(true);
+    // The page was opened with the BIOS intro skipped (skipBiosIntro), so the game's blue bands
+    // are at the top of the screen within a few frames, not after the intro's 290.
+    await expect.poll(async () => isBlue((await pictureAt(page, [TOP_RIGHT]))[0]), { timeout: 10_000 }).toBe(true);
+}
+
+/**
+ * The filters are what these tests check, not the BIOS intro, so the page starts its GBA cores
+ * with the intro skipped (nr-20cu). Players always get the intro: nothing but a test sets this.
+ * The intro in the browser stays proven by the first test, which boots a game through it.
+ */
+async function skipBiosIntro(page: Page) {
+    await page.addInitScript(() => {
+        (window as unknown as { __neserSkipGbaBiosIntro: boolean }).__neserSkipGbaBiosIntro = true;
+    });
 }
 
 async function pressFilterUntil(page: Page, name: string) {
@@ -153,7 +163,7 @@ test.describe("GBA screen filters on the web (nr-0pe)", () => {
     });
 
     test("Given a GBA game, then every look changes the picture and LCD Grid draws the console around it", async ({ page }) => {
-        test.slow(); // waits out the BIOS intro
+        await skipBiosIntro(page);
         await openApp(page);
         await loadShades(page);
         const [noneRight] = await pictureAt(page, [RIGHT_MIDDLE]);
@@ -172,7 +182,7 @@ test.describe("GBA screen filters on the web (nr-0pe)", () => {
     });
 
     test("Given LCD Grid's console art still being fetched, then the picture stays on the previous look until it arrives", async ({ page }) => {
-        test.slow(); // waits out the BIOS intro
+        await skipBiosIntro(page);
         await openApp(page);
         let release: () => void = () => {};
         const held = new Promise<void>((resolve) => { release = resolve; });
@@ -189,7 +199,7 @@ test.describe("GBA screen filters on the web (nr-0pe)", () => {
     });
 
     test("Given a paused GBA game, then a new look is drawn at once", async ({ page }) => {
-        test.slow(); // waits out the BIOS intro
+        await skipBiosIntro(page);
         await openApp(page);
         await loadShades(page);
         await page.locator("#pause").click();
