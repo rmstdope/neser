@@ -1304,7 +1304,7 @@ mod tests {
         use crate::platform::app_context::AppContext;
         use crate::platform::autorun::{
             AutorunFormat, CHECKPOINT_INTERVAL_FRAMES, PACKED_STATE_MAGIC, autorun_path_for_rom,
-            load_autorun_file, pack_state, save_autorun_file, unpack_state,
+            load_autorun_file, unpack_state,
         };
         use crate::platform::config::Config;
         use std::cell::RefCell;
@@ -1460,16 +1460,6 @@ mod tests {
         }
 
         #[test]
-        fn gba_recording_replays_headless_from_checkpoint() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
-            assert_eq!(
-                play_headless(&rom, Some(1)),
-                Err("AUTORUN_EXIT:0".to_string()),
-                "playback restored from checkpoint 1 must match the rest"
-            );
-        }
-
-        #[test]
         fn gba_recording_stores_packed_checkpoint_states() {
             let (_dir, rom) = recorded_rom_in_tempdir();
             let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
@@ -1486,17 +1476,16 @@ mod tests {
             }
         }
 
+        /// The desktop packs with the web's own `pack_state`, so its recording is shaped like a
+        /// web run: each packed checkpoint must restore and verify the rest.
         #[test]
-        fn gba_web_shaped_recording_replays_from_every_checkpoint() {
+        fn gba_recording_replays_headless_from_every_packed_checkpoint() {
             let (_dir, rom) = recorded_rom_in_tempdir();
-            let path = autorun_path_for_rom(&rom);
-            // Pack every checkpoint as the web writes them (nr-gghl.2), whatever the desktop did.
-            let mut file = load_autorun_file(&path, None).expect("load");
-            for cp in &mut file.checkpoints {
-                cp.state_bytes = pack_state(&unpack_state(&cp.state_bytes).expect("unpacks"));
-            }
-            save_autorun_file(&path, &file, AutorunFormat::Binary, None).expect("save");
-            for k in 0..file.checkpoints.len() as i64 {
+            let checkpoints = load_autorun_file(&autorun_path_for_rom(&rom), None)
+                .expect("load")
+                .checkpoints;
+            assert!(checkpoints.len() >= 3);
+            for k in 0..checkpoints.len() as i64 {
                 assert_eq!(
                     play_headless(&rom, Some(k)),
                     Err("AUTORUN_EXIT:0".to_string()),
