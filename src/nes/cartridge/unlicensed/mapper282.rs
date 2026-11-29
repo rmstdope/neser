@@ -521,6 +521,6 @@ mod tests {
         mapper.write_prg(0xD003, 0x24);
         let snap = mapper.registers_snapshot();
         assert_eq!(snap.len(), 35);
-        assert_eq!(snap[3], 0x24);
+        assert_eq!(snap[3], 0x24 | super::super::jy_company::D003_WRITTEN);
     }
 }

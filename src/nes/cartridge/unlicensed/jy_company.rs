@@ -72,20 +72,38 @@ pub trait JyBoard {
     fn outer_windows(d003: u8) -> OuterWindows;
 }
 
+/// Set in the stored outer bank once $D003 has been written; the register itself has only
+/// bits 0-5 (bit 7, MMC4-like mode, is not implemented). The spec gives no power-on value,
+/// so a board can tell "never written" from a written 0, as Mesen2 does.
+pub(super) const D003_WRITTEN: u8 = 0x40;
+
 /// Mappers 090 / 160 / 209 / 211 (the $D003 layout the spec gives for 035/090/209/211):
-/// a 512 KiB outer PRG bank selected by $D003 bits 1-2 (PRG A19-A20).
+/// a 512 KiB outer PRG bank selected by $D003 bits 1-2 (PRG A19-A20), and an outer CHR
+/// bank of 256 KiB (bit 5 = 0: bit 0 is CHR A18) or 512 KiB (bit 5 = 1: bit 0 ignored),
+/// with bits 3-4 selecting CHR A19-A20.
 ///
-/// The CHR half of that register (bits 0 and 3-5) is not wired yet: CHR keeps the whole
-/// 16-bit bank number, as Mesen2 does until $D003 is first written.
+/// Until $D003 is first written CHR keeps the whole 16-bit bank number, as Mesen2 does.
+///
+/// With bit 5 set this follows the spec, not Mesen2: Mesen2 stops masking CHR altogether
+/// there (`_chrBlockMode = (value & 0x20) == 0`), while the spec masks to 512 KiB and keeps
+/// bits 3-4 as CHR A19-A20.
 pub struct Board209;
 
 impl JyBoard for Board209 {
     fn outer_windows(d003: u8) -> OuterWindows {
+        let outer_512k = (d003 as u16 >> 3) & 0x03;
+        let (chr_mask, chr_base) = if d003 & D003_WRITTEN == 0 {
+            (0xFFFF, 0)
+        } else if d003 & 0x20 == 0 {
+            (0x00FF, outer_512k << 9 | (d003 as u16 & 0x01) << 8)
+        } else {
+            (0x01FF, outer_512k << 9)
+        };
         OuterWindows {
             prg_mask: 0x3F,
             prg_base: ((d003 >> 1) & 0x03) << 6,
-            chr_mask: 0xFFFF,
-            chr_base: 0,
+            chr_mask,
+            chr_base,
         }
     }
 }
@@ -122,7 +140,8 @@ pub struct JyCompanyAsic<B: JyBoard> {
     pub(super) chr_high: [u8; 8], // $A000-$A007 MSB
     pub(super) chr_mode: u8,      // $D000 bits 3-4
 
-    /// Outer bank ($D003), read through [`JyBoard::outer_windows`].
+    /// Outer bank ($D003) bits 0-5, with [`D003_WRITTEN`] once it has been written; read
+    /// through [`JyBoard::outer_windows`].
     pub(super) outer_bank: u8,
 
     // Mirroring
@@ -490,7 +509,7 @@ impl<B: JyBoard> Mapper for JyCompanyAsic<B> {
                 self.update_mirroring();
             }
             0xD003 => {
-                self.outer_bank = value & 0x3F;
+                self.outer_bank = value & 0x3F | D003_WRITTEN;
                 self.update_banks();
             }
             _ => {}
@@ -528,7 +547,7 @@ impl<B: JyBoard> Mapper for JyCompanyAsic<B> {
         }
     }
 
-    /// 35 bytes: the outer bank at index 3, $B000-$B003 last.
+    /// 35 bytes: the outer bank at index 3 (with [`D003_WRITTEN`]), $B000-$B003 last.
     fn registers_snapshot(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(35);
         v.push(self.prg_mode | (self.last_bank_sw as u8) << 2 | (self.prg_at_6000 as u8) << 7);
@@ -1384,7 +1403,7 @@ mod tests {
             m.write_prg(0xD003, 0x02);
             let snap = m.registers_snapshot();
             assert_eq!(snap.len(), 35, "mapper {board}");
-            assert_eq!(snap[3], 0x02, "mapper {board}");
+            assert_eq!(snap[3], 0x02 | D003_WRITTEN, "mapper {board}");
             let page = m.read_prg(0x8000);
 
             m.reset();
@@ -1398,6 +1417,132 @@ mod tests {
                 m.restore_registers(&old[..len]);
                 assert_eq!(m.read_prg(0x8000), 3, "mapper {board}: {len}-byte layout");
             }
+        });
+    }
+
+    // ── nr-zugk: the CHR half of $D003 on mappers 90/160/209/211 ──
+    //
+    // A 2 MiB CHR-ROM whose every 1 KiB page holds its 256 KiB block number (CHR A18-A20),
+    // so a read tells which outer CHR bank the page came from.
+
+    const OUTER_CHR_PAGES: usize = 2048;
+
+    fn chr_board<B: JyBoard>(number: u16, jumper: bool) -> JyCompanyAsic<B> {
+        JyCompanyAsic::with_jumper(
+            MapperContext::new_for_test(
+                number,
+                banked_data(8 * 1024, SPEC_PRG_PAGES),
+                crate::nes::cartridge::test_helpers::banked_data_with_upper_marker(
+                    1024,
+                    OUTER_CHR_PAGES,
+                ),
+                NametableLayout::Vertical,
+            ),
+            jumper,
+        )
+    }
+
+    /// Runs `case` on mappers 90, 160, 209 and 211: the boards with the 035/090/209/211
+    /// $D003 layout.
+    fn on_d003_chr_boards(case: impl Fn(&str, &mut dyn Mapper)) {
+        case("90", &mut chr_board::<Board209>(90, true));
+        case("160", &mut chr_board::<Board209>(160, true));
+        case("209", &mut chr_board::<Board209>(209, false));
+        case("211", &mut chr_board::<Board211>(211, false));
+    }
+
+    /// 1 KiB CHR mode with $9000/$A000 = bank `bank`; returns the 256 KiB block PPU $0000
+    /// reads from.
+    fn block_at_0000(m: &mut dyn Mapper, d003: Option<u8>, bank: u16) -> u8 {
+        m.write_prg(0xD000, 0x18); // 1 KiB CHR mode
+        m.write_prg(0x9000, bank as u8);
+        m.write_prg(0xA000, (bank >> 8) as u8);
+        if let Some(v) = d003 {
+            m.write_prg(0xD003, v);
+        }
+        m.read_chr(0x0000)
+    }
+
+    /// Spec, $D003 bit 5 = 0: "Mask $900x/$A00x to 256 KiB, use C", bit 0 "Select 256 KiB
+    /// outer CHR-ROM bank (CHR A18)" and bits 3-4 "Select 512 KiB outer CHR-ROM bank
+    /// (CHR A19-A20)".
+    #[test]
+    fn d003_with_l_clear_masks_chr_to_256k_and_selects_a18_to_a20() {
+        on_d003_chr_boards(|board, m| {
+            for (d003, want) in [(0x00, 0), (0x01, 1), (0x08, 2), (0x10, 4), (0x19, 7)] {
+                // Bank $300 is block 3; masked to 256 KiB it is page 0 of the outer bank.
+                let got = block_at_0000(m, Some(d003), 0x300);
+                assert_eq!(got, want, "mapper {board}, $D003={d003:#04x}");
+            }
+        });
+    }
+
+    /// Spec, $D003 bit 5 = 1: "Mask $900x/$A00x to 512 KiB, ignore C"; bits 3-4 still
+    /// select CHR A19-A20.
+    #[test]
+    fn d003_with_l_set_masks_chr_to_512k_and_ignores_c() {
+        on_d003_chr_boards(|board, m| {
+            for (d003, want) in [(0x20, 1), (0x21, 1), (0x28, 3), (0x30, 5), (0x39, 7)] {
+                // Bank $300 masked to 512 KiB is $100: block 1 of the outer bank.
+                let got = block_at_0000(m, Some(d003), 0x300);
+                assert_eq!(got, want, "mapper {board}, $D003={d003:#04x}");
+            }
+        });
+    }
+
+    /// The mask and the outer bank apply at every CHR bank size: in 8 KiB mode, bank 64 is
+    /// block 2, and 256 KiB holds 32 such banks.
+    #[test]
+    fn d003_masks_chr_in_8k_mode_too() {
+        on_d003_chr_boards(|board, m| {
+            m.write_prg(0xD000, 0x00); // 8 KiB CHR mode
+            m.write_prg(0x9000, 64);
+            m.write_prg(0xD003, 0x00);
+            assert_eq!(m.read_chr(0x1C00), 0, "mapper {board}, outer bank 0");
+            m.write_prg(0xD003, 0x01);
+            assert_eq!(m.read_chr(0x1C00), 1, "mapper {board}, outer bank 1");
+        });
+    }
+
+    /// The spec gives no power-on value for $D003. Mesen2 leaves CHR unmasked until $D003
+    /// is first written, so a game with more than 256 KiB of CHR that never writes it
+    /// reaches all of it; a reset returns to that state.
+    #[test]
+    fn chr_is_unmasked_until_d003_is_first_written() {
+        on_d003_chr_boards(|board, m| {
+            assert_eq!(block_at_0000(m, None, 0x300), 3, "mapper {board}, power-on");
+            assert_eq!(
+                block_at_0000(m, Some(0x00), 0x300),
+                0,
+                "mapper {board}, written"
+            );
+            m.reset();
+            assert_eq!(
+                block_at_0000(m, None, 0x300),
+                3,
+                "mapper {board}, after reset"
+            );
+        });
+    }
+
+    /// A snapshot keeps whether $D003 was written: a written $D003=0 masks after restore,
+    /// and an unwritten one does not.
+    #[test]
+    fn snapshot_keeps_whether_d003_was_written() {
+        on_d003_chr_boards(|board, m| {
+            let unwritten = {
+                block_at_0000(m, None, 0x300);
+                m.registers_snapshot()
+            };
+            block_at_0000(m, Some(0x00), 0x300);
+            let written = m.registers_snapshot();
+
+            m.reset();
+            m.restore_registers(&written);
+            assert_eq!(m.read_chr(0x0000), 0, "mapper {board}, written");
+            m.reset();
+            m.restore_registers(&unwritten);
+            assert_eq!(m.read_chr(0x0000), 3, "mapper {board}, unwritten");
         });
     }
 }

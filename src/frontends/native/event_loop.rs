@@ -1297,6 +1297,33 @@ fn nes_catalog_lines(content: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// A named check of one shared recording's bytes.
+    type RecordingCheck = (&'static str, fn(&[u8]));
+
+    /// Run each check on its own named thread against one shared recording, so a
+    /// recording made once serves them all even where nextest gives every test its
+    /// own process (nr-ps52). A failing check panics under its own name; this
+    /// joins every thread, then fails naming each check that did.
+    fn run_checks_in_parallel(recording: &[u8], checks: &[RecordingCheck]) {
+        let failed: Vec<&str> = std::thread::scope(|scope| {
+            let handles: Vec<_> = checks
+                .iter()
+                .map(|&(name, check)| {
+                    let handle = std::thread::Builder::new()
+                        .name(name.to_string())
+                        .spawn_scoped(scope, move || check(recording))
+                        .expect("spawn check thread");
+                    (name, handle)
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|(name, handle)| handle.join().is_err().then_some(name))
+                .collect()
+        });
+        assert!(failed.is_empty(), "failed checks: {failed:?}");
+    }
+
     // ── GBA autorun record and replay (nr-gghl.1) ─────────────────────────────
 
     mod gba_autorun {
@@ -1328,20 +1355,17 @@ mod tests {
             (dir, rom)
         }
 
-        /// One scripted recording, made once and shared: the bytes of its `.autorun` file.
-        fn shared_recording() -> &'static [u8] {
-            static RECORDING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-            RECORDING.get_or_init(|| {
-                let (_dir, rom) = rom_in_tempdir();
-                record(&rom);
-                std::fs::read(autorun_path_for_rom(&rom)).expect("read recording")
-            })
+        /// Record the scripted run once and return the bytes of its `.autorun` file.
+        fn scripted_recording() -> Vec<u8> {
+            let (_dir, rom) = rom_in_tempdir();
+            record(&rom);
+            std::fs::read(autorun_path_for_rom(&rom)).expect("read recording")
         }
 
-        /// A fresh directory holding the ROM and a copy of the shared recording beside it.
-        fn recorded_rom_in_tempdir() -> (tempfile::TempDir, PathBuf) {
+        /// A fresh directory holding the ROM and a copy of `recording` beside it.
+        fn recorded_rom_in_tempdir(recording: &[u8]) -> (tempfile::TempDir, PathBuf) {
             let (dir, rom) = rom_in_tempdir();
-            std::fs::write(autorun_path_for_rom(&rom), shared_recording()).expect("copy recording");
+            std::fs::write(autorun_path_for_rom(&rom), recording).expect("copy recording");
             (dir, rom)
         }
 
@@ -1408,9 +1432,8 @@ mod tests {
             lp.run_headless()
         }
 
-        #[test]
-        fn gba_recording_keeps_l_and_r() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn gba_recording_keeps_l_and_r(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
             assert_eq!(file.frames.len(), FRAMES as usize);
             assert_eq!(file.frames[120].player2, 0b01, "L held on frame 120");
@@ -1425,9 +1448,8 @@ mod tests {
             );
         }
 
-        #[test]
-        fn gba_playback_presses_l_and_r_again() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn gba_playback_presses_l_and_r_again(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let mut lp = event_loop_for(&rom, false);
             lp.init_autorun(
                 AutorunMode::Playback,
@@ -1449,9 +1471,8 @@ mod tests {
             assert_eq!(lp.console.get_joypad_button_states(2), 0b10, "R held again");
         }
 
-        #[test]
-        fn gba_recording_replays_headless_with_checkpoints() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn gba_recording_replays_headless_with_checkpoints(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             assert_eq!(
                 play_headless(&rom, None),
                 Err("AUTORUN_EXIT:0".to_string()),
@@ -1459,9 +1480,8 @@ mod tests {
             );
         }
 
-        #[test]
-        fn gba_recording_stores_packed_checkpoint_states() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn gba_recording_stores_packed_checkpoint_states(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
             assert!(file.checkpoints.len() >= 3);
             for (i, cp) in file.checkpoints.iter().enumerate() {
@@ -1478,9 +1498,8 @@ mod tests {
 
         /// The desktop packs with the web's own `pack_state`, so its recording is shaped like a
         /// web run: each packed checkpoint must restore and verify the rest.
-        #[test]
-        fn gba_recording_replays_headless_from_every_packed_checkpoint() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn gba_recording_replays_headless_from_every_packed_checkpoint(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let checkpoints = load_autorun_file(&autorun_path_for_rom(&rom), None)
                 .expect("load")
                 .checkpoints;
@@ -1494,9 +1513,8 @@ mod tests {
             }
         }
 
-        #[test]
-        fn gba_recording_extends_from_its_checkpoints() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn gba_recording_extends_from_its_checkpoints(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let mut lp = event_loop_for(&rom, false);
             lp.init_autorun(
                 AutorunMode::Record,
@@ -1526,6 +1544,37 @@ mod tests {
                 play_headless(&rom, None),
                 Err("AUTORUN_EXIT:0".to_string()),
                 "the extended recording replays from the start"
+            );
+        }
+
+        /// Every check of the scripted GBA recording, against one recording.
+        #[test]
+        fn gba_autorun_scripted_recording_checks() {
+            run_checks_in_parallel(
+                &scripted_recording(),
+                &[
+                    ("gba_recording_keeps_l_and_r", gba_recording_keeps_l_and_r),
+                    (
+                        "gba_playback_presses_l_and_r_again",
+                        gba_playback_presses_l_and_r_again,
+                    ),
+                    (
+                        "gba_recording_replays_headless_with_checkpoints",
+                        gba_recording_replays_headless_with_checkpoints,
+                    ),
+                    (
+                        "gba_recording_stores_packed_checkpoint_states",
+                        gba_recording_stores_packed_checkpoint_states,
+                    ),
+                    (
+                        "gba_recording_replays_headless_from_every_packed_checkpoint",
+                        gba_recording_replays_headless_from_every_packed_checkpoint,
+                    ),
+                    (
+                        "gba_recording_extends_from_its_checkpoints",
+                        gba_recording_extends_from_its_checkpoints,
+                    ),
+                ],
             );
         }
     }
@@ -1565,20 +1614,17 @@ mod tests {
             (dir, rom)
         }
 
-        /// One scripted recording, made once and shared: the bytes of its `.autorun` file.
-        fn shared_recording() -> &'static [u8] {
-            static RECORDING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-            RECORDING.get_or_init(|| {
-                let (_dir, rom) = rom_in_tempdir();
-                record(&rom);
-                std::fs::read(autorun_path_for_rom(&rom)).expect("read recording")
-            })
+        /// Record the scripted run once and return the bytes of its `.autorun` file.
+        fn scripted_recording() -> Vec<u8> {
+            let (_dir, rom) = rom_in_tempdir();
+            record(&rom);
+            std::fs::read(autorun_path_for_rom(&rom)).expect("read recording")
         }
 
-        /// A fresh directory holding the ROM and a copy of the shared recording beside it.
-        fn recorded_rom_in_tempdir() -> (tempfile::TempDir, PathBuf) {
+        /// A fresh directory holding the ROM and a copy of `recording` beside it.
+        fn recorded_rom_in_tempdir(recording: &[u8]) -> (tempfile::TempDir, PathBuf) {
             let (dir, rom) = rom_in_tempdir();
-            std::fs::write(autorun_path_for_rom(&rom), shared_recording()).expect("copy recording");
+            std::fs::write(autorun_path_for_rom(&rom), recording).expect("copy recording");
             (dir, rom)
         }
 
@@ -1649,9 +1695,8 @@ mod tests {
             lp.run_headless()
         }
 
-        #[test]
-        fn snes_recording_stores_plain_checkpoint_states() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn snes_recording_stores_plain_checkpoint_states(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
             assert!(!file.checkpoints.is_empty());
             for (i, cp) in file.checkpoints.iter().enumerate() {
@@ -1665,9 +1710,8 @@ mod tests {
             }
         }
 
-        #[test]
-        fn snes_recording_keeps_player1s_twelve_buttons() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn snes_recording_keeps_player1s_twelve_buttons(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
             assert_eq!(file.frames.len(), FRAMES as usize);
             assert_eq!(file.frames[21].player1, 0x08, "Start held on frame 21");
@@ -1682,9 +1726,8 @@ mod tests {
             );
         }
 
-        #[test]
-        fn snes_playback_presses_x_y_l_r_again() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn snes_playback_presses_x_y_l_r_again(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let mut lp = event_loop_for(&rom, false);
             lp.init_autorun(
                 AutorunMode::Playback,
@@ -1706,9 +1749,8 @@ mod tests {
             }
         }
 
-        #[test]
-        fn snes_recording_replays_headless_from_checkpoint() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn snes_recording_replays_headless_from_checkpoint(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             assert_eq!(
                 play_headless(&rom, Some(1)),
                 Err("AUTORUN_EXIT:0".to_string()),
@@ -1716,9 +1758,8 @@ mod tests {
             );
         }
 
-        #[test]
-        fn snes_recording_extends_from_its_checkpoints() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn snes_recording_extends_from_its_checkpoints(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let mut lp = event_loop_for(&rom, false);
             lp.init_autorun(
                 AutorunMode::Record,
@@ -1751,9 +1792,8 @@ mod tests {
             );
         }
 
-        #[test]
-        fn snes_recording_with_stale_crcs_verifies_after_recalculation() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
+        fn snes_recording_with_stale_crcs_verifies_after_recalculation(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let path = autorun_path_for_rom(&rom);
             let mut file = load_autorun_file(&path, None).expect("load");
             for checkpoint in &mut file.checkpoints {
@@ -1803,6 +1843,40 @@ mod tests {
                 play_headless(&rom, None),
                 Err("AUTORUN_EXIT:0".to_string()),
                 "every recalculated checkpoint verifies"
+            );
+        }
+
+        /// Every check of the scripted SNES recording, against one recording.
+        #[test]
+        fn snes_autorun_scripted_recording_checks() {
+            run_checks_in_parallel(
+                &scripted_recording(),
+                &[
+                    (
+                        "snes_recording_stores_plain_checkpoint_states",
+                        snes_recording_stores_plain_checkpoint_states,
+                    ),
+                    (
+                        "snes_recording_keeps_player1s_twelve_buttons",
+                        snes_recording_keeps_player1s_twelve_buttons,
+                    ),
+                    (
+                        "snes_playback_presses_x_y_l_r_again",
+                        snes_playback_presses_x_y_l_r_again,
+                    ),
+                    (
+                        "snes_recording_replays_headless_from_checkpoint",
+                        snes_recording_replays_headless_from_checkpoint,
+                    ),
+                    (
+                        "snes_recording_extends_from_its_checkpoints",
+                        snes_recording_extends_from_its_checkpoints,
+                    ),
+                    (
+                        "snes_recording_with_stale_crcs_verifies_after_recalculation",
+                        snes_recording_with_stale_crcs_verifies_after_recalculation,
+                    ),
+                ],
             );
         }
     }
