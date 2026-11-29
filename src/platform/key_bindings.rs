@@ -398,6 +398,105 @@ pub fn bindings_of(shell: Shell) -> impl Iterator<Item = &'static KeyBinding> {
     KEY_BINDINGS.iter().filter(move |b| b.shells.include(shell))
 }
 
+impl Key {
+    /// The key as the help names it on its own: the letter or digit it types ("W", "4"),
+    /// or an arrow's direction. A full set of the four arrows reads "Arrow keys" instead.
+    fn label(self) -> String {
+        match self {
+            Key::ArrowUp => "Up".to_string(),
+            Key::ArrowDown => "Down".to_string(),
+            Key::ArrowLeft => "Left".to_string(),
+            Key::ArrowRight => "Right".to_string(),
+            key => key.web_key().to_uppercase(),
+        }
+    }
+}
+
+impl PadButton {
+    /// The button's name in the help text.
+    const fn label(self) -> &'static str {
+        match self {
+            PadButton::A => "A",
+            PadButton::B => "B",
+            PadButton::Select => "Select",
+            PadButton::Start => "Start",
+            PadButton::Up => "Up",
+            PadButton::Down => "Down",
+            PadButton::Left => "Left",
+            PadButton::Right => "Right",
+            PadButton::L => "L",
+            PadButton::R => "R",
+            PadButton::X => "X",
+            PadButton::Y => "Y",
+        }
+    }
+}
+
+/// The joypad keys of `player` on `console` that `shell` honours, as (key, button), in
+/// table order.
+fn pad_keys(
+    shell: Shell,
+    console: SystemType,
+    player: Player,
+) -> impl Iterator<Item = (Key, PadButton)> {
+    bindings_of(shell).filter_map(move |b| match b.input {
+        Input::Pad(p, button) if b.console == console && p == player => Some((b.key, button)),
+        _ => None,
+    })
+}
+
+/// The players `shell` binds joypad keys for on `console`, in order.
+pub fn pad_players(shell: Shell, console: SystemType) -> Vec<Player> {
+    [Player::One, Player::Two]
+        .into_iter()
+        .filter(|&player| pad_keys(shell, console, player).next().is_some())
+        .collect()
+}
+
+/// One line per joypad control of `player` on `console`, as `shell` shows it to players:
+/// a line per set of D-pad keys first, naming up, left, down and right (`W/A/S/D: D-Pad`;
+/// the four arrows read `Arrow keys: D-Pad`), then `<keys>: <button>` for every other
+/// button in the shell's order. Each shell keeps the order its help has always had.
+pub fn pad_key_lines(shell: Shell, console: SystemType, player: Player) -> Vec<String> {
+    let keys_of = |button: PadButton| -> Vec<Key> {
+        pad_keys(shell, console, player)
+            .filter(|&(_, b)| b == button)
+            .map(|(key, _)| key)
+            .collect()
+    };
+    let directions = [Up, Left, Down, Right].map(keys_of);
+    let sets = directions.iter().map(Vec::len).min().unwrap_or(0);
+    let mut lines: Vec<String> = (0..sets)
+        .map(|set| {
+            let keys = directions.each_ref().map(|keys| keys[set]);
+            let names = if keys
+                == [
+                    Key::ArrowUp,
+                    Key::ArrowLeft,
+                    Key::ArrowDown,
+                    Key::ArrowRight,
+                ] {
+                "Arrow keys".to_string()
+            } else {
+                keys.map(Key::label).join("/")
+            };
+            format!("{names}: D-Pad")
+        })
+        .collect();
+    let order = match shell {
+        Shell::Web => [B, A, X, Y, L, R, Select, Start],
+        Shell::Desktop => [L, R, B, A, Y, X, Select, Start],
+    };
+    for button in order {
+        let keys = keys_of(button);
+        if !keys.is_empty() {
+            let names: Vec<String> = keys.into_iter().map(Key::label).collect();
+            lines.push(format!("{}: {}", names.join("/"), button.label()));
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,6 +727,63 @@ mod tests {
         assert_eq!(snes_button(PadButton::R.id()), Some(SnesButton::R));
         assert_eq!(snes_button(PadButton::X.id()), Some(SnesButton::X));
         assert_eq!(snes_button(PadButton::Y.id()), Some(SnesButton::Y));
+    }
+
+    fn lines(shell: Shell, console: SystemType, player: Player) -> String {
+        pad_key_lines(shell, console, player).join("\n")
+    }
+
+    /// What each shell shows a player, rendered from the rows above: a binding change is
+    /// one edit to the table and one expected text here.
+    #[test]
+    fn pad_key_lines_render_every_console_as_each_shell_shows_it() {
+        use Shell::{Desktop, Web};
+        let pad = "W/A/S/D: D-Pad\nR: B\nT: A\n4: Select\n5: Start";
+        let pad_2 = "I/J/K/L: D-Pad\nO: B\nP: A\n9: Select\n0: Start";
+        assert_eq!(lines(Web, NES, One), pad);
+        assert_eq!(lines(Web, NES, Two), pad_2);
+        assert_eq!(lines(Web, GB, One), pad);
+        assert_eq!(
+            lines(Web, GBA, One),
+            "W/A/S/D: D-Pad\nR: B\nT: A\nQ: L\nE: R\n4: Select\n5: Start"
+        );
+        assert_eq!(
+            lines(Web, SNES, One),
+            "W/A/S/D: D-Pad\nR: B\nT: A\nY: X\nG: Y\nQ: L\nE: R\n4: Select\n5: Start"
+        );
+        assert_eq!(
+            lines(Web, SNES, Two),
+            "I/J/K/L: D-Pad\nP: B\nO: A\n9: Select\n0: Start"
+        );
+        assert_eq!(lines(Desktop, NES, One), pad);
+        assert_eq!(lines(Desktop, NES, Two), pad_2);
+        assert_eq!(
+            lines(Desktop, GB, One),
+            "W/A/S/D: D-Pad\nArrow keys: D-Pad\nR: B\nT: A\n4: Select\n5: Start"
+        );
+        assert_eq!(
+            lines(Desktop, GBA, One),
+            "W/A/S/D: D-Pad\nArrow keys: D-Pad\nQ: L\nE: R\nR: B\nT: A\n4: Select\n5: Start"
+        );
+        assert_eq!(
+            lines(Desktop, SNES, One),
+            "W/A/S/D: D-Pad\nArrow keys: D-Pad\nQ: L\nE: R\nR: B\nT: A\nG: Y\nY: X\n4: Select\n5: Start"
+        );
+    }
+
+    #[test]
+    fn pad_players_are_the_players_a_shell_binds_joypad_keys_for() {
+        assert_eq!(pad_players(Shell::Web, NES), [One, Two]);
+        assert_eq!(pad_players(Shell::Desktop, NES), [One, Two]);
+        assert_eq!(pad_players(Shell::Web, GB), [One]);
+        assert_eq!(pad_players(Shell::Web, GBA), [One]);
+        assert_eq!(pad_players(Shell::Web, SNES), [One, Two]);
+        assert_eq!(pad_players(Shell::Desktop, SNES), [One]);
+    }
+
+    #[test]
+    fn a_player_without_joypad_keys_is_shown_no_lines() {
+        assert!(pad_key_lines(Shell::Desktop, SNES, Two).is_empty());
     }
 
     #[test]
