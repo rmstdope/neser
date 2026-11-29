@@ -2,7 +2,7 @@
 
 ## A GBA run stored 17.7 MB per checkpoint, and nothing before review measured it
 
-**What happened.** I built GBA recording on the web by reusing the NES path unchanged: one checkpoint every 300 frames, holding `save_state_bytes()`. Every test passed. The cold review measured the file. A 650-frame run with 3 checkpoints was 53,325,205 bytes, which comes to about 210 MB a minute, all built in wasm memory, so saving a recording of a few minutes would likely run out of memory. The navigator chose to deflate the checkpoint states (`pack_state`/`unpack_state`, `miniz_oxide`). The same run is now 883 KB.
+**What happened.** I built GBA recording on the web by reusing the NES path unchanged: one checkpoint every 300 frames, holding `save_state_bytes()`. Every test passed. The cold review measured the file. A 650-frame run with 3 checkpoints was 53,325,205 bytes, which comes to about 210 MB a minute, all built in wasm memory, so saving a recording of a few minutes would likely run out of memory. The navigator chose to deflate the checkpoint states (`pack_state`/`unpack_state`, `miniz_oxide`). The same run was then 883 KB (#3418; rebuilt in #3457).
 
 **Why.** A GBA save state is JSON, with EWRAM, VRAM and the framebuffer as number arrays, so it is about 1.5 MB. The run file then stores those bytes again as a JSON number array. An NES state is small enough that nobody had noticed the doubling. My plan reused a system-neutral format without asking what one checkpoint costs on the new system.
 
