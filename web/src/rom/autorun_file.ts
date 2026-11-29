@@ -12,7 +12,37 @@ const MAX_LOGICAL_FRAMES = 10_000_000;
  *          window's Start at list, nr-5qo5).
  * @throws {Error} If the bytes are not valid JSON or the version is unsupported.
  */
-export type AutorunFileInfo = { version: number; frameCount: number; checkpointCount: number; checkpointFrames: number[] };
+export type AutorunFileInfo = {
+    version: number;
+    frameCount: number;
+    checkpointCount: number;
+    checkpointFrames: number[];
+    /** The console the run was recorded on (nr-516e.2). */
+    system: RunSystem;
+};
+
+/** The console a run was recorded on. */
+export type RunSystem = "nes" | "gb" | "cgb";
+
+/**
+ * The console a run was recorded on, from the state its last checkpoint saved: a Game Boy state
+ * names its console in `bus.bus_type`; any other run, every one saved before the Game Boy could
+ * record included, is an NES run. The file format carries no system of its own.
+ */
+function runSystem(checkpoints: unknown[]): RunSystem {
+    const last = checkpoints[checkpoints.length - 1] as { state_bytes?: unknown } | undefined;
+    const bytes = last?.state_bytes;
+    if (!Array.isArray(bytes) || bytes.length === 0) return "nes";
+    try {
+        const state = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes as number[])));
+        const busType = (state as { bus?: { bus_type?: unknown } } | null)?.bus?.bus_type;
+        if (busType === "Dmg") return "gb";
+        if (busType === "Cgb") return "cgb";
+    } catch {
+        // Not a JSON state: no Game Boy state, so an NES run.
+    }
+    return "nes";
+}
 
 export function parseAutorunFile(bytes: Uint8Array): AutorunFileInfo {
     let obj: Record<string, unknown>;
@@ -53,6 +83,7 @@ export function parseAutorunFile(bytes: Uint8Array): AutorunFileInfo {
         version,
         frameCount,
         checkpointCount: checkpoints.length,
-        checkpointFrames
+        checkpointFrames,
+        system: runSystem(checkpoints)
     };
 }

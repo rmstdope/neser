@@ -1161,14 +1161,22 @@ function updateAutorunControls() {
     recordRun?.refresh();
 }
 
-/** The NES core while an NES game runs, the only one that records runs. */
-function runningNes(): WasmNes | null {
-    return running && emulator?.kind === "nes" ? nes : null;
+/** A core that records runs: the NES, and the Game Boy for Game Boy and Game Boy Color games (nr-516e.2). */
+type RunRecorder = WasmNes | WasmGb;
+
+/** The loaded game's core when it is one that records runs, running or not. */
+function recorderCore(): RunRecorder | null {
+    return emulator?.kind === "nes" || emulator?.kind === "gb" ? emulator.inst : null;
+}
+
+/** The recording core while its game runs. */
+function runningRecorder(): RunRecorder | null {
+    return running ? recorderCore() : null;
 }
 
 /** What the core's run is doing, in the window's terms. */
 function recordStatus(): RunStatus {
-    const core = runningNes();
+    const core = runningRecorder();
     if (!core || !core.is_autorun_active()) return { kind: "idle" };
     const fps = core.frame_rate_hz();
     const seconds = secondsOf(core.autorun_frame_index(), fps);
@@ -1183,15 +1191,16 @@ function recordStatus(): RunStatus {
  * a replay until its recorded part ends, as its chip says, so it is not saved before then.
  */
 function endRun() {
-    if (!nes) return;
-    const bytes = ejectSaves(nes) ? nes.stop_autorun() : null;
-    nes.clear_autorun();
+    const core = recorderCore();
+    if (!core) return;
+    const bytes = ejectSaves(core) ? core.stop_autorun() : null;
+    core.clear_autorun();
     if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
 }
 
 /** Restarts the game from power-on with a run armed: a recording, or a replay from its start point. */
 async function restartForRun(run: RunRequest) {
-    const core = runningNes();
+    const core = runningRecorder();
     if (!core || !romBytes) return;
     if (run.mode === "replay") {
         // The core reads a run more strictly than the window does: ask it first, so a run it
@@ -1936,10 +1945,11 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
             createEmulatorInstance(consoleKind);
         }
 
-        // ── NES-only: a recording starts before the game is loaded, so its first frame is power-on ──
-        if (nes) {
-            if (run?.mode === "record") nes.start_autorun_recording();
-            else nes.clear_autorun();
+        // ── NES and Game Boy: a recording starts before the game is loaded, so its first frame is power-on ──
+        const recorder = recorderCore();
+        if (recorder) {
+            if (run?.mode === "record") recorder.start_autorun_recording();
+            else recorder.clear_autorun();
         }
 
         // A DSP game needs the player's firmware for its chip before it can load.
@@ -1979,18 +1989,18 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         updatePaletteButton();
         drainNesToasts(emulator?.inst ?? null, toastOverlay);
 
-        // ── NES-only: a replay is armed after loading, restoring its checkpoint when it starts at one ──
-        if (nes && run?.mode === "replay") {
+        // ── NES and Game Boy: a replay is armed after loading, restoring its checkpoint when it starts at one ──
+        if (recorder && run?.mode === "replay") {
             try {
-                const pendingRestore = nes.load_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
+                const pendingRestore = recorder.load_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
                 if (pendingRestore && pendingRestore.length > 0) {
-                    nes.load_state_bytes(pendingRestore);
+                    recorder.load_state_bytes(pendingRestore);
                 }
             } catch (autorunErr) {
                 // A checkpoint's state the core cannot restore: the run is not one NESER can play.
                 console.error("Failed to load autorun for playback:", autorunErr);
                 toastOverlay.show("Couldn’t read this file. Choose a run saved by NESER.");
-                nes.clear_autorun();
+                recorder.clear_autorun();
             }
         }
 
@@ -2698,10 +2708,10 @@ function stop() {
     updateSaveStateButtons();
 }
 
-/** A saved run's file name without `.autorun`: the game's file name without its folder or `.nes`. */
+/** A saved run's file name without `.autorun`: the game's file name without its folder or `.nes`, `.gb` or `.gbc`. */
 function autorunFileBase(romName: string | undefined): string {
     const file = romName ? romName.slice(romName.lastIndexOf("/") + 1) : "";
-    return file.replace(/\.nes$/i, "") || "recording";
+    return file.replace(/\.(nes|gb|gbc)$/i, "") || "recording";
 }
 
 /**
@@ -2994,8 +3004,8 @@ function step(timestamp: number) {
         const sourceFormat = frameTextureFormat();
         const wasmElapsedMs = performance.now() - wasmT0;
 
-        // Stop when pure NES autorun playback has consumed all recorded frames
-        if (nes?.autorun_playback_finished()) {
+        // Stop when a pure replay has played every frame of its run
+        if (recorderCore()?.autorun_playback_finished()) {
             stop();
             toastOverlay.show("Replay finished.");
             return;
@@ -3864,26 +3874,29 @@ recordRun = createRecordRun({
     unavailable: () =>
         recordUnavailable({
             game: running && emulator !== null,
-            nes: emulator?.kind === "nes",
+            recordable: recorderCore() !== null,
             fromFile: romFromFile,
             together: playing() || netplaySession.view().phase === "connected",
         }),
     game: () => {
-        const core = runningNes();
-        if (!core || !romMetadata) return null;
+        const core = runningRecorder();
+        if (!core || !emulator || !romMetadata) return null;
         const romName = romMetadata.name.slice(romMetadata.name.lastIndexOf("/") + 1);
-        return { title: gameTitle(romMetadata.name, "nes").title, romName, fileBase: autorunFileBase(romMetadata.name), fps: core.frame_rate_hz() };
+        // A Game Boy game is a Game Boy Color one when it is shown in colour, as its GBC badge says.
+        const system = emulator.kind === "gb" ? (emulator.inst.is_color() ? "cgb" : "gb") : "nes";
+        const title = gameTitle(romMetadata.name, emulator.kind).title;
+        return { title, romName, fileBase: autorunFileBase(romMetadata.name), fps: core.frame_rate_hz(), system };
     },
     startRecording: () => void restartForRun({ mode: "record" }),
     replay: (bytes, checkpoint, keep) => void restartForRun({ mode: "replay", bytes, checkpoint, keep }),
     stopAndSave: () => {
-        const bytes = runningNes()?.stop_autorun();
+        const bytes = runningRecorder()?.stop_autorun();
         if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
         updateAutorunControls();
     },
     throwAway: () => cancelActiveRecording(),
     stopReplay: () => {
-        runningNes()?.clear_autorun();
+        runningRecorder()?.clear_autorun();
         updateAutorunControls();
     },
     onOpen: () => {
@@ -4711,8 +4724,9 @@ async function restartGbaSession(status: string) {
 
 /** Reset throws away a run that records or will record (`resetDiscards`); a pure replay plays on. */
 function cancelActiveRecording() {
-    if (!nes || !resetDiscards(nes)) return;
-    nes.clear_autorun();
+    const core = recorderCore();
+    if (!core || !resetDiscards(core)) return;
+    core.clear_autorun();
     updateAutorunControls();
     updateEmulationButtons();
     toastOverlay.show("Recording cancelled");

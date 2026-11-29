@@ -1,4 +1,4 @@
-import { parseAutorunFile, type AutorunFileInfo } from "../rom/autorun_file";
+import { parseAutorunFile, type AutorunFileInfo, type RunSystem } from "../rom/autorun_file";
 
 /**
  * The Record a run window, its top-bar button and the fullscreen badge (nr-5qo5; the agreed design
@@ -27,6 +27,8 @@ export type RecordGame = {
     fileBase: string;
     /** Frames a second, to turn a run's frames into time. */
     fps: number;
+    /** The console it runs on, as a run recorded on it would say (nr-516e.2). */
+    system: RunSystem;
 };
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -62,17 +64,39 @@ export function resetDiscards(core: RunCore): boolean {
     return core.is_autorun_active() && core.autorun_is_recording();
 }
 
-/** Why a run cannot be recorded or replayed now, or null when it can. */
-export function recordUnavailable(s: { game: boolean; nes: boolean; fromFile: boolean; together: boolean }): string | null {
+/**
+ * Why a run cannot be recorded or replayed now, or null when it can. `recordable` is whether the
+ * running game's console records runs: the NES, the Game Boy and the Game Boy Color.
+ */
+export function recordUnavailable(s: { game: boolean; recordable: boolean; fromFile: boolean; together: boolean }): string | null {
     if (s.together) return "Not while playing together.";
-    if (!s.game) return "Start an NES game to record or replay a run.";
-    if (!s.nes || !s.fromFile) return "Recording works for NES games opened from a file.";
+    if (!s.game) return "Start a game to record or replay a run.";
+    if (!s.recordable || !s.fromFile) return "Recording works for NES, Game Boy and Game Boy Color games opened from a file.";
     return null;
 }
 
-/** The ROM a run was recorded on, from its file name: "Mario.autorun" → "Mario.nes". */
-function recordedOn(fileName: string): string {
-    return fileName.replace(/\.autorun$/i, "") + ".nes";
+const CONSOLE_NAME: Record<RunSystem, string> = { nes: "an NES", gb: "a Game Boy", cgb: "a Game Boy Color" };
+const RUN_EXTENSION: Record<RunSystem, string> = { nes: ".nes", gb: ".gb", cgb: ".gbc" };
+/** The Game Boy and the Game Boy Color count as one console: a run plays on either. */
+const family = (system: RunSystem) => (system === "nes" ? "nes" : "gb");
+
+/** Why a run recorded on `run` cannot play on `game`'s console, or null when it can. */
+export function otherConsole(run: RunSystem, game: RunSystem): string | null {
+    if (family(run) === family(game)) return null;
+    return `This run was recorded on ${CONSOLE_NAME[run]} game, so it can’t be replayed on ${CONSOLE_NAME[game]} game.`;
+}
+
+/**
+ * The ROM a run was recorded on, named from its file name and console ("Mario.autorun" on the
+ * NES → "Mario.nes"), or null when that is the running game's ROM. A Game Boy run is the game's
+ * own whatever its extension, since either Game Boy may have played a Game Boy game.
+ */
+function recordedOnOther(fileName: string, run: RunSystem, game: RecordGame): string | null {
+    const base = fileName.replace(/\.autorun$/i, "");
+    const named = base + RUN_EXTENSION[run];
+    if (run === "nes") return named.toLowerCase() === game.romName.toLowerCase() ? null : named;
+    const gameBase = game.romName.replace(/\.(gb|gbc|cgb)$/i, "");
+    return base.toLowerCase() === gameBase.toLowerCase() ? null : named;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
@@ -270,9 +294,20 @@ export function createRecordRun({
             box.append(error, row(go));
             return box;
         }
-        const expected = recordedOn(pick.name);
-        if (current && expected.toLowerCase() !== current.romName.toLowerCase()) {
-            const warning = el("p", "record-alert", `⚠ This run was recorded on ${expected}. It may not play correctly on ${current.title}.`);
+        const refused = current ? otherConsole(info.system, current.system) : null;
+        if (refused) {
+            // Refused as an unreadable file is (nr-516e.2): its checkpoints cannot start on this console.
+            const error = el("p", "record-alert", refused);
+            error.dataset.tone = "err";
+            error.setAttribute("role", "alert");
+            const go = btn("▶ Replay", () => {}, "primary");
+            go.disabled = true;
+            box.append(error, row(go));
+            return box;
+        }
+        const other = current ? recordedOnOther(pick.name, info.system, current) : null;
+        if (current && other) {
+            const warning = el("p", "record-alert", `⚠ This run was recorded on ${other}. It may not play correctly on ${current.title}.`);
             warning.dataset.tone = "warn";
             box.append(warning);
         }

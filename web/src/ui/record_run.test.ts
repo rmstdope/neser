@@ -4,7 +4,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clock, createRecordRun, ejectSaves, length, recordUnavailable, resetDiscards, type RecordGame, type RunStatus } from "./record_run";
 
-const ZELDA: RecordGame = { title: "Zelda", romName: "Zelda.nes", fileBase: "Zelda", fps: 60 };
+const ZELDA: RecordGame = { title: "Zelda", romName: "Zelda.nes", fileBase: "Zelda", fps: 60, system: "nes" };
+const TETRIS: RecordGame = { title: "Tetris", romName: "Tetris.gb", fileBase: "Tetris", fps: 60, system: "gb" };
+const CRYSTAL: RecordGame = { title: "Pokémon Crystal", romName: "Pokémon Crystal.gbc", fileBase: "Pokémon Crystal", fps: 60, system: "cgb" };
 
 /** A run of `seconds` at 60 frames a second with checkpoints at the given seconds. */
 function runBytes(seconds: number, checkpointSeconds: number[] = []): Uint8Array {
@@ -12,6 +14,17 @@ function runBytes(seconds: number, checkpointSeconds: number[] = []): Uint8Array
         version: 3,
         frames: [{ player1: 0, player2: 0, repeat: seconds * 60 }],
         checkpoints: checkpointSeconds.map((s) => ({ frame_index: s * 60 - 1, screen_crc: 0, state_bytes: [] })),
+    };
+    return new TextEncoder().encode(JSON.stringify(file));
+}
+
+/** A 30-second run recorded on a Game Boy ("Dmg") or Game Boy Color ("Cgb"), its checkpoint at 10 seconds. */
+function gbRunBytes(busType: "Dmg" | "Cgb"): Uint8Array {
+    const state = [...new TextEncoder().encode(JSON.stringify({ version: 1, bus: { bus_type: busType } }))];
+    const file = {
+        version: 3,
+        frames: [{ player1: 0, player2: 0, repeat: 30 * 60 }],
+        checkpoints: [{ frame_index: 599, screen_crc: 0, state_bytes: state }],
     };
     return new TextEncoder().encode(JSON.stringify(file));
 }
@@ -56,28 +69,29 @@ describe("what Eject and Reset do to a run", () => {
 });
 
 describe("why the Record button is greyed", () => {
-    const ok = { game: true, nes: true, fromFile: true, together: false };
+    const ok = { game: true, recordable: true, fromFile: true, together: false };
 
-    it("Given an NES game from a file, Then it is available", () => {
+    it("Given an NES, Game Boy or Game Boy Color game from a file, Then it is available", () => {
         expect(recordUnavailable(ok)).toBeNull();
     });
 
-    it("Given no game started, Then the tip says to start an NES game", () => {
-        expect(recordUnavailable({ ...ok, game: false })).toBe("Start an NES game to record or replay a run.");
+    it("Given no game started, Then the tip says to start a game", () => {
+        expect(recordUnavailable({ ...ok, game: false })).toBe("Start a game to record or replay a run.");
     });
 
-    it("Given another system or a bundled game, Then the tip says recording works for NES games from a file", () => {
-        expect(recordUnavailable({ ...ok, nes: false })).toBe("Recording works for NES games opened from a file.");
-        expect(recordUnavailable({ ...ok, fromFile: false })).toBe("Recording works for NES games opened from a file.");
+    it("Given another system or a bundled game, Then the tip lists where recording works", () => {
+        const tip = "Recording works for NES, Game Boy and Game Boy Color games opened from a file.";
+        expect(recordUnavailable({ ...ok, recordable: false })).toBe(tip);
+        expect(recordUnavailable({ ...ok, fromFile: false })).toBe(tip);
     });
 
     it("Given playing together, Then that is the reason, whatever the game", () => {
         expect(recordUnavailable({ ...ok, together: true })).toBe("Not while playing together.");
-        expect(recordUnavailable({ game: false, nes: false, fromFile: false, together: true })).toBe("Not while playing together.");
+        expect(recordUnavailable({ game: false, recordable: false, fromFile: false, together: true })).toBe("Not while playing together.");
     });
 });
 
-function setup(readFile = async (file: File) => (file as File & { bytes_: Uint8Array }).bytes_) {
+function setup(readFile = async (file: File) => (file as File & { bytes_: Uint8Array }).bytes_, game: RecordGame = ZELDA) {
     document.body.innerHTML = `
         <button id="record-open" data-icon="record">Record</button>
         <dialog id="record-panel"><div class="netplay-head"><h2 id="record-title">Record a run</h2>
@@ -94,7 +108,7 @@ function setup(readFile = async (file: File) => (file as File & { bytes_: Uint8A
         badge: document.getElementById("rec-overlay") as HTMLElement,
         status: () => status,
         unavailable: () => unavailable,
-        game: () => ZELDA,
+        game: () => game,
         startRecording: vi.fn(),
         replay: vi.fn(),
         stopAndSave: vi.fn(),
@@ -363,6 +377,90 @@ describe("the Record a run window", () => {
         run.open();
         (document.getElementById("record-close") as HTMLButtonElement).click();
         expect(run.isOpen()).toBe(false);
+    });
+});
+
+describe("a run from another console (nr-516e.2)", () => {
+    beforeEach(() => document.body.replaceChildren());
+    const bytesOf = async (file: File) => (file as File & { bytes_: Uint8Array }).bytes_;
+
+    /** The run is refused as "Couldn't read" is: a red line, Replay greyed, no Start at or Keep recording. */
+    function expectRefused(line: string) {
+        const error = body().querySelector('[data-tone="err"]')!;
+        expect(error.textContent).toBe(line);
+        expect(error.getAttribute("role")).toBe("alert");
+        expect(button("▶ Replay")!.disabled).toBe(true);
+        expect(body().querySelector("select")).toBeNull();
+        expect(text()).not.toContain("Start at");
+        expect(text()).not.toContain("Keep recording");
+        expect(body().querySelector('[data-tone="warn"]')).toBeNull();
+    }
+
+    it("Given a Game Boy run while an NES game runs, Then it is refused in red", async () => {
+        const { run } = setup();
+        run.open();
+        await choose("Tetris.autorun", gbRunBytes("Dmg"));
+        expectRefused("This run was recorded on a Game Boy game, so it can’t be replayed on an NES game.");
+        expect(text()).toContain("Tetris.autorun · 0:30");
+    });
+
+    it("Given a Game Boy Color run while an NES game runs, Then the line names the Game Boy Color", async () => {
+        const { run } = setup();
+        run.open();
+        await choose("Crystal.autorun", gbRunBytes("Cgb"));
+        expectRefused("This run was recorded on a Game Boy Color game, so it can’t be replayed on an NES game.");
+    });
+
+    it("Given an NES run while a Game Boy game runs, Then it is refused in red", async () => {
+        const { run } = setup(bytesOf, TETRIS);
+        run.open();
+        await choose("Tetris.autorun", runBytes(30, [10]));
+        expectRefused("This run was recorded on an NES game, so it can’t be replayed on a Game Boy game.");
+    });
+
+    it("Given an NES run while a Game Boy Color game runs, Then the line names the Game Boy Color", async () => {
+        const { run } = setup(bytesOf, CRYSTAL);
+        run.open();
+        await choose("Zelda.autorun", runBytes(30));
+        expectRefused("This run was recorded on an NES game, so it can’t be replayed on a Game Boy Color game.");
+    });
+
+    it("Given a refused run, When another file is chosen, Then the red line goes", async () => {
+        const { run } = setup();
+        run.open();
+        await choose("Tetris.autorun", gbRunBytes("Dmg"));
+        await choose("Zelda.autorun", runBytes(30, [10]));
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
+        expect(button("▶ Replay")!.disabled).toBe(false);
+        expect(body().querySelector("select")).not.toBeNull();
+    });
+
+    it("Given a Game Boy run of another game on a Game Boy Color game, Then the amber warning shows and it can be replayed", async () => {
+        const { run, deps } = setup(bytesOf, CRYSTAL);
+        run.open();
+        const bytes = gbRunBytes("Dmg");
+        await choose("Tetris.autorun", bytes);
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
+        expect(body().querySelector('[data-tone="warn"]')!.textContent).toBe("⚠ This run was recorded on Tetris.gb. It may not play correctly on Pokémon Crystal.");
+        expect(body().querySelector("select")).not.toBeNull();
+        expect(text()).toContain("Keep recording when the replay ends");
+        button("▶ Replay")!.click();
+        expect(deps.replay).toHaveBeenCalledWith(bytes, null, false);
+    });
+
+    it("Given a Game Boy Color run of another game on a Game Boy game, Then the warning names it with .gbc", async () => {
+        const { run } = setup(bytesOf, TETRIS);
+        run.open();
+        await choose("Crystal.autorun", gbRunBytes("Cgb"));
+        expect(body().querySelector('[data-tone="warn"]')!.textContent).toBe("⚠ This run was recorded on Crystal.gbc. It may not play correctly on Tetris.");
+    });
+
+    it("Given the game's own run recorded on the other Game Boy, Then there is no warning", async () => {
+        const { run } = setup(bytesOf, TETRIS);
+        run.open();
+        await choose("tetris.autorun", gbRunBytes("Cgb"));
+        expect(body().querySelector('[data-tone="warn"]')).toBeNull();
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
     });
 });
 
