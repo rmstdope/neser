@@ -213,6 +213,7 @@ All NES-specific hardware and supporting code lives under `src/nes/`.
 | `src/nes/cartridge/rom_db.rs` | ROM database lookup by CRC32 — identifies known ROMs for auto-detection of controller types, hardware quirks, and region hints. |
 | `src/nes/cartridge/rom_db.csv` | CSV database of ~10,400 known ROMs with CRC32, name, country, hardware, mapper, submapper, mirroring, PRG/CHR sizes, battery flag, VS hardware/PPU types, and expansion type. |
 | `src/nes/cartridge/test_helpers.rs` | Test utilities for mapper unit tests. |
+| `src/nes/cartridge/save_state_round_trip_tests.rs` | Registry-wide save-state property test (nr-5q9j). Every registered mapper, with CHR-ROM and with CHR-RAM, in submappers 0-3, is driven through rounds that write every CPU address $4020-$FFFF plus PRG-RAM, CHR and nametable writes from a seeded generator; after each round it is saved as `Bus::capture_mapper_state` saves, loaded into a fresh mapper as `Bus::restore_mapper_state` loads, and both are compared through mirroring and every CPU, CHR and nametable read. A RAM store or register a mapper leaves out of its snapshot fails here without a test of its own. A board whose banking depends on history (a mode that keeps the earlier pages) saves its pages with `BaseMapper::prg_page_snapshot`/`chr_page_snapshot`. |
 
 | `src/nes/cartridge/` (cont.) | |
 
