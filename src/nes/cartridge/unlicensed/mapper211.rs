@@ -584,4 +584,22 @@ mod tests {
         mapper.write_prg(0x8000, 3);
         assert_eq!(mapper.read_prg(0x6000), 3);
     }
+
+    /// nr-u0c7 review: a 30-byte snapshot whose $D001 byte has bit 3 set restores with
+    /// Extended Mirroring off, and must stay off through another snapshot round trip.
+    #[test]
+    fn restore_of_30_byte_snapshot_keeps_extended_mirroring_off_across_round_trip() {
+        let mut a = make_mapper();
+        a.write_prg(0xD001, 0x09); // horizontal + extended mirroring bit
+        let snap_30 = a.registers_snapshot()[..30].to_vec();
+
+        let mut b = make_mapper();
+        b.restore_registers(&snap_30);
+        assert_eq!(b.get_mirroring(), NametableLayout::Horizontal);
+
+        let mut c = make_mapper();
+        c.restore_registers(&b.registers_snapshot());
+        assert!(!c.extended_mirroring);
+        assert_eq!(c.get_mirroring(), NametableLayout::Horizontal);
+    }
 }

@@ -75,11 +75,15 @@ pub trait JyBoard {
     /// $D000 bit 7 maps PRG register 0 at $6000–$7FFF.
     const PRG_AT_6000: bool = false;
     /// The windows the outer-bank register selects; `None` for a board with no outer bank,
-    /// whose $D003 writes are inert.
+    /// whose $D003 writes are inert. A board returns `Some` for every value or for none:
+    /// the snapshot layout follows from which.
     fn outer_windows(_d003: u8) -> Option<OuterWindows> {
         None
     }
 }
+
+/// CHR windows of a board with no outer bank: the whole 16-bit bank number.
+const NO_OUTER_CHR: (u16, u16) = (0xFFFF, 0);
 
 /// Mappers 090 / 160 / 209: no outer bank, no Extended Mirroring.
 pub struct Board209;
@@ -123,7 +127,8 @@ pub struct JyCompanyAsic<B: JyBoard> {
     pub(super) outer_bank: u8,
 
     // Mirroring
-    /// $D001 as written; bits 0-1 only under the mapper-90 jumper.
+    /// $D001 as written on mapper 209; bits 0-1 only under the mapper-90 jumper and on boards
+    /// that wire Extended Mirroring (bit 3 is then `extended_mirroring`).
     pub(super) mirror_reg: u8,
     /// $D001 bit 3, on boards that wire Extended Mirroring.
     pub(super) extended_mirroring: bool,
@@ -200,6 +205,16 @@ impl<B: JyBoard> JyCompanyAsic<B> {
         };
         m.update_banks();
         m
+    }
+
+    /// What `mirror_reg` keeps of a $D001 value: bits 0-1 under the mapper-90 jumper
+    /// (bits 2-6 forced to zero) and on Extended Mirroring boards, else the full byte.
+    fn mirror_bits(&self, value: u8) -> u8 {
+        if self.inhibit_extended || B::EXTENDED_MIRRORING {
+            value & 0x03
+        } else {
+            value
+        }
     }
 
     fn has_outer_bank() -> bool {
@@ -298,14 +313,10 @@ impl<B: JyBoard> JyCompanyAsic<B> {
     }
 
     fn update_chr(&mut self) {
-        let w = B::outer_windows(self.outer_bank).unwrap_or(OuterWindows {
-            prg_mask: 0x7F,
-            prg_base: 0,
-            chr_mask: 0xFFFF,
-            chr_base: 0,
-        });
+        let (chr_mask, chr_base) =
+            B::outer_windows(self.outer_bank).map_or(NO_OUTER_CHR, |w| (w.chr_mask, w.chr_base));
         let bank = |m: &Self, index: usize, shift: u32| -> u16 {
-            ((m.chr_bank(index) & (w.chr_mask >> shift)) | (w.chr_base >> shift)) << shift
+            ((m.chr_bank(index) & (chr_mask >> shift)) | (chr_base >> shift)) << shift
         };
         match self.chr_mode {
             0 => {
@@ -494,13 +505,7 @@ impl<B: JyBoard> Mapper for JyCompanyAsic<B> {
                 self.update_banks();
             }
             0xD001 => {
-                // Under the mapper-90 jumper only bits 0-1 are active; bits 2-6 are forced
-                // to zero. Otherwise the full byte is stored.
-                self.mirror_reg = if self.inhibit_extended {
-                    value & 0x03
-                } else {
-                    value
-                };
+                self.mirror_reg = self.mirror_bits(value);
                 self.extended_mirroring = B::EXTENDED_MIRRORING && (value & 0x08) != 0;
                 self.update_mirroring();
             }
@@ -591,7 +596,7 @@ impl<B: JyBoard> Mapper for JyCompanyAsic<B> {
         self.prg_at_6000 = (d0 & 0x80) != 0;
         self.chr_mode = data[1];
         let d2 = data[2];
-        self.mirror_reg = d2;
+        self.mirror_reg = self.mirror_bits(d2);
         if o == 1 {
             self.outer_bank = data[3];
         }
