@@ -132,31 +132,95 @@ class WebContainerPublicationTest(unittest.TestCase):
         ci = CI_YML.read_text(encoding="utf-8")
         build, publish = ci.split("  web-container:\n", 1)[1].split("  publish-web:\n")
         self.assertNotIn("packages: write", build)
-        self.assertIn("needs: web-container", publish)
         self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", publish)
         # Without a status function the implicit success() skips publishing
         # whenever path filtering skipped an upstream test job.
-        self.assertIn("!cancelled() && needs.web-container.result == 'success'", publish)
+        self.assertIn("!cancelled() && !contains(needs.*.result, 'failure')", publish)
+        self.assertIn("needs.web-container.result == 'success'", publish)
         self.assertIn("packages: write", publish)
         self.assertIn("docker load --input web-container.tar", publish)
         self.assertIn("node deploy/smoke.mjs", build)
         self.assertLess(build.index("node deploy/smoke.mjs"), build.index("docker save"))
 
-    def test_build_is_gated_by_every_other_check_and_reruns_preserve_manifest(self) -> None:
+    def test_publish_is_gated_by_every_other_check_and_reruns_preserve_manifest(self) -> None:
+        """publish-web, not web-container, waits for every job: only publishing must (nr-0dac)."""
+
         ci = CI_YML.read_text(encoding="utf-8")
         jobs = set(re.findall(r"^  ([a-z][a-z-]+):$", ci, re.MULTILINE))
-        build, publish = ci.split("  web-container:\n", 1)[1].split("  publish-web:\n")
-        needs = re.search(r"needs: \[([^\]]+)\]", build)
-        assert needs is not None
+        _, publish = ci.split("  web-container:\n", 1)[1].split("  publish-web:\n")
+        needs = re.search(r"needs: \[([^\]]+)\]", publish)
+        assert needs is not None, "publish-web lists no needs"
         self.assertEqual(
             {name.strip() for name in needs.group(1).split(",")},
-            jobs - {"web-container", "publish-web", "push", "pull_request"},
+            jobs - {"publish-web", "push", "pull_request"},
         )
-        self.assertIn("!contains(needs.*.result, 'failure')", build)
-        self.assertIn("!contains(needs.*.result, 'cancelled')", build)
+        self.assertIn("!contains(needs.*.result, 'failure')", publish)
+        self.assertIn("!contains(needs.*.result, 'cancelled')", publish)
         for step in publish.split("      - ")[1:]:
             if "docker load" in step or "docker push" in step or "upload-artifact@" in step:
                 self.assertIn("if: steps.existing.outputs.found != 'true'", step)
+
+
+def web_container_job() -> str:
+    ci = CI_YML.read_text(encoding="utf-8")
+    return ci.split("  web-container:\n", 1)[1].split("  publish-web:\n")[0]
+
+
+def steps(job: str) -> list[str]:
+    """The job's steps, each as its text from its leading ``- `` on."""
+
+    return job.split("\n      - ")[1:]
+
+
+class WebContainerReusesTheBuildTest(unittest.TestCase):
+    """web-container serves the app web-integration built instead of building it again (nr-0dac)."""
+
+    BUILT = "needs.web-integration.result == 'success'"
+    NOT_BUILT = "needs.web-integration.result != 'success'"
+
+    def test_one_shard_uploads_the_built_app(self) -> None:
+        job = web_integration_job()
+        uploads = [s for s in steps(job) if "name: web-dist" in s]
+        self.assertEqual(len(uploads), 1, "web-integration must upload web-dist exactly once")
+        upload = uploads[0]
+        self.assertIn("uses: actions/upload-artifact@v4", upload)
+        self.assertIn("if: matrix.shard == 1", upload)
+        self.assertIn("path: dist/", upload)
+        self.assertIn("if-no-files-found: error", upload)
+        self.assertLess(job.index("run: pnpm run build"), job.index("name: web-dist"))
+        self.assertLess(job.index("name: web-dist"), job.index("pnpm run test:integration:web"))
+
+    def test_container_downloads_the_app_web_integration_built(self) -> None:
+        job_steps = steps(web_container_job())
+        downloads = [s for s in job_steps if "download-artifact@" in s]
+        self.assertEqual(len(downloads), 1)
+        self.assertIn("name: web-dist", downloads[0])
+        self.assertIn("path: dist", downloads[0])
+        self.assertIn(f"if: {self.BUILT}", downloads[0])
+        building = [s for s in job_steps if "pnpm run build" in s or "rust-cache" in s or "wasm-bindgen-cli" in s]
+        self.assertEqual(len(building), 3, "build, rust-cache and wasm-bindgen steps")
+        for step in building:
+            with self.subTest(step=step.splitlines()[0]):
+                self.assertIn(f"if: {self.NOT_BUILT}", step)
+
+    def test_container_starts_when_web_integration_is_done(self) -> None:
+        job = web_container_job()
+        self.assertIn("needs: [changes, web-integration]", job)
+        self.assertIn("always()", job)
+        self.assertIn("!contains(needs.*.result, 'failure')", job)
+        self.assertIn("!contains(needs.*.result, 'cancelled')", job)
+
+    def test_container_skips_prs_that_cannot_change_the_image(self) -> None:
+        ci = CI_YML.read_text(encoding="utf-8")
+        condition = web_container_job().split("    if: >-\n", 1)[1].split("    permissions:")[0]
+        self.assertIn("github.event_name != 'pull_request'", condition)
+        self.assertIn("needs.changes.outputs.web_integration == 'true'", condition)
+        self.assertIn("needs.changes.outputs.container == 'true'", condition)
+        self.assertIn("container: ${{ steps.filter.outputs.container }}", ci)
+        container = re.search(r"\n            container:\n((?: {14}- .*\n)+)", ci)
+        assert container is not None, "no container path filter"
+        for path in ("'Dockerfile'", "'.dockerignore'", "'deploy/**'", "'.github/workflows/ci.yml'"):
+            self.assertIn(path, container.group(1))
 
 
 if __name__ == "__main__":

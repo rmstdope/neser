@@ -25,11 +25,14 @@ Caddy serves port 8080 with `/healthz` and `/release.json`. Missing files return
 are immutable; the HTML, identity and ROM manifest are not cached. Directory
 listing and Caddy's admin API are disabled.
 
-CI's `web-container` job runs for every main push and PR, after every other
-required job succeeds or is legitimately path-skipped. It builds the normal
-Rust/WASM/Vite output, tests the real production image (HTTP, WASM startup and
-local ROM loading), then exports that same image to a separate main-push-only
-`publish-web` job with registry-write permission. PR builds stay read-only. Tag
+CI's `web-container` job runs for every main push and for every PR that changes
+the web app or the image, as soon as `web-integration` has passed or been
+legitimately path-skipped. It packs the Rust/WASM/Vite output `web-integration`
+built (the `web-dist` artifact), building it only when that job was skipped,
+tests the real production image (HTTP, WASM startup and local ROM loading), then
+exports that same image to a separate main-push-only `publish-web` job with
+registry-write permission, which runs only after every other required job
+succeeds or is legitimately path-skipped. PR builds stay read-only. Tag
 release workflow calls and PRs cannot publish deployment manifests.
 `deployment-manifest/deployment.json` contains the full revision and immutable
 `web` image digest. The VPS selects the newest successful main run, not a mutable
