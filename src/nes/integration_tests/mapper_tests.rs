@@ -81,6 +81,35 @@ mod tests {
             .join("\n")
     }
 
+    /// The longest a holy-mapperel ROM is run before its screen is read.
+    const HOLYMAPPEREL_MAX_FRAMES: u32 = 60 * 30;
+
+    /// The four hex digits after `DETAILED TEST RESULT: `, once all are drawn.
+    ///
+    /// Every holy-mapperel ROM here draws this line by frame ~400 and never
+    /// changes it afterwards (only the `FLASH ID RESULT` bytes below it fill in
+    /// later), so a test can stop as soon as it is complete.
+    fn holymapperel_result_code(text: &str) -> Option<&str> {
+        const LABEL: &str = "DETAILED TEST RESULT: ";
+        let start = text.find(LABEL)? + LABEL.len();
+        let code = text.get(start..start + 4)?;
+        code.chars().all(|c| c.is_ascii_hexdigit()).then_some(code)
+    }
+
+    #[test]
+    fn holymapperel_result_code_needs_all_four_digits() {
+        assert_eq!(holymapperel_result_code("000 NROM\n32K PRG ROM"), None);
+        assert_eq!(holymapperel_result_code("DETAILED TEST RESULT: 00"), None);
+        assert_eq!(
+            holymapperel_result_code("8K CHR ROM OK\nDETAILED TEST RESULT: 0000\nFLASH ID"),
+            Some("0000")
+        );
+        assert_eq!(
+            holymapperel_result_code("DETAILED TEST RESULT: 0010"),
+            Some("0010")
+        );
+    }
+
     macro_rules! setup_holymapperel_test {
         ($test_name:ident, $rom_path:expr) => {
             setup_holymapperel_test!(@impl [] $test_name, $rom_path);
@@ -116,9 +145,14 @@ mod tests {
                 nes.insert_cartridge(cartridge);
                 nes.reset(false);
 
-                run_nes_for_frames(&mut nes, 60 * 30);
-
-                let text = read_holymapperel_console(&nes);
+                // Stop once the result is drawn rather than always running the cap.
+                let mut frames = 0;
+                let mut text = read_holymapperel_console(&nes);
+                while frames < HOLYMAPPEREL_MAX_FRAMES && holymapperel_result_code(&text).is_none() {
+                    run_nes_for_frames(&mut nes, 10);
+                    frames += 10;
+                    text = read_holymapperel_console(&nes);
+                }
                 let rom_name = $rom_path.split('/').last().unwrap();
                 assert!(
                     text.contains("DETAILED TEST RESULT: 0000"),
