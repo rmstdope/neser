@@ -1,4 +1,4 @@
-//! Mapper 090 / 209 – J.Y. Company ASIC
+//! J.Y. Company ASIC – the one core behind mappers 090 / 160 / 209 / 211 / 281 / 282
 //!
 //! Specifications:
 //! - Primary: <https://www.nesdev.org/wiki/J.Y._Company_ASIC>
@@ -8,31 +8,32 @@
 //! It provides flexible PRG/CHR banking, four-way mirroring, a prescaler IRQ, and a
 //! hardware multiplier.
 //!
-//! **Mapper 209** is the standard implementation. ROM nametables and Extended Mirroring
-//! are controlled via the $D001 register.
+//! [`JyCompanyAsic`] is the ASIC; a [`JyBoard`] says only how a PCB wires it (extended
+//! mirroring, PRG at $6000, the outer-bank register at $D003). A change to the ASIC itself,
+//! such as an IRQ source, is made once here for every board.
 //!
-//! **Mapper 90** inhibits ROM nametables and Extended Mirroring via a PCB jumper; $D001
-//! bits 2–6 are permanently forced to zero regardless of what is written.
-//!
-//! Other related mappers:
-//! - Mapper 160: shares mapper-90 hardware (inhibited extended mirroring).
-//! - Mapper 211: shares mapper-209 behavior (standard).
+//! **Mapper 209** is the standard implementation ([`Board209`], [`JyCompanyMapper`]).
+//! **Mapper 90** (and 160) inhibits ROM nametables and Extended Mirroring via a PCB jumper;
+//! $D001 bits 2–6 are permanently forced to zero regardless of what is written.
+//! The other boards live in their own files: `mapper211.rs`, `mapper281.rs`, `mapper282.rs`.
 //!
 //! Known Limitations:
-//! - ROM nametable and Extended Mirroring features ($D001 bits 2–6, $B000–$B007) are
-//!   not yet implemented for mapper 209; those bits are accepted but currently ignored.
-//!   (Standard mirroring via bits 0–1 is always active.)
+//! - ROM nametables ($D000 bits 5–6, $B004–$B007) are not implemented. Extended Mirroring
+//!   ($D001 bit 3, $B000–$B003) is wired only for the boards that set
+//!   [`JyBoard::EXTENDED_MIRRORING`]; for mapper 209 those bits are stored but ignored.
 //! - MMC4-like automatic CHR bankswitching ($D003 bit 7) is not implemented.
 //! - IRQ source 2 (PPU reads) is approximated by CHR address changes; it does not count
 //!   nametable and attribute reads.
 
+use std::marker::PhantomData;
+
 use crate::nes::cartridge::BaseMapper;
 use crate::nes::cartridge::NametableLayout;
 use crate::nes::cartridge::common::A12RisingEdgeDetector;
-use crate::nes::cartridge::mapper::{Mapper, MapperCapabilities};
+use crate::nes::cartridge::mapper::{Mapper, MapperCapabilities, MapperContext};
 
 #[derive(Clone, Copy, PartialEq)]
-enum IrqSource {
+pub enum IrqSource {
     CpuClock = 0,
     PpuA12Rise = 1,
     PpuRead = 2,
@@ -54,69 +55,114 @@ impl IrqSource {
     }
 }
 
-/// Mapper 090 / 209 – J.Y. Company ASIC
-pub struct JyCompanyMapper {
-    base: BaseMapper,
-
-    // PRG state
-    prg_regs: [u8; 4],
-    prg_mode: u8,       // bits 0-1 from $D000
-    last_bank_sw: bool, // $D000 bit 2: true = $8003 switchable
-    prg_at_6000: bool,  // $D000 bit 7
-
-    // CHR state
-    chr_low: [u8; 8],  // $9000-$9007 LSB
-    chr_high: [u8; 8], // $A000-$A007 MSB
-
-    // CHR mode from $D000 bits 3-4
-    chr_mode: u8,
-
-    // Mirroring
-    /// $D001 raw value. For mapper 90 only bits 0-1 are active; for mapper 209 all bits
-    /// are stored (extended mirroring, though not yet acted upon beyond bits 0-1).
-    mirror_reg: u8,
-
-    /// When `true` (mapper 90), $D001 bits 2-6 are permanently inhibited by PCB jumper.
-    /// When `false` (mapper 209/211), the full register value is stored.
-    inhibit_extended: bool,
-
-    // IRQ
-    irq_enabled: bool,
-    irq_pending: bool,
-    irq_source: IrqSource,
-    irq_count_dir: u8,         // bits 6-7 of $C001 (1=up, 2=down, 0/3=disabled)
-    irq_small_prescaler: bool, // $C001 bit 2
-    irq_prescaler: u8,
-    irq_counter: u8,
-    irq_xor: u8,
-
-    // Hardware multiplier
-    mul_a: u8,
-    mul_b: u8,
-
-    // A12 detector for PPU-A12 IRQ source
-    a12: A12RisingEdgeDetector,
+/// The PRG and CHR windows a board's outer-bank register ($D003) selects.
+///
+/// An inner bank number is masked by `*_mask` (shifted to the bank size in use) and ORed
+/// with `*_base`, both in 8 KiB PRG pages and 1 KiB CHR pages.
+#[derive(Clone, Copy)]
+pub struct OuterWindows {
+    pub prg_mask: u8,
+    pub prg_base: u8,
+    pub chr_mask: u16,
+    pub chr_base: u16,
 }
 
+/// How a PCB wires the J.Y. Company ASIC. Everything else is the ASIC's.
+pub trait JyBoard {
+    /// $D001 bit 3 enables Extended Mirroring through $B000–$B003, and the snapshot carries
+    /// the four nametable registers.
+    const EXTENDED_MIRRORING: bool = false;
+    /// $D000 bit 7 maps PRG register 0 at $6000–$7FFF.
+    const PRG_AT_6000: bool = false;
+    /// The windows the outer-bank register selects; `None` for a board with no outer bank,
+    /// whose $D003 writes are inert. A board returns `Some` for every value or for none:
+    /// the snapshot layout follows from which.
+    fn outer_windows(_d003: u8) -> Option<OuterWindows> {
+        None
+    }
+}
+
+/// CHR windows of a board with no outer bank: the whole 16-bit bank number.
+const NO_OUTER_CHR: (u16, u16) = (0xFFFF, 0);
+
+/// Mappers 090 / 160 / 209: no outer bank, no Extended Mirroring.
+pub struct Board209;
+
+impl JyBoard for Board209 {}
+
+/// Mappers 090 / 160 / 209 – J.Y. Company ASIC on its standard board.
+pub type JyCompanyMapper = JyCompanyAsic<Board209>;
+
 impl JyCompanyMapper {
+    /// Constructor for mapper 90 / 160 — extended mirroring inhibited by PCB jumper.
+    pub fn new(ctx: MapperContext) -> Self {
+        Self::with_jumper(ctx, true)
+    }
+
+    /// Constructor for mapper 209 — standard J.Y. Company ASIC, extended mirroring
+    /// register bits are accepted (though currently only bits 0-1 are acted upon).
+    pub fn new_standard(ctx: MapperContext) -> Self {
+        Self::with_jumper(ctx, false)
+    }
+}
+
+/// The J.Y. Company ASIC on board `B`.
+///
+/// The state is `pub(super)` so each board's white-box tests can read it.
+pub struct JyCompanyAsic<B: JyBoard> {
+    pub(super) base: BaseMapper,
+
+    // PRG state
+    pub(super) prg_regs: [u8; 4],
+    pub(super) prg_mode: u8,       // bits 0-1 from $D000
+    pub(super) last_bank_sw: bool, // $D000 bit 2: true = $8003 switchable
+    pub(super) prg_at_6000: bool,  // $D000 bit 7
+
+    // CHR state
+    pub(super) chr_low: [u8; 8],  // $9000-$9007 LSB
+    pub(super) chr_high: [u8; 8], // $A000-$A007 MSB
+    pub(super) chr_mode: u8,      // $D000 bits 3-4
+
+    /// Outer bank ($D003); inert unless the board has one.
+    pub(super) outer_bank: u8,
+
+    // Mirroring
+    /// $D001 as written on mapper 209; bits 0-1 only under the mapper-90 jumper and on boards
+    /// that wire Extended Mirroring (bit 3 is then `extended_mirroring`).
+    pub(super) mirror_reg: u8,
+    /// $D001 bit 3, on boards that wire Extended Mirroring.
+    pub(super) extended_mirroring: bool,
+    /// $B000-$B003 (per-nametable CIRAM select under Extended Mirroring).
+    pub(super) nt_low: [u8; 4],
+    /// `true` (mapper 90/160): $D001 bits 2-6 are permanently inhibited by PCB jumper.
+    pub(super) inhibit_extended: bool,
+
+    // IRQ
+    pub(super) irq_enabled: bool,
+    pub(super) irq_pending: bool,
+    pub(super) irq_source: IrqSource,
+    pub(super) irq_count_dir: u8, // bits 6-7 of $C001 (1=up, 2=down, 0/3=disabled)
+    pub(super) irq_small_prescaler: bool, // $C001 bit 2
+    pub(super) irq_prescaler: u8,
+    pub(super) irq_counter: u8,
+    pub(super) irq_xor: u8,
+
+    // Hardware multiplier
+    pub(super) mul_a: u8,
+    pub(super) mul_b: u8,
+
+    // A12 detector for PPU-A12 IRQ source
+    pub(super) a12: A12RisingEdgeDetector,
+
+    board: PhantomData<B>,
+}
+
+impl<B: JyBoard> JyCompanyAsic<B> {
     const PRG_BANK_SIZE: usize = 0x2000;
     const CHR_BANK_SIZE: usize = 0x0400;
 
-    /// Constructor for mapper 90 / 160 — extended mirroring inhibited by PCB jumper.
-    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
-        Self::new_with_flags(ctx, true)
-    }
-
-    /// Constructor for mapper 209 / 211 — standard J.Y. Company ASIC, extended mirroring
-    /// register bits are accepted (though currently only bits 0-1 are acted upon).
-    pub fn new_standard(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
-        Self::new_with_flags(ctx, false)
-    }
-
-    fn new_with_flags(
-        ctx: crate::nes::cartridge::mapper::MapperContext,
-        inhibit_extended: bool,
-    ) -> Self {
+    /// The ASIC on board `B`; `inhibit_extended` is the mapper-90 jumper.
+    pub(super) fn with_jumper(ctx: MapperContext, inhibit_extended: bool) -> Self {
         let capabilities = MapperCapabilities {
             has_irq: true,
             has_chr_banking: true,
@@ -139,7 +185,10 @@ impl JyCompanyMapper {
             chr_low: [0; 8],
             chr_high: [0; 8],
             chr_mode: 0,
+            outer_bank: 0,
             mirror_reg: 0,
+            extended_mirroring: false,
+            nt_low: [0; 4],
             inhibit_extended,
             irq_enabled: false,
             irq_pending: false,
@@ -152,21 +201,36 @@ impl JyCompanyMapper {
             mul_a: 0,
             mul_b: 0,
             a12: A12RisingEdgeDetector::new(0),
+            board: PhantomData,
         };
         m.update_banks();
         m
     }
 
-    fn chr_bank(&self, index: usize) -> i16 {
-        let lo = self.chr_low[index] as u16;
-        let hi = self.chr_high[index] as u16;
-        ((hi << 8) | lo) as i16
+    /// What `mirror_reg` keeps of a $D001 value: bits 0-1 under the mapper-90 jumper
+    /// (bits 2-6 forced to zero) and on Extended Mirroring boards, else the full byte.
+    fn mirror_bits(&self, value: u8) -> u8 {
+        if self.inhibit_extended || B::EXTENDED_MIRRORING {
+            value & 0x03
+        } else {
+            value
+        }
     }
 
-    /// Returns the PRG register at `index` as an 8 KiB page index.
+    fn has_outer_bank() -> bool {
+        B::outer_windows(0).is_some()
+    }
+
+    fn chr_bank(&self, index: usize) -> u16 {
+        let lo = self.chr_low[index] as u16;
+        let hi = self.chr_high[index] as u16;
+        (hi << 8) | lo
+    }
+
+    /// Returns the PRG register at `index` as a 7-bit bank number.
     ///
     /// In mode 3 (inverted), the 7-bit value has its bits reversed before use.
-    fn prg_reg_as_page(&self, index: usize) -> i16 {
+    fn prg_reg(&self, index: usize) -> i16 {
         let r = (self.prg_regs[index] & 0x7F) as u16;
         if (self.prg_mode & 0x03) == 3 {
             let reversed = ((r & 0x01) << 6)
@@ -182,25 +246,38 @@ impl JyCompanyMapper {
         }
     }
 
+    /// The first 8 KiB page of bank `r` of `1 << shift` pages, inside the outer window.
+    fn prg_bank(window: Option<OuterWindows>, r: i16, shift: u32) -> i16 {
+        match window {
+            None => r << shift,
+            Some(w) => {
+                let inner = r & (w.prg_mask >> shift) as i16;
+                let outer = (w.prg_base >> shift) as i16;
+                (inner | outer) << shift
+            }
+        }
+    }
+
     fn update_prg(&mut self) {
+        let window = B::outer_windows(self.outer_bank);
         match self.prg_mode & 0x03 {
             0 => {
-                // 32KB mode: $8003 selects 8KB-page base of the 32KB block.
-                // Low 2 bits are ignored by convention (programmer writes 4-aligned value).
-                let b = if self.last_bank_sw {
-                    self.prg_reg_as_page(3)
-                } else {
-                    -4i16
+                // 32KB mode. Without an outer bank, $8003 is used as an 8KB-page base; with
+                // one, as a 32KB bank number.
+                let b = match (self.last_bank_sw, window) {
+                    (false, _) => -4i16,
+                    (true, None) => self.prg_reg(3),
+                    (true, Some(_)) => Self::prg_bank(window, self.prg_reg(3), 2),
                 };
                 for i in 0..4 {
                     self.base.select_prg_page(i, b + i as i16);
                 }
             }
             1 => {
-                // 16KB mode: $8001 holds a 16KB bank number → shift by 1 for 8KB pages.
-                let lo = self.prg_reg_as_page(1) << 1;
+                // 16KB mode: $8001 holds a 16KB bank number.
+                let lo = Self::prg_bank(window, self.prg_reg(1), 1);
                 let hi = if self.last_bank_sw {
-                    self.prg_reg_as_page(3) << 1
+                    Self::prg_bank(window, self.prg_reg(3), 1)
                 } else {
                     -2i16
                 };
@@ -212,63 +289,91 @@ impl JyCompanyMapper {
             _ => {
                 // 8KB mode (modes 2 and 3): regs are direct 8KB page indices.
                 for i in 0..3 {
-                    let page = self.prg_reg_as_page(i);
+                    let page = Self::prg_bank(window, self.prg_reg(i), 0);
                     self.base.select_prg_page(i, page);
                 }
-                let last = if self.last_bank_sw {
-                    self.prg_reg_as_page(3)
-                } else {
-                    -1i16
+                let last = match (self.last_bank_sw, window) {
+                    (true, _) => Self::prg_bank(window, self.prg_reg(3), 0),
+                    (false, None) => -1i16,
+                    (false, Some(w)) => (w.prg_base | w.prg_mask) as i16,
                 };
                 self.base.select_prg_page(3, last);
+            }
+        }
+
+        if B::PRG_AT_6000 {
+            if self.prg_at_6000 {
+                let page = Self::prg_bank(window, self.prg_reg(0), 0);
+                self.base.configure_prg_6000_banking();
+                self.base.select_prg_6000_page(page);
+            } else {
+                self.base.disable_prg_6000_banking();
             }
         }
     }
 
     fn update_chr(&mut self) {
+        let (chr_mask, chr_base) =
+            B::outer_windows(self.outer_bank).map_or(NO_OUTER_CHR, |w| (w.chr_mask, w.chr_base));
+        let bank = |m: &Self, index: usize, shift: u32| -> u16 {
+            ((m.chr_bank(index) & (chr_mask >> shift)) | (chr_base >> shift)) << shift
+        };
         match self.chr_mode {
             0 => {
-                // 8KB mode: chr_bank(0) is an 8KB bank number → shift by 3 for 1KB pages.
-                let b = self.chr_bank(0) << 3;
+                // 8KB mode
+                let b = bank(self, 0, 3);
                 for i in 0..8 {
-                    self.base.select_chr_page(i, b + i as i16);
+                    self.base
+                        .select_chr_page(i, b.wrapping_add(i as u16) as i16);
                 }
             }
             1 => {
-                // 4KB mode: chr_bank(0) and chr_bank(4) are 4KB bank numbers → shift by 2.
-                let b0 = self.chr_bank(0) << 2;
-                let b1 = self.chr_bank(4) << 2;
+                // 4KB mode: banks at indices 0 and 4
+                let b0 = bank(self, 0, 2);
+                let b1 = bank(self, 4, 2);
                 for i in 0..4 {
-                    self.base.select_chr_page(i, b0 + i as i16);
-                    self.base.select_chr_page(4 + i, b1 + i as i16);
+                    self.base
+                        .select_chr_page(i, b0.wrapping_add(i as u16) as i16);
+                    self.base
+                        .select_chr_page(4 + i, b1.wrapping_add(i as u16) as i16);
                 }
             }
             2 => {
-                // 2KB mode: chr_bank(0,2,4,6) are 2KB bank numbers → shift by 1.
+                // 2KB mode: indices 0, 2, 4, 6
                 for slot in 0..4 {
-                    let b = self.chr_bank(slot * 2) << 1;
-                    self.base.select_chr_page(slot * 2, b);
-                    self.base.select_chr_page(slot * 2 + 1, b + 1);
+                    let b = bank(self, slot * 2, 1);
+                    self.base.select_chr_page(slot * 2, b as i16);
+                    self.base
+                        .select_chr_page(slot * 2 + 1, b.wrapping_add(1) as i16);
                 }
             }
             _ => {
-                // 1KB mode: all 8 registers are 1KB bank numbers (direct).
+                // 1KB mode: all 8 registers
                 for i in 0..8 {
-                    self.base.select_chr_page(i, self.chr_bank(i));
+                    self.base.select_chr_page(i, bank(self, i, 0) as i16);
                 }
             }
         }
     }
 
     fn update_mirroring(&mut self) {
-        // Bits 0-1 control standard 2-way mirroring in all J.Y. Company variants.
-        // Bits 2-6 (extended per-nametable control) are currently only stored for
-        // mapper 209/211 but not yet acted upon (Known Limitation).
-        let layout = match self.mirror_reg & 0x03 {
-            0 => NametableLayout::Vertical,
-            1 => NametableLayout::Horizontal,
-            2 => NametableLayout::SingleScreen,
-            _ => NametableLayout::SingleScreenUpper,
+        let layout = if self.extended_mirroring {
+            // Per-nametable: bit 0 of each $B000-$B003 selects CIRAM A (0) or B (1),
+            // translated to the nearest standard layout.
+            match self.nt_low.map(|v| v & 0x01) {
+                [0, 0, 0, 0] => NametableLayout::SingleScreen,
+                [1, 1, 1, 1] => NametableLayout::SingleScreenUpper,
+                [0, 0, 1, 1] => NametableLayout::Horizontal,
+                [0, 1, 0, 1] => NametableLayout::Vertical,
+                _ => NametableLayout::Horizontal,
+            }
+        } else {
+            match self.mirror_reg & 0x03 {
+                0 => NametableLayout::Vertical,
+                1 => NametableLayout::Horizontal,
+                2 => NametableLayout::SingleScreen,
+                _ => NametableLayout::SingleScreenUpper,
+            }
         };
         self.base.set_mirroring(layout);
     }
@@ -314,7 +419,7 @@ impl JyCompanyMapper {
     }
 }
 
-impl Mapper for JyCompanyMapper {
+impl<B: JyBoard> Mapper for JyCompanyAsic<B> {
     fn base(&self) -> &BaseMapper {
         &self.base
     }
@@ -358,6 +463,10 @@ impl Mapper for JyCompanyMapper {
                 self.chr_high[(addr & 0x07) as usize] = value;
                 self.update_chr();
             }
+            0xB000..=0xB003 => {
+                self.nt_low[(addr & 0x03) as usize] = value;
+                self.update_mirroring();
+            }
             0xC000 => {
                 if (value & 0x01) != 0 {
                     self.irq_enabled = true;
@@ -391,20 +500,18 @@ impl Mapper for JyCompanyMapper {
                 self.prg_mode = value & 0x03;
                 self.last_bank_sw = (value & 0x04) != 0;
                 self.chr_mode = (value >> 3) & 0x03;
-                // bits 5 and 6 (ROM nametables) accepted but not yet acted upon for mapper 209
+                self.prg_at_6000 = (value & 0x80) != 0;
+                // bits 5 and 6 (ROM nametables) are accepted but not acted upon
                 self.update_banks();
             }
             0xD001 => {
-                // Mapper 90/160 (inhibit_extended=true): only bits 0-1 are active; the PCB
-                // jumper forces bits 2-6 to zero so they are masked here as well.
-                // Mapper 209/211 (inhibit_extended=false): store the full byte; extended
-                // mirroring bits are accepted though currently only bits 0-1 are acted upon.
-                self.mirror_reg = if self.inhibit_extended {
-                    value & 0x03
-                } else {
-                    value
-                };
+                self.mirror_reg = self.mirror_bits(value);
+                self.extended_mirroring = B::EXTENDED_MIRRORING && (value & 0x08) != 0;
                 self.update_mirroring();
+            }
+            0xD003 => {
+                self.outer_bank = value & 0x3F;
+                self.update_banks();
             }
             _ => {}
         }
@@ -441,11 +548,16 @@ impl Mapper for JyCompanyMapper {
         }
     }
 
+    /// 30 bytes; a board with an outer bank inserts it at index 3, and a board with
+    /// Extended Mirroring appends $B000-$B003.
     fn registers_snapshot(&self) -> Vec<u8> {
-        let mut v = Vec::with_capacity(32);
+        let mut v = Vec::with_capacity(35);
         v.push(self.prg_mode | (self.last_bank_sw as u8) << 2 | (self.prg_at_6000 as u8) << 7);
         v.push(self.chr_mode);
-        v.push(self.mirror_reg);
+        v.push(self.mirror_reg | (self.extended_mirroring as u8) << 3);
+        if Self::has_outer_bank() {
+            v.push(self.outer_bank);
+        }
         v.push(self.irq_enabled as u8 | ((self.irq_pending as u8) << 1));
         v.push(
             self.irq_count_dir << 6
@@ -460,11 +572,22 @@ impl Mapper for JyCompanyMapper {
         v.extend_from_slice(&self.prg_regs);
         v.extend_from_slice(&self.chr_low);
         v.extend_from_slice(&self.chr_high);
+        if B::EXTENDED_MIRRORING {
+            v.extend_from_slice(&self.nt_low);
+        }
         v
     }
 
+    /// Accepts the layout [`Self::registers_snapshot`] writes. A board without an outer
+    /// bank also accepts the 30-byte layout without nametable registers.
     fn restore_registers(&mut self, data: &[u8]) {
-        if data.len() < 30 {
+        let (o, nt_required) = if Self::has_outer_bank() {
+            (1, B::EXTENDED_MIRRORING)
+        } else {
+            (0, false)
+        };
+        let min_len = 30 + o + if nt_required { 4 } else { 0 };
+        if data.len() < min_len {
             return;
         }
         let d0 = data[0];
@@ -472,22 +595,33 @@ impl Mapper for JyCompanyMapper {
         self.last_bank_sw = (d0 & 0x04) != 0;
         self.prg_at_6000 = (d0 & 0x80) != 0;
         self.chr_mode = data[1];
-        self.mirror_reg = data[2];
-        let flags = data[3];
+        let d2 = data[2];
+        self.mirror_reg = self.mirror_bits(d2);
+        if o == 1 {
+            self.outer_bank = data[3];
+        }
+        let flags = data[3 + o];
         self.irq_enabled = (flags & 1) != 0;
         self.irq_pending = (flags & 2) != 0;
-        let c1 = data[4];
+        let c1 = data[4 + o];
         self.irq_count_dir = (c1 >> 6) & 0x03;
         self.irq_small_prescaler = (c1 & 0x04) != 0;
         self.irq_source = IrqSource::from_u8(c1);
-        self.irq_prescaler = data[5];
-        self.irq_counter = data[6];
-        self.irq_xor = data[7];
-        self.mul_a = data[8];
-        self.mul_b = data[9];
-        self.prg_regs.copy_from_slice(&data[10..14]);
-        self.chr_low.copy_from_slice(&data[14..22]);
-        self.chr_high.copy_from_slice(&data[22..30]);
+        self.irq_prescaler = data[5 + o];
+        self.irq_counter = data[6 + o];
+        self.irq_xor = data[7 + o];
+        self.mul_a = data[8 + o];
+        self.mul_b = data[9 + o];
+        self.prg_regs.copy_from_slice(&data[10 + o..14 + o]);
+        self.chr_low.copy_from_slice(&data[14 + o..22 + o]);
+        self.chr_high.copy_from_slice(&data[22 + o..30 + o]);
+        if B::EXTENDED_MIRRORING && data.len() >= 34 + o {
+            self.extended_mirroring = (d2 & 0x08) != 0;
+            self.nt_low.copy_from_slice(&data[30 + o..34 + o]);
+        } else {
+            self.extended_mirroring = false;
+            self.nt_low = [0; 4];
+        }
         self.update_banks();
         self.update_mirroring();
     }
@@ -500,7 +634,10 @@ impl Mapper for JyCompanyMapper {
         self.last_bank_sw = false;
         self.prg_at_6000 = false;
         self.chr_mode = 0;
+        self.outer_bank = 0;
         self.mirror_reg = 0;
+        self.extended_mirroring = false;
+        self.nt_low = [0; 4];
         self.irq_enabled = false;
         self.irq_pending = false;
         self.irq_source = IrqSource::CpuClock;
@@ -1127,5 +1264,33 @@ mod tests {
             (PRG_8K_BANKS - 1) as u8,
             "Mapper 209 window 3 must be fixed to last bank at power-on"
         );
+    }
+
+    // ── nr-u0c7: characterization of the snapshot layout ───────────
+
+    #[test]
+    fn snapshot_is_30_bytes() {
+        assert_eq!(make_mapper().registers_snapshot().len(), 30);
+        assert_eq!(make_mapper_209().registers_snapshot().len(), 30);
+    }
+
+    /// nr-u0c7: mappers 90/160/209/211/281/282 are one ASIC core on different boards, so an
+    /// ASIC change (an IRQ source, say) is made once.
+    #[test]
+    fn every_jy_board_shares_one_core() {
+        fn core<B: JyBoard>(_: &JyCompanyAsic<B>) {}
+        let ctx = |n| {
+            MapperContext::new_for_test(
+                n,
+                banked_data(8 * 1024, PRG_8K_BANKS),
+                banked_data(1024, CHR_1K_BANKS),
+                NametableLayout::Vertical,
+            )
+        };
+        core(&JyCompanyMapper::new(ctx(90)));
+        core(&JyCompanyMapper::new_standard(ctx(209)));
+        core(&super::super::mapper211::Mapper211::new(ctx(211)));
+        core(&super::super::mapper281::Mapper281::new(ctx(281)));
+        core(&super::super::mapper282::Mapper282::new(ctx(282)));
     }
 }
