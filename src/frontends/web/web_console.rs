@@ -8,6 +8,7 @@
 //!
 //! This module does not depend on `wasm_bindgen`, so its tests run in the host build.
 
+use crate::platform::autorun::{pack_state, unpack_state};
 use crate::platform::emulator::Emulator;
 use crate::platform::frontend_toasts::cartridge_load_toast_message;
 use crate::wasm_autorun::WasmAutorunState;
@@ -31,9 +32,19 @@ pub struct WebConsole<E: Emulator> {
     /// ([`Self::hold_player_button`]); `None` when the pads are the player's. Given back the
     /// moment the run's input stops (nr-edea).
     player_pads: Option<[u8; 2]>,
+    /// Whether a run's checkpoint states are stored deflated ([`pack_state`]): set by a console
+    /// whose save state is megabytes (the GBA, nr-gghl.2), so its run files stay small.
+    pack_states: bool,
 }
 
 impl<E: Emulator> WebConsole<E> {
+    /// Stores every checkpoint state of the runs this console records deflated, behind
+    /// [`crate::platform::autorun::PACKED_STATE_MAGIC`] (nr-gghl.2).
+    pub fn pack_checkpoint_states(mut self) -> Self {
+        self.pack_states = true;
+        self
+    }
+
     pub fn new(core: E) -> Self {
         Self {
             core,
@@ -41,6 +52,7 @@ impl<E: Emulator> WebConsole<E> {
             rom_loaded: false,
             pending_toasts: Vec::new(),
             autorun: None,
+            pack_states: false,
             player_pads: None,
         }
     }
@@ -197,12 +209,26 @@ impl<E: Emulator> WebConsole<E> {
         };
         if state.should_record_frame() {
             if state.record_frame(player1, player2) {
-                let state_bytes = self.core.save_state_bytes().unwrap_or_default();
-                state.record_checkpoint(self.core.screen_crc32(), state_bytes);
+                let crc = self.core.screen_crc32();
+                let state_bytes = self.checkpoint_state();
+                if let Some(state) = self.autorun.as_mut() {
+                    state.record_checkpoint(crc, state_bytes);
+                }
             }
         } else if state.playback_checkpoint_due() {
             // The CRC is taken only on a checkpoint's frame, one in an interval.
             state.check_playback_checkpoint(self.core.screen_crc32());
+        }
+    }
+
+    /// A run's checkpoint state as it is stored: the core's save state, deflated when this
+    /// console packs its states. An empty state (no game) stays empty, so it names no console.
+    fn checkpoint_state(&self) -> Vec<u8> {
+        let state = self.core.save_state_bytes().unwrap_or_default();
+        if self.pack_states && !state.is_empty() {
+            pack_state(&state)
+        } else {
+            state
         }
     }
 
@@ -290,9 +316,19 @@ impl<E: Emulator> WebConsole<E> {
         // The run plays on the console it was recorded on, whatever the game runs on now: the
         // checkpoint's, or for a replay from power-on the run's last one (nr-516e.2).
         // An empty state (a recording stopped with no game) names no console.
+        // Any console replays a packed state: a plain one passes through unchanged.
+        let restore = restore.map(|saved| unpack_state(&saved)).transpose()?;
+        // The run's last state is read only when no checkpoint is restored.
+        let last = match restore {
+            Some(_) => None,
+            None => state
+                .last_checkpoint_state()
+                .map(unpack_state)
+                .transpose()?,
+        };
         if let Some(saved) = restore
             .as_deref()
-            .or(state.last_checkpoint_state())
+            .or(last.as_deref())
             .filter(|saved| !saved.is_empty())
         {
             self.core.power_on_as_saved_in(saved)?;
@@ -317,7 +353,7 @@ impl<E: Emulator> WebConsole<E> {
         if !state.is_recording() {
             return Vec::new();
         }
-        let state_bytes = self.core.save_state_bytes().unwrap_or_default();
+        let state_bytes = self.checkpoint_state();
         state.finalize_recording(self.core.screen_crc32(), state_bytes)
     }
 
@@ -1346,5 +1382,166 @@ mod tests {
             (1 << SNES_START, 0b1000),
             "once the run's input stops, player 1 holds what they pressed during it"
         );
+    }
+
+    // ── nr-gghl.2: a Game Boy Advance run, its shoulder buttons and its packed checkpoints ──
+
+    /// GBA platform button ids (the eight NES-convention buttons, then L and R).
+    const GBA_A: u8 = 0;
+    const GBA_L: u8 = 8;
+    const GBA_R: u8 = 9;
+    /// Just over two checkpoint intervals: two interval checkpoints and a final one.
+    const GBA_FRAMES: usize = 610;
+
+    fn web_gba() -> WebConsole<crate::gba::Gba> {
+        let app_context = Rc::new(RefCell::new(
+            AppContext::new_with_config(Default::default()),
+        ));
+        let mut web = WebConsole::new(crate::gba::Gba::new(app_context)).pack_checkpoint_states();
+        web.load_rom(&gba_rom(), "armwrestler.gba")
+            .expect("ROM loads");
+        web
+    }
+
+    fn gba_rom() -> Vec<u8> {
+        std::fs::read("roms/gba/automated_tests/armwrestler/armwrestler.gba").expect("test ROM")
+    }
+
+    /// The buttons the player holds on frame `f` of the recording, by platform id.
+    fn gba_held(f: usize) -> &'static [u8] {
+        match f {
+            100..140 => &[GBA_L],
+            200..240 => &[GBA_R],
+            300..320 => &[GBA_A],
+            _ => &[],
+        }
+    }
+
+    /// One recording, made once and shared: from power-on, holding L, then R, then A.
+    fn gba_recording() -> &'static [u8] {
+        static RUN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        RUN.get_or_init(|| {
+            let app_context = Rc::new(RefCell::new(
+                AppContext::new_with_config(Default::default()),
+            ));
+            let mut web =
+                WebConsole::new(crate::gba::Gba::new(app_context)).pack_checkpoint_states();
+            web.start_autorun_recording();
+            web.load_rom(&gba_rom(), "armwrestler.gba")
+                .expect("ROM loads");
+            for f in 0..GBA_FRAMES {
+                for id in 0..10u8 {
+                    let pressed = gba_held(f).contains(&id);
+                    web.with_player_pads(|gba| gba.set_button(1, id, pressed));
+                }
+                web.run_until_frame_ready();
+            }
+            web.stop_autorun()
+        })
+    }
+
+    /// Plays the armed run to its end, checking on every frame that the game's KEYINPUT
+    /// register (active low: A bit 0, R bit 8, L bit 9) shows what was held.
+    fn replay_gba_to_the_end(web: &mut WebConsole<crate::gba::Gba>) -> (usize, usize) {
+        while !web.autorun_playback_finished() {
+            let f = web.autorun_frame_index() as usize;
+            web.run_until_frame_ready();
+            let pressed = !web.core().bus().keypad.read_keyinput() & 0x0301;
+            let held = gba_held(f);
+            let expected = u16::from(held.contains(&GBA_A))
+                | (u16::from(held.contains(&GBA_R)) << 8)
+                | (u16::from(held.contains(&GBA_L)) << 9);
+            assert_eq!(pressed, expected, "frame {f}");
+        }
+        let state = web.autorun.as_ref().expect("still armed");
+        (state.crc_mismatches(), state.total_checkpoints_verified())
+    }
+
+    #[test]
+    fn a_gba_run_records_the_shoulder_buttons_in_the_second_byte_as_the_desktop_does() {
+        let file: serde_json::Value = serde_json::from_slice(gba_recording()).expect("json");
+        let frames: u64 = file["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["repeat"].as_u64().unwrap())
+            .sum();
+        assert_eq!(frames, GBA_FRAMES as u64);
+        let shoulders: Vec<u64> = file["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["player2"].as_u64().unwrap())
+            .filter(|&p2| p2 != 0)
+            .collect();
+        assert_eq!(shoulders, [0b01, 0b10], "L, then R");
+        assert!(
+            file["checkpoints"].as_array().unwrap().len() >= 3,
+            "two interval checkpoints and a last one"
+        );
+    }
+
+    #[test]
+    fn a_gba_run_keeps_its_checkpoint_states_small() {
+        // Plain, each GBA checkpoint was about 17.7 MB of the run file (review of PR #3418).
+        let run = gba_recording();
+        assert!(run.len() < 3_000_000, "{} bytes", run.len());
+        for checkpoint in 0..3 {
+            assert!(
+                checkpoint_state(run, checkpoint)
+                    .starts_with(crate::platform::autorun::PACKED_STATE_MAGIC),
+                "checkpoint {checkpoint} is packed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gba_run_replays_from_power_on_with_every_checkpoint_matching() {
+        let mut web = web_gba();
+        web.load_autorun_playback(gba_recording(), None, false)
+            .expect("plays");
+        let (mismatches, verified) = replay_gba_to_the_end(&mut web);
+        assert_eq!(mismatches, 0);
+        assert!(verified >= 3, "{verified} checkpoints compared");
+    }
+
+    #[test]
+    fn a_gba_run_replays_from_a_checkpoint_with_every_later_checkpoint_matching() {
+        let mut web = web_gba();
+        web.load_autorun_playback(gba_recording(), Some(0), false)
+            .expect("restores the packed state and plays");
+        assert_eq!(web.autorun_frame_index(), CHECKPOINT_INTERVAL_FRAMES);
+        let (mismatches, verified) = replay_gba_to_the_end(&mut web);
+        assert_eq!(mismatches, 0);
+        assert!(verified >= 2, "{verified} checkpoints compared");
+    }
+
+    /// A run of one interval checkpoint and a final one, with checkpoint 0's state packed and
+    /// the final one's `last` (a damaged packed state, say).
+    fn run_with_packed_first_checkpoint(last: &[u8]) -> Vec<u8> {
+        let mut run: serde_json::Value =
+            serde_json::from_slice(&record(CHECKPOINT_INTERVAL_FRAMES as usize + 7)).expect("json");
+        let first = checkpoint_state(&serde_json::to_vec(&run).unwrap(), 0);
+        run["checkpoints"][0]["state_bytes"] = serde_json::json!(pack_state(&first));
+        run["checkpoints"][1]["state_bytes"] = serde_json::json!(last);
+        serde_json::to_vec(&run).expect("json")
+    }
+
+    #[test]
+    fn a_replay_from_a_packed_checkpoint_does_not_read_a_damaged_last_one() {
+        let run = run_with_packed_first_checkpoint(b"NSZ1\x00");
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, Some(0), false)
+            .expect("checkpoint 0 is intact");
+        let first = unpack_state(&checkpoint_state(&run, 0)).expect("unpacks");
+        assert_eq!(web.core().save_state_bytes().expect("saves"), first);
+    }
+
+    #[test]
+    fn a_replay_from_a_damaged_packed_checkpoint_is_refused_and_arms_nothing() {
+        let run = run_with_packed_first_checkpoint(b"NSZ1\x00");
+        let mut web = loaded_fake();
+        assert!(web.load_autorun_playback(&run, Some(1), false).is_err());
+        assert!(!web.is_autorun_active());
     }
 }
