@@ -1,6 +1,6 @@
 # Mapper Verification ROM Repository Architecture
 
-Use this reference when creating or updating ROMs in `roms/automated_tests/mapper_verification/`.
+Use this reference when creating or updating ROMs in `roms/nes/automated_tests/mapper_verification/`.
 
 ## Core layout
 
@@ -31,7 +31,7 @@ Use this reference when creating or updating ROMs in `roms/automated_tests/mappe
 
 ## Build flow
 
-Run commands from `roms/automated_tests/mapper_verification/`.
+Run commands from `roms/nes/automated_tests/mapper_verification/`.
 
 Useful commands:
 
@@ -71,7 +71,7 @@ The Makefile writes `bin/obj/mapper_config.inc` dynamically so shared test code 
    - Shared test files may need narrowly-scoped generic hooks if the mapper cannot be expressed through existing macros alone.
 
 7. Update Rust integration tests.
-   - Edit `src/integration_tests/mapper_tests.rs`.
+   - Edit `src/nes/integration_tests/mapper_tests.rs`.
    - Use `setup_rom_test!` for `$6000` status ROMs.
    - Use `setup_rom_console_test!` for console-verified ROMs.
 

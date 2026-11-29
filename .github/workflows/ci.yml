@@ -313,6 +313,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           submodules: true
+      - name: Check architecture.md names files that exist
+        # Here rather than in python-tests, whose paths filter skips a PR that only edits
+        # architecture.md or moves a file under src/ that a table names: exactly the drift this
+        # stdlib-only test exists to catch (nr-0dbb). It takes about a second.
+        run: python3 -m unittest scripts.test_architecture_paths
       - name: Install native frontend system dependencies
         run: |
           for i in 1 2 3; do

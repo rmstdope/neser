@@ -57,7 +57,7 @@ What differs here from `beads-workflow`:
   area label on every bead so `bd list -l snes` answers "what is open for the SNES".
 - **Mapper beads.** A bead that adds or verifies a mapper is built against the specification on
   https://www.nesdev.org/wiki/Mapper (fallback: https://nesdev-wiki.nes.science/). When writing a
-  verification ROM under `roms/automated_tests/mapper_verification/`, NEVER read the implementation
+  verification ROM under `roms/nes/automated_tests/mapper_verification/`, NEVER read the implementation
   of the mapper under test; the ROM must follow the specification alone. Cover every submapper.
 - **Retrospectives.** When something surprised the producer (a trap, a wrong assumption, a tool
   that misbehaved), write `docs/retrospectives/<bead-id>.md` in the same PR and, if a skill should
@@ -180,7 +180,7 @@ Integration tests should cover end-to-end scenarios that validate the overall fu
 
 ### Mapper testing
 
-In roms/automated_tests/mapper_verification/ there is a makefile system to create mapper ROMs. ROMs to be used for verifying mapper implementations. The system should be used to create ROMs that test specific features and behaviors of the mappers, ensuring that they are implemented correctly and function as intended. When creating new ROMs for testing mappers, it is imperative that you NEVER NEVER EVER look at the implementation of the mapper being tested. This ensures that the tests are unbiased and truly validate the functionality of the mapper based on its specifications rather than its implementation details. Specifications for mappers can be found on https://www.nesdev.org/wiki/Mapper and sub pages. Should that not be available, there are fallback specifications on https://nesdev-wiki.nes.science/wikipages/Special_AllPages.xhtml#INES.
+In roms/nes/automated_tests/mapper_verification/ there is a makefile system to create mapper ROMs. ROMs to be used for verifying mapper implementations. The system should be used to create ROMs that test specific features and behaviors of the mappers, ensuring that they are implemented correctly and function as intended. When creating new ROMs for testing mappers, it is imperative that you NEVER NEVER EVER look at the implementation of the mapper being tested. This ensures that the tests are unbiased and truly validate the functionality of the mapper based on its specifications rather than its implementation details. Specifications for mappers can be found on https://www.nesdev.org/wiki/Mapper and sub pages. Should that not be available, there are fallback specifications on https://nesdev-wiki.nes.science/wikipages/Special_AllPages.xhtml#INES.
 When implementing verification ROM for a mapper, ensure to cover all relevant submappers for that specific mapper.
 
 ## Communication with user
