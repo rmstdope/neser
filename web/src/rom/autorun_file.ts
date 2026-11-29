@@ -33,7 +33,8 @@ const PACKED_STATE_MAGIC = [..."NSZ1"].map((c) => c.charCodeAt(0));
 
 /** A packed state's JSON bytes: what follows the prefix, raw-deflated as `pack_state` writes it. */
 async function inflate(deflated: Uint8Array): Promise<Uint8Array> {
-    const stream = new Blob([deflated as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    // A Response's body rather than Blob.stream(), which jsdom lacks (review of PR #3461).
+    const stream = new Response(deflated as BodyInit).body!.pipeThrough(new DecompressionStream("deflate-raw"));
     return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 

@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { deflateRawSync } from "node:zlib";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clock, createRecordRun, ejectSaves, length, recordUnavailable, resetDiscards, type RecordGame, type RunStatus } from "./record_run";
 
@@ -167,7 +168,9 @@ async function choose(name: string, bytes: Uint8Array) {
     const file = Object.assign(new File([], name), { bytes_: bytes });
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     input.dispatchEvent(new Event("change"));
-    await new Promise((r) => setTimeout(r, 0));
+    // A packed state is inflated before the window draws the file, which takes more than a tick.
+    if (body().closest("dialog[open]")) await vi.waitFor(() => expect(body().textContent).toContain(name));
+    else await new Promise((r) => setTimeout(r, 0));
 }
 
 describe("the Record button", () => {
@@ -587,6 +590,17 @@ describe("a run from another console (nr-516e.2)", () => {
         );
         button("▶ Replay")!.click();
         expect(deps.replay).toHaveBeenCalledWith(bytes, null, false);
+    });
+
+    it("Given a Super Nintendo run whose checkpoint state is packed, as the page saves it, Then the game's own run is not refused", async () => {
+        const json = new TextEncoder().encode(JSON.stringify({ version: 1, rom_identity: { crc32: 1 }, bus: {} }));
+        const state = [..."NSZ1"].map((c) => c.charCodeAt(0)).concat([...deflateRawSync(json)]);
+        const file = { version: 3, frames: [{ player1: 0, player2: 0, repeat: 30 * 60 }], checkpoints: [{ frame_index: 599, screen_crc: 0, state_bytes: state }] };
+        const { run } = setup(bytesOf, DKC);
+        run.open();
+        await choose("Donkey Kong Country.autorun", new TextEncoder().encode(JSON.stringify(file)));
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
+        expect(button("▶ Replay")!.disabled).toBe(false);
     });
 
     it("Given an .smc game's own run, Then there is no warning and no refusal", async () => {
