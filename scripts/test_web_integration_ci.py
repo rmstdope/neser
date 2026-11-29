@@ -205,6 +205,18 @@ class WebContainerReusesTheBuildTest(unittest.TestCase):
             with self.subTest(step=step.splitlines()[0]):
                 self.assertIn(f"if: {self.NOT_BUILT}", step)
 
+    def test_container_builds_the_image_without_buildx_setup(self) -> None:
+        """docker build needs no builder of its own; setting one up cost 12 s of the tail."""
+
+        job = web_container_job()
+        self.assertNotIn("setup-buildx-action", job)
+        self.assertNotIn("build-push-action", job)
+        self.assertIn(
+            "docker build --platform linux/amd64 --build-arg REVISION=${{ github.sha }}",
+            job,
+        )
+        self.assertLess(job.index("docker build"), job.index("docker run"))
+
     def test_container_starts_when_web_integration_is_done(self) -> None:
         job = web_container_job()
         self.assertIn("needs: [changes, web-integration]", job)

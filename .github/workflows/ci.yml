@@ -556,14 +556,12 @@ jobs:
           tool: wasm-bindgen-cli@0.2.108
       - if: needs.web-integration.result != 'success'
         run: pnpm run build
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          platforms: linux/amd64
-          tags: ghcr.io/rmstdope/neser-web:${{ github.sha }}
-          build-args: REVISION=${{ github.sha }}
+      # The runner's own docker builds with BuildKit; setting up a buildx builder first cost 12 s
+      # of a job that runs after everything else (nr-0dac).
+      - name: Build production image
+        run: >-
+          docker build --platform linux/amd64 --build-arg REVISION=${{ github.sha }}
+          --tag ghcr.io/rmstdope/neser-web:${{ github.sha }} .
       - name: Start production container
         run: |
           docker run -d --name neser-web-test -p 127.0.0.1:18081:8080 \
