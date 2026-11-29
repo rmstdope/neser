@@ -1286,11 +1286,14 @@ fn nes_catalog_lines(content: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// A named check of one shared recording's bytes.
+    type RecordingCheck = (&'static str, fn(&[u8]));
+
     /// Run each check on its own named thread against one shared recording, so a
     /// recording made once serves them all even where nextest gives every test its
     /// own process (nr-ps52). A failing check panics under its own name; this
     /// joins every thread, then fails naming each check that did.
-    fn run_checks_in_parallel(recording: &[u8], checks: &[(&'static str, fn(&[u8]))]) {
+    fn run_checks_in_parallel(recording: &[u8], checks: &[RecordingCheck]) {
         let failed: Vec<&str> = std::thread::scope(|scope| {
             let handles: Vec<_> = checks
                 .iter()
