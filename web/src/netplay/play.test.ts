@@ -949,7 +949,13 @@ async function runSteady(ms: number, watchFrom = 0) {
         [join, { frames: 0, held: 0, heldNow: 0 }],
     ]);
     while (performance.now() < end) {
-        await vi.advanceTimersByTimeAsync(1);
+        // Straight to the first whole millisecond a visible side's next animation frame is due,
+        // the messages in between delivered on the way: the same ticks a millisecond at a time
+        // would give, in a step per tick rather than one per millisecond (nr-9ckh).
+        const now = performance.now();
+        const due = Math.min(...[host, join].filter((s) => !s.hidden).map((s) => next.get(s)!));
+        const to = Math.min(end, Math.max(now + 1, Math.ceil(due)));
+        await vi.advanceTimersByTimeAsync(to - now);
         const t = performance.now();
         for (const s of [host, join]) {
             if (s.hidden || t < next.get(s)!) continue;
@@ -990,7 +996,18 @@ describe("two computers at slightly different speeds (nr-ayk5.7)", () => {
                     if (view.catchingUp) shown.push("catching up");
                 });
             }
-            const most = await runSteady(30_000, 2000);
+            // Each clock step is an awaited turn of the event loop: one per millisecond made these
+            // 30 s cost 4 s of CPU, past the test timeout on a loaded machine (nr-9ckh).
+            const steps = vi.spyOn(vi, "advanceTimersByTimeAsync");
+            let most: Awaited<ReturnType<typeof runSteady>>;
+            let stepped: number;
+            try {
+                most = await runSteady(30_000, 2000);
+                stepped = steps.mock.calls.length;
+            } finally {
+                steps.mockRestore();
+            }
+            expect(stepped).toBeLessThanOrEqual(30 * (61 + 60) + 2);
             for (const s of [host, join]) {
                 expect(most.get(s)!.frames).toBeLessThanOrEqual(2);
                 expect(most.get(s)!.held).toBeLessThanOrEqual(1);
