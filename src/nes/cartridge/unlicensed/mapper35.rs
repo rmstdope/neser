@@ -233,8 +233,11 @@ impl Mapper for Mapper35 {
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {
+        // 0=Vertical, 1=Horizontal (the original encoding), 2/3=single-screen lower/upper.
         let mirror_byte = match self.base.mirroring() {
             NametableLayout::Horizontal => 1u8,
+            NametableLayout::SingleScreen | NametableLayout::SingleScreenLower => 2,
+            NametableLayout::SingleScreenUpper => 3,
             _ => 0u8,
         };
         let flags = (self.irq_enabled as u8) | ((self.irq_pending as u8) << 1);
@@ -254,7 +257,12 @@ impl Mapper for Mapper35 {
         if data.len() < 17 {
             return;
         }
-        self.base.set_mirroring_hv(data[0] != 0);
+        self.base.set_mirroring(match data[0] {
+            1 => NametableLayout::Horizontal,
+            2 => NametableLayout::SingleScreenLower,
+            3 => NametableLayout::SingleScreenUpper,
+            _ => NametableLayout::Vertical,
+        });
         let flags = data[1];
         self.irq_enabled = (flags & 1) != 0;
         self.irq_pending = (flags & 2) != 0;
@@ -538,5 +546,19 @@ mod tests {
         assert_eq!(b.get_mirroring(), a.get_mirroring());
         assert_eq!(b.irq_counter, a.irq_counter);
         assert_eq!(b.irq_enabled, a.irq_enabled);
+    }
+
+    #[test]
+    fn a_snapshot_in_the_original_h_v_encoding_still_restores() {
+        // Before nr-5q9j the mirroring byte was 0 for vertical and 1 for horizontal.
+        let mut snapshot = make_mapper().registers_snapshot();
+        snapshot[0] = 1;
+        let mut restored = make_mapper();
+        restored.restore_registers(&snapshot);
+        assert_eq!(restored.get_mirroring(), NametableLayout::Horizontal);
+
+        snapshot[0] = 0;
+        restored.restore_registers(&snapshot);
+        assert_eq!(restored.get_mirroring(), NametableLayout::Vertical);
     }
 }

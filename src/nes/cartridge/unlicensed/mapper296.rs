@@ -452,11 +452,21 @@ impl Mapper for Mapper296 {
             self.mmc1_chr1,
             self.mmc1_prg,
         ]);
+        // The live mirroring: an MMC1-mode write sets it and a later mode switch keeps it,
+        // so it cannot be derived from the registers above.
+        snap.push(self.mmc3.base.mirroring().to_snapshot_byte());
         snap
     }
 
     fn restore_registers(&mut self, data: &[u8]) {
         const TAIL_LEN: usize = 11;
+        let with_mirroring = self.mmc3.registers_snapshot().len() + TAIL_LEN + 1;
+        let (data, mirroring) = if data.len() == with_mirroring {
+            let (rest, last) = data.split_at(data.len() - 1);
+            (rest, Some(last[0]))
+        } else {
+            (data, None)
+        };
         if data.len() < TAIL_LEN {
             return;
         }
@@ -473,6 +483,11 @@ impl Mapper for Mapper296 {
         self.mmc1_chr1 = tail[9];
         self.mmc1_prg = tail[10];
         self.mmc3.restore_registers(mmc3_data);
+        if let Some(mirroring) = mirroring {
+            self.mmc3
+                .base
+                .set_mirroring(NametableLayout::from_snapshot_byte(mirroring));
+        }
     }
 
     fn initialize_ram(&mut self, mode: crate::nes::console::RamInitMode) {
@@ -489,13 +504,25 @@ impl Mapper for Mapper296 {
         // No WRAM to restore for this mapper.
     }
 
+    /// The inner MMC3's CHR-RAM (empty for CHR-ROM) followed by the board's own 8 KiB.
     fn chr_ram_snapshot(&self) -> Vec<u8> {
-        self.chr_ram.clone()
+        let mut snap = self.mmc3.chr_ram_snapshot();
+        snap.extend_from_slice(&self.chr_ram);
+        snap
     }
 
     fn restore_chr_ram(&mut self, data: &[u8]) {
-        let len = data.len().min(CHR_RAM_SIZE);
-        self.chr_ram[..len].copy_from_slice(&data[..len]);
+        let mmc3_len = self.mmc3.chr_ram_snapshot().len();
+        let own = if data.len() == mmc3_len + CHR_RAM_SIZE {
+            let (mmc3_part, own) = data.split_at(mmc3_len);
+            self.mmc3.restore_chr_ram(mmc3_part);
+            own
+        } else {
+            // A save made when only the board's own CHR-RAM was snapshotted.
+            data
+        };
+        let len = own.len().min(CHR_RAM_SIZE);
+        self.chr_ram[..len].copy_from_slice(&own[..len]);
     }
 
     fn reset(&mut self) {
@@ -1069,5 +1096,21 @@ mod tests {
         assert!(caps.has_dynamic_mirroring);
         assert_eq!(caps.prg_bank_size_kb, 8);
         assert_eq!(caps.chr_bank_size_kb, 1);
+    }
+
+    #[test]
+    fn a_snapshot_without_the_mirroring_byte_still_restores() {
+        // A save made before the live mirroring byte was appended.
+        let mut mapper = create_mapper();
+        for addr in (0x8000..=0xFFFFu16).step_by(0x0FFF) {
+            mapper.write_prg(addr, (addr >> 8) as u8 | 0x01);
+        }
+        let current = mapper.registers_snapshot();
+        let legacy = &current[..current.len() - 1];
+
+        let mut restored = create_mapper();
+        restored.restore_registers(legacy);
+
+        assert_eq!(&restored.registers_snapshot()[..legacy.len()], legacy);
     }
 }

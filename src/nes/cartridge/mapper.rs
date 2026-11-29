@@ -840,11 +840,15 @@ pub trait Mapper {
     /// - Current bank mapping (for mappers with banked WRAM like MMC5)
     ///
     /// Returns a Vec containing the complete WRAM contents.
-    /// Default delegates to `BaseMapper` if available, otherwise reads via
-    /// `read_prg` at $6000-$7FFF (8KB window).
+    /// Default delegates to MMC3 when available (an MMC3 keeps its PRG-RAM itself, not in
+    /// `BaseMapper`), otherwise to `BaseMapper`.
     /// **Mappers with >8KB WRAM MUST override this method to capture all banks.**
     fn wram_snapshot(&self) -> Vec<u8> {
-        self.base().wram_snapshot()
+        if let Some(mmc3) = self.mmc3_delegate() {
+            mmc3.wram_snapshot()
+        } else {
+            self.base().wram_snapshot()
+        }
     }
 
     /// Load a WRAM snapshot from persistence.
@@ -855,11 +859,14 @@ pub trait Mapper {
     /// - Current bank mapping (for mappers with banked WRAM like MMC5)
     ///
     /// The data slice should contain the complete WRAM contents to restore.
-    /// Default delegates to `BaseMapper` if available, otherwise writes via
-    /// `write_prg` at $6000-$7FFF (8KB window).
+    /// Default delegates to MMC3 when available, otherwise to `BaseMapper`.
     /// **Mappers with >8KB WRAM MUST override this method to restore all banks.**
     fn load_wram_snapshot(&mut self, data: &[u8]) {
-        self.base_mut().load_wram_snapshot(data);
+        if let Some(mmc3) = self.mmc3_delegate_mut() {
+            mmc3.load_wram_snapshot(data);
+        } else {
+            self.base_mut().load_wram_snapshot(data);
+        }
     }
 
     /// Get the mapper number (iNES mapper ID).
@@ -2128,6 +2135,20 @@ mod tests {
     fn assert_composable_contract<T: Mapper>(mapper: &mut T) {
         let _ = mapper.wram_size();
         let _ = mapper.prg_ram_snapshot();
+    }
+
+    #[test]
+    fn an_mmc3_based_board_battery_saves_the_mmc3_prg_ram() {
+        // Mapper 176 delegates to an MMC3 without overriding the WRAM snapshot; before nr-5q9j
+        // the trait default read the empty `BaseMapper` RAM, so no battery save was written.
+        let mut mapper = make_mapper(176);
+        mapper.write_prg(0x6000, 0x42);
+        let save = mapper.wram_snapshot();
+        assert_eq!(save.first(), Some(&0x42));
+
+        let mut reloaded = make_mapper(176);
+        reloaded.load_wram_snapshot(&save);
+        assert_eq!(reloaded.read_prg(0x6000), 0x42);
     }
 
     #[test]

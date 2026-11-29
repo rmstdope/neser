@@ -208,15 +208,27 @@ impl Mapper for Mapper199 {
         let mut snap = self.inner.registers_snapshot();
         snap.extend_from_slice(&self.ex_regs);
         snap.extend_from_slice(&self.chr_ram);
+        // The 4-way mirroring set by $A000, which the MMC3's own H/V bit cannot hold.
+        snap.push(self.inner.base.mirroring().to_snapshot_byte());
         snap
     }
 
     fn restore_registers(&mut self, data: &[u8]) {
         const EX_REGS_LEN: usize = 4;
         const EXTRA_LEN: usize = EX_REGS_LEN + CHR_RAM_SIZE;
-        let min_expected_len = self.inner.registers_snapshot().len() + EXTRA_LEN;
+        let mmc3_len = self.inner.registers_snapshot().len();
+        let min_expected_len = mmc3_len + EXTRA_LEN;
 
-        if data.len() >= min_expected_len {
+        if data.len() == min_expected_len + 1 {
+            let (mmc3_data, rest) = data.split_at(mmc3_len);
+            self.inner.restore_registers(mmc3_data);
+            self.ex_regs.copy_from_slice(&rest[..EX_REGS_LEN]);
+            self.chr_ram.copy_from_slice(&rest[EX_REGS_LEN..EXTRA_LEN]);
+            self.inner
+                .base
+                .set_mirroring(NametableLayout::from_snapshot_byte(rest[EXTRA_LEN]));
+        } else if data.len() >= min_expected_len {
+            // A snapshot made before the 4-way mirroring byte was appended.
             let (mmc3_data, rest) = data.split_at(data.len() - EXTRA_LEN);
             self.inner.restore_registers(mmc3_data);
             self.ex_regs.copy_from_slice(&rest[..EX_REGS_LEN]);
@@ -644,5 +656,21 @@ mod tests {
         let mut mapper = make_mapper(64, 128);
         let mmc3_snap = mapper.registers_snapshot()[..16].to_vec();
         mapper.restore_registers(&mmc3_snap); // should not panic
+    }
+
+    #[test]
+    fn a_snapshot_without_the_mirroring_byte_still_restores() {
+        // A save made before the 4-way mirroring byte was appended.
+        let mut mapper = make_mapper(128, 128);
+        for addr in (0x8000..=0xFFFFu16).step_by(0x0FFF) {
+            mapper.write_prg(addr, (addr >> 8) as u8 | 0x01);
+        }
+        let current = mapper.registers_snapshot();
+        let legacy = &current[..current.len() - 1];
+
+        let mut restored = make_mapper(128, 128);
+        restored.restore_registers(legacy);
+
+        assert_eq!(&restored.registers_snapshot()[..legacy.len()], legacy);
     }
 }

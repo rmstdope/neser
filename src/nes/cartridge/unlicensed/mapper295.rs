@@ -185,7 +185,7 @@ impl Mapper for Mapper295 {
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {
-        vec![
+        let mut v = vec![
             self.prgb[0],
             self.prgb[1],
             self.prgb[2],
@@ -199,7 +199,10 @@ impl Mapper for Mapper295 {
                 NametableLayout::SingleScreenUpper => 3,
                 _ => 0,
             },
-        ]
+        ];
+        // Modes 6 and 7 keep whatever pages were selected before, so save the pages too.
+        v.extend(self.base.prg_page_snapshot());
+        v
     }
 
     fn restore_registers(&mut self, data: &[u8]) {
@@ -219,6 +222,7 @@ impl Mapper for Mapper295 {
             _ => NametableLayout::SingleScreenUpper,
         };
         self.apply_state();
+        self.base.restore_prg_page_snapshot(&data[7..]);
     }
 
     fn reset(&mut self) {
@@ -589,5 +593,21 @@ mod tests {
         mapper.write_prg(0x8000, 0xFF);
         mapper.write_prg(0xD000, 0xFF);
         assert!(!mapper.irq_pending(), "Mapper 295 must never assert IRQ");
+    }
+
+    #[test]
+    fn a_snapshot_without_the_page_table_still_restores() {
+        // A save made before the selected PRG pages were appended.
+        let mut mapper = make_mapper();
+        for addr in (0x8000..=0xFFFFu16).step_by(0x0FFF) {
+            mapper.write_prg(addr, (addr >> 8) as u8 | 0x01);
+        }
+        let current = mapper.registers_snapshot();
+        let legacy = &current[..current.len() - mapper.base.prg_page_snapshot().len()];
+
+        let mut restored = make_mapper();
+        restored.restore_registers(legacy);
+
+        assert_eq!(&restored.registers_snapshot()[..legacy.len()], legacy);
     }
 }

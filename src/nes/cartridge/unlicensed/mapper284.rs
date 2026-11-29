@@ -240,6 +240,7 @@ impl Mapper for Mapper284 {
         for nt in 0..2 {
             v.extend_from_slice(&self.ext_attr[nt]);
         }
+        v.push(self.base.mirroring().to_snapshot_byte());
         v
     }
 
@@ -263,6 +264,10 @@ impl Mapper for Mapper284 {
             self.ext_attr[0].copy_from_slice(&data[HEADER..HEADER + EXT_ATTR_LEN]);
             self.ext_attr[1]
                 .copy_from_slice(&data[HEADER + EXT_ATTR_LEN..HEADER + EXT_ATTR_LEN * 2]);
+        }
+        if let Some(&mirroring) = data.get(HEADER + EXT_ATTR_LEN * 2) {
+            self.base
+                .set_mirroring(NametableLayout::from_snapshot_byte(mirroring));
         }
         self.apply_banking();
     }
@@ -565,5 +570,21 @@ mod tests {
         );
         assert_eq!(mapper.get_mirroring(), NametableLayout::Vertical);
         assert!(!mapper.irq_pending());
+    }
+
+    #[test]
+    fn a_snapshot_without_the_mirroring_byte_still_restores() {
+        // A save made before the mirroring byte was appended.
+        let mut mapper = make_mapper();
+        for addr in (0x8000..=0xFFFFu16).step_by(0x0FFF) {
+            mapper.write_prg(addr, (addr >> 8) as u8 | 0x01);
+        }
+        let current = mapper.registers_snapshot();
+        let legacy = &current[..current.len() - 1];
+
+        let mut restored = make_mapper();
+        restored.restore_registers(legacy);
+
+        assert_eq!(&restored.registers_snapshot()[..legacy.len()], legacy);
     }
 }

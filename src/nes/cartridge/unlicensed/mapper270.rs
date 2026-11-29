@@ -231,6 +231,25 @@ impl Mapper for Mapper270 {
         self.mmc3.load_wram_snapshot(data);
     }
 
+    /// The inner MMC3's CHR-RAM (empty for CHR-ROM) followed by the board's own 8 KiB.
+    fn chr_ram_snapshot(&self) -> Vec<u8> {
+        let mut snap = self.mmc3.chr_ram_snapshot();
+        snap.extend_from_slice(&self.chr_ram);
+        snap
+    }
+
+    fn restore_chr_ram(&mut self, data: &[u8]) {
+        let mmc3_len = self.mmc3.chr_ram_snapshot().len();
+        if data.len() == mmc3_len + CHR_RAM_SIZE {
+            let (mmc3_part, own) = data.split_at(mmc3_len);
+            self.mmc3.restore_chr_ram(mmc3_part);
+            self.chr_ram.copy_from_slice(own);
+        } else {
+            // A save made before the board's own CHR-RAM was part of the snapshot.
+            self.mmc3.restore_chr_ram(data);
+        }
+    }
+
     fn registers_snapshot(&self) -> Vec<u8> {
         let mut snap = self.mmc3.registers_snapshot();
         snap.push(self.outer_reg);
@@ -662,5 +681,35 @@ mod tests {
             "chr_ram_enabled must reset for legacy snapshot"
         );
         assert!(!mapper.dip, "dip must reset for legacy snapshot");
+    }
+
+    #[test]
+    fn own_chr_ram_survives_a_save_state_round_trip() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x4242, 0x01);
+        mapper.write_chr(0x0123, 0xA7);
+        mapper.write_chr(0x1FFF, 0x5C);
+
+        let chr = mapper.chr_ram_snapshot();
+        let registers = mapper.registers_snapshot();
+        let mut restored = make_mapper();
+        restored.restore_chr_ram(&chr);
+        restored.restore_registers(&registers);
+
+        assert_eq!(restored.read_chr(0x0123), 0xA7);
+        assert_eq!(restored.read_chr(0x1FFF), 0x5C);
+    }
+
+    #[test]
+    fn mmc3_chr_ram_snapshot_without_the_own_chr_ram_still_restores() {
+        // A save made before the own CHR-RAM was snapshotted holds only the MMC3's CHR-RAM.
+        let mut mapper = make_mapper_chr_ram();
+        mapper.write_chr(0x0040, 0x99);
+        let legacy = mapper.mmc3.chr_ram_snapshot();
+
+        let mut restored = make_mapper_chr_ram();
+        restored.restore_chr_ram(&legacy);
+
+        assert_eq!(restored.read_chr(0x0040), 0x99);
     }
 }

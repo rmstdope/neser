@@ -94,6 +94,28 @@ impl TxcJv001Chip {
     fn output(&self) -> u8 {
         self.output
     }
+
+    /// accumulator, inverter, staging, output, flags (bit 0 increment mode, bit 1 invert).
+    fn snapshot(&self) -> Vec<u8> {
+        vec![
+            self.accumulator,
+            self.inverter,
+            self.staging,
+            self.output,
+            (self.increment_mode as u8) | ((self.invert as u8) << 1),
+        ]
+    }
+
+    fn restore(&mut self, data: &[u8]) {
+        if let [accumulator, inverter, staging, output, flags, ..] = *data {
+            self.accumulator = accumulator;
+            self.inverter = inverter;
+            self.staging = staging;
+            self.output = output;
+            self.increment_mode = flags & 0x01 != 0;
+            self.invert = flags & 0x02 != 0;
+        }
+    }
 }
 
 pub struct Mapper147 {
@@ -172,6 +194,15 @@ impl Mapper for Mapper147 {
         if addr >= 0x8000 {
             self.update_state();
         }
+    }
+
+    fn registers_snapshot(&self) -> Vec<u8> {
+        self.chip.snapshot()
+    }
+
+    fn restore_registers(&mut self, data: &[u8]) {
+        self.chip.restore(data);
+        self.update_state();
     }
 
     fn reset(&mut self) {

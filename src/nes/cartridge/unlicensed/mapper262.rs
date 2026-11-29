@@ -158,13 +158,25 @@ impl Mapper for Mapper262 {
         self.mmc3.load_wram_snapshot(data);
     }
 
+    /// The inner MMC3's CHR-RAM (empty for CHR-ROM) followed by the board's own 8 KiB.
     fn chr_ram_snapshot(&self) -> Vec<u8> {
-        self.chr_ram.to_vec()
+        let mut snap = self.mmc3.chr_ram_snapshot();
+        snap.extend_from_slice(&self.chr_ram);
+        snap
     }
 
     fn restore_chr_ram(&mut self, data: &[u8]) {
-        let len = data.len().min(Self::CHR_RAM_SIZE);
-        self.chr_ram[..len].copy_from_slice(&data[..len]);
+        let mmc3_len = self.mmc3.chr_ram_snapshot().len();
+        let own = if data.len() == mmc3_len + Self::CHR_RAM_SIZE {
+            let (mmc3_part, own) = data.split_at(mmc3_len);
+            self.mmc3.restore_chr_ram(mmc3_part);
+            own
+        } else {
+            // A save made when only the board's own CHR-RAM was snapshotted.
+            data
+        };
+        let len = own.len().min(Self::CHR_RAM_SIZE);
+        self.chr_ram[..len].copy_from_slice(&own[..len]);
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {
@@ -569,5 +581,28 @@ mod tests {
             0x00,
             "initialize_ram(Zero) must clear CHR-RAM"
         );
+    }
+
+    #[test]
+    fn a_chr_snapshot_of_only_the_own_chr_ram_still_restores_on_a_chr_ram_cart() {
+        // Before nr-5q9j the CHR snapshot held only the board's own 8 KiB.
+        let new_mapper = || {
+            Mapper262::new(MapperContext::new_for_test(
+                262,
+                banked_data(8 * 1024, 8),
+                vec![],
+                NametableLayout::Vertical,
+            ))
+        };
+        let mut mapper = new_mapper();
+        mapper.ex_reg = 0x40;
+        mapper.write_chr(0x0100, 0x77);
+        let legacy = mapper.chr_ram.to_vec();
+
+        let mut restored = new_mapper();
+        restored.ex_reg = 0x40;
+        restored.restore_chr_ram(&legacy);
+
+        assert_eq!(restored.read_chr(0x0100), 0x77);
     }
 }
