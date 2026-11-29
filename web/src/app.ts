@@ -1991,6 +1991,9 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         if (runCore && run?.mode === "replay") {
             try {
                 runCore.load_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
+                // A Game Boy run plays on the console it was recorded on, which may not be the one
+                // the game just loaded on: the filter's palette and the buttons follow it.
+                refreshAfterGbConsoleChange();
             } catch (autorunErr) {
                 // A checkpoint's state the core cannot restore: the run is not one NESER can play.
                 console.error("Failed to load autorun for playback:", autorunErr);
@@ -2681,7 +2684,7 @@ function stop() {
     // same NES core may run the next game.
     if (nes?.is_debugger_open()) nes.debugger_continue();
     hideDebuggerPanel();
-    // ── NES-only: Eject saves a recording and stops a replay ──────────────
+    // ── NES and Game Boy: Eject saves a recording and stops a replay ──────
     endRun();
 
     running = false;
@@ -2703,10 +2706,10 @@ function stop() {
     updateSaveStateButtons();
 }
 
-/** A saved run's file name without `.autorun`: the game's file name without its folder or `.nes`. */
+/** A saved run's file name without `.autorun`: the game's file name without its folder or `.nes`, `.gb` or `.gbc`. */
 function autorunFileBase(romName: string | undefined): string {
     const file = romName ? romName.slice(romName.lastIndexOf("/") + 1) : "";
-    return file.replace(/\.nes$/i, "") || "recording";
+    return file.replace(/\.(nes|gb|gbc)$/i, "") || "recording";
 }
 
 /**
@@ -3870,7 +3873,7 @@ recordRun = createRecordRun({
     unavailable: () =>
         recordUnavailable({
             game: running && emulator !== null,
-            nes: emulator?.kind === "nes",
+            recordable: emulator?.kind === "nes" || emulator?.kind === "gb",
             fromFile: romFromFile,
             together: playing() || netplaySession.view().phase === "connected",
         }),
@@ -3878,7 +3881,10 @@ recordRun = createRecordRun({
         const core = running ? recorder() : null;
         if (!core || !emulator || !romMetadata) return null;
         const romName = romMetadata.name.slice(romMetadata.name.lastIndexOf("/") + 1);
-        return { title: gameTitle(romMetadata.name, emulator.kind).title, romName, fileBase: autorunFileBase(romMetadata.name), fps: core.frame_rate_hz() };
+        // A Game Boy game is a Game Boy Color one when it is shown in colour, as its GBC badge says.
+        const system = emulator.kind === "gb" ? (emulator.inst.is_color() ? "cgb" : "gb") : "nes";
+        const title = gameTitle(romMetadata.name, emulator.kind).title;
+        return { title, romName, fileBase: autorunFileBase(romMetadata.name), fps: core.frame_rate_hz(), system };
     },
     startRecording: () => void restartForRun({ mode: "record" }),
     replay: (bytes, checkpoint, keep) => void restartForRun({ mode: "replay", bytes, checkpoint, keep }),

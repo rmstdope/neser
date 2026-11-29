@@ -127,3 +127,38 @@ it("parseAutorunFile gives no checkpoint frames for a run without checkpoints", 
     const file = { version: 3, frames: [{ player1: 0, player2: 0, repeat: 10 }], checkpoints: [] };
     expect(parseAutorunFile(new TextEncoder().encode(JSON.stringify(file))).checkpointFrames).toEqual([]);
 });
+
+// ── the console a run was recorded on (nr-516e.2) ─────────────────────────────
+
+/** A run whose last checkpoint holds `state` as its saved state, as the cores write it. */
+function runWithState(state: unknown): Uint8Array {
+    const stateBytes = state === undefined ? [] : [...new TextEncoder().encode(JSON.stringify(state))];
+    const file = {
+        version: 3,
+        frames: [{ player1: 0, player2: 0, repeat: 600 }],
+        checkpoints: [
+            { frame_index: 299, screen_crc: 0, state_bytes: [] },
+            { frame_index: 599, screen_crc: 0, state_bytes: stateBytes }
+        ]
+    };
+    return new TextEncoder().encode(JSON.stringify(file));
+}
+
+it("Given a Game Boy state in the last checkpoint, Then the run is a Game Boy run", () => {
+    expect(parseAutorunFile(runWithState({ version: 1, bus: { bus_type: "Dmg" } })).system).toBe("gb");
+});
+
+it("Given a Game Boy Color state in the last checkpoint, Then the run is a Game Boy Color run", () => {
+    expect(parseAutorunFile(runWithState({ version: 1, bus: { bus_type: "Cgb" } })).system).toBe("cgb");
+});
+
+it("Given an NES state, Then the run is an NES run", () => {
+    expect(parseAutorunFile(runWithState({ version: 5, cpu: {}, ppu: {}, bus: {} })).system).toBe("nes");
+});
+
+it("Given no state or one that is not JSON, Then the run counts as an NES run, as every run saved before was", () => {
+    expect(parseAutorunFile(runWithState(undefined)).system).toBe("nes");
+    const file = { version: 3, frames: [], checkpoints: [{ frame_index: 0, screen_crc: 0, state_bytes: [255, 0, 1] }] };
+    expect(parseAutorunFile(new TextEncoder().encode(JSON.stringify(file))).system).toBe("nes");
+    expect(parseAutorunFile(new TextEncoder().encode(JSON.stringify({ version: 3, frames: [], checkpoints: [] }))).system).toBe("nes");
+});

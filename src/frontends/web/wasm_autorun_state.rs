@@ -129,6 +129,14 @@ impl WasmAutorunState {
         ))
     }
 
+    /// The saved state of the run's last checkpoint: the console the run ended on.
+    pub fn last_checkpoint_state(&self) -> Option<&[u8]> {
+        self.autorun
+            .checkpoints
+            .last()
+            .map(|cp| cp.state_bytes.as_slice())
+    }
+
     /// Signal the start of a new frame cycle.  Must be called before [`next_playback_frame`].
     pub fn begin_frame(&mut self) {
         self.current_frame_prerecorded = false;

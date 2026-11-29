@@ -90,6 +90,12 @@ pub trait Emulator {
     }
     fn save_state_bytes(&self) -> Result<Vec<u8>, String>;
     fn load_state_bytes(&mut self, data: &[u8]) -> Result<(), String>;
+    /// Powers the game on again as the console `state`, a save state of this core, was saved
+    /// on, before a run recorded there is replayed. Only a core that runs as more than one
+    /// console (the Game Boy, as an original Game Boy or a Game Boy Color) has anything to do.
+    fn power_on_as_saved_in(&mut self, _state: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
     /// A hash of the whole game state for network play to compare (nr-ayk5.6): two consoles
     /// that ran the same frames hash the same. Cores whose save state carries audio the
     /// frontend has not taken out yet leave that queue out, since how much of it a page has

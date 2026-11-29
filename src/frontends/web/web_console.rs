@@ -26,8 +26,9 @@ pub struct WebConsole<E: Emulator> {
     /// game keeps it, since a recording is armed before its game loads so that it starts at
     /// power-on.
     autorun: Option<WasmAutorunState>,
-    /// What the player holds on pads 1 and 2 while a replay holds them instead; `None` when the
-    /// pads are the player's. Given back the moment the run's input stops (nr-edea).
+    /// What the player holds on pads 1 and 2 while a replay holds them instead, or while a
+    /// press waits for the next frame ([`Self::hold_player_button`]); `None` when the pads are
+    /// the player's. Given back the moment the run's input stops (nr-edea).
     player_pads: Option<[u8; 2]>,
 }
 
@@ -222,6 +223,27 @@ impl<E: Emulator> WebConsole<E> {
         self.set_joypads(run);
     }
 
+    /// While a run is armed, a press or release of button `bit` on pad `port` (1 or 2) lands on
+    /// what the player holds, which reaches the core only at the start of a frame that takes
+    /// no input from the run: so it is recorded exactly as the game saw it, and never reaches
+    /// a replay. A core that raises an interrupt on a press (the Game Boy) would otherwise take
+    /// one between two frames that the run can neither record nor replay. Returns `false`,
+    /// changing nothing, with no run armed: the caller applies the press itself.
+    pub fn hold_player_button(&mut self, port: u8, bit: u8, pressed: bool) -> bool {
+        if self.autorun.is_none() {
+            return false;
+        }
+        let mut pads = self.player_pads.unwrap_or_else(|| self.joypads());
+        let pad = &mut pads[usize::from(port.clamp(1, 2) - 1)];
+        if pressed {
+            *pad |= 1 << bit;
+        } else {
+            *pad &= !(1 << bit);
+        }
+        self.player_pads = Some(pads);
+        true
+    }
+
     fn give_back_player_pads(&mut self) {
         if let Some(player) = self.player_pads.take() {
             self.set_joypads(player);
@@ -266,6 +288,16 @@ impl<E: Emulator> WebConsole<E> {
         extend: bool,
     ) -> Result<(), String> {
         let (state, restore) = WasmAutorunState::new_playback(bytes, checkpoint, extend)?;
+        // The run plays on the console it was recorded on, whatever the game runs on now: the
+        // checkpoint's, or for a replay from power-on the run's last one (nr-516e.2).
+        // An empty state (a recording stopped with no game) names no console.
+        if let Some(saved) = restore
+            .as_deref()
+            .or(state.last_checkpoint_state())
+            .filter(|saved| !saved.is_empty())
+        {
+            self.core.power_on_as_saved_in(saved)?;
+        }
         if let Some(state_bytes) = restore {
             // A restored state holds the run's pads, not the player's: keep the player's.
             let player = self.player_pads.unwrap_or_else(|| self.joypads());
@@ -294,6 +326,12 @@ impl<E: Emulator> WebConsole<E> {
     pub fn clear_autorun(&mut self) {
         self.give_back_player_pads();
         self.autorun = None;
+    }
+
+    /// Checkpoints of the armed run whose screen did not match the recording (0 with no run).
+    #[cfg(all(test, target_arch = "wasm32"))]
+    pub(crate) fn autorun_crc_mismatches(&self) -> usize {
+        self.autorun.as_ref().map_or(0, |s| s.crc_mismatches())
     }
 
     /// Whether a run is armed: recording or replaying.
@@ -629,6 +667,8 @@ mod tests {
         pads: [u8; 2],
         frames: u32,
         history: u32,
+        /// The saved states it was asked to power on as, in order.
+        powered_on_as: Vec<Vec<u8>>,
     }
 
     impl FakeCore {
@@ -641,6 +681,7 @@ mod tests {
                 pads: [0; 2],
                 frames: 0,
                 history: 0,
+                powered_on_as: Vec::new(),
             }
         }
 
@@ -718,6 +759,10 @@ mod tests {
             self.pads = [pads as u8, (pads >> 8) as u8];
             Ok(())
         }
+        fn power_on_as_saved_in(&mut self, state: &[u8]) -> Result<(), String> {
+            self.powered_on_as.push(state.to_vec());
+            Ok(())
+        }
         fn reset(&mut self, _soft_reset: bool) {}
         fn save_ram(&self) -> Result<(), String> {
             Ok(())
@@ -773,6 +818,81 @@ mod tests {
         let file: serde_json::Value = serde_json::from_slice(run).expect("json");
         serde_json::from_value(file["checkpoints"][checkpoint]["state_bytes"].clone())
             .expect("state bytes")
+    }
+
+    fn last_checkpoint_state(run: &[u8]) -> Vec<u8> {
+        let file: serde_json::Value = serde_json::from_slice(run).expect("json");
+        let last = file["checkpoints"].as_array().expect("checkpoints").len() - 1;
+        checkpoint_state(run, last)
+    }
+
+    #[test]
+    fn a_replay_from_power_on_powers_on_the_console_its_run_was_recorded_on() {
+        let run = record(3);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert_eq!(web.core().powered_on_as, vec![last_checkpoint_state(&run)]);
+    }
+
+    #[test]
+    fn a_replay_from_a_checkpoint_powers_on_the_console_that_checkpoint_was_saved_on() {
+        let run = record(CHECKPOINT_INTERVAL_FRAMES as usize + 2);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, Some(0), false)
+            .expect("plays");
+        assert_eq!(web.core().powered_on_as, vec![checkpoint_state(&run, 0)]);
+    }
+
+    #[test]
+    fn a_replay_from_power_on_of_a_run_whose_last_state_is_empty_powers_on_nothing() {
+        let mut file: serde_json::Value = serde_json::from_slice(&record(3)).expect("json");
+        for checkpoint in file["checkpoints"].as_array_mut().expect("checkpoints") {
+            checkpoint["state_bytes"] = serde_json::json!([]);
+        }
+        let run = serde_json::to_vec(&file).expect("json");
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert!(web.core().powered_on_as.is_empty());
+    }
+
+    #[test]
+    fn a_press_with_no_run_armed_is_not_held() {
+        let mut web = loaded_fake();
+        assert!(!web.hold_player_button(1, 3, true), "the caller applies it");
+        assert_eq!(web.core().pads, [0, 0]);
+    }
+
+    #[test]
+    fn a_press_while_recording_reaches_the_core_at_the_next_frame_and_is_recorded() {
+        let mut web = WebConsole::new(FakeCore::new());
+        web.start_autorun_recording();
+        web.load_rom(&[], "game.gb").expect("loads");
+        assert!(web.hold_player_button(1, 3, true));
+        assert_eq!(web.core().pads, [0, 0], "not between frames");
+        web.run_until_frame_ready();
+        assert_eq!(web.core().pads, [0x08, 0], "at the frame");
+        let run = web.stop_autorun();
+        let mut replay = loaded_fake();
+        replay
+            .load_autorun_playback(&run, None, false)
+            .expect("plays");
+        replay.run_until_frame_ready();
+        assert_eq!(replay.core().pads[0], 0x08, "the press was recorded");
+    }
+
+    #[test]
+    fn a_press_into_a_replay_never_reaches_the_core_and_is_handed_back_after() {
+        let run = record(3);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        web.run_until_frame_ready();
+        let replayed = web.core().pads;
+        assert!(web.hold_player_button(1, 0, true));
+        assert_eq!(web.core().pads, replayed, "the run's input stays");
+        web.run_until_frame_ready();
+        assert_eq!(web.core().pads, [input(1).0, input(1).1]);
+        web.clear_autorun();
+        assert_eq!(web.core().pads, [0x01, 0], "the player's, press included");
     }
 
     #[test]

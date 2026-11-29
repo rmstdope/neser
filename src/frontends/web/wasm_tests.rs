@@ -928,7 +928,9 @@ fn debugger_snapshot_json_reset_vector_matches_rom_header() {
 
 // ── WasmGb tests ─────────────────────────────────────────────────────────────
 
-/// Minimal valid DMG ROM: 32 KB ROM-only cartridge with correct header checksum.
+/// Minimal valid DMG ROM: 32 KB ROM-only cartridge with correct header checksum. Good only for
+/// loading: being all zeros, its CPU runs a NOP sled into RAM and stops making frames after about
+/// a hundred, so a test that renders frames uses `idling_gb_rom` instead.
 fn minimal_gb_rom() -> Vec<u8> {
     let mut rom = vec![0u8; 0x8000];
     rom[0x0147] = 0x00; // ROM only
@@ -1179,6 +1181,294 @@ fn wasm_gb_lcd_filter_keeps_its_classic_colours_without_a_dmg_game() {
     assert_eq!(
         gb.lcd_filter_palette_rgba(),
         vec![br, bg, bb, 0xFF, fr, fg, fb, 0xFF]
+    );
+}
+
+// ── WasmGb autorun (nr-516e.2) ───────────────────────────────────────────────
+
+/// A Game Boy game recorded for `frames` frames with Start held, returned as its saved run. The
+/// game idles in a loop: the all-zero `minimal_gb_rom` runs off its NOPs and stops making frames.
+fn recorded_gb_run(frames: usize) -> Vec<u8> {
+    let mut gb = WasmGb::new();
+    gb.start_autorun_recording();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.set_button(1, 3, true);
+    for _ in 0..frames {
+        gb.render_frame_rgba();
+    }
+    assert!(gb.autorun_is_recording());
+    assert_eq!(gb.autorun_frame_index(), frames as u32);
+    gb.stop_autorun()
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_records_the_pressed_buttons_from_power_on() {
+    let bytes = recorded_gb_run(301);
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(file["frames"][0]["player1"], 0x08, "Start is bit 3");
+    assert_eq!(file["frames"][0]["repeat"], 301);
+    let checkpoints = file["checkpoints"].as_array().unwrap();
+    assert_eq!(checkpoints.len(), 2, "one at frame 299 and one at the end");
+    assert_eq!(checkpoints[0]["frame_index"], 299);
+    let state: Vec<u8> = serde_json::from_value(checkpoints[0]["state_bytes"].clone()).unwrap();
+    let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+    assert_eq!(
+        state["bus"]["bus_type"], "Dmg",
+        "the state names its console"
+    );
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_stop_without_a_recording_saves_nothing() {
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    assert!(!gb.is_autorun_active());
+    assert!(gb.stop_autorun().is_empty());
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_replays_the_run_input_then_finishes() {
+    let bytes = recorded_gb_run(3);
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.load_autorun_playback(&bytes, -1, false).unwrap();
+    assert!(gb.autorun_is_playback() && gb.autorun_is_replaying());
+    assert_eq!(gb.autorun_total_frames(), 3);
+    gb.render_frame_rgba();
+    assert_eq!(
+        gb.game_boy_mut().get_joypad_button_states(),
+        0x08,
+        "the run's Start is pressed, not the player's nothing"
+    );
+    gb.render_frame_rgba();
+    gb.render_frame_rgba();
+    assert!(gb.autorun_playback_finished());
+    gb.clear_autorun();
+    assert!(!gb.is_autorun_active());
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_replay_from_a_checkpoint_restores_its_state() {
+    let bytes = recorded_gb_run(301);
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.load_autorun_playback(&bytes, 0, false).unwrap();
+    assert_eq!(
+        gb.autorun_frame_index(),
+        300,
+        "the run goes on after its checkpoint"
+    );
+    gb.render_frame_rgba();
+    assert!(
+        gb.autorun_playback_finished(),
+        "the one frame after it was played"
+    );
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_keep_recording_records_the_player_after_the_run() {
+    let bytes = recorded_gb_run(2);
+    let mut gb = WasmGb::new();
+    gb.load_autorun_playback(&bytes, -1, true).unwrap();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.render_frame_rgba();
+    gb.render_frame_rgba();
+    assert!(!gb.autorun_is_replaying());
+    gb.render_frame_rgba();
+    assert_eq!(
+        gb.game_boy_mut().get_joypad_button_states(),
+        0,
+        "once the run is over the player's own buttons drive the game"
+    );
+    let file: serde_json::Value = serde_json::from_slice(&gb.stop_autorun()).unwrap();
+    assert_eq!(file["frames"][0]["player1"], 0x08);
+    assert_eq!(file["frames"][0]["repeat"], 2);
+    assert_eq!(file["frames"][1]["player1"], 0);
+}
+
+/// A game whose picture follows the joypad: it selects the action buttons and writes what it reads
+/// into the background palette, so A and B change the screen's colour (and its CRC) at once.
+fn input_gb_rom() -> Vec<u8> {
+    let mut rom = vec![0u8; 0x8000];
+    rom[0x0100..0x0104].copy_from_slice(&[0x00, 0xC3, 0x50, 0x01]); // NOP; JP $0150
+    rom[0x0150..0x015A].copy_from_slice(&[
+        0x3E, 0x10, // LD A,$10    select the action buttons
+        0xE0, 0x00, // LDH ($00),A
+        0xF0, 0x00, // LDH A,($00)
+        0xE0, 0x47, // LDH ($47),A the buttons are the palette
+        0x18, 0xF6, // JR $0150
+    ]);
+    let chk = rom[0x0134..=0x014C]
+        .iter()
+        .fold(0u8, |acc, &b| acc.wrapping_sub(b).wrapping_sub(1));
+    rom[0x014D] = chk;
+    rom
+}
+
+/// `input_gb_rom` recorded for 301 frames on the chosen console: A held for 150 frames, then B.
+fn recorded_input_run(on_color: bool) -> Vec<u8> {
+    let mut gb = WasmGb::new();
+    gb.set_original_games_on_color(on_color);
+    gb.start_autorun_recording();
+    gb.load_rom(&input_gb_rom(), "input.gb").unwrap();
+    gb.set_button(1, 0, true);
+    for frame in 0..301 {
+        if frame == 150 {
+            gb.set_button(1, 0, false);
+            gb.set_button(1, 1, true);
+        }
+        gb.render_frame_rgba();
+    }
+    assert_eq!(gb.is_color(), on_color, "precondition");
+    gb.stop_autorun()
+}
+
+/// Replays `bytes` on `input_gb_rom` from `checkpoint` (-1: power-on) with original games on
+/// Color or not, to its end; returns the console's colour state on the first frame and the
+/// checkpoints whose screen did not match.
+fn replay_input_run(bytes: &[u8], checkpoint: i32, on_color: bool) -> (bool, usize) {
+    let mut gb = WasmGb::new();
+    gb.set_original_games_on_color(on_color);
+    gb.load_rom(&input_gb_rom(), "input.gb").unwrap();
+    gb.load_autorun_playback(bytes, checkpoint, false).unwrap();
+    let color = gb.is_color();
+    while !gb.autorun_playback_finished() {
+        gb.render_frame_rgba();
+    }
+    (color, gb.web_console().autorun_crc_mismatches())
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_replay_matches_every_checkpoint_of_the_recording() {
+    let bytes = recorded_input_run(false);
+    assert_eq!(replay_input_run(&bytes, -1, false), (false, 0));
+    assert_eq!(replay_input_run(&bytes, 0, false), (false, 0));
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_a_replay_of_other_input_is_caught_at_its_checkpoints() {
+    // The check above can fail: the same run with B never pressed no longer matches.
+    let mut file: serde_json::Value = serde_json::from_slice(&recorded_input_run(false)).unwrap();
+    for frame in file["frames"].as_array_mut().unwrap() {
+        frame["player1"] = serde_json::json!(1);
+    }
+    let bytes = serde_json::to_vec(&file).unwrap();
+    assert!(replay_input_run(&bytes, -1, false).1 > 0);
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_replay_from_power_on_runs_on_the_console_it_was_recorded_on() {
+    let on_color = recorded_input_run(true);
+    assert_eq!(replay_input_run(&on_color, -1, false), (true, 0));
+    let on_game_boy = recorded_input_run(false);
+    assert_eq!(replay_input_run(&on_game_boy, -1, true), (false, 0));
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_replay_from_a_checkpoint_runs_on_the_console_it_was_saved_on() {
+    let on_color = recorded_input_run(true);
+    assert_eq!(replay_input_run(&on_color, 0, false), (true, 0));
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_the_player_cannot_press_into_a_replay() {
+    let bytes = recorded_gb_run(3);
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.load_autorun_playback(&bytes, -1, false).unwrap();
+    gb.render_frame_rgba();
+    gb.set_button(1, 0, true);
+    assert_eq!(
+        gb.game_boy_mut().get_joypad_button_states(),
+        0x08,
+        "the press between frames does not reach the joypad"
+    );
+    gb.render_frame_rgba();
+    assert_eq!(gb.game_boy_mut().get_joypad_button_states(), 0x08);
+}
+
+/// The Game Boy's interrupt flags (IF), read from its save state.
+fn gb_interrupt_flags(gb: &WasmGb) -> u8 {
+    fn find(value: &serde_json::Value) -> Option<u64> {
+        match value {
+            serde_json::Value::Object(map) => map
+                .get("if_reg")
+                .and_then(serde_json::Value::as_u64)
+                .or_else(|| map.values().find_map(find)),
+            serde_json::Value::Array(items) => items.iter().find_map(find),
+            _ => None,
+        }
+    }
+    let state: serde_json::Value =
+        serde_json::from_slice(&gb.web_console().core().save_state_bytes().unwrap()).unwrap();
+    find(&state).expect("the state holds IF") as u8
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_a_press_into_a_replay_raises_no_joypad_interrupt() {
+    let mut gb = WasmGb::new();
+    gb.start_autorun_recording();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    for _ in 0..3 {
+        gb.render_frame_rgba();
+    }
+    let run = gb.stop_autorun();
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.load_autorun_playback(&run, -1, false).unwrap();
+    gb.render_frame_rgba();
+    assert_eq!(
+        gb_interrupt_flags(&gb) & 0x10,
+        0,
+        "precondition: no press in the run"
+    );
+    for button in 0..8 {
+        gb.set_button(1, button, true);
+    }
+    assert_eq!(
+        gb_interrupt_flags(&gb) & 0x10,
+        0,
+        "the player's press is not the game's"
+    );
+    gb.render_frame_rgba();
+    assert_eq!(gb_interrupt_flags(&gb) & 0x10, 0);
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_a_recording_takes_the_buttons_at_each_frame() {
+    // A tap that is over before the next frame never reaches the game, so the run, which holds
+    // one input per frame, plays exactly what the game saw.
+    let mut gb = WasmGb::new();
+    gb.start_autorun_recording();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.render_frame_rgba();
+    gb.set_button(1, 0, true);
+    assert_eq!(gb.game_boy_mut().get_joypad_button_states(), 0);
+    gb.set_button(1, 0, false);
+    gb.render_frame_rgba();
+    gb.set_button(1, 3, true);
+    gb.render_frame_rgba();
+    assert_eq!(gb.game_boy_mut().get_joypad_button_states(), 0x08);
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_a_stopped_replay_hands_the_joypad_back_to_the_player() {
+    let bytes = recorded_gb_run(3);
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.load_autorun_playback(&bytes, -1, false).unwrap();
+    gb.set_button(1, 0, true);
+    gb.render_frame_rgba();
+    assert_eq!(
+        gb.game_boy_mut().get_joypad_button_states(),
+        0x08,
+        "precondition"
+    );
+    gb.clear_autorun();
+    assert_eq!(
+        gb.game_boy_mut().get_joypad_button_states(),
+        0x01,
+        "the run's Start is let go and the player's held A counts"
     );
 }
 

@@ -78,6 +78,12 @@ impl WasmGb {
         self.gb_mut()
     }
 
+    /// Test access to the shared web console, e.g. to read a run's checkpoint results.
+    #[cfg(all(test, target_arch = "wasm32"))]
+    pub(crate) fn web_console(&self) -> &WebConsole<GameBoy> {
+        &self.web
+    }
+
     /// Called when a game starts, with whether the Game Boy LCD filter is on.
     #[wasm_bindgen]
     pub fn start_lcd_filter(&mut self, active: bool) {
@@ -185,7 +191,8 @@ impl WasmGb {
     /// Only controller port 1 is used (Game Boy has a single joypad).
     #[wasm_bindgen]
     pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
-        if controller == 1 {
+        // While a run is armed the press waits for the next frame (nr-516e.2).
+        if controller == 1 && button < 8 && !self.web.hold_player_button(1, button, pressed) {
             self.web
                 .with_player_pads(|gb| gb.set_button(button, pressed));
         }

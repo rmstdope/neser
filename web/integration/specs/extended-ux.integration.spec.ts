@@ -1,4 +1,6 @@
 import { test, expect, Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { collectBrowserErrors } from "../helpers/browser-errors.helpers";
 import {
     openApp,
@@ -31,6 +33,28 @@ async function runGameFromFile(page: Page) {
     await openApp(page);
     await loadRomFromFileInput(page);
     await waitForRunningState(page);
+}
+
+/** A Game Boy game opened from a file, running (nr-516e.2). */
+async function runGbGameFromFile(page: Page) {
+    await openApp(page);
+    await page.locator("#rom").setInputFiles({
+        name: "dmg-acid2.gb",
+        mimeType: "application/octet-stream",
+        buffer: readFileSync(path.join(process.cwd(), "roms", "gb", "automated_tests", "acid", "dmg-acid2.gb"))
+    });
+    await waitForRunningState(page);
+}
+
+/** A run recorded on a Game Boy: its last checkpoint's state names the console. */
+function gbRunFile(seconds: number) {
+    const state = [...Buffer.from(JSON.stringify({ version: 1, bus: { bus_type: "Dmg" } }), "utf8")];
+    const payload = {
+        version: 3,
+        frames: [{ player1: 0, player2: 0, repeat: seconds * 60 }],
+        checkpoints: [{ frame_index: seconds * 60 - 1, screen_crc: 0, state_bytes: state }]
+    };
+    return Buffer.from(JSON.stringify(payload), "utf8");
 }
 
 async function chooseRun(page: Page, name: string, buffer: Buffer) {
@@ -145,12 +169,47 @@ test.describe("Phase 3 extended UX", () => {
         await startFromBundledRom(page);
         const record = page.locator(RECORD_BUTTON);
         await expect(record).toHaveAttribute("aria-disabled", "true");
-        await expect(record).toHaveAttribute("data-tip", "Recording works for NES games opened from a file.");
+        await expect(record).toHaveAttribute("data-tip", "Recording works for NES, Game Boy and Game Boy Color games opened from a file.");
         // Playwright will not press an aria-disabled button, so the press is sent as the page would get it.
         await record.dispatchEvent("click");
         await expect(page.locator(RECORD_PANEL)).toBeHidden();
         await record.focus();
         await expect(record).toBeFocused();
+    });
+
+    test("Given a Game Boy game from a file, when a run is recorded and saved, then it downloads under the game's name and replays from the window", async ({ page }) => {
+        test.slow(); // loads, records a second, saves and replays: the longest journey here
+        await runGbGameFromFile(page);
+        const record = page.locator(RECORD_BUTTON);
+        await expect(record).not.toHaveAttribute("aria-disabled", "true");
+        await record.click();
+        await page.getByRole("button", { name: "● Start recording" }).click();
+        await expect(record).toHaveAttribute("data-tone", "rec");
+        await expect(record).toHaveText(/^Recording 00:0[1-9]$/, { timeout: 10_000 });
+
+        await record.click();
+        await expect(page.locator(RECORD_PANEL)).toContainText("Stop and save downloads the run as dmg-acid2.autorun.");
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: "■ Stop and save" }).click();
+        const saved = await download;
+        expect(saved.suggestedFilename()).toBe("dmg-acid2.autorun");
+        const bytes = readFileSync(await saved.path());
+
+        await record.click();
+        await chooseRun(page, "dmg-acid2.autorun", bytes);
+        await expect(page.locator(`${RECORD_PANEL} [data-tone]`)).toHaveCount(0);
+        await page.getByRole("button", { name: "▶ Replay" }).click();
+        await expect(record).toHaveAttribute("data-tone", "rep");
+        await expect(record).toHaveText(/^▶ Replaying \d\d:\d\d \/ 0:0\d$/);
+    });
+
+    test("Given an NES game, when a Game Boy run is chosen, then it is refused in red and Replay stays greyed", async ({ page }) => {
+        await runGameFromFile(page);
+        await page.locator(RECORD_BUTTON).click();
+        await chooseRun(page, "Tetris.autorun", gbRunFile(10));
+        await expect(page.locator(RECORD_PANEL)).toContainText("This run was recorded on a Game Boy game, so it can’t be replayed on an NES game.");
+        await expect(page.getByRole("button", { name: "▶ Replay" })).toBeDisabled();
+        await expect(page.locator(RECORD_PANEL)).not.toContainText("Keep recording");
     });
 
     test("Given the settings, then no autorun control is left there", async ({ page }) => {
