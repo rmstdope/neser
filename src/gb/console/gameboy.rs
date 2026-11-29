@@ -370,6 +370,22 @@ impl GameBoy {
         }
     }
 
+    /// Emulate up to the end of the current frame, discarding its audio, and
+    /// consume the frame (headless autorun playback). Does nothing with no ROM
+    /// loaded, where no frame would ever complete.
+    pub fn run_one_frame_discarding_audio(&mut self) {
+        if self.gb.is_none() {
+            return;
+        }
+        while !self.is_frame_ready() {
+            self.run_tick();
+            while self.sample_ready() {
+                self.get_sample();
+            }
+        }
+        self.clear_frame_ready();
+    }
+
     /// Snapshot the current frame as a 160×144 RGB888 byte vector.
     ///
     /// This is the frame a person sees (window, screenshot, headless
@@ -1788,6 +1804,33 @@ mod tests {
         assert!(gb.load_state_bytes_as_saved(b"not a state").is_err());
         assert!(!gb.is_cgb_mode());
         assert!(gb.is_original_game());
+    }
+
+    // ── run_one_frame_discarding_audio (desktop headless autorun) ─────────
+
+    #[test]
+    fn run_one_frame_discarding_audio_completes_exactly_one_frame() {
+        let mut gb = make_gameboy();
+        gb.load_rom(&minimal_rom(), "test.gb").unwrap();
+
+        gb.run_one_frame_discarding_audio();
+        assert!(!gb.is_frame_ready(), "the finished frame is consumed");
+        assert!(!gb.sample_ready(), "the frame's audio is drained");
+        let after_one = gb.save_state_bytes().unwrap();
+
+        gb.run_one_frame_discarding_audio();
+        assert_ne!(
+            gb.save_state_bytes().unwrap(),
+            after_one,
+            "a second call emulates a second frame"
+        );
+    }
+
+    #[test]
+    fn run_one_frame_discarding_audio_without_a_rom_returns() {
+        let mut gb = make_gameboy();
+        gb.run_one_frame_discarding_audio();
+        assert!(!gb.is_frame_ready());
     }
 
     // ── Emulator trait port-1 tests (autorun recording/playback) ──────────
