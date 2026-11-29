@@ -999,9 +999,14 @@ describe("two computers at slightly different speeds (nr-ayk5.7)", () => {
             // Each clock step is an awaited turn of the event loop: one per millisecond made these
             // 30 s cost 4 s of CPU, past the test timeout on a loaded machine (nr-9ckh).
             const steps = vi.spyOn(vi, "advanceTimersByTimeAsync");
-            const most = await runSteady(30_000, 2000);
-            const stepped = steps.mock.calls.length;
-            steps.mockRestore();
+            let most: Awaited<ReturnType<typeof runSteady>>;
+            let stepped: number;
+            try {
+                most = await runSteady(30_000, 2000);
+                stepped = steps.mock.calls.length;
+            } finally {
+                steps.mockRestore();
+            }
             expect(stepped).toBeLessThanOrEqual(30 * (61 + 60) + 2);
             for (const s of [host, join]) {
                 expect(most.get(s)!.frames).toBeLessThanOrEqual(2);
