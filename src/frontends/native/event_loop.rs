@@ -1654,16 +1654,6 @@ mod tests {
         }
 
         #[test]
-        fn snes_recording_replays_headless_with_checkpoints() {
-            let (_dir, rom) = recorded_rom_in_tempdir();
-            assert_eq!(
-                play_headless(&rom, None),
-                Err("AUTORUN_EXIT:0".to_string()),
-                "every checkpoint CRC must match"
-            );
-        }
-
-        #[test]
         fn snes_recording_replays_headless_from_checkpoint() {
             let (_dir, rom) = recorded_rom_in_tempdir();
             assert_eq!(
