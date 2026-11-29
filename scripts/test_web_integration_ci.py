@@ -211,11 +211,10 @@ class WebContainerReusesTheBuildTest(unittest.TestCase):
         job = web_container_job()
         self.assertNotIn("setup-buildx-action", job)
         self.assertNotIn("build-push-action", job)
-        self.assertIn(
-            "docker build --platform linux/amd64 --build-arg REVISION=${{ github.sha }}",
-            job,
-        )
-        self.assertLess(job.index("docker build"), job.index("docker run"))
+        step = next(s for s in steps(job) if s.startswith("name: Build production image"))
+        self.assertIn("docker build --platform linux/amd64 --build-arg REVISION=${{ github.sha }}", step)
+        self.assertIn("--tag ghcr.io/rmstdope/neser-web:${{ github.sha }} .", step)
+        self.assertLess(job.index("name: Build production image"), job.index("docker run"))
 
     def test_container_starts_when_web_integration_is_done(self) -> None:
         job = web_container_job()
