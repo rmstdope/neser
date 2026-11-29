@@ -10,7 +10,7 @@
 //!   comprehensively validated by dedicated ROM test suites.
 
 use crate::nes::cartridge::BaseMapper;
-use crate::nes::cartridge::common::{DEFAULT_PRG_RAM_SIZE, PrgRam};
+use crate::nes::cartridge::common::PrgRam;
 use crate::nes::cartridge::vrc_irq::VrcIrq;
 use crate::nes::cartridge::{Mapper, MapperCapabilities, NametableLayout};
 use crate::trace_mapper;
@@ -270,6 +270,9 @@ pub struct VRC6Mapper {
 
 impl VRC6Mapper {
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // One unbanked 8 KiB window (NESdev); the header says whether the RAM is there.
+        let mut ctx = ctx;
+        ctx.clamp_board_prg_ram(0..=1);
         let mapper_number = ctx.mapper as u8;
         let variant = match mapper_number {
             24 => Vrc6Variant::Mapper24,
@@ -297,7 +300,7 @@ impl VRC6Mapper {
         let mut mapper = Self {
             variant,
             base,
-            prg_ram: PrgRam::new(DEFAULT_PRG_RAM_SIZE),
+            prg_ram: ctx.new_prg_ram_store(),
             prg_bank_16k: 0,
             prg_bank_8k: 0,
             chr_banks_1k: [0; 8],
@@ -454,6 +457,7 @@ impl Mapper for VRC6Mapper {
 
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         match addr {
+            0x6000..=0x7FFF if self.prg_ram.is_empty() => open_bus,
             0x6000..=0x7FFF => {
                 // PRG-RAM is gated by $B003 bit 7 (W); when disabled reads return open bus.
                 if !self.prg_ram_enabled {

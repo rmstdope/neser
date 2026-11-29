@@ -7,6 +7,7 @@
 //! - FDS expansion audio output is not currently synthesized.
 
 use crate::nes::cartridge::base_mapper::BaseMapper;
+use crate::nes::cartridge::common::PrgRam;
 use crate::nes::cartridge::mapper::{Mapper, MapperCapabilities};
 
 pub struct Mapper347 {
@@ -14,7 +15,7 @@ pub struct Mapper347 {
     reg_8000: u8,
     bank_7000: u8,
     bank_9000: u8,
-    prg_ram: Vec<u8>,
+    prg_ram: PrgRam,
 }
 
 impl Mapper347 {
@@ -23,9 +24,11 @@ impl Mapper347 {
     const SECOND_REGION_BASE: usize = 64 * 1024;
     const SECOND_REGION_SIZE: usize = 32 * 1024;
     const FIXED_REGION_BASE: usize = 96 * 1024;
-    const PRG_RAM_SIZE: usize = 8 * 1024;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // 8 KiB in three windows (NESdev); the header says whether the RAM is there.
+        let mut ctx = ctx;
+        ctx.clamp_board_prg_ram(0..=1);
         let capabilities = MapperCapabilities {
             has_dynamic_mirroring: true,
             has_chr_banking: false,
@@ -44,7 +47,7 @@ impl Mapper347 {
             reg_8000: 0,
             bank_7000: 0,
             bank_9000: 0,
-            prg_ram: vec![0; Self::PRG_RAM_SIZE],
+            prg_ram: ctx.new_prg_ram_store(),
         }
     }
 
@@ -91,14 +94,14 @@ impl Mapper347 {
 
     fn read_prg_ram_window(&self, addr: u16) -> Option<u8> {
         let ram_index = Self::prg_ram_index(addr)?;
-        Some(self.prg_ram[ram_index])
+        Some(self.prg_ram.read_at_offset(ram_index))
     }
 
     fn write_prg_ram_window(&mut self, addr: u16, value: u8) -> bool {
         let Some(ram_index) = Self::prg_ram_index(addr) else {
             return false;
         };
-        self.prg_ram[ram_index] = value;
+        self.prg_ram.write_at_offset(ram_index, value);
         true
     }
 }
@@ -145,17 +148,24 @@ impl Mapper for Mapper347 {
         }
     }
 
+    fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
+        // $6C00-$7FFF is ROM, so the base's "no RAM, $6000-$7FFF open" rule does not fit.
+        if addr < 0x6000 || (self.prg_ram.is_empty() && Self::prg_ram_index(addr).is_some()) {
+            return open_bus;
+        }
+        self.read_prg(addr)
+    }
+
     fn wram_size(&self) -> usize {
-        self.prg_ram.len()
+        self.prg_ram.size()
     }
 
     fn wram_snapshot(&self) -> Vec<u8> {
-        self.prg_ram.clone()
+        self.prg_ram.snapshot()
     }
 
     fn load_wram_snapshot(&mut self, data: &[u8]) {
-        let copy_len = self.prg_ram.len().min(data.len());
-        self.prg_ram[..copy_len].copy_from_slice(&data[..copy_len]);
+        self.prg_ram.load_snapshot(data);
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {
@@ -217,6 +227,33 @@ mod tests {
             vec![0xCC; 8 * 1024],
             NametableLayout::Vertical,
         ))
+    }
+
+    /// With no PRG-RAM the three RAM windows are open bus, but $6C00-$7FFF is still ROM
+    /// (NES 2.0 Mapper 347 on NESdev), not the whole $6000-$7FFF page (nr-cniu).
+    #[test]
+    fn without_prg_ram_only_the_ram_windows_are_open_bus() {
+        let mut mapper = Mapper347::new(
+            MapperContext::new_for_test(
+                347,
+                make_prg_rom(),
+                vec![0xCC; 8 * 1024],
+                NametableLayout::Vertical,
+            )
+            .with_prg_ram_banks(0),
+        );
+        mapper.write_prg(0x6000, 0x42);
+        mapper.write_prg(0xB800, 0x42);
+        assert_eq!(mapper.read_prg_open_bus(0x6000, 0x7E), 0x7E);
+        assert_eq!(mapper.read_prg_open_bus(0xB800, 0x7E), 0x7E);
+        assert_eq!(mapper.read_prg_open_bus(0xCC00, 0x7E), 0x7E);
+        // $7000-$7FFF: 4 KiB bank of the second region, selected by $8000 (bank 0 = 0x40).
+        assert_eq!(mapper.read_prg_open_bus(0x7000, 0x7E), 0x40);
+        assert_eq!(
+            mapper.read_prg_open_bus(0x6C00, 0x7E),
+            mapper.read_prg(0x6C00)
+        );
+        assert_eq!(mapper.wram_size(), 0);
     }
 
     fn expected_fixed_region_byte(addr: u16) -> u8 {

@@ -27,7 +27,7 @@
 //! - See CARTRIDGE_REVIEW.md sections 5 and 6 for remaining mapper test/documentation follow-up.
 
 use crate::nes::cartridge::base_mapper::BaseMapper;
-use crate::nes::cartridge::common::{DEFAULT_PRG_RAM_SIZE, PrgRam};
+use crate::nes::cartridge::common::PrgRam;
 use crate::nes::cartridge::{Mapper, MapperCapabilities, NametableLayout};
 
 const PRG_BANK_SIZE: usize = 0x4000; // 16KB
@@ -46,7 +46,9 @@ pub struct Sunsoft4Mapper {
 
 impl Sunsoft4Mapper {
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
-        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
+        // One unbanked 8 KiB window (NESdev); the header says whether the RAM is there.
+        let mut ctx = ctx;
+        ctx.clamp_board_prg_ram(0..=1);
         let caps = MapperCapabilities {
             has_irq: false,
             has_chr_banking: true,
@@ -59,10 +61,9 @@ impl Sunsoft4Mapper {
             ..Default::default()
         };
         let base = BaseMapper::new(&ctx, caps);
-        let prg_ram_size = (prg_ram_banks_8k.max(1) as usize) * DEFAULT_PRG_RAM_SIZE;
         Self {
             base,
-            prg_ram: PrgRam::new(prg_ram_size),
+            prg_ram: ctx.new_prg_ram_store(),
             prg_bank: 0,
             chr_banks_2k: [0; 4],
             nametable_banks_1k: [0; 2],
@@ -183,7 +184,7 @@ impl Mapper for Sunsoft4Mapper {
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         // Sunsoft-4 manages PRG-RAM separately from BaseMapper.
         // When PRG-RAM is disabled, $6000-$7FFF returns open bus.
-        if matches!(addr, 0x6000..=0x7FFF) && !self.prg_ram_enabled {
+        if matches!(addr, 0x6000..=0x7FFF) && (!self.prg_ram_enabled || self.prg_ram.is_empty()) {
             return open_bus;
         }
         if matches!(addr, 0x6000..=0xFFFF) {

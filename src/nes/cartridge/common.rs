@@ -207,6 +207,13 @@ impl PrgRam {
         self.data.len()
     }
 
+    /// True when the cart has no PRG-RAM: `$6000-$7FFF` is then open bus, which
+    /// `try_read` cannot say (it answers 0 for an offset past the store).
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
     /// Create a snapshot of PRG-RAM for save persistence.
     pub fn snapshot(&self) -> Vec<u8> {
         self.data.clone()

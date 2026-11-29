@@ -7,7 +7,7 @@
 //! - No known gameplay-blocking functional limitations are currently documented.
 
 use crate::nes::cartridge::base_mapper::BaseMapper;
-use crate::nes::cartridge::common::{DEFAULT_PRG_RAM_SIZE, PrgRam};
+use crate::nes::cartridge::common::PrgRam;
 use crate::nes::cartridge::mmc3::MMC3Mapper;
 use crate::nes::cartridge::{Mapper, MapperCapabilities};
 
@@ -38,12 +38,16 @@ impl Mapper254 {
     const MAPPER_NUMBER: u8 = 254;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // One unbanked 8 KiB window (NESdev); the header says whether the RAM is there.
+        let mut ctx = ctx;
+        ctx.clamp_board_prg_ram(0..=1);
+        let prg_ram = ctx.new_prg_ram_store();
         let prg_rom = ctx.prg_rom;
         let chr_rom = ctx.chr_rom;
         let mirroring = ctx.mirroring;
         Self {
             mmc3: MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, mirroring, false),
-            prg_ram: PrgRam::new(DEFAULT_PRG_RAM_SIZE),
+            prg_ram,
             protection_disabled: false,
             xor_mask: 0,
         }
@@ -82,6 +86,7 @@ impl Mapper for Mapper254 {
 
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         match addr {
+            0x6000..=0x7FFF if self.prg_ram.is_empty() => open_bus,
             0x6000..=0x7FFF => self.read_prg(addr),
             _ => self.mmc3.read_prg_open_bus(addr, open_bus),
         }
