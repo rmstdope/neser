@@ -271,7 +271,7 @@ impl WasmAutorunState {
     }
 }
 
-fn parse_autorun_bytes(bytes: &[u8]) -> Result<AutorunFile, String> {
+pub(crate) fn parse_autorun_bytes(bytes: &[u8]) -> Result<AutorunFile, String> {
     let json_value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| format!("Failed to parse autorun file: {e}"))?;
 

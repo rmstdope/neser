@@ -195,7 +195,8 @@ impl WasmGba {
     #[wasm_bindgen]
     pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
         if controller == 1 {
-            self.web.core_mut().set_button(controller, button, pressed);
+            self.web
+                .with_player_pads(|gba| gba.set_button(controller, button, pressed));
         }
     }
 

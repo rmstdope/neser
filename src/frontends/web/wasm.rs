@@ -228,8 +228,7 @@ impl WasmNes {
             _ => return, // Invalid button, ignore
         };
         self.web
-            .core_mut()
-            .set_button(controller, nes_button, pressed);
+            .with_player_pads(|nes| nes.set_button(controller, nes_button, pressed));
     }
 
     /// Insert a coin into VS System coin slot 0 or 1: the coin line pulses for four
@@ -268,9 +267,11 @@ impl WasmNes {
             _ => return false,
         };
 
-        self.web
-            .core_mut()
-            .set_snes_button(controller, snes_button, pressed)
+        let mut supported = false;
+        self.web.with_player_pads(|nes| {
+            supported = nes.set_snes_button(controller, snes_button, pressed);
+        });
+        supported
     }
 
     #[wasm_bindgen]
