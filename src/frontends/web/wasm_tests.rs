@@ -1158,6 +1158,114 @@ fn wasm_gb_lcd_filter_keeps_its_classic_colours_without_a_dmg_game() {
     );
 }
 
+// ── WasmGb autorun (nr-516e.2) ───────────────────────────────────────────────
+
+/// A Game Boy game recorded for `frames` frames with Start held, returned as its saved run. The
+/// game idles in a loop: the all-zero `minimal_gb_rom` runs off its NOPs and stops making frames.
+fn recorded_gb_run(frames: usize) -> Vec<u8> {
+    let mut gb = WasmGb::new();
+    gb.start_autorun_recording();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.set_button(1, 3, true);
+    for _ in 0..frames {
+        gb.render_frame_rgba();
+    }
+    assert!(gb.autorun_is_recording());
+    assert_eq!(gb.autorun_frame_index(), frames as u32);
+    gb.stop_autorun()
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_records_the_pressed_buttons_from_power_on() {
+    let bytes = recorded_gb_run(301);
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(file["frames"][0]["player1"], 0x08, "Start is bit 3");
+    assert_eq!(file["frames"][0]["repeat"], 301);
+    let checkpoints = file["checkpoints"].as_array().unwrap();
+    assert_eq!(checkpoints.len(), 2, "one at frame 299 and one at the end");
+    assert_eq!(checkpoints[0]["frame_index"], 299);
+    let state: Vec<u8> = serde_json::from_value(checkpoints[0]["state_bytes"].clone()).unwrap();
+    let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+    assert_eq!(
+        state["bus"]["bus_type"], "Dmg",
+        "the state names its console"
+    );
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_stop_without_a_recording_saves_nothing() {
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    assert!(!gb.is_autorun_active());
+    assert!(gb.stop_autorun().is_empty());
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_replays_the_run_input_then_finishes() {
+    let bytes = recorded_gb_run(3);
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    assert!(
+        gb.load_autorun_playback(&bytes, -1, false)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(gb.autorun_is_playback() && gb.autorun_is_replaying());
+    assert_eq!(gb.autorun_total_frames(), 3);
+    gb.render_frame_rgba();
+    assert_eq!(
+        gb.game_boy_mut().get_joypad_button_states(),
+        0x08,
+        "the run's Start is pressed, not the player's nothing"
+    );
+    gb.render_frame_rgba();
+    gb.render_frame_rgba();
+    assert!(gb.autorun_playback_finished());
+    gb.clear_autorun();
+    assert!(!gb.is_autorun_active());
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_replay_from_a_checkpoint_restores_its_state() {
+    let bytes = recorded_gb_run(301);
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    let restore = gb.load_autorun_playback(&bytes, 0, false).unwrap();
+    assert!(!restore.is_empty());
+    gb.load_state_bytes(&restore).unwrap();
+    assert_eq!(
+        gb.autorun_frame_index(),
+        300,
+        "the run goes on after its checkpoint"
+    );
+    gb.render_frame_rgba();
+    assert!(
+        gb.autorun_playback_finished(),
+        "the one frame after it was played"
+    );
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_keep_recording_records_the_player_after_the_run() {
+    let bytes = recorded_gb_run(2);
+    let mut gb = WasmGb::new();
+    gb.load_autorun_playback(&bytes, -1, true).unwrap();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.render_frame_rgba();
+    gb.render_frame_rgba();
+    assert!(!gb.autorun_is_replaying());
+    gb.render_frame_rgba();
+    assert_eq!(
+        gb.game_boy_mut().get_joypad_button_states(),
+        0,
+        "once the run is over the player's own buttons drive the game"
+    );
+    let file: serde_json::Value = serde_json::from_slice(&gb.stop_autorun()).unwrap();
+    assert_eq!(file["frames"][0]["player1"], 0x08);
+    assert_eq!(file["frames"][0]["repeat"], 2);
+    assert_eq!(file["frames"][1]["player1"], 0);
+}
+
 // ── WasmGba tests ────────────────────────────────────────────────────────────
 
 fn minimal_gba_rom() -> Vec<u8> {

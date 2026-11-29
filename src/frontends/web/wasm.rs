@@ -12,7 +12,7 @@ use crate::platform::app_context::{AppContext, SharedAppContext};
 use crate::platform::autorun::crc32;
 use crate::platform::frontend_toasts::gamepad_init_toast_message as shared_gamepad_init_toast_message;
 use crate::platform::rom_extensions::{ROM_EXTENSIONS, console_key};
-use crate::wasm_autorun::WasmAutorunState;
+use crate::wasm_autorun::WebAutorun;
 use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,8 +27,8 @@ pub struct WasmNes {
     debugger_paused: bool,
     /// Stateful debugger view state for disassembly window persistence.
     debugger_view_state: DebuggerViewState,
-    /// Current autorun recording or playback state.
-    autorun_state: Option<WasmAutorunState>,
+    /// The run being recorded or replayed, if any.
+    autorun: WebAutorun,
     /// Bitmask of currently pressed buttons on controller 1 (for autorun recording).
     controller1_buttons: u8,
     /// Bitmask of currently pressed buttons on controller 2 (for autorun recording).
@@ -72,7 +72,7 @@ impl WasmNes {
             app_context,
             debugger_paused: false,
             debugger_view_state: DebuggerViewState::default(),
-            autorun_state: None,
+            autorun: WebAutorun::default(),
             controller1_buttons: 0,
             controller2_buttons: 0,
             frame_rgba_buffer: Vec::new(),
@@ -192,53 +192,26 @@ impl WasmNes {
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
 
-        // ── Autorun pre-frame: extract pre-recorded input (borrow dropped before injection) ──
-        if let Some(ref mut state) = self.autorun_state {
-            state.begin_frame();
-        }
-        let prerecorded = if let Some(ref mut state) = self.autorun_state {
-            if state.is_replaying() {
-                state.next_playback_frame()
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        if let Some(frame) = prerecorded {
-            // Borrow is released now; we can call self methods freely.
+        // ── Autorun pre-frame: the run's input replaces the player's while it replays ──
+        if let Some(frame) = self.autorun.begin_frame() {
             self.inject_autorun_buttons(frame.player1, frame.player2);
         }
 
         self.run_until_frame_ready();
 
-        if self.autorun_state.is_some() {
+        if self.autorun.is_active() {
             // Autorun path: compute CRC from RGB for compatibility with existing recordings.
             let rgb = self.web.core().get_screen_buffer().cropped_snapshot(h, v);
             let screen_crc = crc32(&rgb);
 
-            // ── Autorun post-frame: record or verify ─────────────────────────────────────────
-            // Phase 1: record the frame or check the CRC; capture whether a checkpoint is needed.
-            let needs_checkpoint = if let Some(ref mut state) = self.autorun_state {
-                if state.should_record_frame() {
-                    let p1 = self.controller1_buttons;
-                    let p2 = self.controller2_buttons;
-                    state.record_frame(p1, p2)
-                } else {
-                    state.check_playback_checkpoint(screen_crc);
-                    false
-                }
-            } else {
-                false
-            };
-
-            // Phase 2: if a checkpoint is needed, gather NES state and store it.
-            if needs_checkpoint {
-                let state_bytes = self.web.core().save_state().to_bytes().unwrap_or_default();
-                if let Some(ref mut state) = self.autorun_state {
-                    state.record_checkpoint(screen_crc, state_bytes);
-                }
-            }
+            // ── Autorun post-frame: record or verify, with a checkpoint when one is due ──
+            let core = self.web.core();
+            self.autorun.end_frame(
+                screen_crc,
+                self.controller1_buttons,
+                self.controller2_buttons,
+                || core.save_state().to_bytes().unwrap_or_default(),
+            );
 
             // Fill pre-alloc buffer from the already-computed RGB snapshot.
             Self::fill_rgba_buffer_from_rgb(&rgb, &mut self.frame_rgba_buffer);
@@ -302,7 +275,7 @@ impl WasmNes {
     /// will be recorded.  Retrieve the recording with `stop_autorun`.
     #[wasm_bindgen]
     pub fn start_autorun_recording(&mut self) {
-        self.autorun_state = Some(WasmAutorunState::new_recording());
+        self.autorun.start_recording();
     }
 
     /// Load an autorun file for playback (or extend-recording).
@@ -321,15 +294,9 @@ impl WasmNes {
         checkpoint_idx: i32,
         extend: bool,
     ) -> Result<Vec<u8>, JsValue> {
-        let cp_idx = if checkpoint_idx < 0 {
-            None
-        } else {
-            Some(checkpoint_idx as u32)
-        };
-        let (state, pending) = WasmAutorunState::new_playback(bytes, cp_idx, extend)
-            .map_err(|e| JsValue::from_str(&e))?;
-        self.autorun_state = Some(state);
-        Ok(pending.unwrap_or_default())
+        self.autorun
+            .load_playback(bytes, checkpoint_idx, extend)
+            .map_err(|e| JsValue::from_str(&e))
     }
 
     /// Finalize autorun recording and return the serialized file bytes.
@@ -341,59 +308,41 @@ impl WasmNes {
     /// Returns an empty `Vec` if no recording is active.
     #[wasm_bindgen]
     pub fn stop_autorun(&mut self) -> Vec<u8> {
-        if self
-            .autorun_state
-            .as_ref()
-            .map(|s| !s.is_recording())
-            .unwrap_or(true)
-        {
-            self.autorun_state = None;
+        if !self.autorun.is_recording() {
+            self.autorun.clear();
             return Vec::new();
         }
-        // Compute screen CRC and save state before borrowing autorun_state mutably.
         let screen_crc = {
             let (h, v) = self.overscan();
             let rgb = self.web.core().get_screen_buffer().cropped_snapshot(h, v);
             crc32(&rgb)
         };
         let save_state_bytes = self.web.core().save_state().to_bytes().unwrap_or_default();
-        let bytes = if let Some(ref mut state) = self.autorun_state {
-            state.finalize_recording(screen_crc, save_state_bytes)
-        } else {
-            Vec::new()
-        };
-        self.autorun_state = None;
-        bytes
+        self.autorun.stop(screen_crc, save_state_bytes)
     }
 
     /// Clear any active autorun state without finalizing a recording.
     #[wasm_bindgen]
     pub fn clear_autorun(&mut self) {
-        self.autorun_state = None;
+        self.autorun.clear();
     }
 
     /// Returns `true` if an autorun (recording or playback) is currently active.
     #[wasm_bindgen]
     pub fn is_autorun_active(&self) -> bool {
-        self.autorun_state.is_some()
+        self.autorun.is_active()
     }
 
     /// Returns `true` if the emulator is currently recording an autorun.
     #[wasm_bindgen]
     pub fn autorun_is_recording(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_recording())
-            .unwrap_or(false)
+        self.autorun.is_recording()
     }
 
     /// Returns `true` if the emulator is currently playing back an autorun.
     #[wasm_bindgen]
     pub fn autorun_is_playback(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_playback())
-            .unwrap_or(false)
+        self.autorun.is_playback()
     }
 
     /// Returns `true` when pure playback has exhausted all recorded frames.
@@ -402,38 +351,26 @@ impl WasmNes {
     /// stop emulation when it returns `true`.
     #[wasm_bindgen]
     pub fn autorun_playback_finished(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_playback_finished())
-            .unwrap_or(false)
+        self.autorun.playback_finished()
     }
 
     /// Returns `true` while the run's own input is being played: pure playback, or an
     /// extend still inside the recorded part. The web Record chip says Replaying exactly then.
     #[wasm_bindgen]
     pub fn autorun_is_replaying(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_replaying())
-            .unwrap_or(false)
+        self.autorun.is_replaying()
     }
 
     /// Frames of the run played or recorded so far, in any mode (0 with no run).
     #[wasm_bindgen]
     pub fn autorun_frame_index(&self) -> u32 {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.current_frame_index() as u32)
-            .unwrap_or(0)
+        self.autorun.frame_index()
     }
 
     /// The run's length in frames: what was recorded so far, or the loaded run's length.
     #[wasm_bindgen]
     pub fn autorun_total_frames(&self) -> u32 {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.total_frames() as u32)
-            .unwrap_or(0)
+        self.autorun.total_frames()
     }
 
     /// Returns the display width in pixels after overscan removal.

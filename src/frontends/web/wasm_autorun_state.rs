@@ -262,6 +262,120 @@ impl WasmAutorunState {
     }
 }
 
+/// The run a web console bridge holds, if any: what `WasmNes` and `WasmGb` both export as their
+/// `*_autorun*` methods, written once (nr-516e.2). The bridge supplies what only it knows: the
+/// buttons pressed, the screen's CRC and the console's state.
+///
+/// Each frame, the bridge calls [`Self::begin_frame`] and injects the input it returns, runs the
+/// frame, then calls [`Self::end_frame`]. Loading a ROM leaves the run alone, so a recording armed
+/// before the load starts at power-on.
+#[derive(Default)]
+pub struct WebAutorun {
+    state: Option<WasmAutorunState>,
+}
+
+impl WebAutorun {
+    /// Arm a new recording, replacing any run.
+    pub fn start_recording(&mut self) {
+        self.state = Some(WasmAutorunState::new_recording());
+    }
+
+    /// Arm a replay of `bytes` from checkpoint `checkpoint_idx` (negative: the beginning), recording
+    /// on after its end when `extend`. Returns the state the bridge must restore before the first
+    /// frame, empty when it starts at power-on. A run that cannot be read leaves no run.
+    pub fn load_playback(
+        &mut self,
+        bytes: &[u8],
+        checkpoint_idx: i32,
+        extend: bool,
+    ) -> Result<Vec<u8>, String> {
+        let cp_idx = u32::try_from(checkpoint_idx).ok();
+        let (state, pending) = WasmAutorunState::new_playback(bytes, cp_idx, extend)?;
+        self.state = Some(state);
+        Ok(pending.unwrap_or_default())
+    }
+
+    /// Start a frame; returns the run's input for it while the run replays.
+    pub fn begin_frame(&mut self) -> Option<AutorunFrame> {
+        let state = self.state.as_mut()?;
+        state.begin_frame();
+        if state.is_replaying() {
+            state.next_playback_frame()
+        } else {
+            None
+        }
+    }
+
+    /// End a frame: record its input (`p1`, `p2`) or verify its `screen_crc`, and take a
+    /// checkpoint of `state()` when one is due.
+    pub fn end_frame(
+        &mut self,
+        screen_crc: u32,
+        p1: u8,
+        p2: u8,
+        state_bytes: impl FnOnce() -> Vec<u8>,
+    ) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        if state.should_record_frame() {
+            if state.record_frame(p1, p2) {
+                state.record_checkpoint(screen_crc, state_bytes());
+            }
+        } else {
+            state.check_playback_checkpoint(screen_crc);
+        }
+    }
+
+    /// End the run. A recording is finalized with a last checkpoint of `screen_crc` and
+    /// `state_bytes` and returned; anything else returns nothing.
+    pub fn stop(&mut self, screen_crc: u32, state_bytes: Vec<u8>) -> Vec<u8> {
+        match self.state.take() {
+            Some(mut state) if state.is_recording() => {
+                state.finalize_recording(screen_crc, state_bytes)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Throw away any run.
+    pub fn clear(&mut self) {
+        self.state = None;
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.state.is_some()
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| s.is_recording())
+    }
+
+    pub fn is_playback(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| s.is_playback())
+    }
+
+    pub fn playback_finished(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|s| s.is_playback_finished())
+    }
+
+    pub fn is_replaying(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| s.is_replaying())
+    }
+
+    pub fn frame_index(&self) -> u32 {
+        self.state
+            .as_ref()
+            .map_or(0, |s| s.current_frame_index() as u32)
+    }
+
+    pub fn total_frames(&self) -> u32 {
+        self.state.as_ref().map_or(0, |s| s.total_frames() as u32)
+    }
+}
+
 fn parse_autorun_bytes(bytes: &[u8]) -> Result<AutorunFile, String> {
     let json_value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| format!("Failed to parse autorun file: {e}"))?;
@@ -782,5 +896,151 @@ mod tests {
         assert_eq!(frames[0]["player1"], 0);
         assert_eq!(frames[1]["repeat"], 1);
         assert_eq!(frames[1]["player1"], 1);
+    }
+}
+
+#[cfg(test)]
+mod web_autorun_tests {
+    use super::*;
+
+    /// Runs `frames` frames through `run` as a bridge does, pressing `p1` on every one.
+    fn play(run: &mut WebAutorun, frames: usize, p1: u8) -> Vec<Option<AutorunFrame>> {
+        (0..frames)
+            .map(|i| {
+                let injected = run.begin_frame();
+                run.end_frame(i as u32, p1, 0, || format!("state{i}").into_bytes());
+                injected
+            })
+            .collect()
+    }
+
+    #[test]
+    fn web_autorun_starts_with_no_run() {
+        let run = WebAutorun::default();
+        assert!(!run.is_active());
+        assert!(!run.is_recording());
+        assert!(!run.is_replaying());
+        assert_eq!(run.frame_index(), 0);
+        assert_eq!(run.total_frames(), 0);
+    }
+
+    #[test]
+    fn web_autorun_records_the_pressed_buttons_and_stops_with_them() {
+        let mut run = WebAutorun::default();
+        run.start_recording();
+        assert!(play(&mut run, 3, 0x08).iter().all(Option::is_none));
+        assert!(run.is_recording());
+        assert_eq!(run.frame_index(), 3);
+
+        let bytes = run.stop(0xBEEF, b"end".to_vec());
+        assert!(!run.is_active(), "stopping ends the run");
+        let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(file["frames"][0]["player1"], 0x08);
+        assert_eq!(file["frames"][0]["repeat"], 3);
+        assert_eq!(file["checkpoints"][0]["screen_crc"], 0xBEEF);
+    }
+
+    #[test]
+    fn web_autorun_takes_a_checkpoint_every_300_frames() {
+        let mut run = WebAutorun::default();
+        run.start_recording();
+        play(&mut run, 300, 0);
+        let bytes = run.stop(1, Vec::new());
+        let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let checkpoints = file["checkpoints"].as_array().unwrap();
+        assert_eq!(checkpoints.len(), 2, "one at frame 299, one at the end");
+        assert_eq!(checkpoints[0]["frame_index"], 299);
+        assert_eq!(checkpoints[0]["screen_crc"], 299);
+        assert_eq!(
+            checkpoints[0]["state_bytes"],
+            serde_json::json!(b"state299".to_vec())
+        );
+    }
+
+    #[test]
+    fn web_autorun_stop_without_a_recording_returns_nothing_and_clears() {
+        let mut run = WebAutorun::default();
+        assert!(run.stop(0, Vec::new()).is_empty());
+        let mut recorded = WebAutorun::default();
+        recorded.start_recording();
+        play(&mut recorded, 2, 1);
+        let bytes = recorded.stop(0, Vec::new());
+        run.load_playback(&bytes, -1, false).unwrap();
+        assert!(run.stop(0, Vec::new()).is_empty(), "a replay is not saved");
+        assert!(!run.is_active());
+    }
+
+    #[test]
+    fn web_autorun_replays_the_recorded_input_then_finishes() {
+        let mut recorder = WebAutorun::default();
+        recorder.start_recording();
+        play(&mut recorder, 2, 0x10);
+        let bytes = recorder.stop(1, Vec::new());
+
+        let mut run = WebAutorun::default();
+        assert!(run.load_playback(&bytes, -1, false).unwrap().is_empty());
+        assert!(run.is_playback());
+        assert!(run.is_replaying());
+        assert_eq!(run.total_frames(), 2);
+        let injected = play(&mut run, 2, 0);
+        assert_eq!(
+            injected,
+            vec![
+                Some(AutorunFrame {
+                    player1: 0x10,
+                    player2: 0
+                });
+                2
+            ]
+        );
+        assert!(run.playback_finished());
+    }
+
+    #[test]
+    fn web_autorun_replay_from_a_checkpoint_hands_back_its_state() {
+        let mut recorder = WebAutorun::default();
+        recorder.start_recording();
+        play(&mut recorder, 301, 0);
+        let bytes = recorder.stop(1, Vec::new());
+
+        let mut run = WebAutorun::default();
+        let restore = run.load_playback(&bytes, 0, false).unwrap();
+        assert_eq!(restore, b"state299".to_vec());
+        assert_eq!(run.frame_index(), 300);
+    }
+
+    #[test]
+    fn web_autorun_keep_recording_replays_then_records_on() {
+        let mut recorder = WebAutorun::default();
+        recorder.start_recording();
+        play(&mut recorder, 2, 0x01);
+        let bytes = recorder.stop(1, Vec::new());
+
+        let mut run = WebAutorun::default();
+        run.load_playback(&bytes, -1, true).unwrap();
+        assert!(run.is_replaying() && run.is_recording());
+        play(&mut run, 2, 0);
+        assert!(!run.is_replaying(), "the recorded part is over");
+        play(&mut run, 1, 0x80);
+        let file: serde_json::Value = serde_json::from_slice(&run.stop(1, Vec::new())).unwrap();
+        let frames = file["frames"].as_array().unwrap();
+        assert_eq!(frames[0]["player1"], 0x01);
+        assert_eq!(frames[0]["repeat"], 2);
+        assert_eq!(frames[1]["player1"], 0x80);
+    }
+
+    #[test]
+    fn web_autorun_refuses_an_unreadable_run_and_keeps_none() {
+        let mut run = WebAutorun::default();
+        assert!(run.load_playback(b"not a run", -1, false).is_err());
+        assert!(!run.is_active());
+    }
+
+    #[test]
+    fn web_autorun_clear_ends_any_run() {
+        let mut run = WebAutorun::default();
+        run.start_recording();
+        run.clear();
+        assert!(!run.is_active());
     }
 }
