@@ -290,8 +290,6 @@ fn tick_background(ppu: &mut Ppu) {
     }
 
     if is_rendering_enabled && is_rendering_scanline {
-        let cartridge = &ppu.cartridge;
-
         // During pre-fetch, shift happens during cycles 329-336 (8 shifts total)
         // Pixels 321-328: fetch first tile (no shifts)
         // Pixel 329: load first tile, then shift (shift 1/8)
