@@ -470,8 +470,8 @@ impl NativeEventLoop {
 
         if autorun_state.mode() == AutorunMode::Playback || autorun_state.is_extending_playback() {
             if let Some(frame) = autorun_state.next_playback_frame() {
-                self.console.set_joypad_button_states(1, frame.player1);
-                self.console.set_joypad_button_states(2, frame.player2);
+                self.console
+                    .apply_autorun_input(frame.player1, frame.player2);
                 return Ok(true);
             }
 
@@ -496,8 +496,7 @@ impl NativeEventLoop {
             && !autorun_state.is_extending_playback()
             && !autorun_state.current_frame_was_prerecorded()
         {
-            let player1 = self.console.get_joypad_button_states(1);
-            let player2 = self.console.get_joypad_button_states(2);
+            let (player1, player2) = self.console.autorun_input();
             return autorun_state.record_frame(player1, player2);
         }
         false
@@ -1494,65 +1493,251 @@ mod tests {
         }
     }
 
-    // ── a console with no autorun arm of its own replays headless (nr-geeu) ──
+    // ── SNES autorun record and replay (nr-ughd.1) ────────────────────────────
 
-    /// SNES has no headless branch of its own: the console-generic frame-step
-    /// replays its recording, so its checkpoints match.
-    #[test]
-    fn snes_recording_replays_headless_with_every_checkpoint_matching() {
+    mod snes_autorun {
+        use super::*;
         use crate::platform::app_context::AppContext;
-        use crate::platform::autorun::AutorunFormat;
+        use crate::platform::autorun::{
+            AutorunFormat, CHECKPOINT_INTERVAL_FRAMES, autorun_path_for_rom, load_autorun_file,
+            recalculate_rom_checkpoint_crcs, save_autorun_file,
+        };
         use crate::platform::config::Config;
         use std::cell::RefCell;
+        use std::path::{Path, PathBuf};
         use std::rc::Rc;
 
+        /// RotZoom reads A, B, L, R and the d-pad: L and R rotate the plane, so
+        /// a lost shoulder button changes the screen and its checkpoint CRCs.
         const ROM: &str = "roms/snes/automated_tests/snes_test_roms/PeterLemon/SNES-PPU-Mode7/RotZoom/RotZoom.sfc";
-        let dir = tempfile::tempdir().expect("tempdir");
-        let rom = dir.path().join("RotZoom.sfc");
-        std::fs::copy(ROM, &rom).expect("copy SNES ROM");
-        let rom = rom.to_str().expect("utf-8 path").to_string();
-        let event_loop_for = |headless: bool| {
+        /// Long enough for two interval checkpoints and the final one.
+        const FRAMES: u32 = CHECKPOINT_INTERVAL_FRAMES * 2 + 40;
+        const BUTTON_A: u8 = 0;
+        const BUTTON_START: u8 = 3;
+        const BUTTON_UP: u8 = 4;
+        const BUTTON_L: u8 = 8;
+        const BUTTON_R: u8 = 9;
+        const BUTTON_X: u8 = 10;
+        const BUTTON_Y: u8 = 11;
+
+        /// Copy the ROM into its own directory, since the recording lives beside it.
+        fn rom_in_tempdir() -> (tempfile::TempDir, PathBuf) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let rom = dir.path().join("RotZoom.sfc");
+            std::fs::copy(ROM, &rom).expect("copy SNES ROM");
+            (dir, rom)
+        }
+
+        /// One scripted recording, made once and shared: the bytes of its `.autorun` file.
+        fn shared_recording() -> &'static [u8] {
+            static RECORDING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            RECORDING.get_or_init(|| {
+                let (_dir, rom) = rom_in_tempdir();
+                record(&rom);
+                std::fs::read(autorun_path_for_rom(&rom)).expect("read recording")
+            })
+        }
+
+        /// A fresh directory holding the ROM and a copy of the shared recording beside it.
+        fn recorded_rom_in_tempdir() -> (tempfile::TempDir, PathBuf) {
+            let (dir, rom) = rom_in_tempdir();
+            std::fs::write(autorun_path_for_rom(&rom), shared_recording()).expect("copy recording");
+            (dir, rom)
+        }
+
+        fn app_context() -> Rc<RefCell<AppContext>> {
             let mut config = Config::default();
             config.frontend.gamepads_enabled = false;
-            let app_context = Rc::new(RefCell::new(AppContext::new_with_config(config)));
-            let console = crate::platform::rom_loader::load_console(&app_context, &rom)
-                .expect("load SNES console");
+            Rc::new(RefCell::new(AppContext::new_with_config(config)))
+        }
+
+        fn event_loop_for(rom: &Path, headless: bool) -> NativeEventLoop {
+            let app_context = app_context();
+            let console = crate::platform::rom_loader::load_console(
+                &app_context,
+                rom.to_str().expect("utf-8 path"),
+            )
+            .expect("load SNES console");
             assert_eq!(console.system_type(), SystemType::Snes);
             NativeEventLoop::new(app_context, console, None, Tracing::default(), headless)
-        };
-
-        let mut recorder = event_loop_for(false);
-        recorder
-            .init_autorun(
-                AutorunMode::Record,
-                &rom,
-                false,
-                false,
-                None,
-                AutorunFormat::Binary,
-            )
-            .expect("start recording");
-        for _ in 0..90 {
-            recorder.run_frame();
         }
-        recorder.finish_recording().expect("save recording");
 
-        let mut player = event_loop_for(true);
-        player
-            .init_autorun(
-                AutorunMode::Playback,
-                &rom,
+        /// The buttons player 1 holds on frame `frame`, L, R, X and Y included.
+        fn scripted_buttons(frame: u32) -> [(u8, bool); 7] {
+            [
+                (BUTTON_START, (20..24).contains(&frame)),
+                (BUTTON_UP, frame % 60 < 4),
+                (BUTTON_A, (400..404).contains(&frame)),
+                (
+                    BUTTON_L,
+                    (100..160).contains(&frame) || (500..520).contains(&frame),
+                ),
+                (BUTTON_R, (200..260).contains(&frame)),
+                (BUTTON_X, (300..310).contains(&frame)),
+                (BUTTON_Y, (320..330).contains(&frame)),
+            ]
+        }
+
+        /// Record `FRAMES` frames of scripted play through the windowed frame path.
+        fn record(rom: &Path) {
+            let mut lp = event_loop_for(rom, false);
+            lp.init_autorun(
+                AutorunMode::Record,
+                rom.to_str().unwrap(),
                 false,
                 false,
                 None,
                 AutorunFormat::Binary,
             )
-            .expect("start playback");
-        assert_eq!(
-            player.run_headless_frames(),
-            Err("AUTORUN_EXIT:0".to_string()),
-            "every SNES checkpoint CRC must match"
-        );
+            .expect("init recording");
+            for frame in 0..FRAMES {
+                for (button, pressed) in scripted_buttons(frame) {
+                    lp.console.set_button(0, button, pressed);
+                }
+                lp.run_frame();
+            }
+            lp.finish_recording().expect("save recording");
+        }
+
+        fn play_headless(rom: &Path, from_checkpoint: Option<i64>) -> Result<(), String> {
+            let mut lp = event_loop_for(rom, true);
+            lp.init_autorun(
+                AutorunMode::Playback,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                from_checkpoint,
+                AutorunFormat::Binary,
+            )?;
+            lp.run_headless()
+        }
+
+        #[test]
+        fn snes_recording_keeps_player1s_twelve_buttons() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
+            assert_eq!(file.frames.len(), FRAMES as usize);
+            assert_eq!(file.frames[21].player1, 0x08, "Start held on frame 21");
+            assert_eq!(file.frames[120].player2, 0b0001, "L held on frame 120");
+            assert_eq!(file.frames[220].player2, 0b0010, "R held on frame 220");
+            assert_eq!(file.frames[305].player2, 0b0100, "X held on frame 305");
+            assert_eq!(file.frames[325].player2, 0b1000, "Y held on frame 325");
+            assert_eq!(file.frames[290].player2, 0, "no L/R/X/Y on frame 290");
+            assert!(
+                file.checkpoints.len() >= 3,
+                "two interval checkpoints and a final one"
+            );
+        }
+
+        #[test]
+        fn snes_playback_presses_x_y_l_r_again() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            let mut lp = event_loop_for(&rom, false);
+            lp.init_autorun(
+                AutorunMode::Playback,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("init playback");
+            // After frames 0..=n the input on the pad is frame n's.
+            let mut played = 0;
+            for (frame, expected) in [(120, 0b0001), (220, 0b0010), (305, 0b0100), (325, 0b1000)] {
+                while played <= frame {
+                    lp.run_frame();
+                    played += 1;
+                }
+                assert_eq!(lp.console.autorun_input().1, expected, "frame {frame}");
+            }
+        }
+
+        #[test]
+        fn snes_recording_replays_headless_with_checkpoints() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            assert_eq!(
+                play_headless(&rom, None),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "every checkpoint CRC must match"
+            );
+        }
+
+        #[test]
+        fn snes_recording_replays_headless_from_checkpoint() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            assert_eq!(
+                play_headless(&rom, Some(1)),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "playback restored from checkpoint 1 must match the rest"
+            );
+        }
+
+        #[test]
+        fn snes_recording_extends_from_its_checkpoints() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            let mut lp = event_loop_for(&rom, false);
+            lp.init_autorun(
+                AutorunMode::Record,
+                rom.to_str().unwrap(),
+                false,
+                true,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("extend restores an SNES checkpoint");
+            // Replay the stretch between the last two checkpoints, then record more.
+            for _ in 0..(FRAMES + 60) {
+                lp.run_frame();
+            }
+            let state = lp.autorun_state.as_ref().expect("autorun state");
+            assert_eq!(
+                state.crc_mismatches(),
+                0,
+                "the replayed stretch must not diverge"
+            );
+            assert!(
+                state.total_frames() > FRAMES as usize,
+                "new frames were recorded"
+            );
+            lp.finish_recording().expect("save extended recording");
+            assert_eq!(
+                play_headless(&rom, None),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "the extended recording replays from the start"
+            );
+        }
+
+        #[test]
+        fn snes_recording_with_stale_crcs_verifies_after_recalculation() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            let path = autorun_path_for_rom(&rom);
+            let mut file = load_autorun_file(&path, None).expect("load");
+            for checkpoint in &mut file.checkpoints {
+                checkpoint.screen_crc ^= 0xFFFF_FFFF;
+            }
+            save_autorun_file(&path, &file, AutorunFormat::Binary, None).expect("spoil CRCs");
+            assert_ne!(
+                play_headless(&rom, None),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "spoiled CRCs must fail playback"
+            );
+
+            let rewritten = recalculate_rom_checkpoint_crcs(
+                &app_context(),
+                rom.to_str().expect("utf-8 path"),
+                &mut file,
+                |_, _| {},
+            )
+            .expect("recalculate an SNES recording");
+            assert_eq!(rewritten, file.checkpoints.len());
+            save_autorun_file(&path, &file, AutorunFormat::Binary, None).expect("save");
+            assert_eq!(
+                play_headless(&rom, None),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "every recalculated checkpoint verifies"
+            );
+        }
     }
 
     // ── cartridge switch dialog catalog filter ────────────────────────────────

@@ -1,7 +1,8 @@
 //! Replay a recording headless on any [`Console`]: the engine behind
 //! `--recalculate-autorun` and the NES recording regression tests.
 //!
-//! Each frame applies the recorded joypad bitmasks on ports 1 and 2, then
+//! Each frame puts the recorded input back with [`Console::apply_autorun_input`]
+//! (whose two bytes each core defines), then
 //! [`Console::run_one_frame_discarding_audio`], the frame-step desktop headless
 //! playback uses, then reads [`Console::screen_crc32`] at each checkpoint frame.
 //! So a CRC written here is the CRC playback checks, for every console that
@@ -24,8 +25,7 @@ pub fn replay_checkpoint_crcs(
 ) -> usize {
     let mut next_checkpoint = 0usize;
     for (frame_index, frame) in file.frames.iter().enumerate() {
-        console.set_joypad_button_states(1, frame.player1);
-        console.set_joypad_button_states(2, frame.player2);
+        console.apply_autorun_input(frame.player1, frame.player2);
         console.run_one_frame_discarding_audio();
 
         while file
@@ -131,8 +131,7 @@ mod tests {
         let mut console = console_for(rom_path);
         let mut crcs = Vec::new();
         for (frame_index, frame) in file.frames.iter().enumerate() {
-            console.set_joypad_button_states(1, frame.player1);
-            console.set_joypad_button_states(2, frame.player2);
+            console.apply_autorun_input(frame.player1, frame.player2);
             console.run_one_frame_discarding_audio();
             for cp in &file.checkpoints {
                 if cp.frame_index as usize == frame_index {
