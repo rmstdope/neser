@@ -2,7 +2,8 @@
 //! or an interrupt handler's entry.
 //!
 //! These are the only NES loops that decide when running stops. The desktop and web
-//! frontends, the debugger, autorun and `frame_bench` all call them, so a change to what
+//! frontends, the debugger and `frame_bench` all call them (autorun steps every console,
+//! the NES included, through `Console::run_one_frame_discarding_audio`), so a change to what
 //! ends a frame (nr-3xu: a jammed CPU does not) is made here once.
 
 use std::ops::ControlFlow;
