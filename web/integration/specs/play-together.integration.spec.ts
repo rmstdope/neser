@@ -482,27 +482,39 @@ test.describe("Play together", () => {
     }) => {
         // Two browsers connect, play, and wait out the resync limit, shortened on both pages.
         test.slow();
+        const t0 = Date.now(); const mark = (what: string) => console.log(`nr-dezp-timing ${what} ${Date.now() - t0}`);
         await tamperWithHostLink(host);
+        mark("after line 1");
         await shortenResyncLimit(host);
+        mark("after line 2");
         const joiner = await startPlaying(host, browser, shortenResyncLimit);
+        mark("after line 3");
         await tamper(host, { dropState: true, corruptHash: true });
+        mark("after line 4");
         // The resync screen stands only as long as the shortened limit, no longer than the 1 s that
         // toBeVisible ends up polling at, so it is looked for every 100 ms.
         await expect
             .poll(() => resyncScreen(joiner).isVisible(), { timeout: CONNECT_TIMEOUT_MS, intervals: [100] })
             .toBe(true);
+        mark("resync visible");
         await expect(endedScreen(host).locator("p")).toHaveText(["The games couldn't be resynced.", "You can keep playing on your own from here."], {
             // Well short of the real limit, so a shortening that stops working fails here rather
             // than quietly costing CI its 15 seconds again.
             timeout: RESYNC_LIMIT_MS - 5_000
         });
+        mark("after line 14");
         await expect(endedScreen(joiner).locator("p")).toHaveText(["The games couldn't be resynced.", "The host's game isn't kept on this computer."], {
             timeout: CONNECT_TIMEOUT_MS
         });
+        mark("after line 17");
         for (const page of [host, joiner]) await expect(page.locator("#netplay-open")).toHaveText("Disconnected");
+        mark("after line 18");
         await expect(endedScreen(joiner).getByRole("button", { name: "Back to library" })).toBeFocused();
+        mark("after line 19");
         await endedScreen(host).getByRole("button", { name: "Resume" }).click();
+        mark("after line 20");
         await waitForRunningState(host);
+        mark("end");
     });
 
     test("Given liaison offers a relay, when two players who can reach each other directly connect, then they connect directly and nothing says Relayed", async ({
