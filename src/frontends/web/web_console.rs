@@ -163,7 +163,8 @@ impl<E: Emulator> WebConsole<E> {
     }
 
     /// The input the coming frame runs with, as both players' joypad bitmasks: the run's own
-    /// when it is replaying, which is set on the core here, otherwise the player's.
+    /// when it is replaying, which is set on the core here, otherwise the player's. A frame
+    /// that takes no input from the run first puts the player's pads back, if a replay held them.
     fn begin_autorun_frame(&mut self) -> (u8, u8) {
         let replayed = self.autorun.as_mut().and_then(|state| {
             state.begin_frame();
