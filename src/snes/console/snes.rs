@@ -551,6 +551,17 @@ impl Emulator for Snes {
             .map_or(0, |ports| ports.joypad_button_states(port))
     }
 
+    fn autorun_input(&self) -> (u8, u8) {
+        self.input_ports()
+            .map_or((0, 0), |ports| ports.autorun_input())
+    }
+
+    fn apply_autorun_input(&mut self, player1: u8, player2: u8) {
+        if let Some(ports) = self.input_ports_mut() {
+            ports.apply_autorun_input(player1, player2);
+        }
+    }
+
     fn save_state_bytes(&self) -> Result<Vec<u8>, String> {
         let Some(cpu) = self.cpu.as_ref() else {
             return Err("No ROM loaded".to_string());
@@ -909,6 +920,67 @@ mod tests {
         let mut snes = make_snes();
         snes.set_button(0, 0, true);
         assert_eq!(snes.get_joypad_button_states(0), 0);
+    }
+
+    // ── autorun input: player 1's twelve buttons in two bytes (nr-ughd.1) ──
+
+    #[test]
+    fn autorun_input_carries_all_twelve_player1_buttons() {
+        // Platform ids 0..=7 are the NES-convention eight in the first byte;
+        // 8..=11 (L, R, X, Y) are bits 0..=3 of the second.
+        let expected: [(u8, (u8, u8)); 12] = [
+            (0, (0x01, 0)),
+            (1, (0x02, 0)),
+            (2, (0x04, 0)),
+            (3, (0x08, 0)),
+            (4, (0x10, 0)),
+            (5, (0x20, 0)),
+            (6, (0x40, 0)),
+            (7, (0x80, 0)),
+            (8, (0, 0x01)),
+            (9, (0, 0x02)),
+            (10, (0, 0x04)),
+            (11, (0, 0x08)),
+        ];
+        for (id, pair) in expected {
+            let mut snes = make_snes();
+            snes.load_rom(&valid_lorom_nop_rom(), "test.sfc").unwrap();
+            snes.set_button(0, id, true);
+            assert_eq!(snes.autorun_input(), pair, "button id {id} alone");
+        }
+    }
+
+    #[test]
+    fn autorun_input_ignores_the_second_controller() {
+        let mut snes = make_snes();
+        snes.load_rom(&valid_lorom_nop_rom(), "test.sfc").unwrap();
+        snes.set_button(1, 0, true); // player 2's A
+        snes.set_button(1, 8, true); // player 2's L
+        assert_eq!(snes.autorun_input(), (0, 0));
+    }
+
+    #[test]
+    fn apply_autorun_input_round_trips_and_leaves_player2_alone() {
+        let mut snes = make_snes();
+        snes.load_rom(&valid_lorom_nop_rom(), "test.sfc").unwrap();
+        snes.set_button(1, 3, true); // player 2 holds Start
+        snes.apply_autorun_input(0b1010_0101, 0b1111_1010);
+        assert_eq!(
+            snes.autorun_input(),
+            (0b1010_0101, 0b0000_1010),
+            "bits 4..=7 of the second byte mean nothing"
+        );
+        assert_eq!(snes.get_joypad_button_states(1), 0x08, "player 2 untouched");
+
+        snes.apply_autorun_input(0, 0);
+        assert_eq!(snes.autorun_input(), (0, 0), "every button released");
+    }
+
+    #[test]
+    fn autorun_input_without_a_rom_is_empty() {
+        let mut snes = make_snes();
+        snes.apply_autorun_input(0xFF, 0x0F);
+        assert_eq!(snes.autorun_input(), (0, 0));
     }
 
     #[test]
