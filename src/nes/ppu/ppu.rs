@@ -159,9 +159,9 @@ pub struct Ppu {
     /// The pending VRAM address value when a delayed v=t update is active.
     pending_vram_addr: u16,
     /// What the PPU address bus carries ($0000-$3FFF), set only by `drive_bus` (nr-42pa):
-    /// each rendering fetch's address in the fetch's first dot, and v whenever the PPU parks
-    /// the bus there. The mapper is told from here, and a $2007 read during rendering refills
-    /// its buffer from here, not from v (nr-6wgi; Mesen2 NesPpu.cpp `_ppuBusAddress`). Not
+    /// each rendering fetch's address on the dot the fetch reads it (`tick_bus`), and v
+    /// whenever the PPU parks the bus there. The mapper is told from here, and a $2007 read
+    /// during rendering refills its buffer from here, not from v (nr-6wgi; Mesen2 NesPpu.cpp `_ppuBusAddress`). Not
     /// saved in save states: a restore puts v there, which is what the bus carries outside
     /// rendering, and while rendering the next fetch, at most four dots later, sets it again.
     bus_address: u16,
