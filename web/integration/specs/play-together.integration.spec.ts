@@ -163,8 +163,10 @@ async function confirmEnd(page: Page) {
     await question.getByRole("button", { name: "End playing together" }).click();
 }
 
-/** The host runs a NES game, the two connect, the host starts it, and both are playing after the count. */
-/** `prepareJoiner` runs on the joiner's page before it opens, as an init script must. */
+/**
+ * The host runs a NES game, the two connect, the host starts it, and both are playing after the count.
+ * `prepareJoiner` runs on the joiner's page before it opens, as an init script must.
+ */
 async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joiner: Page) => Promise<void>): Promise<Page> {
     await openApp(host);
     await loadRomFromFileInput(host);
@@ -415,7 +417,9 @@ test.describe("Play together", () => {
         await confirmEnd(joiner);
         await expect(endedScreen(joiner).locator("p")).toHaveText(["You ended it.", "The host's game isn't kept on this computer."]);
         await expect(endedScreen(host).locator("p")).toHaveText(["The other player ended it.", "You can keep playing on your own from here."], {
-            timeout: CONNECT_TIMEOUT_MS
+            // Well short of the real limit, so a shortening that stops working fails here rather
+            // than quietly costing CI its 15 seconds again.
+            timeout: RESYNC_LIMIT_MS - 5_000
         });
         await expect(host.locator("#save-state")).not.toHaveAttribute("aria-disabled", "true");
         await host.keyboard.press("Space");
@@ -484,7 +488,9 @@ test.describe("Play together", () => {
         await tamper(host, { dropState: true, corruptHash: true });
         await expect(resyncScreen(joiner)).toBeVisible({ timeout: CONNECT_TIMEOUT_MS });
         await expect(endedScreen(host).locator("p")).toHaveText(["The games couldn't be resynced.", "You can keep playing on your own from here."], {
-            timeout: CONNECT_TIMEOUT_MS
+            // Well short of the real limit, so a shortening that stops working fails here rather
+            // than quietly costing CI its 15 seconds again.
+            timeout: RESYNC_LIMIT_MS - 5_000
         });
         await expect(endedScreen(joiner).locator("p")).toHaveText(["The games couldn't be resynced.", "The host's game isn't kept on this computer."], {
             timeout: CONNECT_TIMEOUT_MS
