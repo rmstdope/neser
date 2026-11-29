@@ -67,7 +67,10 @@ python -m scripts.reference_capture.compare_mesen2 <rom.nes|rom.sfc> --frames 12
 It prints what each emulator decided about the ROM, then one line per frame, and writes
 `mesen2-<N>.png` and `neser-<N>.png` into `--out-dir` (a new temporary directory when it is
 left out) for `python -m scripts.diff_screenshots`. Exit status 0 means every frame matched, 1 a
-frame differs, 2 a capture failed.
+frame differs, 2 a capture failed. All of `--frames` are captured in one Mesen2 run from
+power-on, so twelve checkpoints up to frame 3600 cost one run, not twelve (nr-beae). A frame
+that either emulator did not capture prints `frame <N>: capture failed: <why>` and the other
+frames are still compared; the exit status is then 2.
 
 ```text
 Mesen2: [iNes] Mapper: 0 Sub: 0
@@ -108,19 +111,27 @@ The command owns the flags and removes the confounds earlier comparisons paid fo
   makes some "NTSC" files PAL or Dendy. Record it per ROM with a sweep's results, so a
   region-gated change is read per region. NESER prints no cartridge lines for SNES ROMs.
 
-What it runs, for reading only: Mesen2 `--testRunner --enableStdout --timeout=300
+What it runs, for reading only: Mesen2 `--testRunner --enableStdout --timeout=<T>
 --Video.VideoFilter=None --Video.AspectRatio=NoStretching`, frame skipping off, zero RAM and the
-port flags above, with `CAPTURE_FRAME=N CAPTURE_OUT=<absolute path>` and `mesen2_capture.lua`;
-NESER `--config <empty> --headless --frames N` (`--nes-palette mesen` for the NES), whose
-`--headless` forces zero RAM. The frame-skip flag is mandatory for animated content:
-testRunner emulation runs far faster than real time and otherwise renders only every other
-frame. The capture script prints `SAVED <path>` and stops the emulator; one run takes about a
-second. Do not run two Mesen2 testRunners at once: the second exits 0 with no output, so the
-command waits for any other `Mesen --testRunner` to finish first. `MESEN2_BIN`, `NESER_BIN` and
-`MESEN2_HOME` (or `--mesen2-bin`, `--neser-bin`, `--mesen2-home`) point it elsewhere.
+port flags above, with `CAPTURE_FRAMES=<N>,<N>,... CAPTURE_OUT=<absolute dir>/mesen2-{frame}.png`
+and `mesen2_capture.lua`, once per ROM; NESER `--config <empty> --headless --frames N`
+(`--nes-palette mesen` for the NES), once per frame, whose `--headless` forces zero RAM. The
+frame-skip flag is mandatory for animated content: testRunner emulation runs far faster than
+real time and otherwise renders only every other frame. The capture script saves each listed
+frame, prints `SAVED <path>` for it and stops the emulator after the last one; a run to frame
+3600 takes seconds on an idle machine.
+
+The timeout `T` is derived from the frames (`mesen2_timeout_for`): 120 s, plus a second for
+every 10 frames up to the last, plus 5 s for each saved frame, so `--frames 300 600 ... 3600`
+gets 540 s. A fixed 30 s lost every frame past about 2400 under fleet load (nr-5ex), where
+110 s was enough for 3600; the allowance is about three times that. `--mesen2-arg=--timeout=<s>`
+still replaces it. The command waits for its run up to `T` + 60 s, and for any other
+`Mesen --testRunner` to finish first up to twice that: two testRunners at once make the second
+exit 0 with no output. `MESEN2_BIN`, `NESER_BIN` and `MESEN2_HOME` (or `--mesen2-bin`,
+`--neser-bin`, `--mesen2-home`) point it elsewhere.
 
 Frame numbering: the script counts `startFrame` events from power-on and, at the N-th,
-reads the pixels with `emu.getScreenBuffer()`, so `CAPTURE_FRAME=N` is the N-th emulated
+reads the pixels with `emu.getScreenBuffer()`, so `CAPTURE_FRAMES=N` is the N-th emulated
 frame, the same frame as NESER's `--frames N`. Two easier-looking choices are both wrong
 by one frame (nr-mxn):
 

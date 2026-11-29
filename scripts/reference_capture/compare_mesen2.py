@@ -3,12 +3,14 @@
     python -m scripts.reference_capture.compare_mesen2 <rom> --frames 120 600 [--out-dir DIR]
 
 This command is the Mesen2 comparison recipe; sweep beads and the README name it rather than
-copying its flags, so a confound is fixed here once. For each frame it runs Mesen2's
-testRunner with ``mesen2_capture.lua`` and ``neser --headless``, writes ``mesen2-<N>.png`` and
-``neser-<N>.png`` into the output directory and prints the number of differing pixels. Before
-the frames it prints what each emulator decided about the ROM: Mesen2's ``[iNes]``/``[DB]``
-lines (or its SNES header block) beside NESER's ``Loaded rom ... mapper=`` and ``Hardware:``
-lines. Exit status: 0 every frame matches, 1 a frame differs, 2 a capture failed.
+copying its flags, so a confound is fixed here once. It runs Mesen2's testRunner once with
+``mesen2_capture.lua``, which saves every frame, under a timeout derived from the frames
+(nr-beae), and ``neser --headless`` once per frame. It writes ``mesen2-<N>.png`` and
+``neser-<N>.png`` into the output directory and prints the number of differing pixels per
+frame. Before the frames it prints what each emulator decided about the ROM: Mesen2's
+``[iNes]``/``[DB]`` lines (or its SNES header block) beside NESER's ``Loaded rom ... mapper=``
+and ``Hardware:`` lines. A frame either emulator did not capture is reported, and the rest are
+still compared. Exit status: 0 every frame matches, 1 a frame differs, 2 a capture failed.
 
 The confounds it removes, each paid for by an earlier comparison:
 
@@ -51,13 +53,17 @@ DEFAULT_MESEN2 = "/Applications/Mesen.app/Contents/MacOS/Mesen"
 DEFAULT_NESER = str(REPO / "target" / "release" / "neser")
 DEFAULT_MESEN2_HOME = str(Path.home() / "Library" / "Application Support" / "Mesen2")
 
-# Mesen2's testRunner gives up after this many seconds. 30 lost late frames under a load
-# average of about 90, where 115 was enough (nr-fbpv); the fleet's machine reaches 140.
-MESEN2_TIMEOUT = 300
+# Mesen2's testRunner gives up after --timeout seconds, which mesen2_timeout_for derives from
+# the frames of the run (nr-beae). A fixed 30 lost every frame past about 2400 under a load
+# average of about 90, where 110-115 was enough for frame 3600 (nr-5ex, nr-fbpv); the fleet's
+# machine reaches 230 (nr-9pn). The allowance is 10 emulated frames a second, about a third of
+# what was measured under load, plus the Lua PNG encode of each saved frame.
+MESEN2_BASE_TIMEOUT = 120
+MESEN2_FRAMES_PER_SECOND = 10
+MESEN2_SECONDS_PER_CAPTURE = 5
 COMMON_MESEN2_FLAGS = [
     "--testRunner",
     "--enableStdout",
-    f"--timeout={MESEN2_TIMEOUT}",
     "--Video.VideoFilter=None",
     "--Video.AspectRatio=NoStretching",
 ]
@@ -111,10 +117,18 @@ def merge_flags(pinned: list[str], extra: list[str]) -> list[str]:
     return [*(flag for flag in pinned if flag.split("=", 1)[0].lower() not in keys), *extra]
 
 
+def mesen2_timeout_for(frames: list[int]) -> int:
+    """The seconds one Mesen2 run that saves ``frames`` may take, scaled to the last of them."""
+    return MESEN2_BASE_TIMEOUT + max(frames) // MESEN2_FRAMES_PER_SECOND + MESEN2_SECONDS_PER_CAPTURE * len(frames)
+
+
 def mesen2_timeout(flags: list[str]) -> int:
-    """The seconds Mesen2's testRunner may run, from the last ``--timeout=`` in ``flags``."""
+    """The seconds Mesen2's testRunner may run, from the last ``--timeout=`` in ``flags``.
+
+    Without one Mesen2 uses its own default, which is shorter than ours; callers pass one.
+    """
     values = [flag.split("=", 1)[1] for flag in flags if flag.lower().startswith("--timeout=")]
-    return int(values[-1]) if values else MESEN2_TIMEOUT
+    return int(values[-1]) if values else mesen2_timeout_for([0])
 
 
 def mesen2_wall_clock_limit(flags: list[str]) -> int:
@@ -180,13 +194,27 @@ def wait_for_other_mesen2(mesen2: Path, flags: list[str] = COMMON_MESEN2_FLAGS) 
         time.sleep(2)
 
 
+def mesen2_png(out_dir: Path, frame: int) -> Path:
+    return out_dir / f"mesen2-{frame}.png"
+
+
 def capture_mesen2(
-    rom: Path, frame: int, out: Path, mesen2: Path, mesen2_home: Path, flags: list[str], work: Path
+    rom: Path, frames: list[int], out_dir: Path, mesen2: Path, mesen2_home: Path, flags: list[str], work: Path
 ) -> str:
-    """Run Mesen2 once on a fresh copy of ``rom``, saving frame ``frame`` to ``out``; return stdout."""
-    out.unlink(missing_ok=True)  # a rerun into the same --out-dir must not diff the last run's file
+    """Run Mesen2 once on a fresh copy of ``rom``, saving each of ``frames`` into ``out_dir``.
+
+    Returns its stdout. A frame it did not save has no ``mesen2-<N>.png``; the caller reports
+    it. Raises only when the run itself could not be made or did not end.
+    """
+    for frame in frames:  # a rerun into the same --out-dir must not diff the last run's file
+        mesen2_png(out_dir, frame).unlink(missing_ok=True)
     copy = fresh_copy(rom, work)
-    env = {**os.environ, "CAPTURE_FRAME": str(frame), "CAPTURE_OUT": str(out.resolve())}
+    env = {
+        **os.environ,
+        "CAPTURE_FRAMES": ",".join(str(frame) for frame in frames),
+        # mesen2_capture.lua puts each frame's number in place of {frame}.
+        "CAPTURE_OUT": str(out_dir.resolve() / "mesen2-{frame}.png"),
+    }
     try:
         if shutil.which("pgrep"):
             wait_for_other_mesen2(mesen2, flags)
@@ -203,10 +231,13 @@ def capture_mesen2(
     finally:
         remove_mesen2_leftovers(mesen2_home, copy)
         copy.unlink(missing_ok=True)
-    if not out.is_file():
-        errors = [line for line in run.stdout.splitlines() if line.startswith("ERROR")]
-        raise CaptureFailed("Mesen2 saved no screenshot: " + ("\n".join(errors) or run.stdout[-2000:]))
     return run.stdout
+
+
+def mesen2_missing(stdout: str) -> str:
+    """Why Mesen2 saved no screenshot: its ``ERROR`` lines, or the tail of its output."""
+    errors = [line for line in stdout.splitlines() if line.startswith("ERROR")]
+    return "Mesen2 saved no screenshot: " + ("\n".join(errors) or stdout[-2000:])
 
 
 def capture_neser(rom: Path, frame: int, out: Path, neser: Path, flags: list[str], work: Path) -> str:
@@ -229,35 +260,52 @@ def capture_neser(rom: Path, frame: int, out: Path, neser: Path, flags: list[str
 
 
 def compare(rom: Path, frames: list[int], out_dir: Path, args: argparse.Namespace) -> int:
+    """Capture every frame in one Mesen2 run and one NESER run per frame, then diff each frame.
+
+    A frame either emulator did not capture is reported and the others still compared; the
+    exit status is 2 when any capture failed, else 1 when any frame differs (nr-beae).
+    """
     system = system_for(rom)
-    flags_m = merge_flags([*COMMON_MESEN2_FLAGS, *mesen2_flags(system, args.no_game_database)], args.mesen2_arg)
+    pinned = [
+        *COMMON_MESEN2_FLAGS,
+        f"--timeout={mesen2_timeout_for(frames)}",
+        *mesen2_flags(system, args.no_game_database),
+    ]
+    flags_m = merge_flags(pinned, args.mesen2_arg)
     flags_n = [*NESER_FLAGS[system], *args.neser_arg]
     print(f"ROM: {rom}")
     print(f"Output: {out_dir}")
     worst = 0
     with tempfile.TemporaryDirectory(prefix="compare-mesen2-") as tmp:
         work = Path(tmp)
-        for index, frame in enumerate(frames):
-            mesen2_png, neser_png = out_dir / f"mesen2-{frame}.png", out_dir / f"neser-{frame}.png"
+        try:
+            m_out = capture_mesen2(rom, frames, out_dir, args.mesen2_bin, args.mesen2_home, flags_m, work)
+        except (OSError, subprocess.TimeoutExpired, TimeoutError) as failure:
+            # Exit 1 means "a frame differs"; a run that never captured must not read as one.
+            print(f"capture failed: Mesen2: {failure}")
+            return 2
+        for line in mesen2_cartridge_lines(m_out) or ["(no cartridge lines printed)"]:
+            print(f"Mesen2: {line}")
+        reported_neser = False
+        for frame in frames:
+            m_png, n_png = mesen2_png(out_dir, frame), out_dir / f"neser-{frame}.png"
             try:
-                m_out = capture_mesen2(rom, frame, mesen2_png, args.mesen2_bin, args.mesen2_home, flags_m, work)
-                n_out = capture_neser(rom, frame, neser_png, args.neser_bin, flags_n, work)
-            except (CaptureFailed, OSError, subprocess.TimeoutExpired, TimeoutError) as failure:
-                # Exit 1 means "a frame differs"; a run that never captured must not read as one.
+                if not m_png.is_file():
+                    raise CaptureFailed(mesen2_missing(m_out))
+                n_out = capture_neser(rom, frame, n_png, args.neser_bin, flags_n, work)
+            except (CaptureFailed, OSError, subprocess.TimeoutExpired) as failure:
                 print(f"frame {frame}: capture failed: {failure}")
-                return 2
-            if index == 0:
-                m_lines = mesen2_cartridge_lines(m_out) or ["(no cartridge lines printed)"]
-                n_lines = neser_cartridge_lines(n_out) or ["(no cartridge lines printed)"]
-                for line in m_lines:
-                    print(f"Mesen2: {line}")
-                for line in n_lines:
+                worst = 2
+                continue
+            if not reported_neser:
+                reported_neser = True
+                for line in neser_cartridge_lines(n_out) or ["(no cartridge lines printed)"]:
                     print(f"NESER:  {line}")
-            neser_shot, mesen2_shot = load_screenshot(neser_png), load_screenshot(mesen2_png)
+            neser_shot, mesen2_shot = load_screenshot(n_png), load_screenshot(m_png)
             if (neser_shot.width, neser_shot.height) != (mesen2_shot.width, mesen2_shot.height):
                 sizes = f"NESER {neser_shot.width}x{neser_shot.height}, Mesen2 {mesen2_shot.width}x{mesen2_shot.height}"
                 print(f"frame {frame}: sizes differ ({sizes})")
-                worst = 1
+                worst = max(worst, 1)
                 continue
             differing = diff_pixels(neser_shot, mesen2_shot)
             print(f"frame {frame}: {differing} differing pixels")
