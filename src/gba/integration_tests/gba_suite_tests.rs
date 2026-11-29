@@ -1,7 +1,7 @@
 use super::gba_suite_runner::{
     ARMWRESTLER_TEST_PAGE_COUNT, MGBA_SUITE_COUNT, MGBA_SUITE_KEYS, MgbaVideoResult, Suite,
-    VIDEO_TEST_NAMES, boot_mgba_suite, run_armwrestler, run_mgba_bios_math_diagnostics,
-    run_mgba_dma_diagnostics, run_mgba_io_read_diagnostics,
+    VIDEO_TEST_NAMES, VideoTestResult, boot_mgba_suite, run_armwrestler,
+    run_mgba_bios_math_diagnostics, run_mgba_dma_diagnostics, run_mgba_io_read_diagnostics,
     run_mgba_io_read_diagnostics_after_bios_intro, run_mgba_memory_diagnostics,
     run_mgba_memory_diagnostics_with_bios_path, run_mgba_misc_edge_diagnostics,
     run_mgba_sio_read_diagnostics, run_mgba_sio_timing_diagnostics, run_mgba_suite,
@@ -13,7 +13,6 @@ use crate::gba::integration_tests::gba_suite_runner::GBA_CYCLES_PER_FRAME;
 use crate::platform::emulator::Emulator;
 use std::collections::HashMap;
 use std::io::Write;
-use std::sync::OnceLock;
 
 const APPROVALS_FILE: &str = "src/gba/integration_tests/gba_suite_crc_approvals.txt";
 const APPROVALS_RAW: &str = include_str!("gba_suite_crc_approvals.txt");
@@ -676,64 +675,90 @@ fn advance_one_frame(gba: &mut crate::gba::Gba, cycles: &mut u64) {
     panic!("no frame produced within cycle budget");
 }
 
-fn cached_mgba_video_result() -> &'static MgbaVideoResult {
-    static RESULT: OnceLock<MgbaVideoResult> = OnceLock::new();
+/// One line per mGBA video sub-test whose actual rendering differs from the
+/// expected one, named so a failure reports every mismatch at once.
+fn mgba_video_mismatches(result: &MgbaVideoResult) -> Vec<String> {
+    if result.tests.len() != VIDEO_TEST_NAMES.len() {
+        return vec![format!(
+            "expected {} video test results, got {}",
+            VIDEO_TEST_NAMES.len(),
+            result.tests.len()
+        )];
+    }
+    result
+        .tests
+        .iter()
+        .zip(VIDEO_TEST_NAMES)
+        .enumerate()
+        .filter(|(_, (test, _))| !test.matches)
+        .map(|(idx, (test, name))| {
+            format!(
+                "'{name}' (test {}): actual=0x{:08X} expected=0x{:08X}",
+                idx + 1,
+                test.actual_crc,
+                test.expected_crc
+            )
+        })
+        .collect()
+}
+
+/// Runs the seven-test video sub-suite once and asserts every result by name.
+/// One test rather than seven: nextest gives each test its own process, so a
+/// shared cache never helped and every per-index test re-ran the whole suite.
+#[test]
+fn gba_mgba_video_every_test_matches_expected() {
     // The runner writes both actual and expected PNGs when NESER_CAPTURE_SCREEN=1.
-    RESULT.get_or_init(run_mgba_video_tests)
-}
-
-fn assert_mgba_video_test_matches_expected(test_idx: usize) {
-    let result = cached_mgba_video_result();
-    assert_eq!(
-        result.tests.len(),
-        7,
-        "expected 7 video test results, got {}",
-        result.tests.len()
-    );
-    let test = &result.tests[test_idx];
+    let result = run_mgba_video_tests();
+    let mismatches = mgba_video_mismatches(&result);
     assert!(
-        test.matches,
-        "mGBA video '{}' (test {}) should match expected output: actual=0x{:08X} expected=0x{:08X}; total matching={}/7; cycles={}",
-        VIDEO_TEST_NAMES[test_idx],
-        test_idx + 1,
-        test.actual_crc,
-        test.expected_crc,
+        mismatches.is_empty(),
+        "mGBA video tests should match expected output; matching={}/{}; cycles={}\n{}",
         result.tests.iter().filter(|test| test.matches).count(),
+        VIDEO_TEST_NAMES.len(),
         result.cycles,
+        mismatches.join("\n"),
     );
 }
 
-#[test]
-fn gba_mgba_video_basic_mode_3_matches_expected() {
-    assert_mgba_video_test_matches_expected(0);
+fn matching_video_result(count: usize) -> MgbaVideoResult {
+    MgbaVideoResult {
+        tests: (0..count)
+            .map(|i| VideoTestResult {
+                actual_crc: 0x1000 + i as u32,
+                expected_crc: 0x1000 + i as u32,
+                matches: true,
+            })
+            .collect(),
+        cycles: 0,
+    }
 }
 
 #[test]
-fn gba_mgba_video_basic_mode_4_matches_expected() {
-    assert_mgba_video_test_matches_expected(1);
+fn mgba_video_mismatches_is_empty_when_all_seven_match() {
+    assert!(mgba_video_mismatches(&matching_video_result(7)).is_empty());
 }
 
 #[test]
-fn gba_mgba_video_degenerate_obj_transforms_matches_expected() {
-    assert_mgba_video_test_matches_expected(2);
+fn mgba_video_mismatches_names_every_mismatching_test() {
+    let mut result = matching_video_result(7);
+    for idx in [2, 6] {
+        result.tests[idx] = VideoTestResult {
+            actual_crc: 0xDEAD_0000 + idx as u32,
+            expected_crc: 0xBEEF_0000 + idx as u32,
+            matches: false,
+        };
+    }
+    let mismatches = mgba_video_mismatches(&result);
+    assert_eq!(mismatches.len(), 2, "{mismatches:?}");
+    assert!(mismatches[0].contains("Degenerate OBJ transforms"));
+    assert!(mismatches[0].contains("0xDEAD0002") && mismatches[0].contains("0xBEEF0002"));
+    assert!(mismatches[1].contains("Window offscreen reset"));
+    assert!(mismatches[1].contains("0xDEAD0006") && mismatches[1].contains("0xBEEF0006"));
 }
 
 #[test]
-fn gba_mgba_video_layer_toggle_matches_expected() {
-    assert_mgba_video_test_matches_expected(3);
-}
-
-#[test]
-fn gba_mgba_video_layer_toggle_2_matches_expected() {
-    assert_mgba_video_test_matches_expected(4);
-}
-
-#[test]
-fn gba_mgba_video_oam_update_delay_matches_expected() {
-    assert_mgba_video_test_matches_expected(5);
-}
-
-#[test]
-fn gba_mgba_video_window_offscreen_reset_matches_expected() {
-    assert_mgba_video_test_matches_expected(6);
+fn mgba_video_mismatches_reports_a_wrong_result_count() {
+    let mismatches = mgba_video_mismatches(&matching_video_result(6));
+    assert_eq!(mismatches.len(), 1, "{mismatches:?}");
+    assert!(mismatches[0].contains("expected 7 video test results, got 6"));
 }
