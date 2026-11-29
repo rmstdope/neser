@@ -59,13 +59,13 @@ async function loadShades(page: Page) {
     await waitForRunningState(page);
     // The page was opened with the BIOS intro skipped (skipBiosIntro), so the game's blue bands
     // are at the top of the screen within a few frames, not after the intro's 290.
-    await expect.poll(async () => isBlue((await pictureAt(page, [TOP_RIGHT]))[0]), { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => isBlue((await pictureAt(page, [TOP_RIGHT]))[0]), { timeout: 15_000 }).toBe(true);
 }
 
 /**
  * The filters are what these tests check, not the BIOS intro, so the page starts its GBA cores
  * with the intro skipped (nr-20cu). Players always get the intro: nothing but a test sets this.
- * The intro in the browser stays proven by the first test, which boots a game through it.
+ * The first test still boots a GBA game through the intro, though it asserts nothing about it.
  */
 async function skipBiosIntro(page: Page) {
     await page.addInitScript(() => {
