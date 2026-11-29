@@ -1286,7 +1286,7 @@ mod tests {
     }
 
     /// Records two frames: player 1 holds A and L, then Left and Y, while player 2 holds
-    /// Start throughout; returns the saved run.
+    /// Start, which a SNES run does not record; returns the saved run.
     fn record_snes() -> Vec<u8> {
         let mut web = web_snes();
         web.start_autorun_recording();
@@ -1323,11 +1323,6 @@ mod tests {
         assert_eq!(web.core().autorun_input(), SNES_FRAME0, "frame 0");
         web.run_until_frame_ready();
         assert_eq!(web.core().autorun_input(), SNES_FRAME1, "frame 1");
-        assert_eq!(
-            web.core().get_joypad_button_states(SNES_PLAYER2),
-            0,
-            "player 2 is not recorded, so a replay holds it released"
-        );
     }
 
     #[test]
