@@ -1,11 +1,11 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { DIALOG_OPENERS, expectCentred, openRecordWindow } from "../helpers/layout.helpers";
 import { openApp } from "../helpers/lifecycle.helpers";
 
 // Every window-style dialog of the web frontend opens in the middle of the window, at any size
 // (nr-7l3c). The sheets that are drawn against an edge are not windows and are not checked here:
-// Settings from the right and the phone's ⋯ sheet. Play together's bottom sheet on a phone is
-// checked below only to stay at the bottom, since the centring rule must not reach it.
+// Settings from the right and the phone's ⋯ sheet. Play together's and Record's bottom sheet on a
+// phone is checked below only to stay at the bottom, since the centring rule must not reach it.
 // "End playing together?" needs two players connected, so play-together's own spec checks it.
 
 const WINDOW_SIZES = [
@@ -98,17 +98,24 @@ test.describe("Dialogs open centred", () => {
         await expectCentred(page, panel);
     });
 
-    test("Given a phone, when Play together opens, then it is still a sheet along the bottom of the screen", async ({ page }) => {
-        await page.setViewportSize({ width: 390, height: 844 });
-        await openApp(page);
-        await page.locator("#netplay-open").click();
-        const panel = page.locator("#netplay-panel");
-        await expect(panel).toBeVisible();
-        await expect
-            .poll(async () => {
-                const b = (await panel.boundingBox())!;
-                return { left: Math.round(b.x), width: Math.round(b.width), bottom: Math.round(b.y + b.height) };
-            })
-            .toEqual({ left: 0, width: 390, bottom: 844 });
-    });
+    // Play together and Record share .netplay-sheet, so both stay sheets along the bottom.
+    const PHONE_SHEETS = [
+        { what: "Play together", box: "#netplay-panel", open: (page: Page) => page.locator("#netplay-open").click() },
+        { what: "the Record window", box: "#record-panel", open: openRecordWindow }
+    ];
+    for (const sheet of PHONE_SHEETS) {
+        test(`Given a phone, when ${sheet.what} opens, then it is still a sheet along the bottom of the screen`, async ({ page }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await openApp(page);
+            await sheet.open(page);
+            const panel = page.locator(sheet.box);
+            await expect(panel).toBeVisible();
+            await expect
+                .poll(async () => {
+                    const b = (await panel.boundingBox())!;
+                    return { left: Math.round(b.x), width: Math.round(b.width), bottom: Math.round(b.y + b.height) };
+                })
+                .toEqual({ left: 0, width: 390, bottom: 844 });
+        });
+    }
 });
