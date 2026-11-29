@@ -606,6 +606,53 @@ impl InputPorts {
         }
     }
 
+    /// The two bytes an autorun frame records: controller port 1's player in
+    /// the NES convention, then that player's L, R, X and Y in bits 0..=3. The
+    /// second controller is not recorded: two pads need more than two bytes.
+    pub fn autorun_input(&self) -> (u8, u8) {
+        let pressed = self.port1.button_states();
+        let bit = |i: u8| ((pressed >> i) & 1) as u8;
+        let extra = bit(10) // L -> bit 0
+            | (bit(11) << 1) // R -> bit 1
+            | (bit(9) << 2) // X -> bit 2
+            | (bit(1) << 3); // Y -> bit 3
+        (self.joypad_button_states(0), extra)
+    }
+
+    /// Put an autorun frame's two bytes back on controller port 1's player:
+    /// the inverse of [`autorun_input`](Self::autorun_input). Bits 4..=7 of
+    /// `player2` are ignored. Every button on controller port 2 (each multitap
+    /// player included) is released: the recording holds nothing for it, so a
+    /// second pad's live input must not reach a replay.
+    pub fn apply_autorun_input(&mut self, player1: u8, player2: u8) {
+        const ALL: [SnesButton; 12] = [
+            SnesButton::B,
+            SnesButton::Y,
+            SnesButton::Select,
+            SnesButton::Start,
+            SnesButton::Up,
+            SnesButton::Down,
+            SnesButton::Left,
+            SnesButton::Right,
+            SnesButton::A,
+            SnesButton::X,
+            SnesButton::L,
+            SnesButton::R,
+        ];
+        for player in 0..4 {
+            for button in ALL {
+                let _ = self.port2.set_player_button(player, button, false);
+            }
+        }
+        self.set_joypad_button_states(0, player1);
+        const EXTRA: [SnesButton; 4] = [SnesButton::L, SnesButton::R, SnesButton::X, SnesButton::Y];
+        for (bit, button) in EXTRA.into_iter().enumerate() {
+            let _ = self
+                .port1
+                .set_player_button(0, button, player2 & (1 << bit) != 0);
+        }
+    }
+
     /// Add relative mouse motion to the configured device on the given port.
     pub fn add_mouse_delta(&mut self, port: u8, dx: i16, dy: i16) {
         match port {
@@ -1159,6 +1206,23 @@ mod tests {
         let mut ports = InputPorts::new();
         let value = ports.read_joyb(0xE0);
         assert_eq!(value & 0xE0, 0xE0, "bits 7-5 reflect open bus");
+    }
+
+    #[test]
+    fn apply_autorun_input_releases_every_button_on_controller_port_2() {
+        // A recording holds only player 1, so a replay releases the second
+        // controller: its live input must not reach the game (nr-ughd.1).
+        let mut ports = InputPorts::new();
+        for button in [SnesButton::A, SnesButton::L, SnesButton::X, SnesButton::Y] {
+            ports.set_button(1, button, true);
+        }
+        ports.apply_autorun_input(0x01, 0x01);
+        assert_eq!(ports.port2.button_states(), 0, "all twelve released");
+        assert_eq!(
+            ports.port1.button_states(),
+            1 << 8 | 1 << 10,
+            "player 1 holds A and L"
+        );
     }
 
     #[test]

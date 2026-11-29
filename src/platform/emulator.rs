@@ -71,6 +71,23 @@ pub trait Emulator {
     fn set_button(&mut self, port: u8, button_id: u8, pressed: bool);
     fn set_joypad_button_states(&mut self, port: u8, state: u8);
     fn get_joypad_button_states(&self, port: u8) -> u8;
+    /// The two bytes an autorun frame records for this console's input.
+    ///
+    /// What they mean is the core's: by default joypad ports 1 and 2 (NES and
+    /// Game Boy players; on the GBA port 2 is L and R). The SNES packs its
+    /// player 1's twelve buttons into them.
+    fn autorun_input(&self) -> (u8, u8) {
+        (
+            self.get_joypad_button_states(1),
+            self.get_joypad_button_states(2),
+        )
+    }
+    /// Put a recorded autorun frame's two bytes back on the pads: the inverse
+    /// of [`autorun_input`](Self::autorun_input).
+    fn apply_autorun_input(&mut self, player1: u8, player2: u8) {
+        self.set_joypad_button_states(1, player1);
+        self.set_joypad_button_states(2, player2);
+    }
     fn save_state_bytes(&self) -> Result<Vec<u8>, String>;
     fn load_state_bytes(&mut self, data: &[u8]) -> Result<(), String>;
     /// A hash of the whole game state for network play to compare (nr-ayk5.6): two consoles
@@ -579,6 +596,17 @@ impl Console {
     /// For Game Boy, only `port == 0` returns button states; other ports return 0.
     pub fn get_joypad_button_states(&self, port: u8) -> u8 {
         self.as_core().get_joypad_button_states(port)
+    }
+
+    /// The two bytes an autorun frame records (see [`Emulator::autorun_input`]).
+    pub fn autorun_input(&self) -> (u8, u8) {
+        self.as_core().autorun_input()
+    }
+
+    /// Put a recorded autorun frame's input back on the pads (see
+    /// [`Emulator::apply_autorun_input`]).
+    pub fn apply_autorun_input(&mut self, player1: u8, player2: u8) {
+        self.as_core_mut().apply_autorun_input(player1, player2)
     }
 
     /// Serialize the complete emulator state to bytes.
@@ -1276,6 +1304,21 @@ mod tests_console_abstraction {
         );
         assert_eq!(make_gb_console().f8_action(), None, "no game loaded");
         assert_eq!(make_snes_console().f8_action(), None);
+    }
+
+    // --- Console::autorun_input() / apply_autorun_input() (nr-ughd.1) ---
+
+    #[test]
+    fn default_autorun_input_is_joypad_ports_1_and_2() {
+        // A core that does not override them records and replays ports 1 and 2.
+        let mut console = make_gba_console();
+        console.set_joypad_button_states(1, 0x09);
+        console.set_joypad_button_states(2, 0b10);
+        assert_eq!(console.autorun_input(), (0x09, 0b10));
+
+        console.apply_autorun_input(0x05, 0b01);
+        assert_eq!(console.get_joypad_button_states(1), 0x05);
+        assert_eq!(console.get_joypad_button_states(2), 0b01);
     }
 
     // --- Console::overscan() ---
