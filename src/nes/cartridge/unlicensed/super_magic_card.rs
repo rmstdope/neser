@@ -729,6 +729,21 @@ impl Mapper for SuperMagicCardMapper {
         let to_copy = data.len().min(self.wram.len());
         self.wram[..to_copy].copy_from_slice(&data[..to_copy]);
     }
+
+    /// A save state holds the 32 KiB WRAM followed by the 4 KiB scratch RAM at $5000; the
+    /// battery save (`wram_snapshot`) stays the WRAM alone.
+    fn prg_ram_snapshot(&self) -> Vec<u8> {
+        let mut snap = self.wram.clone();
+        snap.extend_from_slice(&self.scratch_ram);
+        snap
+    }
+
+    fn restore_prg_ram(&mut self, data: &[u8]) {
+        self.load_wram_snapshot(data);
+        if data.len() == self.wram.len() + self.scratch_ram.len() {
+            self.scratch_ram.copy_from_slice(&data[self.wram.len()..]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2050,5 +2065,39 @@ mod tests {
             0x7000,
             "mapper 6 trainer always loads at $7000"
         );
+    }
+
+    #[test]
+    fn scratch_ram_at_5000_survives_a_save_state_round_trip() {
+        let prg = vec![0u8; 256 * 1024];
+        let mut mapper = create_m17(prg.clone(), 0, NametableLayout::Vertical);
+        mapper.write_prg(0x5000, 0x3C);
+        mapper.write_prg(0x5FFF, 0xC3);
+
+        let prg_ram = mapper.prg_ram_snapshot();
+        let mut restored = create_m17(prg, 0, NametableLayout::Vertical);
+        restored.restore_prg_ram(&prg_ram);
+
+        assert_eq!(restored.read_prg(0x5000), 0x3C);
+        assert_eq!(restored.read_prg(0x5FFF), 0xC3);
+    }
+
+    #[test]
+    fn battery_save_holds_only_the_32k_wram() {
+        let mapper = create_m17(vec![0u8; 256 * 1024], 0, NametableLayout::Vertical);
+        assert_eq!(mapper.wram_snapshot().len(), WRAM_SIZE_32K);
+    }
+
+    #[test]
+    fn a_save_state_holding_only_the_wram_still_restores() {
+        let prg = vec![0u8; 256 * 1024];
+        let mut mapper = create_m17(prg.clone(), 0, NametableLayout::Vertical);
+        mapper.write_prg(0x6000, 0x42);
+        let legacy = mapper.wram_snapshot();
+
+        let mut restored = create_m17(prg, 0, NametableLayout::Vertical);
+        restored.restore_prg_ram(&legacy);
+
+        assert_eq!(restored.read_prg(0x6000), 0x42);
     }
 }
