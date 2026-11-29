@@ -1,33 +1,36 @@
 //! Mapper 292 – BMW8544 / Dragon Fighter (Thin Chen / JY)
 //!
-//! Specifications:
-//! - Primary: NESdev wiki, NES 2.0 Mapper 292 (rev 22336) for PRG banking
-//! - Protection and CHR model: FCEUX libretro-fceumm source
-//!   (negativeExponent/libretro-fceumm_next) and Furbtendulator
-//!   (FurblandChannel/Furbtendulator)
+//! Specification: NESdev wiki, NES 2.0 Mapper 292 (rev 22336)
+//! (https://www.nesdev.org/wiki/NES_2.0_Mapper_292): §Banks, §Extra Registers,
+//! §Effective CHR banks and §Errata.
 //!
 //! Hardware summary:
 //! - PCB: BMW8544 / UNIF UNL-DRAGONFIGHTER
 //! - PRG-ROM: Up to 512 KiB, standard MMC3 R6/R7 banking. NESdev Errata: "the PRG-ROM
 //!   bank at CPU $8000-$9FFF is not determined by any extra register".
-//! - CHR-ROM: Fixed-layout custom banking (sprites at $0000–$0FFF, BG at $1000–$1FFF):
-//!   - $0000–$07FF: 2 KiB bank = `((MMC3_R0 & 0xFE) >> 1) XOR sprite_xor`
-//!   - $0800–$0FFF: 2 KiB bank = `((MMC3_R1 & 0xFE) >> 1) XOR sprite_or`
-//!   - $1000–$1FFF: 4 KiB bank = `bg_chr & 0x3F`
+//! - CHR-ROM: Fixed-layout custom banking (§Effective CHR banks):
+//!   - $0000–$07FF: 2 KiB bank = `Extra Data #0 XOR (MMC3 R0 >> 1)`
+//!   - $0800–$0FFF: 2 KiB bank = `((Extra Data #1 << 1) & 0x80) XOR (MMC3 R1 >> 1)`
+//!   - $1000–$1FFF: 4 KiB bank = `Extra Data #1 & 0x3F`
+//!   - CHR A10 is always PPU A10. With MMC3 CHR inversion ($8000 bit 7) set,
+//!     R2/R3 stand in for R0 and R4/R5 for R1; $1000–$1FFF is unaffected.
 //! - Mirroring: Programmable via MMC3 ($A000 write)
 //! - IRQ: Standard MMC3 scanline counter (A12 rising-edge)
-//! - PRG-RAM: None ($6000–$7FFF is the protection register region)
+//! - PRG-RAM: None ($6000–$7FFF is the extra-register window)
 //!
-//! Protection mechanism:
-//! - Write to $6000–$7FFF: sets protection register; bit 5 = mode (0 = sprite, 1 = BG)
-//! - Every CPU write to $6000–$FFFF updates the cpu_latch
-//! - Read from $6000–$7FFF (returns open bus):
-//!   - If mode = BG (bit 5 set): `bg_chr = cpu_latch & 0x3F`,
-//!     `sprite_or = (cpu_latch & 0x40) << 1`
-//!   - If mode = sprite (bit 5 clear): `sprite_xor = cpu_latch`
+//! Extra registers (§Extra Registers), active only while PRG-RAM is enabled in
+//! the MMC3's A001 register (bit 7):
+//! - Write to $6000–$7FFF: Extra Index Register `[ABR. ....]`; R (bit 5) picks
+//!   Extra Data Register #0 or #1 for the next $6000–$7FFF read. A/B are always 1
+//!   in the game and their effect is unverified, so they are not modelled.
+//! - Every CPU write the mapper sees updates the write latch, enabled or not.
+//! - Read from $6000–$7FFF (returns open bus): copies the latch into Extra Data
+//!   Register #R.
+//! - A001's enable bit powers on set, as the inner MMC3's does on a board with
+//!   PRG-RAM, and survives reset like every other MMC3 register.
 //!
 //! Known Limitations:
-//! - The cpu_latch only tracks writes in $4020–$FFFF (mapper device range).
+//! - The latch only tracks writes in $4020–$FFFF (mapper device range).
 //!   Hardware intercepts all 65536 CPU writes, but neser's mapper interface
 //!   only delivers writes for addresses $4020 and above. Games that rely on
 //!   writes to CPU RAM ($0000–$401F) before reading $6000–$7FFF may behave
@@ -43,26 +46,24 @@ use crate::nes::cartridge::{Mapper, MapperCapabilities};
 pub struct Mapper292 {
     inner: MMC3Mapper,
 
-    /// Protection register: bit 5 = load_bg mode (no PRG banking: NESdev errata)
-    prot_reg: u8,
-    /// CPU write latch: holds the most recent value written to $6000–$FFFF.
-    cpu_latch: u8,
-
-    // CHR protection state – mutable from reads via interior mutability
-    /// XOR applied to the MMC3 R0-based 2KB bank index for PPU $0000–$07FF
-    sprite_xor: Cell<u8>,
-    /// XOR applied to the MMC3 R1-based 2KB bank index for PPU $0800–$0FFF
-    /// (always 0 or 0x80; set from bit 6 of the latch)
-    sprite_or: Cell<u8>,
-    /// 4KB BG CHR bank for PPU $1000–$1FFF (bits 5:0)
-    bg_chr: Cell<u8>,
+    /// Extra Index Register `[ABR. ....]`; only R (bit 5) is acted on.
+    extra_index: u8,
+    /// Data of the last CPU write the mapper saw.
+    latch: u8,
+    /// MMC3 A001 bit 7. The inner MMC3 is built without PRG-RAM and so never
+    /// reports it enabled; the extra registers need the bit itself.
+    prg_ram_enabled: bool,
+    /// Extra Data Registers #0 and #1, filled by $6000–$7FFF reads (hence `Cell`).
+    extra_data: [Cell<u8>; 2],
 }
 
 impl Mapper292 {
     const MAPPER_NUMBER: u16 = 292;
+    /// Extra Index Register R bit: which Extra Data Register the next read fills.
+    const INDEX_R: u8 = 0x20;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
-        // Dragon Fighter has no PRG-RAM; $6000–$7FFF is the protection window.
+        // Dragon Fighter has no PRG-RAM; $6000–$7FFF is the extra-register window.
         // Pass prg_ram_banks_8k = 0 so the inner MMC3 does not allocate PRG-RAM.
         let inner = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
             ctx.prg_rom,
@@ -73,61 +74,45 @@ impl Mapper292 {
         );
         Self {
             inner,
-            prot_reg: 0,
-            cpu_latch: 0,
-            sprite_xor: Cell::new(0),
-            sprite_or: Cell::new(0),
-            bg_chr: Cell::new(0),
+            extra_index: 0,
+            latch: 0,
+            prg_ram_enabled: true,
+            extra_data: [Cell::new(0), Cell::new(0)],
         }
     }
 
-    /// Compute the 1KB CHR bank index and intra-bank offset for a PPU address.
-    ///
-    /// CHR layout (always sprites-low, BG-high regardless of MMC3 CHR mode bit):
-    /// - $0000–$07FF: 2 KiB sprite bank A (XOR with sprite_xor)
-    /// - $0800–$0FFF: 2 KiB sprite bank B (XOR with sprite_or)
-    /// - $1000–$1FFF: 4 KiB BG bank (direct from bg_chr)
+    /// Compute the 1KB CHR bank index and intra-bank offset for a PPU address,
+    /// following NESdev §Effective CHR banks.
     fn chr_1k_bank_and_offset(&self, ppu_addr: u16) -> (usize, usize) {
         let addr = (ppu_addr & 0x1FFF) as usize;
+        let a10 = (addr >> 10) & 1;
+        let offset = addr & 0x3FF;
 
-        if addr < 0x0800 {
-            // $0000–$07FF: sprite bank A
-            // MMC3 R0 selects even-aligned 2KB bank; convert to 2KB index, then XOR
-            let r0 = (self.inner.chr_bank_reg(0) & 0xFE) as usize;
-            let base_2k = r0 >> 1;
-            let actual_2k = base_2k ^ (self.sprite_xor.get() as usize);
-            let bank_1k = actual_2k * 2 + (addr >> 10);
-            let offset = addr & 0x3FF;
-            (bank_1k, offset)
-        } else if addr < 0x1000 {
-            // $0800–$0FFF: sprite bank B
-            let r1 = (self.inner.chr_bank_reg(1) & 0xFE) as usize;
-            let base_2k = r1 >> 1;
-            let actual_2k = base_2k ^ (self.sprite_or.get() as usize);
-            let local = addr - 0x0800;
-            let bank_1k = actual_2k * 2 + (local >> 10);
-            let offset = local & 0x3FF;
-            (bank_1k, offset)
+        if addr < 0x1000 {
+            // MMC3 A11–A17 for this address: R0/R1, or R2–R5 under CHR inversion.
+            let mmc3_2k = self.inner.raw_chr_1k_bank(ppu_addr) >> 1;
+            let extra = if addr < 0x0800 {
+                // chrBank2K = extraRegister[0] ^ (mmc3Register[0] >> 1)
+                self.extra_data[0].get()
+            } else {
+                // chrBank2K = ((extraRegister[1] << 1) & 0x80) ^ (mmc3Register[1] >> 1)
+                (self.extra_data[1].get() << 1) & 0x80
+            };
+            ((mmc3_2k ^ extra as usize) * 2 + a10, offset)
         } else {
-            // $1000–$1FFF: 4KB BG bank
-            let bg = (self.bg_chr.get() & 0x3F) as usize;
-            let local = addr - 0x1000;
-            let bank_1k = bg * 4 + (local >> 10);
-            let offset = local & 0x3FF;
-            (bank_1k, offset)
+            // chrBank4K = extraRegister[1] & 0x3F; CHR A11 = PPU A11
+            let bank_4k = (self.extra_data[1].get() & 0x3F) as usize;
+            (bank_4k * 4 + ((addr >> 10) & 3), offset)
         }
     }
 
-    /// Apply the protection read side-effect using the stored prot_reg / cpu_latch.
-    fn apply_protection_latch(&self) {
-        if self.prot_reg & 0x20 != 0 {
-            // BG mode: load bg_chr and sprite_or from cpu_latch
-            self.bg_chr.set(self.cpu_latch & 0x3F);
-            self.sprite_or.set((self.cpu_latch & 0x40) << 1);
-        } else {
-            // Sprite mode: load sprite_xor from cpu_latch
-            self.sprite_xor.set(self.cpu_latch);
+    /// A $6000–$7FFF read copies the latch into Extra Data Register #R.
+    fn fill_extra_data(&self) {
+        if !self.prg_ram_enabled {
+            return;
         }
+        let r = usize::from(self.extra_index & Self::INDEX_R != 0);
+        self.extra_data[r].set(self.latch);
     }
 }
 
@@ -165,8 +150,7 @@ impl Mapper for Mapper292 {
 
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         if (0x6000..=0x7FFF).contains(&addr) {
-            // Reading the protection register applies the cpu_latch to CHR state
-            self.apply_protection_latch();
+            self.fill_extra_data();
             open_bus
         } else {
             self.inner.read_prg_open_bus(addr, open_bus)
@@ -174,13 +158,18 @@ impl Mapper for Mapper292 {
     }
 
     fn write_prg(&mut self, addr: u16, value: u8) {
-        // Every write to $6000–$FFFF updates the cpu_latch
-        self.cpu_latch = value;
+        // Every write the mapper sees updates the latch, enabled or not
+        self.latch = value;
 
         if (0x6000..=0x7FFF).contains(&addr) {
-            // Protection register write: no PRG-RAM, just store control bits
-            self.prot_reg = value;
+            // Extra Index Register: filled only while A001 enables PRG-RAM
+            if self.prg_ram_enabled {
+                self.extra_index = value;
+            }
         } else {
+            if addr & 0xE001 == 0xA001 {
+                self.prg_ram_enabled = value & 0x80 != 0;
+            }
             // $8000–$FFFF: delegate to MMC3 for bank registers / IRQ / mirroring
             self.inner.write_prg(addr, value);
         }
@@ -208,24 +197,29 @@ impl Mapper for Mapper292 {
 
     fn registers_snapshot(&self) -> Vec<u8> {
         let mut snap = self.inner.registers_snapshot();
-        snap.push(self.prot_reg);
-        snap.push(self.cpu_latch);
-        snap.push(self.sprite_xor.get());
-        snap.push(self.sprite_or.get());
-        snap.push(self.bg_chr.get());
+        let data1 = self.extra_data[1].get();
+        snap.push(self.extra_index);
+        snap.push(self.latch);
+        snap.push(self.extra_data[0].get());
+        // Extra Data #1 is kept split as the older layout stored it (bit 6
+        // shifted to bit 7, then bits 5:0), so older snapshots still load.
+        snap.push((data1 & 0x40) << 1);
+        snap.push(data1 & 0x3F);
+        snap.push(self.prg_ram_enabled as u8);
         snap
     }
 
     fn restore_registers(&mut self, data: &[u8]) {
-        const EXTRA: usize = 5;
-        if data.len() >= EXTRA {
-            let (mmc3_data, extra) = data.split_at(data.len() - EXTRA);
+        // The inner MMC3's own bytes, then 6 extra (5 before the A001 flag).
+        let mmc3_len = self.inner.registers_snapshot().len();
+        if data.len() >= mmc3_len + 5 {
+            let (mmc3_data, extra) = data.split_at(mmc3_len);
             self.inner.restore_registers(mmc3_data);
-            self.prot_reg = extra[0];
-            self.cpu_latch = extra[1];
-            self.sprite_xor.set(extra[2]);
-            self.sprite_or.set(extra[3]);
-            self.bg_chr.set(extra[4]);
+            self.extra_index = extra[0];
+            self.latch = extra[1];
+            self.extra_data[0].set(extra[2]);
+            self.extra_data[1].set(((extra[3] >> 1) & 0x40) | (extra[4] & 0x3F));
+            self.prg_ram_enabled = extra.get(5).is_none_or(|&b| b != 0);
         } else {
             // Snapshot predates mapper292 extra bytes; restore inner MMC3 state only
             self.inner.restore_registers(data);
@@ -234,11 +228,10 @@ impl Mapper for Mapper292 {
 
     fn reset(&mut self) {
         self.inner.reset();
-        self.prot_reg = 0;
-        self.cpu_latch = 0;
-        self.sprite_xor.set(0);
-        self.sprite_or.set(0);
-        self.bg_chr.set(0);
+        self.extra_index = 0;
+        self.latch = 0;
+        self.extra_data[0].set(0);
+        self.extra_data[1].set(0);
     }
 
     fn capabilities(&self) -> MapperCapabilities {
@@ -593,6 +586,153 @@ mod tests {
         );
     }
 
+    // ── NESdev "NES 2.0 Mapper 292" §Extra Registers: gated by MMC3 A001 ──────
+    //
+    // "There are four extra registers that are filled by writing or reading (!)
+    // from the CPU $6000-$7FFF address range when PRG-RAM is enabled in the
+    // MMC3's A001 register."
+
+    /// A $6000–$7FFF read while A001 has PRG-RAM disabled fills no Extra Data Register.
+    #[test]
+    fn extra_data_registers_ignore_6000_reads_while_prg_ram_disabled() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x6000, 0xE0); // Extra Index Register: A=B=1, R=1
+        mapper.write_prg(0xA001, 0x00); // MMC3 A001: PRG-RAM disabled
+        mapper.write_prg(0xC000, 0x05); // latch = 5
+        mapper.read_prg_open_bus(0x6000, 0xFF);
+
+        assert_eq!(
+            mapper.read_chr(0x1000),
+            0,
+            "with A001 bit 7 clear the read must not fill Extra Data Register #1"
+        );
+    }
+
+    /// Re-enabling PRG-RAM in A001 makes $6000–$7FFF reads fill the register again.
+    #[test]
+    fn extra_data_registers_fill_again_once_prg_ram_is_reenabled() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x6000, 0xE0); // R=1
+        mapper.write_prg(0xA001, 0x00); // disabled
+        mapper.write_prg(0xA001, 0x80); // enabled again
+        mapper.write_prg(0xC000, 0x05); // latch = 5
+        mapper.read_prg_open_bus(0x6000, 0xFF);
+
+        assert_eq!(
+            mapper.read_chr(0x1000),
+            20,
+            "Extra Data Register #1 = 5 selects 4 KiB bank 5 (1 KiB bank 20) at $1000"
+        );
+    }
+
+    /// A $6000–$7FFF write while PRG-RAM is disabled leaves the Extra Index Register as it was.
+    #[test]
+    fn extra_index_register_ignores_writes_while_prg_ram_disabled() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x6000, 0xE0); // R=1 while enabled
+        mapper.write_prg(0xA001, 0x00); // disabled
+        mapper.write_prg(0x6000, 0xC0); // R=0: must be ignored
+        mapper.write_prg(0xA001, 0x80); // enabled again
+        mapper.write_prg(0xC000, 0x05); // latch = 5
+        mapper.read_prg_open_bus(0x6000, 0xFF);
+
+        assert_eq!(
+            mapper.read_chr(0x1000),
+            20,
+            "R must still be 1, so the read fills Extra Data Register #1 (bank 20 at $1000)"
+        );
+        assert_eq!(
+            mapper.read_chr(0x0000),
+            0,
+            "Extra Data Register #0 must stay 0, so $0000 is unchanged"
+        );
+    }
+
+    // ── NESdev "NES 2.0 Mapper 292" §Effective CHR banks: MMC3 CHR inversion ──
+    //
+    // "Note that when Bit 7 in the MMC3's index register is set, MMC3 registers
+    // 2/3 instead of register 0 apply." (and 4/5 instead of register 1)
+
+    /// With $8000 bit 7 set, PPU $0000–$07FF takes MMC3 A11–A17 from R2/R3.
+    #[test]
+    fn chr_inversion_takes_0000_bank_from_r2_and_r3() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x8000, 0x82); // invert, select R2
+        mapper.write_prg(0x8001, 6); // R2 = 6 → 2 KiB 3
+        mapper.write_prg(0x8000, 0x83); // R3
+        mapper.write_prg(0x8001, 9); // R3 = 9 → 2 KiB 4
+
+        assert_eq!(
+            mapper.read_chr(0x0000),
+            6,
+            "$0000: (R2>>1)=3, A10=0 → 1 KiB bank 6"
+        );
+        assert_eq!(
+            mapper.read_chr(0x0400),
+            9,
+            "$0400: (R3>>1)=4, A10=1 → 1 KiB bank 9"
+        );
+    }
+
+    /// With $8000 bit 7 set, PPU $0800–$0FFF takes MMC3 A11–A17 from R4/R5.
+    #[test]
+    fn chr_inversion_takes_0800_bank_from_r4_and_r5() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x8000, 0x84); // invert, select R4
+        mapper.write_prg(0x8001, 12); // R4 = 12 → 2 KiB 6
+        mapper.write_prg(0x8000, 0x85); // R5
+        mapper.write_prg(0x8001, 15); // R5 = 15 → 2 KiB 7
+
+        assert_eq!(
+            mapper.read_chr(0x0800),
+            12,
+            "$0800: (R4>>1)=6, A10=0 → 1 KiB bank 12"
+        );
+        assert_eq!(
+            mapper.read_chr(0x0C00),
+            15,
+            "$0C00: (R5>>1)=7, A10=1 → 1 KiB bank 15"
+        );
+    }
+
+    /// CHR A10 is PPU A10, never MMC3 register bit 0: an odd R2/R4 under
+    /// inversion still maps the first 1 KiB of its 2 KiB bank at $0000/$0800.
+    #[test]
+    fn chr_a10_follows_ppu_a10_not_mmc3_register_bit_0() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x8000, 0x82); // invert, R2
+        mapper.write_prg(0x8001, 7); // R2 = 7 → 2 KiB 3
+        mapper.write_prg(0x8000, 0x84); // R4
+        mapper.write_prg(0x8001, 13); // R4 = 13 → 2 KiB 6
+
+        assert_eq!(
+            mapper.read_chr(0x0000),
+            6,
+            "$0000: 2 KiB 3, A10=0 → bank 6, not 7"
+        );
+        assert_eq!(
+            mapper.read_chr(0x0800),
+            12,
+            "$0800: 2 KiB 6, A10=0 → bank 12, not 13"
+        );
+    }
+
+    /// CHR inversion does not move the 4 KiB Extra Data Register #1 bank off $1000.
+    #[test]
+    fn chr_inversion_leaves_1000_on_extra_data_register_1() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x6000, 0xE0); // R=1
+        mapper.write_prg(0xC000, 0x03); // latch = 3
+        mapper.read_prg_open_bus(0x6000, 0xFF);
+        mapper.write_prg(0x8000, 0x80); // invert; R0 = 0
+
+        assert_eq!(
+            mapper.read_chr(0x1000),
+            12,
+            "$1000 stays 4 KiB bank 3 (1 KiB bank 12)"
+        );
+    }
+
     // ── Mirroring ─────────────────────────────────────────────────────────────
 
     #[test]
@@ -663,6 +803,61 @@ mod tests {
             mapper2.read_chr(0x1000),
             mapper.read_chr(0x1000),
             "CHR bg_chr state must survive snapshot round-trip"
+        );
+    }
+
+    /// The A001 enable bit survives a snapshot round-trip, so a restored
+    /// disabled board keeps ignoring $6000–$7FFF reads.
+    #[test]
+    fn registers_snapshot_keeps_prg_ram_disabled() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x6000, 0xE0); // R=1
+        mapper.write_prg(0xA001, 0x00); // disabled
+        let snap = mapper.registers_snapshot();
+
+        let mut mapper2 = make_mapper();
+        mapper2.restore_registers(&snap);
+        mapper2.write_prg(0xC000, 0x05); // latch = 5
+        mapper2.read_prg_open_bus(0x6000, 0xFF);
+
+        assert_eq!(
+            mapper2.read_chr(0x1000),
+            0,
+            "restored PRG-RAM-disabled state must keep the read from filling the register"
+        );
+    }
+
+    /// A snapshot from before the A001 flag (five extra bytes) restores with
+    /// PRG-RAM enabled and its CHR state intact.
+    #[test]
+    fn restore_registers_accepts_snapshot_without_a001_flag() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x6000, 0xE0); // R=1
+        mapper.write_prg(0xC000, 0x45); // latch: bit 6 set, bits 5:0 = 5
+        mapper.read_prg_open_bus(0x6000, 0xFF);
+        mapper.write_prg(0xA001, 0x00); // disabled; must not survive in an old snapshot
+        let mut snap = mapper.registers_snapshot();
+        snap.pop(); // the older layout ended before the A001 flag
+
+        let mut mapper2 = make_mapper();
+        mapper2.restore_registers(&snap);
+        assert_eq!(
+            mapper2.read_chr(0x1000),
+            20,
+            "Extra Data #1 bits 5:0 = 5 restored"
+        );
+        assert_eq!(
+            mapper2.read_chr(0x0800),
+            mapper.read_chr(0x0800),
+            "Extra Data #1 bit 6 (CHR A18 at $0800) restored"
+        );
+
+        mapper2.write_prg(0xC000, 0x03); // latch = 3
+        mapper2.read_prg_open_bus(0x6000, 0xFF);
+        assert_eq!(
+            mapper2.read_chr(0x1000),
+            12,
+            "an old snapshot restores PRG-RAM enabled"
         );
     }
 
