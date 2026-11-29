@@ -13,4 +13,4 @@ About five minutes and one extra 25k-token read, spent before switching to the p
 `scripts/review-packet` could abbreviate wholly deleted files to their path and line count (the reviewer can run `git show origin/main:<path>`), or `produce-bead` *The review loop* could allow handing over the packet's path when the packet exceeds a stated size.
 
 ## Seen before
-No earlier retrospective mentions the packet's size.
+Yes: docs/retrospectives/nr-5qo5.md (174 KB for PR #3404, from a rename that showed as a whole delete plus a whole add). That is the second time, and the cause is the same: a diff dominated by deleted files. The `produce-bead` rule has not changed since.
