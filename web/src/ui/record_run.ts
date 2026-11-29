@@ -1,3 +1,4 @@
+import type { ConsoleKind } from "../console/consoles";
 import { parseAutorunFile, type AutorunFileInfo } from "../rom/autorun_file";
 
 /**
@@ -17,6 +18,17 @@ export type RunStatus =
     | { kind: "recording"; seconds: number }
     | { kind: "replaying"; seconds: number; lengthSeconds: number };
 
+/** Each console that records runs (the Game Boy Advance since nr-gghl.2), as the other-console line names it. */
+const SYSTEM_GAME = { nes: "an NES game", gba: "a Game Boy Advance game" } as const satisfies Partial<Record<ConsoleKind, string>>;
+
+/** A console that records runs, as the core names it. */
+export type RecordSystem = keyof typeof SYSTEM_GAME;
+
+/** Whether `kind` names a console that records runs. */
+export function isRecordSystem(kind: string | null | undefined): kind is RecordSystem {
+    return kind != null && Object.prototype.hasOwnProperty.call(SYSTEM_GAME, kind);
+}
+
 /** The running game as the window names it. */
 export type RecordGame = {
     /** The shown title, as in the top bar ("Zelda"). */
@@ -27,6 +39,8 @@ export type RecordGame = {
     fileBase: string;
     /** Frames a second, to turn a run's frames into time. */
     fps: number;
+    /** The console it runs on: a run recorded on the other one is refused. */
+    system: RecordSystem;
 };
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -63,16 +77,20 @@ export function resetDiscards(core: RunCore): boolean {
 }
 
 /** Why a run cannot be recorded or replayed now, or null when it can. */
-export function recordUnavailable(s: { game: boolean; nes: boolean; fromFile: boolean; together: boolean }): string | null {
+export function recordUnavailable(s: { game: boolean; recordable: boolean; fromFile: boolean; together: boolean }): string | null {
     if (s.together) return "Not while playing together.";
-    if (!s.game) return "Start an NES game to record or replay a run.";
-    if (!s.nes || !s.fromFile) return "Recording works for NES games opened from a file.";
+    if (!s.game) return "Start an NES or Game Boy Advance game to record or replay a run.";
+    if (!s.recordable || !s.fromFile) return "Recording works for NES and Game Boy Advance games opened from a file.";
     return null;
 }
 
-/** The ROM a run was recorded on, from its file name: "Mario.autorun" → "Mario.nes". */
-function recordedOn(fileName: string): string {
-    return fileName.replace(/\.autorun$/i, "") + ".nes";
+/**
+ * The ROM a run was recorded on, from its file name, with the running game's extension:
+ * "Mario.autorun" → "Mario.nes" beside "Zelda.nes", "Mario.gba" beside "Fusion.gba".
+ */
+function recordedOn(fileName: string, romName: string): string {
+    const extension = /\.[^./]+$/.exec(romName)?.[0] ?? ".nes";
+    return fileName.replace(/\.autorun$/i, "") + extension;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
@@ -102,7 +120,15 @@ function card(heading: string, line: string, ...rest: Node[]): HTMLElement {
     return node;
 }
 
-type Chosen = { name: string; bytes: Uint8Array; info: AutorunFileInfo | null; startAt: number | null; keep: boolean };
+type Chosen = {
+    name: string;
+    bytes: Uint8Array;
+    info: AutorunFileInfo | null;
+    /** The console it was recorded on, or null when that cannot be told. */
+    system: RecordSystem | null;
+    startAt: number | null;
+    keep: boolean;
+};
 
 export function createRecordRun({
     dialog,
@@ -114,6 +140,7 @@ export function createRecordRun({
     status,
     unavailable,
     game,
+    runSystem = () => null,
     startRecording,
     replay,
     stopAndSave,
@@ -132,6 +159,8 @@ export function createRecordRun({
     status: () => RunStatus;
     unavailable: () => string | null;
     game: () => RecordGame | null;
+    /** The console a run's bytes were recorded on, or null when that cannot be told. */
+    runSystem?: (bytes: Uint8Array) => RecordSystem | null;
     startRecording: () => void;
     /** Restart the game and play `bytes` from checkpoint `checkpoint` (null: the beginning). */
     replay: (bytes: Uint8Array, checkpoint: number | null, keepRecording: boolean) => void;
@@ -163,14 +192,16 @@ export function createRecordRun({
         if (!file) return;
         let bytes: Uint8Array = new Uint8Array();
         let info: AutorunFileInfo | null = null;
+        let system: RecordSystem | null = null;
         try {
             bytes = await readFile(file);
             info = parseAutorunFile(bytes);
+            system = runSystem(bytes);
         } catch {
             // A file that cannot be read is shown as one that is not a run.
             info = null;
         }
-        chosen = { name: file.name, bytes, info, startAt: null, keep: false };
+        chosen = { name: file.name, bytes, info, system, startAt: null, keep: false };
         if (!isOpen) return;
         draw();
         body.querySelector<HTMLButtonElement>("[data-choose]")?.focus();
@@ -261,8 +292,13 @@ export function createRecordRun({
         const fps = current?.fps ?? 0;
         const info = pick.info;
         box.append(row(choose, el("span", "record-file", info ? `${pick.name} · ${length(secondsOf(info.frameCount, fps))}` : pick.name)));
-        if (!info) {
-            const error = el("p", "record-alert", "Couldn’t read this file. Choose a run saved by NESER.");
+        const refusal = !info
+            ? "Couldn’t read this file. Choose a run saved by NESER."
+            : current && pick.system && pick.system !== current.system
+              ? `This run was recorded on ${SYSTEM_GAME[pick.system]}. It can’t play on ${SYSTEM_GAME[current.system]}.`
+              : null;
+        if (!info || refusal) {
+            const error = el("p", "record-alert", refusal ?? "");
             error.dataset.tone = "err";
             error.setAttribute("role", "alert");
             const go = btn("▶ Replay", () => {}, "primary");
@@ -270,7 +306,7 @@ export function createRecordRun({
             box.append(error, row(go));
             return box;
         }
-        const expected = recordedOn(pick.name);
+        const expected = recordedOn(pick.name, current?.romName ?? "");
         if (current && expected.toLowerCase() !== current.romName.toLowerCase()) {
             const warning = el("p", "record-alert", `⚠ This run was recorded on ${expected}. It may not play correctly on ${current.title}.`);
             warning.dataset.tone = "warn";

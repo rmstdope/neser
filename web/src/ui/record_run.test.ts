@@ -2,9 +2,10 @@
  * @vitest-environment jsdom
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clock, createRecordRun, ejectSaves, length, recordUnavailable, resetDiscards, type RecordGame, type RunStatus } from "./record_run";
+import { clock, createRecordRun, ejectSaves, length, recordUnavailable, resetDiscards, type RecordGame, type RecordSystem, type RunStatus } from "./record_run";
 
-const ZELDA: RecordGame = { title: "Zelda", romName: "Zelda.nes", fileBase: "Zelda", fps: 60 };
+const ZELDA: RecordGame = { title: "Zelda", romName: "Zelda.nes", fileBase: "Zelda", fps: 60, system: "nes" };
+const FUSION: RecordGame = { title: "Metroid Fusion", romName: "Metroid Fusion.gba", fileBase: "Metroid Fusion", fps: 60, system: "gba" };
 
 /** A run of `seconds` at 60 frames a second with checkpoints at the given seconds. */
 function runBytes(seconds: number, checkpointSeconds: number[] = []): Uint8Array {
@@ -56,28 +57,31 @@ describe("what Eject and Reset do to a run", () => {
 });
 
 describe("why the Record button is greyed", () => {
-    const ok = { game: true, nes: true, fromFile: true, together: false };
+    const ok = { game: true, recordable: true, fromFile: true, together: false };
 
-    it("Given an NES game from a file, Then it is available", () => {
+    it("Given an NES or Game Boy Advance game from a file, Then it is available", () => {
         expect(recordUnavailable(ok)).toBeNull();
     });
 
-    it("Given no game started, Then the tip says to start an NES game", () => {
-        expect(recordUnavailable({ ...ok, game: false })).toBe("Start an NES game to record or replay a run.");
+    it("Given no game started, Then the tip names both systems that record", () => {
+        expect(recordUnavailable({ ...ok, game: false })).toBe("Start an NES or Game Boy Advance game to record or replay a run.");
     });
 
-    it("Given another system or a bundled game, Then the tip says recording works for NES games from a file", () => {
-        expect(recordUnavailable({ ...ok, nes: false })).toBe("Recording works for NES games opened from a file.");
-        expect(recordUnavailable({ ...ok, fromFile: false })).toBe("Recording works for NES games opened from a file.");
+    it("Given another system or a bundled game, Then the tip says recording works for NES and Game Boy Advance games from a file", () => {
+        expect(recordUnavailable({ ...ok, recordable: false })).toBe("Recording works for NES and Game Boy Advance games opened from a file.");
+        expect(recordUnavailable({ ...ok, fromFile: false })).toBe("Recording works for NES and Game Boy Advance games opened from a file.");
     });
 
     it("Given playing together, Then that is the reason, whatever the game", () => {
         expect(recordUnavailable({ ...ok, together: true })).toBe("Not while playing together.");
-        expect(recordUnavailable({ game: false, nes: false, fromFile: false, together: true })).toBe("Not while playing together.");
+        expect(recordUnavailable({ game: false, recordable: false, fromFile: false, together: true })).toBe("Not while playing together.");
     });
 });
 
-function setup(readFile = async (file: File) => (file as File & { bytes_: Uint8Array }).bytes_) {
+function setup(
+    readFile = async (file: File) => (file as File & { bytes_: Uint8Array }).bytes_,
+    { game = ZELDA, runSystem }: { game?: RecordGame; runSystem?: (bytes: Uint8Array) => RecordSystem | null } = {}
+) {
     document.body.innerHTML = `
         <button id="record-open" data-icon="record">Record</button>
         <dialog id="record-panel"><div class="netplay-head"><h2 id="record-title">Record a run</h2>
@@ -94,7 +98,8 @@ function setup(readFile = async (file: File) => (file as File & { bytes_: Uint8A
         badge: document.getElementById("rec-overlay") as HTMLElement,
         status: () => status,
         unavailable: () => unavailable,
-        game: () => ZELDA,
+        game: () => game,
+        runSystem,
         startRecording: vi.fn(),
         replay: vi.fn(),
         stopAndSave: vi.fn(),
@@ -328,6 +333,67 @@ describe("the Record a run window", () => {
         const warning = body().querySelector('[data-tone="warn"]')!;
         expect(warning.textContent).toBe("⚠ This run was recorded on Mario.nes. It may not play correctly on Zelda.");
         expect(body().querySelector("select")).not.toBeNull();
+        expect(button("▶ Replay")!.disabled).toBe(false);
+    });
+
+    it("Given another Game Boy Advance game's run, Then the warning names it with the game's own extension and replaying is allowed", async () => {
+        const { run } = setup(undefined, { game: FUSION, runSystem: () => "gba" });
+        run.open();
+        await choose("Zero Mission.autorun", runBytes(30, [10]));
+        const warning = body().querySelector('[data-tone="warn"]')!;
+        expect(warning.textContent).toBe("⚠ This run was recorded on Zero Mission.gba. It may not play correctly on Metroid Fusion.");
+        expect(button("▶ Replay")!.disabled).toBe(false);
+    });
+
+    it("Given the Game Boy Advance game's own run, Then there is no warning", async () => {
+        const { run } = setup(undefined, { game: FUSION, runSystem: () => "gba" });
+        run.open();
+        await choose("Metroid Fusion.autorun", runBytes(30));
+        expect(body().querySelector('[data-tone="warn"]')).toBeNull();
+        expect(button("▶ Replay")!.disabled).toBe(false);
+    });
+
+    it("Given an NES run with a Game Boy Advance game, Then a red line refuses it, Replay is greyed, and neither Start at nor Keep recording shows", async () => {
+        const { run } = setup(undefined, { game: FUSION, runSystem: () => "nes" });
+        run.open();
+        await choose("Mario.autorun", runBytes(185, [10]));
+        expect(text()).toContain("Mario.autorun · 3:05");
+        const error = body().querySelector('[data-tone="err"]')!;
+        expect(error.textContent).toBe("This run was recorded on an NES game. It can’t play on a Game Boy Advance game.");
+        expect(error.getAttribute("role")).toBe("alert");
+        expect(body().querySelector('[data-tone="warn"]')).toBeNull();
+        expect(button("▶ Replay")!.disabled).toBe(true);
+        expect(body().querySelector("select")).toBeNull();
+        expect(text()).not.toContain("Keep recording");
+    });
+
+    it("Given a Game Boy Advance run with an NES game, Then the red line says so the other way round", async () => {
+        const { run, deps } = setup(undefined, { runSystem: () => "gba" });
+        run.open();
+        await choose("Zelda.autorun", runBytes(30));
+        expect(body().querySelector('[data-tone="err"]')!.textContent).toBe("This run was recorded on a Game Boy Advance game. It can’t play on an NES game.");
+        button("▶ Replay")!.click();
+        expect(deps.replay).not.toHaveBeenCalled();
+    });
+
+    it("Given a refused run, When another file is chosen, Then the refusal goes", async () => {
+        let system: RecordSystem = "nes";
+        const { run } = setup(undefined, { game: FUSION, runSystem: () => system });
+        run.open();
+        await choose("Mario.autorun", runBytes(30));
+        expect(button("▶ Replay")!.disabled).toBe(true);
+        system = "gba";
+        await choose("Metroid Fusion.autorun", runBytes(30, [10]));
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
+        expect(button("▶ Replay")!.disabled).toBe(false);
+        expect(body().querySelector("select")).not.toBeNull();
+    });
+
+    it("Given a run whose console cannot be told, Then the card is as for a run of this console", async () => {
+        const { run } = setup(undefined, { game: FUSION, runSystem: () => null });
+        run.open();
+        await choose("Metroid Fusion.autorun", runBytes(30));
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
         expect(button("▶ Replay")!.disabled).toBe(false);
     });
 
