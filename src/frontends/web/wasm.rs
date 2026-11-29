@@ -999,27 +999,37 @@ mod tests {
 
     // ── The key texts the page shows, from the key table (nr-063h) ─────────────────
 
-    /// The page's Keys and controls panel and Controls tab print these, one text per player.
+    /// The page's Keys and controls panel and Controls tab print these, one text per player:
+    /// the web lines `platform::key_bindings` renders (whose tests pin the texts), for every
+    /// web console, NES and SNES with a second keyboard player.
     #[test]
-    fn web_player_key_texts_are_rendered_from_the_key_table() {
-        let pad = "W/A/S/D: D-Pad\nR: B\nT: A\n4: Select\n5: Start";
-        let pad_2 = "I/J/K/L: D-Pad\nO: B\nP: A\n9: Select\n0: Start";
+    fn web_player_key_texts_are_the_key_tables_web_lines_per_player() {
+        use crate::platform::emulator::SystemType;
+        use crate::platform::key_bindings::{Player, Shell, pad_key_lines};
+        let web = |console, player| pad_key_lines(Shell::Web, console, player).join("\n");
         let expected = vec![
-            ("nes", vec![pad.to_string(), pad_2.to_string()]),
-            ("gb", vec![pad.to_string()]),
             (
-                "gba",
-                vec!["W/A/S/D: D-Pad\nR: B\nT: A\nQ: L\nE: R\n4: Select\n5: Start".to_string()],
+                "nes",
+                vec![
+                    web(SystemType::Nes, Player::One),
+                    web(SystemType::Nes, Player::Two),
+                ],
             ),
+            ("gb", vec![web(SystemType::GameBoy, Player::One)]),
+            ("gba", vec![web(SystemType::Gba, Player::One)]),
             (
                 "snes",
                 vec![
-                    "W/A/S/D: D-Pad\nR: B\nT: A\nY: X\nG: Y\nQ: L\nE: R\n4: Select\n5: Start"
-                        .to_string(),
-                    "I/J/K/L: D-Pad\nP: B\nO: A\n9: Select\n0: Start".to_string(),
+                    web(SystemType::Snes, Player::One),
+                    web(SystemType::Snes, Player::Two),
                 ],
             ),
         ];
+        assert!(
+            expected
+                .iter()
+                .all(|(_, texts)| texts.iter().all(|t| t.contains(": ")))
+        );
         assert_eq!(web_player_key_texts(), expected);
     }
 
