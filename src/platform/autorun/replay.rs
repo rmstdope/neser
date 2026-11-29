@@ -91,7 +91,14 @@ mod tests {
         "roms/snes/automated_tests/snes_test_roms/PeterLemon/SNES-PPU-Mode7/RotZoom/RotZoom.sfc";
 
     fn console_for(rom_path: &str) -> Console {
+        console_with_colors(rom_path, false)
+    }
+
+    /// A console for `rom_path` with the GBA Colors (LCD colour correction)
+    /// setting at `gba_colors`.
+    fn console_with_colors(rom_path: &str, gba_colors: bool) -> Console {
         let mut config = Config::default();
+        config.gba.color_correction = gba_colors;
         config.gba.bios_path = Some("embedded".to_string());
         config.gba.skip_bios_intro = true;
         let mut console = match rom_path.rsplit('.').next() {
@@ -200,6 +207,27 @@ mod tests {
         assert_eq!(updated, 2);
         let written: Vec<u32> = file.checkpoints.iter().map(|cp| cp.screen_crc).collect();
         assert_eq!(written, expected);
+    }
+
+    /// A GBA run recorded under one Colors setting matches every checkpoint
+    /// when replayed under the other (nr-thfz).
+    #[test]
+    fn a_gba_recording_matches_its_checkpoints_under_either_colors_setting() {
+        for recorded_with in [false, true] {
+            let mut file = recording(60, &[29, 59]);
+            recalculate_console_checkpoint_crcs(
+                &mut console_with_colors(GBA_ROM, recorded_with),
+                &mut file,
+                |_, _| {},
+            );
+            let recorded: Vec<u32> = file.checkpoints.iter().map(|cp| cp.screen_crc).collect();
+
+            let mut replayed = Vec::new();
+            let mut console = console_with_colors(GBA_ROM, !recorded_with);
+            replay_checkpoint_crcs(&mut console, &file, |_, crc| replayed.push(crc));
+
+            assert_eq!(replayed, recorded, "recorded with Colors {recorded_with}");
+        }
     }
 
     #[test]

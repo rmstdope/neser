@@ -470,7 +470,9 @@ impl Emulator for Gba {
     }
 
     fn screen_crc32(&self) -> u32 {
-        crate::platform::crc32::crc32(&[self.bus.ppu.framebuffer()])
+        // The uncorrected frame, so a checkpoint matches whatever the
+        // player's Colors setting is (nr-thfz).
+        crate::platform::crc32::crc32(&[self.bus.ppu.canonical_framebuffer()])
     }
 
     fn sample_ready(&self) -> bool {
@@ -701,6 +703,37 @@ mod tests {
         gba.toggle_color_correction();
         run_one_frame(&mut gba);
         assert_eq!(gba.framebuffer_rgb()[..3].to_vec(), raw);
+    }
+
+    /// An autorun checkpoint's CRC must not depend on the player's Colors
+    /// setting (nr-thfz): it hashes the uncorrected frame, while the picture
+    /// shown still follows the setting.
+    #[test]
+    fn test_screen_crc32_is_the_same_whatever_the_colors_setting() {
+        let mut gba = make_gba();
+        let rom = make_minimal_valid_gba_rom();
+        gba.load_rom(&rom, "test.gba").expect("valid GBA ROM");
+        set_mode3_bg2_enabled(&mut gba);
+        gba.bus.write16(0x0600_0000, 0x4210);
+        gba.bus.write16(0x0600_0002, 0x0123);
+
+        run_one_frame(&mut gba);
+        let raw_crc = gba.screen_crc32();
+        let raw_frame = gba.screen_snapshot();
+        assert_eq!(
+            raw_crc,
+            crate::platform::crc32::crc32(&[&raw_frame]),
+            "with Colors off the CRC is the CRC of the frame shown, as before"
+        );
+
+        gba.set_color_correction(true);
+        run_one_frame(&mut gba);
+        assert_ne!(
+            gba.screen_snapshot(),
+            raw_frame,
+            "Colors still change the picture"
+        );
+        assert_eq!(gba.screen_crc32(), raw_crc);
     }
 
     #[test]
