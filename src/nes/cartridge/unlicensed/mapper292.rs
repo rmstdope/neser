@@ -1,13 +1,15 @@
 //! Mapper 292 – BMW8544 / Dragon Fighter (Thin Chen / JY)
 //!
 //! Specifications:
-//! - Primary: FCEUX libretro-fceumm source (negativeExponent/libretro-fceumm_next)
-//! - Secondary: Furbtendulator (FurblandChannel/Furbtendulator) for complete behavior
+//! - Primary: NESdev wiki, NES 2.0 Mapper 292 (rev 22336) for PRG banking
+//! - Protection and CHR model: FCEUX libretro-fceumm source
+//!   (negativeExponent/libretro-fceumm_next) and Furbtendulator
+//!   (FurblandChannel/Furbtendulator)
 //!
 //! Hardware summary:
 //! - PCB: BMW8544 / UNIF UNL-DRAGONFIGHTER
-//! - PRG-ROM: Up to 512 KiB (standard MMC3 R6/R7 banking, with $8000–$9FFF
-//!   overridden by bits 4:0 of the last write to $6000–$7FFF)
+//! - PRG-ROM: Up to 512 KiB, standard MMC3 R6/R7 banking. NESdev Errata: "the PRG-ROM
+//!   bank at CPU $8000-$9FFF is not determined by any extra register".
 //! - CHR-ROM: Fixed-layout custom banking (sprites at $0000–$0FFF, BG at $1000–$1FFF):
 //!   - $0000–$07FF: 2 KiB bank = `((MMC3_R0 & 0xFE) >> 1) XOR sprite_xor`
 //!   - $0800–$0FFF: 2 KiB bank = `((MMC3_R1 & 0xFE) >> 1) XOR sprite_or`
@@ -17,8 +19,7 @@
 //! - PRG-RAM: None ($6000–$7FFF is the protection register region)
 //!
 //! Protection mechanism:
-//! - Write to $6000–$7FFF: sets protection register; bits 4:0 = extra PRG bank for
-//!   $8000–$9FFF; bit 5 = mode (0 = sprite, 1 = BG)
+//! - Write to $6000–$7FFF: sets protection register; bit 5 = mode (0 = sprite, 1 = BG)
 //! - Every CPU write to $6000–$FFFF updates the cpu_latch
 //! - Read from $6000–$7FFF (returns open bus):
 //!   - If mode = BG (bit 5 set): `bg_chr = cpu_latch & 0x3F`,
@@ -42,7 +43,7 @@ use crate::nes::cartridge::{Mapper, MapperCapabilities};
 pub struct Mapper292 {
     inner: MMC3Mapper,
 
-    /// Protection register: bit 5 = load_bg mode; bits 4:0 = extra PRG bank
+    /// Protection register: bit 5 = load_bg mode (no PRG banking: NESdev errata)
     prot_reg: u8,
     /// CPU write latch: holds the most recent value written to $6000–$FFFF.
     cpu_latch: u8,
@@ -157,12 +158,6 @@ impl Mapper for Mapper292 {
                 // Protection region: no PRG-RAM; return 0 (open-bus side effect
                 // is handled by read_prg_open_bus, not here)
                 0
-            }
-            0x8000..=0x9FFF => {
-                // $8000–$9FFF: overridden by bits 4:0 of prot_reg
-                let bank = (self.prot_reg & 0x1F) as usize;
-                let offset = (addr - 0x8000) as usize;
-                self.inner.read_prg_at_bank(bank, offset)
             }
             _ => self.inner.read_prg(addr),
         }
@@ -306,28 +301,45 @@ mod tests {
 
     // ── PRG banking ───────────────────────────────────────────────────────────
 
-    /// At power-on prot_reg=0 so bits 4:0 = 0 → $8000 maps to PRG bank 0.
+    /// NESdev Mapper 292: "PRG banking ... work[s] as on a normal MMC3", so $8000–$9FFF
+    /// follows MMC3 R6, both on the CPU bus and through `read_prg`.
     #[test]
-    fn power_on_8000_maps_to_prg_bank_0() {
-        let mapper = make_mapper();
+    fn prg_8000_follows_mmc3_r6_on_the_bus() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0x8000, 0b0000_0110); // select R6
+        mapper.write_prg(0x8001, 4); // R6 = 4
+        assert_eq!(
+            mapper.read_prg_open_bus(0x8000, 0xFF),
+            4,
+            "the CPU bus at $8000 must follow MMC3 R6"
+        );
         assert_eq!(
             mapper.read_prg(0x8000),
-            0,
-            "$8000 must map to PRG bank 0 at power-on (prot_reg=0)"
+            4,
+            "read_prg at $8000 must follow MMC3 R6"
         );
     }
 
-    /// Write V to $6000: bits 4:0 of V select the 8KB PRG bank at $8000–$9FFF.
+    /// NESdev Mapper 292, Errata: "the PRG-ROM bank at CPU $8000-$9FFF is not determined by
+    /// any extra register". A $6000–$7FFF write leaves $8000–$9FFF on the MMC3 R6 bank.
     #[test]
-    fn prot_reg_write_sets_8000_prg_bank() {
+    fn extra_register_write_does_not_bank_8000_on_the_bus() {
         let mut mapper = make_mapper();
-        // Set extra PRG bank = 3 via $6000 write (bits 4:0 = 3)
+        mapper.write_prg(0x8000, 0b0000_0110); // select R6
+        mapper.write_prg(0x8001, 4); // R6 = 4
         mapper.write_prg(0x6000, 0x03);
-        assert_eq!(
-            mapper.read_prg(0x8000),
-            3,
-            "prot_reg bits 4:0 = 3 must select PRG bank 3 at $8000"
-        );
+        for addr in [0x8000, 0x9FFF] {
+            assert_eq!(
+                mapper.read_prg_open_bus(addr, 0xFF),
+                4,
+                "the CPU bus at ${addr:04X} must stay on MMC3 R6 after a $6000 write"
+            );
+            assert_eq!(
+                mapper.read_prg(addr),
+                4,
+                "read_prg at ${addr:04X} must stay on MMC3 R6 after a $6000 write"
+            );
+        }
     }
 
     /// $A000–$BFFF uses MMC3 R7 (unaffected by prot_reg).

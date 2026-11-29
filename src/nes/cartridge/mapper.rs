@@ -625,6 +625,14 @@ pub trait Mapper {
     ///
     /// Default delegates to `BaseMapper` if available, otherwise falls back to
     /// `read_prg` with open-bus below $6000.
+    ///
+    /// This is the entry point the CPU bus uses (`src/nes/bus/mapper_device.rs`), while most
+    /// mapper unit tests read through [`read_prg`](Mapper::read_prg). An override must answer
+    /// PRG-ROM ($8000-$FFFF) with what `self.read_prg` returns, or with open bus; never by
+    /// handing the address to an inner mapper's `read_prg_open_bus`, which skips this mapper's
+    /// own banking while its `read_prg` tests still pass (mappers 199, 121 and 292 each did).
+    /// `bus_read_of_prg_rom_agrees_with_read_prg_for_every_mapper` fails for any mapper that
+    /// breaks this.
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         self.base()
             .read_prg_open_bus(addr, open_bus, |a| self.read_prg(a))
@@ -1347,6 +1355,74 @@ mod tests {
                 id
             );
         }
+    }
+
+    /// The CPU bus reads cartridge space through `read_prg_open_bus`, while most mapper unit
+    /// tests read through `read_prg`. An override that sends $8000-$FFFF to an inner mapper
+    /// skips the banking `read_prg` applies, and the `read_prg` tests still pass: mappers 199,
+    /// 121 and 292 each shipped that way. For every registered mapper, after each of a run of
+    /// pseudo-random register writes, every PRG-ROM byte the bus drives (one that does not
+    /// follow the open-bus value) must be the byte `read_prg` returns.
+    #[test]
+    fn bus_read_of_prg_rom_agrees_with_read_prg_for_every_mapper() {
+        const PROBES: [u16; 8] = [
+            0x8000, 0x9FFF, 0xA000, 0xBFFF, 0xC000, 0xDFFF, 0xE000, 0xFFFC,
+        ];
+        let mut violations = Vec::new();
+        for &id in supported_mappers() {
+            let outcome = std::panic::catch_unwind(|| {
+                // Every 1 KiB bank and every offset in it holds a different byte pattern, so
+                // a read through the wrong bank shows.
+                let prg: Vec<u8> = (0..512 * 1024usize)
+                    .map(|i| ((i >> 10) as u8).wrapping_mul(31) ^ (i as u8))
+                    .collect();
+                let chr = vec![0u8; 256 * 1024];
+                let mut mapper = create_mapper(MapperContext::new_for_test(
+                    id,
+                    prg,
+                    chr,
+                    NametableLayout::Vertical,
+                ))
+                .expect("every id in supported_mappers() is accepted by create_mapper");
+                let mut seed: u32 = 0x1234_5678 ^ u32::from(id);
+                let mut next = || {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    seed
+                };
+                for step in 0..200 {
+                    let addr = 0x4020 + (next() % (0x1_0000 - 0x4020)) as u16;
+                    let value = next() as u8;
+                    mapper.write_prg(addr, value);
+                    for probe in PROBES {
+                        let low = mapper.read_prg_open_bus(probe, 0x00);
+                        let high = mapper.read_prg_open_bus(probe, 0xFF);
+                        if low != high {
+                            continue; // open bus, wholly or in part
+                        }
+                        let direct = mapper.read_prg(probe);
+                        if direct != low {
+                            return Some(format!(
+                                "mapper {id}: after write {step} (${addr:04X} <- ${value:02X}) \
+                                 the bus reads ${probe:04X} as ${low:02X}, read_prg as ${direct:02X}"
+                            ));
+                        }
+                    }
+                }
+                None
+            });
+            match outcome {
+                Ok(None) => {}
+                Ok(Some(violation)) => violations.push(violation),
+                Err(_) => violations.push(format!("mapper {id}: panicked")),
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "the CPU bus and read_prg disagree on PRG-ROM:\n{}",
+            violations.join("\n")
+        );
     }
 
     #[test]
