@@ -55,9 +55,7 @@ use crate::nes::cartridge::{NametableLayout, mapper::Mapper};
 pub struct Board282;
 
 impl JyBoard for Board282 {
-    const EXTENDED_MIRRORING: bool = true;
-
-    fn outer_windows(d003: u8) -> Option<OuterWindows> {
+    fn outer_windows(d003: u8) -> OuterWindows {
         // PRG: bits 2:1 (PP) select the 256 KiB window.
         let prg_base = ((d003 >> 1) & 0x03) << 5;
         // CHR: bit 5 (L) selects the window size.
@@ -70,12 +68,12 @@ impl JyBoard for Board282 {
             let c = (d003 >> 3) & 0x01;
             (0x01FF, ((c & m) as u16) << 9)
         };
-        Some(OuterWindows {
+        OuterWindows {
             prg_mask: 0x1F,
             prg_base,
             chr_mask,
             chr_base,
-        })
+        }
     }
 }
 
@@ -161,8 +159,8 @@ mod tests {
         // outer_bank=0 → PP=0 → base=0, last 32KB = banks 28-31, window 3 = bank 31
         assert_eq!(
             mapper.read_prg(0xE000),
-            (PRG_8K_BANKS - 1) as u8,
-            "Window 3 ($E000) must be fixed to last bank at power-on"
+            31,
+            "Window 3 ($E000) must be fixed to the last bank of outer bank 0 at power-on"
         );
     }
 
@@ -508,7 +506,7 @@ mod tests {
     fn restore_with_short_data_is_noop() {
         let mut mapper = make_mapper();
         mapper.write_prg(0x8000, 5);
-        mapper.restore_registers(&[0u8; 34]);
+        mapper.restore_registers(&[0u8; 29]);
         assert_eq!(
             mapper.prg_regs[0], 5,
             "state must be unchanged after short restore"
