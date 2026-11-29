@@ -439,8 +439,10 @@ impl MapperContext {
 
     /// A PRG-RAM store of exactly [`header_prg_ram_banks_8k`](Self::header_prg_ram_banks_8k)
     /// banks, empty when the cart has none. `BaseMapper::new` and every mapper owning its
-    /// own store allocate through this; a store with an 8 KiB window declares that with
-    /// [`clamp_board_prg_ram`](Self::clamp_board_prg_ram) first.
+    /// own store allocate through this, the only `PrgRam` constructor call a mapper source
+    /// may hold; a store with an 8 KiB window declares that with
+    /// [`clamp_board_prg_ram`](Self::clamp_board_prg_ram) first, and a store whose size the
+    /// board fixes with [`set_board_prg_ram`](Self::set_board_prg_ram).
     pub fn new_prg_ram_store(&self) -> PrgRam {
         PrgRam::new(self.header_prg_ram_banks_8k() as usize * DEFAULT_PRG_RAM_SIZE)
     }
@@ -2506,18 +2508,30 @@ mod tests {
         }
     }
 
-    /// The header-sizing rule lives in `MapperContext` (nr-4q3); a mapper allocating its
-    /// own fixed 8 KiB store skips it, and the ROM database's "no PRG-RAM" with it (nr-cniu).
+    /// The header-sizing rule lives in `MapperContext` (nr-4q3): every PRG-RAM store is
+    /// made by `new_prg_ram_store`, the one `PrgRam::new` outside `common.rs`, where the type
+    /// lives. A mapper sizing its own store, whatever the size argument is called, skips the
+    /// rule and the ROM database's "no PRG-RAM" with it (nr-cniu, nr-cf72).
     #[test]
-    fn no_mapper_allocates_a_fixed_default_prg_ram_store() {
+    fn no_mapper_allocates_prg_ram_outside_the_header_rule() {
+        const NEEDLE: &str = concat!("PrgRam", "::new(");
         fn walk(dir: &std::path::Path, offenders: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).expect("cartridge dir is readable") {
                 let path = entry.expect("dir entry").path();
                 if path.is_dir() {
                     walk(&path, offenders);
                 } else if path.extension().is_some_and(|e| e == "rs") {
+                    let allowed = match path.file_name().and_then(|n| n.to_str()) {
+                        Some("common.rs") => usize::MAX,
+                        Some("mapper.rs")
+                            if path.parent().is_some_and(|d| d.ends_with("cartridge")) =>
+                        {
+                            1
+                        }
+                        _ => 0,
+                    };
                     let text = std::fs::read_to_string(&path).expect("source is readable");
-                    if text.contains(concat!("PrgRam::new(", "DEFAULT_PRG_RAM_SIZE)")) {
+                    if text.matches(NEEDLE).count() > allowed {
                         offenders.push(path.display().to_string());
                     }
                 }
@@ -2528,7 +2542,7 @@ mod tests {
         walk(&dir, &mut offenders);
         assert!(
             offenders.is_empty(),
-            "size PRG-RAM with MapperContext::new_prg_ram_store, not a fixed 8 KiB: {offenders:?}"
+            "size PRG-RAM with MapperContext::new_prg_ram_store (declare a board's fixed size with set_board_prg_ram), not PrgRam::new: {offenders:?}"
         );
     }
 
