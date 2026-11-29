@@ -1,7 +1,9 @@
--- Capture one frame headlessly with Mesen2 (NES and SNES; the frame and crop logic below
--- was verified for those two consoles only).
---   CAPTURE_FRAME  frame number to capture (default 120)
---   CAPTURE_OUT    output PNG path (required)
+-- Capture frames headlessly with Mesen2, all in one run from power-on (NES and SNES; the
+-- frame and crop logic below was verified for those two consoles only).
+--   CAPTURE_FRAMES  frame numbers to capture, separated by commas or spaces (default 120;
+--                   CAPTURE_FRAME, one number, is still read when CAPTURE_FRAMES is unset)
+--   CAPTURE_OUT     output PNG path (required); "{frame}" in it is replaced by each frame's
+--                   number, so several frames need it (nr-beae)
 -- Requires "AllowIoOsAccess": true in Mesen2's settings.json.
 --
 -- Which frame (nr-mxn). The capture runs on the N-th startFrame and reads the pixels with
@@ -26,8 +28,17 @@ if io == nil or os == nil then
   return
 end
 
-local target = tonumber(os.getenv("CAPTURE_FRAME") or "120")
+local targets, last = {}, 0
+for n in (os.getenv("CAPTURE_FRAMES") or os.getenv("CAPTURE_FRAME") or "120"):gmatch("%d+") do
+  targets[tonumber(n)] = true
+  last = math.max(last, tonumber(n))
+end
 local out = os.getenv("CAPTURE_OUT")
+if out == nil or next(targets) == nil then
+  print("ERROR: set CAPTURE_OUT and CAPTURE_FRAMES (see the top of mesen2_capture.lua)")
+  emu.stop(1)
+  return
+end
 
 -- A minimal PNG encoder (8-bit RGB, no filtering, stored deflate blocks): the pixels
 -- come from getScreenBuffer() as 0xRRGGBB integers, and Mesen2's Lua has no PNG writer
@@ -92,22 +103,34 @@ end
 -- The NES buffer is the 240 lines NESER outputs, uncropped.
 local snesCrop = { [239] = { 7, 224 }, [478] = { 14, 448 } }
 
+-- emu.stop() is not immediate: startFrame keeps firing for a while after it, so the callback
+-- checks this first (as mesen2_exec_trace.lua does).
+local done = false
+
+local function save(path)
+  local pixels = emu.getScreenBuffer()
+  local width = emu.getScreenSize().width
+  local height = #pixels // width
+  local firstRow = 0
+  if snesCrop[height] then firstRow, height = snesCrop[height][1], snesCrop[height][2] end
+  if (#pixels // width) * width ~= #pixels then
+    print("ERROR: " .. #pixels .. " pixels is not a multiple of width " .. width)
+    return
+  end
+  local f = io.open(path, "wb")
+  if f then f:write(encodePng(pixels, width, height, firstRow)); f:close(); print("SAVED " .. path)
+  else print("ERROR: cannot open " .. tostring(path)) end
+end
+
 local frame = 0
 function onStartFrame()
+  if done then return end
   frame = frame + 1
-  if frame == target then
-    local pixels = emu.getScreenBuffer()
-    local width = emu.getScreenSize().width
-    local height = #pixels // width
-    local firstRow = 0
-    if snesCrop[height] then firstRow, height = snesCrop[height][1], snesCrop[height][2] end
-    if (#pixels // width) * width ~= #pixels then
-      print("ERROR: " .. #pixels .. " pixels is not a multiple of width " .. width)
-    else
-      local f = io.open(out, "wb")
-      if f then f:write(encodePng(pixels, width, height, firstRow)); f:close(); print("SAVED " .. out)
-      else print("ERROR: cannot open " .. tostring(out)) end
-    end
+  if targets[frame] then
+    save((out:gsub("{frame}", tostring(frame))))
+  end
+  if frame >= last then
+    done = true
     emu.stop(0)
   end
 end

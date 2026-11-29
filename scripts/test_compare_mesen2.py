@@ -17,10 +17,10 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts.reference_capture.compare_mesen2 import (
     COMMON_MESEN2_FLAGS,
-    MESEN2_TIMEOUT,
     NES_MESEN2_FLAGS,
     SNES_MESEN2_FLAGS,
     fresh_copy,
@@ -29,6 +29,7 @@ from scripts.reference_capture.compare_mesen2 import (
     mesen2_cartridge_lines,
     mesen2_flags,
     mesen2_timeout,
+    mesen2_timeout_for,
     mesen2_wall_clock_limit,
     neser_cartridge_lines,
     remove_mesen2_leftovers,
@@ -129,8 +130,15 @@ class TestMesen2Flags(unittest.TestCase):
 class TestMesen2Timeout(unittest.TestCase):
     # Under a load average of ~90, --timeout=30 lost late frames; 115 was enough (nr-fbpv).
     def test_default_timeout_survives_a_loaded_machine(self) -> None:
-        flags = merge_flags([*COMMON_MESEN2_FLAGS, *mesen2_flags("snes", False)], [])
-        self.assertGreaterEqual(mesen2_timeout(flags), 115)
+        self.assertGreaterEqual(mesen2_timeout_for([120]), 115)
+
+    def test_timeout_grows_with_the_last_frame(self) -> None:
+        self.assertGreater(mesen2_timeout_for([300, 3600]), mesen2_timeout_for([300, 600]))
+        self.assertEqual(mesen2_timeout_for([3600, 300]), mesen2_timeout_for([300, 3600]))
+
+    def test_a_twelve_checkpoint_run_to_3600_gets_more_than_300_s(self) -> None:
+        # nr-5ex: 3600 frames needed --timeout=110 under load; nr-9pn saw load 230.
+        self.assertGreater(mesen2_timeout_for(list(range(300, 3601, 300))), 300)
 
     def test_a_timeout_passed_by_hand_is_read(self) -> None:
         self.assertEqual(mesen2_timeout(merge_flags(COMMON_MESEN2_FLAGS, ["--timeout=900"])), 900)
@@ -138,7 +146,7 @@ class TestMesen2Timeout(unittest.TestCase):
     def test_python_waits_longer_than_mesen2(self) -> None:
         for extra in ([], ["--timeout=900"]):
             with self.subTest(extra=extra):
-                flags = merge_flags(COMMON_MESEN2_FLAGS, extra)
+                flags = merge_flags([*COMMON_MESEN2_FLAGS, f"--timeout={mesen2_timeout_for([120])}"], extra)
                 self.assertGreater(mesen2_wall_clock_limit(flags), mesen2_timeout(flags))
 
 
@@ -208,9 +216,10 @@ class TestCartridgeLines(unittest.TestCase):
         )
 
 
-# A fake Mesen2: logs its arguments, writes a battery save named after the ROM into the
-# fake Mesen2 home (as the real one does on exit), prints its cartridge lines and writes a
-# 2x1 PNG to CAPTURE_OUT.
+# A fake Mesen2: logs its arguments and CAPTURE_FRAMES, writes a battery save named after the
+# ROM into the fake Mesen2 home (as the real one does on exit), prints its cartridge lines and
+# writes a 2x1 PNG to CAPTURE_OUT, with {frame} replaced, for each frame of CAPTURE_FRAMES
+# except those in FAKE_SKIP_FRAMES.
 FAKE_MESEN2 = textwrap.dedent(
     """\
     #!{python}
@@ -221,6 +230,7 @@ FAKE_MESEN2 = textwrap.dedent(
     rom = Path(next(a for a in sys.argv[1:] if not a.startswith("--") and not a.endswith(".lua")))
     with log.open("a") as f:
         f.write("mesen2 " + " ".join(sys.argv[1:]) + "\\n")
+        f.write("capture-frames " + os.environ["CAPTURE_FRAMES"] + "\\n")
         f.write("saves-before " + " ".join(sorted(p.name for p in (home / "Saves").glob("*"))) + "\\n")
     if os.environ.get("FAKE_NON_UTF8"):
         sys.stdout.buffer.write(b"Game: TMNT\\x80FIGHTERS\\n")
@@ -234,13 +244,21 @@ FAKE_MESEN2 = textwrap.dedent(
     print("[iNes] Mapper: 4 Sub: 0")
     print("[DB] Game found in database")
     print("[DB] Mapper: 118 Sub: 0")
-    Image.new("RGB", (2, 1), (1, 2, 3)).save(os.environ["CAPTURE_OUT"])
-    print("SAVED " + os.environ["CAPTURE_OUT"])
+    skip = os.environ.get("FAKE_SKIP_FRAMES", "").split(",")
+    for frame in os.environ["CAPTURE_FRAMES"].split(","):
+        if frame in skip:
+            continue
+        out = os.environ["CAPTURE_OUT"].replace("{frame}", frame)
+        Image.new("RGB", (2, 1), (1, 2, 3)).save(out)
+        print("SAVED " + out)
+        if frame == os.environ.get("FAKE_HANG_AFTER"):
+            import time
+            time.sleep(30)
     """
 )
 
 # A fake NESER: logs its arguments, prints its cartridge lines and writes a 2x1 PNG whose
-# second pixel differs when FAKE_NESER_DIFFERS is set.
+# second pixel differs when FAKE_NESER_DIFFERS is set; it fails at FAKE_NESER_FAILS_AT.
 FAKE_NESER = textwrap.dedent(
     """\
     #!{python}
@@ -249,6 +267,9 @@ FAKE_NESER = textwrap.dedent(
     args = sys.argv[1:]
     with open(os.environ["FAKE_LOG"], "a") as f:
         f.write("neser " + " ".join(args) + "\\n")
+    if os.environ.get("FAKE_NESER_FAILS_AT") == args[args.index("--frames") + 1]:
+        print("neser: emulation panicked")
+        sys.exit(101)
     print("Loaded rom with CRC32: 12345678, mapper=4, submapper=0, PRG-ROM=128KB, CHR-ROM=128KB")
     print("Hardware: NES (PAL) | Port 1: Joypad | Port 2: Joypad")
     img = Image.new("RGB", (2, 1), (1, 2, 3))
@@ -300,7 +321,14 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
     def logged(self, program: str) -> list[str]:
         return [line for line in self.log.read_text().splitlines() if line.startswith(program + " ")]
 
-    def test_each_mesen2_invocation_gets_its_own_rom_and_save_is_removed(self) -> None:
+    def test_one_mesen2_run_captures_every_frame(self) -> None:
+        code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.logged("mesen2")), 1)
+        self.assertEqual(self.logged("capture-frames"), ["capture-frames 60,120"])
+
+    def test_mesen2_runs_on_its_own_rom_and_its_save_is_removed(self) -> None:
+        self.run_main()
         self.run_main()
         runs = self.logged("mesen2")
         self.assertEqual(len(runs), 2)
@@ -311,6 +339,20 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
         befores = [line for line in self.log.read_text().splitlines() if line.startswith("saves-before")]
         self.assertEqual(befores, ["saves-before other-game.sav"] * 2)
         self.assertEqual(sorted(p.name for p in (self.home / "Saves").iterdir()), ["other-game.sav"])
+
+    def test_a_frame_mesen2_did_not_save_is_reported_and_the_rest_compared(self) -> None:
+        code, out = self.run_main(env={"FAKE_SKIP_FRAMES": "60"})
+        self.assertEqual(code, 2)
+        self.assertIn("frame 60: capture failed: Mesen2 saved no screenshot", out)
+        self.assertIn("frame 120: 0 differing pixels", out)
+
+    def test_a_neser_failure_on_one_frame_does_not_stop_the_rest(self) -> None:
+        code, out = self.run_main(env={"FAKE_NESER_FAILS_AT": "60", "FAKE_NESER_DIFFERS": "1"})
+        self.assertEqual(code, 2)
+        self.assertIn("frame 60: capture failed: NESER saved no screenshot (exit 101)", out)
+        self.assertIn("frame 120: 1 differing pixels", out)
+        # The cartridge report still comes from the NESER run that worked.
+        self.assertIn("NESER:  Hardware: NES (PAL)", out)
 
     def test_neser_runs_on_its_own_copy_with_an_empty_config(self) -> None:
         self.run_main()
@@ -373,11 +415,34 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertNotIn("differing pixels", out)
 
-    def test_extra_mesen2_arg_replaces_a_common_flag(self) -> None:
+    def test_frames_saved_before_a_hung_mesen2_is_killed_are_still_compared(self) -> None:
+        # Python kills Mesen2 at the wall-clock limit; what it saved by then still counts (#3435 review).
+        with mock.patch("scripts.reference_capture.compare_mesen2.mesen2_wall_clock_limit", return_value=3):
+            code, out = self.run_main(env={"FAKE_HANG_AFTER": "60"})
+        self.assertEqual(code, 2)
+        self.assertIn("frame 60: 0 differing pixels", out)
+        self.assertIn("frame 120: capture failed: Mesen2", out)
+
+    def test_the_wall_clock_limit_follows_the_derived_timeout(self) -> None:
+        with mock.patch("subprocess.run", wraps=__import__("subprocess").run) as run:
+            self.run_main()
+        caps = [call.kwargs["timeout"] for call in run.call_args_list if "FakeMesen" in str(call.args[0][0])]
+        self.assertEqual(caps, [mesen2_timeout_for([60, 120]) + 60])
+
+    def test_frames_before_the_first_are_refused(self) -> None:
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_main("--frames", "0")
+        self.assertFalse(self.log.exists())
+
+    def test_mesen2_timeout_is_derived_from_the_frames(self) -> None:
+        self.run_main()
+        args = self.logged("mesen2")[0].split()[1:]
+        self.assertIn(f"--timeout={mesen2_timeout_for([60, 120])}", args)
+
+    def test_extra_mesen2_arg_replaces_the_derived_timeout(self) -> None:
         self.run_main("--mesen2-arg=--timeout=60")
         args = self.logged("mesen2")[0].split()[1:]
-        self.assertIn("--timeout=60", args)
-        self.assertNotIn(f"--timeout={MESEN2_TIMEOUT}", args)
+        self.assertEqual([a for a in args if a.startswith("--timeout=")], ["--timeout=60"])
 
     def test_mesen2_output_that_is_not_utf8_is_compared(self) -> None:
         # TMNT Tournament Fighters' header prints a 0x80 byte (nr-fbpv).
