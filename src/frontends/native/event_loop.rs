@@ -1558,6 +1558,7 @@ mod tests {
 
         let (_temp, rom_path, mut file) = record_gb(hardware);
         let autorun_path = autorun_path_for_rom(std::path::Path::new(&rom_path));
+        let recorded_crcs: Vec<u32> = file.checkpoints.iter().map(|cp| cp.screen_crc).collect();
         for checkpoint in &mut file.checkpoints {
             checkpoint.screen_crc ^= 0xFFFF_FFFF;
         }
@@ -1578,6 +1579,14 @@ mod tests {
             .expect("recalculate");
         assert_eq!(updated, 3);
         assert_eq!(progress, vec![(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(
+            file.checkpoints
+                .iter()
+                .map(|cp| cp.screen_crc)
+                .collect::<Vec<_>>(),
+            recorded_crcs,
+            "recalculation reads each CRC at the frame the recording took it"
+        );
         save_autorun_file(&autorun_path, &file, AutorunFormat::default(), None)
             .expect("save recalculated recording");
 
