@@ -1025,11 +1025,6 @@ mod tests {
                 ],
             ),
         ];
-        assert!(
-            expected
-                .iter()
-                .all(|(_, texts)| texts.iter().all(|t| t.contains(": ")))
-        );
         assert_eq!(web_player_key_texts(), expected);
     }
 

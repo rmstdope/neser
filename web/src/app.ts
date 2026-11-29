@@ -285,8 +285,8 @@ let romExtensionTableReady: Promise<void> | null = null;
 function ensureRomExtensionTable(): Promise<void> {
     if (!romExtensionTableReady) {
         romExtensionTableReady = ensureWasmInitialized().then(() => {
-            applyRomExtensionTable(rom_extension_table(), romInput);
             installPlayerKeyTable(player_key_table());
+            applyRomExtensionTable(rom_extension_table(), romInput);
             if (helpPanel.open) renderHelpController();
             if ((document.getElementById("settings-panel") as HTMLDialogElement | null)?.open) renderSettingsKeys();
         });

@@ -781,6 +781,28 @@ mod tests {
         assert_eq!(pad_players(Shell::Desktop, SNES), [One]);
     }
 
+    /// Every joypad key a shell honours is named in its help, once: the D-pad lines take keys
+    /// four at a time, so a direction key outside a full set would be left out unseen.
+    #[test]
+    fn every_joypad_key_a_shell_honours_is_named_in_its_lines() {
+        for shell in [Shell::Desktop, Shell::Web] {
+            for console in [NES, GB, GBA, SNES] {
+                for player in [One, Two] {
+                    let bound = pad_keys(shell, console, player).count();
+                    let named: usize = pad_key_lines(shell, console, player)
+                        .iter()
+                        .map(|line| match line.split_once(": ") {
+                            Some(("Arrow keys", _)) => 4,
+                            Some((keys, _)) => keys.split('/').count(),
+                            None => panic!("{shell:?} {console:?} {player:?}: `{line}`"),
+                        })
+                        .sum();
+                    assert_eq!(named, bound, "{shell:?} {console:?} {player:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_player_without_joypad_keys_is_shown_no_lines() {
         assert!(pad_key_lines(Shell::Desktop, SNES, Two).is_empty());
