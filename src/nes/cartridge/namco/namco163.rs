@@ -616,7 +616,10 @@ impl Mapper for Namco163Mapper {
         // [166]: audio_current_channel
         // [167-168]: audio_last_output (i16 LE)
         // [169-2216]: nametable RAM (CIRAM), which Namco 163 owns
-        let mut snapshot = Vec::with_capacity(CIRAM_SNAPSHOT_OFFSET + 0x800);
+        // [2217-2219]: prg_select[0-2] ($E000/$E800/$F000)
+        // [2220]: e800_control
+        // [2221]: wram_protect ($F800)
+        let mut snapshot = Vec::with_capacity(CIRAM_SNAPSHOT_OFFSET + 0x800 + 5);
         snapshot.extend_from_slice(&self.regs);
         snapshot.extend_from_slice(&self.namco_ram);
         snapshot.push((self.irq_counter & 0xFF) as u8);
@@ -633,6 +636,9 @@ impl Mapper for Namco163Mapper {
         snapshot.extend_from_slice(&self.audio_last_output.to_le_bytes());
         debug_assert_eq!(snapshot.len(), CIRAM_SNAPSHOT_OFFSET);
         snapshot.extend_from_slice(&self.ciram);
+        snapshot.extend_from_slice(&self.prg_select);
+        snapshot.push(self.e800_control);
+        snapshot.push(self.wram_protect);
         snapshot
     }
 
@@ -667,6 +673,16 @@ impl Mapper for Namco163Mapper {
         // Snapshots before nr-ayk5.1 end here and keep the current nametable RAM.
         if let Some(ciram) = data.get(CIRAM_SNAPSHOT_OFFSET..CIRAM_SNAPSHOT_OFFSET + 0x800) {
             self.ciram.copy_from_slice(ciram);
+        }
+
+        // Snapshots before nr-5q9j end here and keep the current PRG banks and controls.
+        let banks_offset = CIRAM_SNAPSHOT_OFFSET + 0x800;
+        if let Some(banks) = data.get(banks_offset..banks_offset + 5) {
+            for (slot, &value) in banks[..3].iter().enumerate() {
+                self.prg_select[slot] = value & Self::PRG_SELECT_MASK;
+            }
+            self.e800_control = banks[3];
+            self.wram_protect = banks[4];
         }
 
         self.update_banks();

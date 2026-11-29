@@ -51,6 +51,15 @@ impl Mapper for Mapper149 {
         }
     }
 
+    /// The one register lives only as the selected CHR page.
+    fn registers_snapshot(&self) -> Vec<u8> {
+        self.base.chr_page_snapshot()
+    }
+
+    fn restore_registers(&mut self, data: &[u8]) {
+        self.base.restore_chr_page_snapshot(data);
+    }
+
     fn reset(&mut self) {
         self.base.select_chr_page(0, 0);
     }

@@ -664,7 +664,9 @@ impl MMC3Mapper {
         (self.chr_bank_index_1k(bank_1k), bank_offset)
     }
 
-    fn update_banks(&mut self) {
+    /// Write the bank registers into the `BaseMapper` page tables. Public to the crate for
+    /// boards that share those tables with another chip and switch between them (mapper 14).
+    pub(crate) fn update_banks(&mut self) {
         // PRG: 4 × 8KB slots
         if self.prg_mode() {
             self.base.select_prg_page(0, -2);

@@ -102,7 +102,13 @@ impl Mapper for Mapper14 {
 
     fn write_prg(&mut self, addr: u16, value: u8) {
         if addr == Self::SUPERVISOR_REGISTER {
+            // Both chips share the page tables, so the one now selected applies its banks.
             self.mode = value;
+            if self.in_mmc3_mode() {
+                self.mmc3.update_banks();
+            } else {
+                self.update_vrc_state();
+            }
             return;
         }
 
@@ -376,5 +382,16 @@ mod tests {
         restored.restore_registers(&snap);
 
         assert_eq!(restored.read_prg(0x8000), mapper.read_prg(0x8000));
+    }
+
+    #[test]
+    fn switching_to_mmc3_mode_maps_the_mmc3_banks_at_once() {
+        let mut mapper = make_mapper_direct();
+        mapper.write_prg(0x8000, 0x01); // VRC2 PRG register 0 = bank 1
+        mapper.write_prg(Mapper14::SUPERVISOR_REGISTER, Mapper14::MODE_MMC3);
+        let mut fresh_mmc3 = make_mapper_direct();
+        fresh_mmc3.mode = Mapper14::MODE_MMC3;
+        fresh_mmc3.mmc3.update_banks();
+        assert_eq!(mapper.read_prg(0x8000), fresh_mmc3.read_prg(0x8000));
     }
 }

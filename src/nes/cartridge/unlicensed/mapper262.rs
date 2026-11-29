@@ -158,13 +158,25 @@ impl Mapper for Mapper262 {
         self.mmc3.load_wram_snapshot(data);
     }
 
+    /// The inner MMC3's CHR-RAM (empty for CHR-ROM) followed by the board's own 8 KiB.
     fn chr_ram_snapshot(&self) -> Vec<u8> {
-        self.chr_ram.to_vec()
+        let mut snap = self.mmc3.chr_ram_snapshot();
+        snap.extend_from_slice(&self.chr_ram);
+        snap
     }
 
     fn restore_chr_ram(&mut self, data: &[u8]) {
-        let len = data.len().min(Self::CHR_RAM_SIZE);
-        self.chr_ram[..len].copy_from_slice(&data[..len]);
+        let mmc3_len = self.mmc3.chr_ram_snapshot().len();
+        let own = if data.len() == mmc3_len + Self::CHR_RAM_SIZE {
+            let (mmc3_part, own) = data.split_at(mmc3_len);
+            self.mmc3.restore_chr_ram(mmc3_part);
+            own
+        } else {
+            // A save made when only the board's own CHR-RAM was snapshotted.
+            data
+        };
+        let len = own.len().min(Self::CHR_RAM_SIZE);
+        self.chr_ram[..len].copy_from_slice(&own[..len]);
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {

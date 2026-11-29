@@ -185,7 +185,7 @@ impl Mapper for Mapper295 {
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {
-        vec![
+        let mut v = vec![
             self.prgb[0],
             self.prgb[1],
             self.prgb[2],
@@ -199,7 +199,10 @@ impl Mapper for Mapper295 {
                 NametableLayout::SingleScreenUpper => 3,
                 _ => 0,
             },
-        ]
+        ];
+        // Modes 6 and 7 keep whatever pages were selected before, so save the pages too.
+        v.extend(self.base.prg_page_snapshot());
+        v
     }
 
     fn restore_registers(&mut self, data: &[u8]) {
@@ -219,6 +222,7 @@ impl Mapper for Mapper295 {
             _ => NametableLayout::SingleScreenUpper,
         };
         self.apply_state();
+        self.base.restore_prg_page_snapshot(&data[7..]);
     }
 
     fn reset(&mut self) {

@@ -149,7 +149,11 @@ impl Mapper for Mapper314 {
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {
-        self.regs.to_vec()
+        // Inner mode changes only $C000 and keeps the $8000 page selected before, so the
+        // pages are saved after the registers.
+        let mut v = self.regs.to_vec();
+        v.extend(self.base.prg_page_snapshot());
+        v
     }
 
     fn restore_registers(&mut self, data: &[u8]) {
@@ -158,6 +162,7 @@ impl Mapper for Mapper314 {
         }
         self.regs.copy_from_slice(&data[..4]);
         self.apply_state();
+        self.base.restore_prg_page_snapshot(&data[4..]);
     }
 
     fn reset(&mut self) {

@@ -541,6 +541,45 @@ impl BaseMapper {
         self.prg_6000_bank.is_some()
     }
 
+    /// The selected PRG pages, two bytes (LE) each, for a save state. Only a board whose
+    /// banking depends on history (a mode that keeps whatever was selected before) needs
+    /// this; one whose pages follow from its registers re-applies them on restore instead.
+    pub fn prg_page_snapshot(&self) -> Vec<u8> {
+        self.prg_pages
+            .iter()
+            .flat_map(|&page| (page as u16).to_le_bytes())
+            .collect()
+    }
+
+    /// Restore pages saved by [`Self::prg_page_snapshot`]; data of another length is ignored.
+    pub fn restore_prg_page_snapshot(&mut self, data: &[u8]) {
+        if data.len() != self.prg_pages.len() * 2 {
+            return;
+        }
+        for (page, bytes) in self.prg_pages.iter_mut().zip(data.chunks_exact(2)) {
+            *page = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+        }
+    }
+
+    /// The selected CHR pages, two bytes (LE) each, for a save state; as
+    /// [`Self::prg_page_snapshot`], for a board that keeps its bank only in the page table.
+    pub fn chr_page_snapshot(&self) -> Vec<u8> {
+        self.chr_pages
+            .iter()
+            .flat_map(|&page| (page as u16).to_le_bytes())
+            .collect()
+    }
+
+    /// Restore pages saved by [`Self::chr_page_snapshot`]; data of another length is ignored.
+    pub fn restore_chr_page_snapshot(&mut self, data: &[u8]) {
+        if data.len() != self.chr_pages.len() * 2 {
+            return;
+        }
+        for (page, bytes) in self.chr_pages.iter_mut().zip(data.chunks_exact(2)) {
+            *page = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+        }
+    }
+
     /// Select a CHR bank for the given slot.
     ///
     /// Negative values count from the end: -1 = last bank, -2 = second-to-last, etc.
@@ -923,6 +962,59 @@ mod tests {
         base2.restore_chr_ram(&snapshot);
         assert_eq!(base2.read_chr(0x0000), 0xAA);
         assert_eq!(base2.read_chr(0x1FFF), 0xBB);
+    }
+
+    #[test]
+    fn prg_page_snapshot_restores_the_selected_pages() {
+        let prg: Vec<u8> = (0..8).flat_map(|bank| vec![bank as u8; 0x2000]).collect();
+        let ctx = MapperContext::new_for_test(0, prg.clone(), vec![], NametableLayout::Horizontal);
+        let mut base = BaseMapper::new(&ctx, MapperCapabilities::default());
+        base.configure_prg_banking(0x2000);
+        base.select_prg_page(0, 5);
+        base.select_prg_page(3, 2);
+
+        let snapshot = base.prg_page_snapshot();
+
+        let ctx2 = MapperContext::new_for_test(0, prg, vec![], NametableLayout::Horizontal);
+        let mut base2 = BaseMapper::new(&ctx2, MapperCapabilities::default());
+        base2.configure_prg_banking(0x2000);
+        base2.restore_prg_page_snapshot(&snapshot);
+        assert_eq!(base2.read_prg_banked(0x8000), 5);
+        assert_eq!(base2.read_prg_banked(0xE000), 2);
+    }
+
+    #[test]
+    fn chr_page_snapshot_restores_the_selected_pages() {
+        let chr: Vec<u8> = (0..4).flat_map(|bank| vec![bank as u8; 0x2000]).collect();
+        let ctx = MapperContext::new_for_test(
+            0,
+            vec![0; 0x8000],
+            chr.clone(),
+            NametableLayout::Horizontal,
+        );
+        let mut base = BaseMapper::new(&ctx, MapperCapabilities::default());
+        base.configure_chr_banking(0x2000);
+        base.select_chr_page(0, 3);
+
+        let snapshot = base.chr_page_snapshot();
+
+        let ctx2 =
+            MapperContext::new_for_test(0, vec![0; 0x8000], chr, NametableLayout::Horizontal);
+        let mut base2 = BaseMapper::new(&ctx2, MapperCapabilities::default());
+        base2.configure_chr_banking(0x2000);
+        base2.restore_chr_page_snapshot(&snapshot);
+        assert_eq!(base2.read_chr(0x0000), 3);
+    }
+
+    #[test]
+    fn prg_page_snapshot_of_another_length_is_ignored() {
+        let prg: Vec<u8> = (0..4).flat_map(|bank| vec![bank as u8; 0x2000]).collect();
+        let ctx = MapperContext::new_for_test(0, prg, vec![], NametableLayout::Horizontal);
+        let mut base = BaseMapper::new(&ctx, MapperCapabilities::default());
+        base.configure_prg_banking(0x2000);
+        base.select_prg_page(0, 1);
+        base.restore_prg_page_snapshot(&[0, 0]);
+        assert_eq!(base.read_prg_banked(0x8000), 1);
     }
 
     #[test]
