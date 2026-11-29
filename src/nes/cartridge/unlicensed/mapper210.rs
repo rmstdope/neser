@@ -105,7 +105,6 @@ use crate::nes::cartridge::mapper::{Mapper, MapperCapabilities, MapperContext};
 const MAPPER_NUMBER: u16 = 210;
 const PRG_8K_BANK_SIZE: usize = 8 * 1024;
 const CHR_1K_BANK_SIZE: usize = 1024;
-const PRG_RAM_SIZE: usize = 8 * 1024;
 
 /// Mapper 210 – Namco 175 (submapper 1) / Namco 340 (submapper 2).
 ///
@@ -135,6 +134,9 @@ impl Mapper210 {
         let mirroring = ctx.mirroring;
         let submapper = ctx.submapper;
         let is_namco175 = submapper == 1;
+        // Namco 175 carries a fixed 8 KiB of PRG-RAM, Namco 340 none, whatever the header says.
+        let mut ctx = ctx;
+        ctx.set_board_prg_ram(if is_namco175 { 1 } else { 0 });
 
         let capabilities = MapperCapabilities {
             has_dynamic_mirroring: !is_namco175, // only 340 has software mirroring
@@ -154,11 +156,7 @@ impl Mapper210 {
             base.set_mirroring(NametableLayout::SingleScreenLower);
         }
 
-        let prg_ram = if is_namco175 {
-            PrgRam::new(PRG_RAM_SIZE)
-        } else {
-            PrgRam::new(0)
-        };
+        let prg_ram = ctx.new_prg_ram_store();
 
         let mut mapper = Self {
             base,
@@ -422,7 +420,39 @@ mod tests {
     #[test]
     fn namco175_wram_size_returns_prg_ram_size() {
         let m = make_namco175();
-        assert_eq!(m.wram_size(), PRG_RAM_SIZE);
+        assert_eq!(m.wram_size(), 8 * 1024);
+    }
+
+    fn make_with_header(
+        submapper: u8,
+        header: impl Fn(MapperContext) -> MapperContext,
+    ) -> Mapper210 {
+        Mapper210::new(header(
+            MapperContext::new_for_test(
+                MAPPER_NUMBER,
+                banked_data(PRG_8K_BANK_SIZE, 8),
+                banked_data(CHR_1K_BANK_SIZE, 32),
+                NametableLayout::Horizontal,
+            )
+            .with_submapper(submapper),
+        ))
+    }
+
+    #[test]
+    fn namco175_prg_ram_is_8k_whatever_the_header_says() {
+        let unspecified = make_with_header(1, |c| c.with_unspecified_prg_ram_size());
+        assert_eq!(unspecified.wram_size(), 8 * 1024, "unspecified header");
+        let none = make_with_header(1, |c| c.with_prg_ram_banks(0));
+        assert_eq!(none.wram_size(), 8 * 1024, "header says none");
+        let larger = make_with_header(1, |c| c.with_prg_ram_banks(4));
+        assert_eq!(larger.wram_size(), 8 * 1024, "header says 32 KiB");
+    }
+
+    #[test]
+    fn namco340_has_no_prg_ram_whatever_the_header_says() {
+        let larger = make_with_header(2, |c| c.with_prg_ram_banks(4));
+        assert_eq!(larger.wram_size(), 0);
+        assert_eq!(larger.prg_ram.size(), 0, "the store itself is empty");
     }
 
     #[test]
