@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type BrowserContext, type Page, type WebSocketRoute } from "@playwright/test";
 import config from "../../../playwright.config";
+import { expectCentred } from "../helpers/layout.helpers";
 import {
     loadGbaRomFromFileInput,
     loadRomFromFileInput,
@@ -385,6 +386,7 @@ test.describe("Play together", () => {
         const question = joiner.locator(".netplay-confirm");
         await expect(question).toContainText("End playing together?");
         await expect(question.getByRole("button", { name: "Keep playing" })).toBeFocused();
+        await expectCentred(joiner, question);
         await joiner.keyboard.press("Escape");
         await expect(question).toBeHidden();
         await expect(joiner.locator(".netplay-screen")).toContainText("The other player paused the game.");
