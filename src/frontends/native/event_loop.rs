@@ -604,18 +604,7 @@ impl NativeEventLoop {
 
             let checkpoint_due = self.handle_autorun_after_input();
 
-            if let Some(nes) = self.console.as_nes_mut() {
-                nes.run_one_frame_discarding_audio();
-            } else if let Some(gb) = self.console.as_gameboy_mut() {
-                gb.run_one_frame_discarding_audio();
-            } else if self.console.system_type() == SystemType::Gba {
-                // The same frame boundary as the windowed frame runner, without audio
-                // (the GBA APU's pending-sample queue is bounded).
-                while !self.console.is_ready_to_render() {
-                    let _ = self.console.run_tick();
-                }
-                self.console.clear_ready_to_render();
-            }
+            self.console.run_one_frame_discarding_audio();
 
             self.handle_autorun_after_frame(checkpoint_due);
         }
@@ -1503,6 +1492,67 @@ mod tests {
                 "the extended recording replays from the start"
             );
         }
+    }
+
+    // ── a console with no autorun arm of its own replays headless (nr-geeu) ──
+
+    /// SNES has no headless branch of its own: the console-generic frame-step
+    /// replays its recording, so its checkpoints match.
+    #[test]
+    fn snes_recording_replays_headless_with_every_checkpoint_matching() {
+        use crate::platform::app_context::AppContext;
+        use crate::platform::autorun::AutorunFormat;
+        use crate::platform::config::Config;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        const ROM: &str = "roms/snes/automated_tests/snes_test_roms/PeterLemon/SNES-PPU-Mode7/RotZoom/RotZoom.sfc";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rom = dir.path().join("RotZoom.sfc");
+        std::fs::copy(ROM, &rom).expect("copy SNES ROM");
+        let rom = rom.to_str().expect("utf-8 path").to_string();
+        let event_loop_for = |headless: bool| {
+            let mut config = Config::default();
+            config.frontend.gamepads_enabled = false;
+            let app_context = Rc::new(RefCell::new(AppContext::new_with_config(config)));
+            let console = crate::platform::rom_loader::load_console(&app_context, &rom)
+                .expect("load SNES console");
+            assert_eq!(console.system_type(), SystemType::Snes);
+            NativeEventLoop::new(app_context, console, None, Tracing::default(), headless)
+        };
+
+        let mut recorder = event_loop_for(false);
+        recorder
+            .init_autorun(
+                AutorunMode::Record,
+                &rom,
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("start recording");
+        for _ in 0..90 {
+            recorder.run_frame();
+        }
+        recorder.finish_recording().expect("save recording");
+
+        let mut player = event_loop_for(true);
+        player
+            .init_autorun(
+                AutorunMode::Playback,
+                &rom,
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("start playback");
+        assert_eq!(
+            player.run_headless_frames(),
+            Err("AUTORUN_EXIT:0".to_string()),
+            "every SNES checkpoint CRC must match"
+        );
     }
 
     // ── cartridge switch dialog catalog filter ────────────────────────────────

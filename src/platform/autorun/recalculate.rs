@@ -38,7 +38,7 @@ where
         console.set_joypad_button_states(2, frame.player2);
         match console {
             Console::Nes(nes) => nes.run_one_frame_discarding_audio(),
-            Console::GameBoy(gb) => gb.run_one_frame_discarding_audio(),
+            Console::GameBoy(_) => console.run_one_frame_discarding_audio(),
             Console::GameBoyAdvance(_) | Console::Snes(_) => unreachable!("refused above"),
         }
 
