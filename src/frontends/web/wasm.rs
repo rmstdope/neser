@@ -1208,6 +1208,18 @@ mod tests {
         wasm.debugger_continue();
         wasm.run_until_frame_ready();
         assert_eq!(wasm.web.autorun_frame_index(), 1);
+
+        let run = wasm.web.stop_autorun();
+        wasm.web.core_mut().reset(true);
+        wasm.web
+            .load_autorun_playback(&run, None, false)
+            .expect("plays");
+        wasm.debugger_open();
+        wasm.run_until_frame_ready();
+        assert_eq!(wasm.web.autorun_frame_index(), 0, "held: nothing replayed");
+        wasm.debugger_continue();
+        wasm.run_until_frame_ready();
+        assert!(wasm.web.autorun_playback_finished());
     }
 
     /// nr-use, failed on web: Vs. Duck Hunt needs a coin, and key 6 inserts one on desktop.

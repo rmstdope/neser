@@ -3036,6 +3036,24 @@ mod tests {
     }
 
     #[test]
+    fn swapped_vs_system_reads_back_several_buttons_held_on_both_ports() {
+        let mut bus = create_test_memory_with_vs_system_swapped();
+        let held = [
+            (1, [Button::Start, Button::Up, Button::A]),
+            (2, [Button::Select, Button::Left, Button::B]),
+        ];
+        for (port, buttons) in held {
+            for button in buttons {
+                bus.set_button(port, button, true);
+            }
+        }
+        for (port, buttons) in held {
+            let mask = buttons.iter().fold(0, |m, &b| m | (1 << (b as u8)));
+            assert_eq!(bus.get_joypad_button_states(port), mask, "port {port}");
+        }
+    }
+
+    #[test]
     fn joypad_states_read_back_as_pressed() {
         assert_joypad_states_read_back_logically(create_test_memory);
     }
