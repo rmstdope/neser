@@ -47,10 +47,13 @@ DEFAULT_MESEN2 = "/Applications/Mesen.app/Contents/MacOS/Mesen"
 DEFAULT_NESER = str(REPO / "target" / "release" / "neser")
 DEFAULT_MESEN2_HOME = str(Path.home() / "Library" / "Application Support" / "Mesen2")
 
+# Mesen2's testRunner gives up after this many seconds. 30 lost late frames under a load
+# average of about 90, where 115 was enough (nr-fbpv); the fleet's machine reaches 140.
+MESEN2_TIMEOUT = 300
 COMMON_MESEN2_FLAGS = [
     "--testRunner",
     "--enableStdout",
-    "--timeout=30",
+    f"--timeout={MESEN2_TIMEOUT}",
     "--Video.VideoFilter=None",
     "--Video.AspectRatio=NoStretching",
 ]
@@ -104,6 +107,17 @@ def merge_flags(pinned: list[str], extra: list[str]) -> list[str]:
     return [*(flag for flag in pinned if flag.split("=", 1)[0].lower() not in keys), *extra]
 
 
+def mesen2_timeout(flags: list[str]) -> int:
+    """The seconds Mesen2's testRunner may run, from the last ``--timeout=`` in ``flags``."""
+    values = [flag.split("=", 1)[1] for flag in flags if flag.lower().startswith("--timeout=")]
+    return int(values[-1]) if values else MESEN2_TIMEOUT
+
+
+def mesen2_wall_clock_limit(flags: list[str]) -> int:
+    """How long to wait for one Mesen2 run: its own timeout plus time to start and exit."""
+    return mesen2_timeout(flags) + 60
+
+
 def fresh_copy(rom: Path, directory: Path) -> Path:
     """Copy ``rom`` into ``directory`` under a name no other invocation uses."""
     copy = directory / f"{rom.stem}-{os.getpid()}-{time.time_ns()}{rom.suffix}"
@@ -151,7 +165,7 @@ def testrunner_pattern(mesen2: Path) -> str:
 
 def wait_for_other_mesen2(mesen2: Path) -> None:
     """A concurrent testRunner makes Mesen2 exit 0 with no output (snes-hardware-research)."""
-    deadline = time.monotonic() + 300
+    deadline = time.monotonic() + 2 * mesen2_wall_clock_limit(COMMON_MESEN2_FLAGS)
     pattern = testrunner_pattern(mesen2)
     while subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode == 0:
         if time.monotonic() > deadline:
@@ -170,7 +184,15 @@ def capture_mesen2(
         if shutil.which("pgrep"):
             wait_for_other_mesen2(mesen2)
         cmd = [str(mesen2), *flags, str(copy), str(CAPTURE_SCRIPT)]
-        run = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
+        # Mesen2 prints the cartridge title as raw bytes, which need not be UTF-8 (nr-fbpv).
+        run = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=env,
+            timeout=mesen2_wall_clock_limit(flags),
+        )
     finally:
         remove_mesen2_leftovers(mesen2_home, copy)
         copy.unlink(missing_ok=True)
@@ -189,7 +211,7 @@ def capture_neser(rom: Path, frame: int, out: Path, neser: Path, flags: list[str
     try:
         cmd = [str(neser), "--config", str(config), "--headless", "--frames", str(frame)]
         cmd += ["--output", str(out), *flags, str(copy)]
-        run = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        run = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=600)
     finally:
         copy.unlink(missing_ok=True)
         copy.with_suffix(".sav").unlink(missing_ok=True)
