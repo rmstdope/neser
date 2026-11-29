@@ -17,7 +17,6 @@ vi.mock("./consoles", async (importOriginal) => {
         audio: { stereo: true, sampleScale: "gba" },
         filterFamily: "gb",
         defaultFilter: "gameboy",
-        playerKeyBindings: ["Q: Next"],
         saveState: true,
         freshInstanceOnStart: true,
         paletteButton: true,
@@ -73,8 +72,10 @@ describe("a console added as one table row", () => {
         expect(cgbColorButtonVisible({ kind: NEXT, isColor: false, running: true, paused: false })).toBe(true);
     });
 
-    it("shows its row's keys on the keys and controls panel's controller", async () => {
+    it("shows the keys the key table gives it on the keys and controls panel's controller", async () => {
+        const { installPlayerKeyTable } = await import("./player_keys");
         const { helpPadKeys, renderPad } = await import("../ui/help_panel");
+        installPlayerKeyTable([["next", ["Q: Next"]]]);
         const pad = document.createElement("div");
         renderPad(pad, helpPadKeys(NEXT, 0));
         expect([...pad.querySelectorAll('[data-button="Next"] kbd')].map((k) => k.textContent)).toEqual(["Q"]);

@@ -6,6 +6,7 @@ import init, {
     WasmLockstep,
     gamepad_init_toast_message,
     key_binding_table,
+    player_key_table,
     rom_extension_table,
     snes_firmware_chips_json,
     snes_dsp_firmware_is_genuine,
@@ -56,6 +57,7 @@ import {
     webRomExtensionForName
 } from "./rom/rom_extensions";
 import { CONSOLES, type ConsoleKind } from "./console/consoles";
+import { installPlayerKeyTable, playerKeyBindings } from "./console/player_keys";
 import { createFrameLimiter } from "./audio/frame_limiter";
 import { computePlaybackRate } from "./audio/audio_resampler";
 import { AUDIO_PROFILES, resolveAudioProfileName } from "./audio/audio_profiles";
@@ -277,11 +279,16 @@ let romExtensionTableReady: Promise<void> | null = null;
 /**
  * Install the wasm binding's ROM extension table and set the picker's accept list from it, once.
  * Everything that classifies a ROM by name waits for this: before it, no extension is known.
+ * The keys each player is shown arrive in the same step, and a key panel already open is drawn
+ * again with them.
  */
 function ensureRomExtensionTable(): Promise<void> {
     if (!romExtensionTableReady) {
         romExtensionTableReady = ensureWasmInitialized().then(() => {
             applyRomExtensionTable(rom_extension_table(), romInput);
+            installPlayerKeyTable(player_key_table());
+            if (helpPanel.open) renderHelpController();
+            if ((document.getElementById("settings-panel") as HTMLDialogElement | null)?.open) renderSettingsKeys();
         });
     }
     return romExtensionTableReady;
@@ -3117,7 +3124,7 @@ function renderSettingsKeys() {
     for (const button of settingsKeySystemButtons) {
         button.setAttribute("aria-pressed", button.dataset.console === settingsKeysConsole ? "true" : "false");
     }
-    const players = CONSOLES[settingsKeysConsole].playerKeyBindings;
+    const players = playerKeyBindings(settingsKeysConsole);
     settingsKeysEl.replaceChildren(
         ...players.map((bindings, index) => {
             const block = document.createElement("div");
@@ -3298,10 +3305,11 @@ let pausedByHelp = false;
 renderHelpShortcuts(document.getElementById("help-shortcuts") as HTMLElement);
 
 function renderHelpController() {
-    const players = CONSOLES[helpConsole].playerKeyBindings;
-    helpPlayer = Math.min(helpPlayer, players.length - 1);
+    // Before start-up installs the key table there are no texts yet; player 1's chip still shows.
+    const playerCount = Math.max(1, playerKeyBindings(helpConsole).length);
+    helpPlayer = Math.min(helpPlayer, playerCount - 1);
     helpChipsEl.replaceChildren(
-        ...helpChips(helpConsole, helpPlayer, players.length).map((chip) => {
+        ...helpChips(helpConsole, helpPlayer, playerCount).map((chip) => {
             const button = document.createElement("button");
             button.type = "button";
             button.className = "help-chip";
