@@ -2,7 +2,7 @@ use crate::platform::autorun::AutorunMode;
 use crate::platform::autorun::{
     AUTORUN_VERSION, AutorunCheckpoint, AutorunFile, AutorunFormat, AutorunFrame,
     CHECKPOINT_INTERVAL_FRAMES, autorun_path_for_rom, backup_autorun_file, load_autorun_file,
-    save_autorun_file,
+    save_autorun_file, unpack_state,
 };
 use std::path::PathBuf;
 
@@ -30,12 +30,13 @@ fn resolve_checkpoint_index(raw: i64, total: usize) -> Result<usize, String> {
     }
 }
 
-/// Information needed to restore NES state when starting from a checkpoint.
+/// Information needed to restore console state when starting from a checkpoint.
 ///
 /// Returned by [`AutorunState::new`] when the caller must restore emulator state before
 /// beginning playback or extend playback.
 pub struct PendingRestore {
-    /// Serialized [`crate::nes::console::SaveState`] bytes.
+    /// The console's plain save-state bytes: a checkpoint packed by
+    /// [`crate::platform::autorun::pack_state`] is already unpacked here, whatever the console.
     pub state_bytes: Vec<u8>,
 }
 
@@ -138,7 +139,7 @@ impl AutorunState {
                         )
                     })?;
                     let pending = PendingRestore {
-                        state_bytes: cp.state_bytes.clone(),
+                        state_bytes: unpack_state(&cp.state_bytes)?,
                     };
                     (cp.frame_index as usize + 1, cp_idx + 1, Some(pending))
                 } else {
@@ -179,7 +180,7 @@ impl AutorunState {
         let (frame_index, playback_checkpoint_idx, pending) = if n >= 2 {
             let second_to_last = &existing.checkpoints[n - 2];
             let pending = PendingRestore {
-                state_bytes: second_to_last.state_bytes.clone(),
+                state_bytes: unpack_state(&second_to_last.state_bytes)?,
             };
             // Start playing from the frame after the second-to-last checkpoint.
             // The last checkpoint (n-1) will be verified during this playback.
@@ -193,7 +194,7 @@ impl AutorunState {
             // No extend playback is needed — state restoration alone is sufficient.
             let cp = &existing.checkpoints[0];
             let pending = PendingRestore {
-                state_bytes: cp.state_bytes.clone(),
+                state_bytes: unpack_state(&cp.state_bytes)?,
             };
             (cp.frame_index as usize + 1, 1, Some(pending))
         } else {
@@ -341,6 +342,7 @@ impl AutorunState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::autorun::{PACKED_STATE_MAGIC, pack_state};
     use tempfile::NamedTempFile;
 
     fn make_file_with_checkpoints(num_frames: u32, checkpoint_crcs: &[(u32, u32)]) -> AutorunFile {
@@ -1052,5 +1054,88 @@ mod tests {
             !state.current_frame_was_prerecorded(),
             "flag must remain false when next_playback_frame returns None"
         );
+    }
+
+    // --- Packed checkpoint states (nr-qyim): every restore hands back a plain state ---
+
+    /// A recording beside a fresh ROM whose checkpoints hold `states`, at frames 99, 199, ….
+    fn recording_with_states(states: Vec<Vec<u8>>) -> NamedTempFile {
+        let checkpoints = states
+            .into_iter()
+            .enumerate()
+            .map(|(i, state_bytes)| AutorunCheckpoint {
+                frame_index: (i as u32 + 1) * 100 - 1,
+                screen_crc: 0x1000 + i as u32,
+                state_bytes,
+            })
+            .collect::<Vec<_>>();
+        let autorun_file = AutorunFile {
+            version: AUTORUN_VERSION,
+            frames: vec![
+                AutorunFrame {
+                    player1: 0,
+                    player2: 0
+                };
+                checkpoints.len() * 100
+            ],
+            checkpoints,
+        };
+        let rom_file = NamedTempFile::new().expect("create temp file");
+        let autorun_path = autorun_path_for_rom(rom_file.path());
+        save_autorun_file(&autorun_path, &autorun_file, AutorunFormat::Json, None).expect("save");
+        rom_file
+    }
+
+    fn start(
+        rom_file: &NamedTempFile,
+        mode: AutorunMode,
+        extend: bool,
+        from_checkpoint: Option<i64>,
+    ) -> Result<Option<PendingRestore>, String> {
+        AutorunState::new(
+            mode,
+            rom_file.path().to_str().expect("rom path"),
+            false,
+            extend,
+            from_checkpoint,
+            AutorunFormat::Json,
+        )
+        .map(|(_, pending)| pending)
+    }
+
+    #[test]
+    fn from_checkpoint_playback_restores_a_packed_state_unpacked() {
+        let rom = recording_with_states(vec![pack_state(b"s0"), pack_state(b"s1")]);
+        let pending = start(&rom, AutorunMode::Playback, false, Some(1)).expect("starts");
+        assert_eq!(pending.expect("restore").state_bytes, b"s1".to_vec());
+    }
+
+    #[test]
+    fn extend_restores_a_packed_second_to_last_checkpoint_unpacked() {
+        let rom = recording_with_states(vec![
+            pack_state(b"s0"),
+            pack_state(b"s1"),
+            pack_state(b"s2"),
+        ]);
+        let pending = start(&rom, AutorunMode::Record, true, None).expect("starts");
+        assert_eq!(pending.expect("restore").state_bytes, b"s1".to_vec());
+    }
+
+    #[test]
+    fn extend_restores_a_single_packed_checkpoint_unpacked() {
+        let rom = recording_with_states(vec![pack_state(b"s0")]);
+        let pending = start(&rom, AutorunMode::Record, true, None).expect("starts");
+        assert_eq!(pending.expect("restore").state_bytes, b"s0".to_vec());
+    }
+
+    #[test]
+    fn a_damaged_packed_checkpoint_fails_to_start() {
+        let mut damaged = pack_state(b"a state long enough to be cut short");
+        damaged.truncate(PACKED_STATE_MAGIC.len() + 1);
+        let rom = recording_with_states(vec![damaged]);
+        let err = start(&rom, AutorunMode::Playback, false, Some(0))
+            .err()
+            .expect("a damaged state must not start");
+        assert!(err.contains("unpack"), "names the unpack failure: {err}");
     }
 }
