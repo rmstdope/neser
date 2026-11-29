@@ -452,7 +452,7 @@ mod tests {
     fn namco340_has_no_prg_ram_whatever_the_header_says() {
         let larger = make_with_header(2, |c| c.with_prg_ram_banks(4));
         assert_eq!(larger.wram_size(), 0);
-        assert!(larger.prg_ram.size() == 0, "the store itself is empty");
+        assert_eq!(larger.prg_ram.size(), 0, "the store itself is empty");
     }
 
     #[test]

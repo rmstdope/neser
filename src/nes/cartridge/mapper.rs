@@ -2521,13 +2521,10 @@ mod tests {
                 if path.is_dir() {
                     walk(&path, offenders);
                 } else if path.extension().is_some_and(|e| e == "rs") {
+                    let at_root = path.parent().is_some_and(|d| d.ends_with("cartridge"));
                     let allowed = match path.file_name().and_then(|n| n.to_str()) {
-                        Some("common.rs") => usize::MAX,
-                        Some("mapper.rs")
-                            if path.parent().is_some_and(|d| d.ends_with("cartridge")) =>
-                        {
-                            1
-                        }
+                        Some("common.rs") if at_root => usize::MAX,
+                        Some("mapper.rs") if at_root => 1,
                         _ => 0,
                     };
                     let text = std::fs::read_to_string(&path).expect("source is readable");
