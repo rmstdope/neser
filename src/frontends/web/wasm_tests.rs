@@ -1204,14 +1204,20 @@ fn recorded_gb_run(frames: usize) -> Vec<u8> {
 #[wasm_bindgen_test]
 fn gb_autorun_records_the_pressed_buttons_from_power_on() {
     let bytes = recorded_gb_run(301);
-    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(file["frames"][0]["player1"], 0x08, "Start is bit 3");
-    assert_eq!(file["frames"][0]["repeat"], 301);
-    let checkpoints = file["checkpoints"].as_array().unwrap();
+    assert!(
+        bytes.starts_with(crate::platform::autorun::BINARY_MAGIC),
+        "saved in binary"
+    );
+    let file = crate::wasm_autorun::parse_autorun_bytes(&bytes).unwrap();
+    assert_eq!(file.frames.len(), 301);
+    assert!(
+        file.frames.iter().all(|f| f.player1 == 0x08),
+        "Start is bit 3"
+    );
+    let checkpoints = &file.checkpoints;
     assert_eq!(checkpoints.len(), 2, "one at frame 299 and one at the end");
-    assert_eq!(checkpoints[0]["frame_index"], 299);
-    let state: Vec<u8> = serde_json::from_value(checkpoints[0]["state_bytes"].clone()).unwrap();
-    let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+    assert_eq!(checkpoints[0].frame_index, 299);
+    let state: serde_json::Value = serde_json::from_slice(&checkpoints[0].state_bytes).unwrap();
     assert_eq!(
         state["bus"]["bus_type"], "Dmg",
         "the state names its console"
@@ -1280,10 +1286,9 @@ fn gb_autorun_keep_recording_records_the_player_after_the_run() {
         0,
         "once the run is over the player's own buttons drive the game"
     );
-    let file: serde_json::Value = serde_json::from_slice(&gb.stop_autorun()).unwrap();
-    assert_eq!(file["frames"][0]["player1"], 0x08);
-    assert_eq!(file["frames"][0]["repeat"], 2);
-    assert_eq!(file["frames"][1]["player1"], 0);
+    let file = crate::wasm_autorun::parse_autorun_bytes(&gb.stop_autorun()).unwrap();
+    let inputs: Vec<u8> = file.frames.iter().map(|f| f.player1).collect();
+    assert_eq!(&inputs[..3], [0x08, 0x08, 0]);
 }
 
 /// A game whose picture follows the joypad: it selects the action buttons and writes what it reads
@@ -1348,11 +1353,16 @@ fn gb_autorun_replay_matches_every_checkpoint_of_the_recording() {
 #[wasm_bindgen_test]
 fn gb_autorun_a_replay_of_other_input_is_caught_at_its_checkpoints() {
     // The check above can fail: the same run with B never pressed no longer matches.
-    let mut file: serde_json::Value = serde_json::from_slice(&recorded_input_run(false)).unwrap();
-    for frame in file["frames"].as_array_mut().unwrap() {
-        frame["player1"] = serde_json::json!(1);
+    let mut file = crate::wasm_autorun::parse_autorun_bytes(&recorded_input_run(false)).unwrap();
+    for frame in &mut file.frames {
+        frame.player1 = 1;
     }
-    let bytes = serde_json::to_vec(&file).unwrap();
+    let bytes = crate::platform::autorun::autorun_to_bytes(
+        &file,
+        crate::platform::autorun::AutorunFormat::Binary,
+        None,
+    )
+    .unwrap();
     assert!(replay_input_run(&bytes, -1, false).1 > 0);
 }
 

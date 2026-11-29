@@ -569,7 +569,7 @@ mod tests {
     use super::*;
     use crate::gb::GameBoy;
     use crate::platform::app_context::AppContext;
-    use crate::platform::autorun::CHECKPOINT_INTERVAL_FRAMES;
+    use crate::platform::autorun::{AutorunFile, AutorunFormat, CHECKPOINT_INTERVAL_FRAMES};
     use crate::platform::frontend_toasts::cartridge_load_toast_message;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -849,16 +849,30 @@ mod tests {
         (state.crc_mismatches(), state.total_checkpoints_verified())
     }
 
+    /// A run's file read back, in either form.
+    fn run_file(run: &[u8]) -> AutorunFile {
+        crate::platform::autorun::autorun_from_bytes(run, None).expect("a run")
+    }
+
+    /// `run` changed by `edit`, saved again in the binary form the web writes.
+    fn edited_run(run: &[u8], edit: impl FnOnce(&mut AutorunFile)) -> Vec<u8> {
+        let mut file = run_file(run);
+        edit(&mut file);
+        crate::platform::autorun::autorun_to_bytes(&file, AutorunFormat::Binary, None)
+            .expect("encodes")
+    }
+
     fn checkpoint_state(run: &[u8], checkpoint: usize) -> Vec<u8> {
-        let file: serde_json::Value = serde_json::from_slice(run).expect("json");
-        serde_json::from_value(file["checkpoints"][checkpoint]["state_bytes"].clone())
-            .expect("state bytes")
+        run_file(run).checkpoints[checkpoint].state_bytes.clone()
     }
 
     fn last_checkpoint_state(run: &[u8]) -> Vec<u8> {
-        let file: serde_json::Value = serde_json::from_slice(run).expect("json");
-        let last = file["checkpoints"].as_array().expect("checkpoints").len() - 1;
-        checkpoint_state(run, last)
+        run_file(run)
+            .checkpoints
+            .last()
+            .expect("checkpoints")
+            .state_bytes
+            .clone()
     }
 
     #[test]
@@ -880,11 +894,11 @@ mod tests {
 
     #[test]
     fn a_replay_from_power_on_of_a_run_whose_last_state_is_empty_powers_on_nothing() {
-        let mut file: serde_json::Value = serde_json::from_slice(&record(3)).expect("json");
-        for checkpoint in file["checkpoints"].as_array_mut().expect("checkpoints") {
-            checkpoint["state_bytes"] = serde_json::json!([]);
-        }
-        let run = serde_json::to_vec(&file).expect("json");
+        let run = edited_run(&record(3), |file| {
+            for checkpoint in &mut file.checkpoints {
+                checkpoint.state_bytes.clear();
+            }
+        });
         let mut web = loaded_fake();
         web.load_autorun_playback(&run, None, false).expect("plays");
         assert!(web.core().powered_on_as.is_empty());
@@ -967,9 +981,7 @@ mod tests {
 
     #[test]
     fn a_replay_that_plays_differently_is_caught_at_its_checkpoint() {
-        let mut run: serde_json::Value = serde_json::from_slice(&record(4)).expect("json");
-        run["checkpoints"][0]["screen_crc"] = serde_json::json!(0);
-        let run = serde_json::to_vec(&run).expect("json");
+        let run = edited_run(&record(4), |file| file.checkpoints[0].screen_crc = 0);
         let mut web = loaded_fake();
         web.load_autorun_playback(&run, None, false).expect("plays");
         assert_eq!(replay_to_the_end(&mut web), (1, 1));
@@ -1167,9 +1179,9 @@ mod tests {
 
     #[test]
     fn a_state_the_core_cannot_restore_arms_nothing() {
-        let mut run: serde_json::Value = serde_json::from_slice(&record(2)).expect("json");
-        run["checkpoints"][0]["state_bytes"] = serde_json::json!([1, 2, 3]);
-        let run = serde_json::to_vec(&run).expect("json");
+        let run = edited_run(&record(2), |file| {
+            file.checkpoints[0].state_bytes = vec![1, 2, 3];
+        });
         let mut web = loaded_fake();
         assert!(web.load_autorun_playback(&run, Some(0), false).is_err());
         assert!(!web.is_autorun_active());
@@ -1273,8 +1285,7 @@ mod tests {
             .set_pixel(17, 2, 0x21, 0x42, 0x63);
         web.start_autorun_recording();
         let run = web.stop_autorun();
-        let file: serde_json::Value = serde_json::from_slice(&run).expect("json");
-        let crc = file["checkpoints"][0]["screen_crc"].as_u64().expect("crc") as u32;
+        let crc = run_file(&run).checkpoints[0].screen_crc;
         assert_eq!(crc, Emulator::screen_crc32(web.core()));
         let cropped = web.core().get_screen_buffer().cropped_snapshot(0, 8);
         assert_ne!(
@@ -1282,6 +1293,64 @@ mod tests {
             crate::platform::autorun::crc32(&cropped),
             "the row is outside the crop"
         );
+    }
+
+    /// An NES run recorded on the web of `frames` frames, with the real core's save states.
+    fn nes_web_recording(frames: usize) -> Vec<u8> {
+        let app_context = Rc::new(RefCell::new(AppContext::new_with_config(
+            crate::nes::console::Config::default(),
+        )));
+        let mut web = WebConsole::new(crate::nes::console::Nes::new(app_context));
+        web.start_autorun_recording();
+        for _ in 0..frames {
+            web.autorun.as_mut().expect("recording").record_frame(0, 0);
+        }
+        let state = web.checkpoint_state();
+        web.autorun
+            .as_mut()
+            .expect("recording")
+            .record_checkpoint(0x5A5A, state);
+        web.stop_autorun()
+    }
+
+    #[test]
+    fn an_nes_web_run_is_much_smaller_than_the_old_pretty_json() {
+        let run = nes_web_recording(CHECKPOINT_INTERVAL_FRAMES as usize);
+        let file = run_file(&run);
+        let old = crate::platform::autorun::autorun_to_bytes(&file, AutorunFormat::Json, None)
+            .expect("encodes");
+        assert!(
+            run.len() * 5 < old.len(),
+            "binary {} bytes against {} as JSON",
+            run.len(),
+            old.len()
+        );
+    }
+
+    #[test]
+    fn a_web_run_saved_next_to_the_game_loads_in_the_desktop_loader() {
+        let run = nes_web_recording(CHECKPOINT_INTERVAL_FRAMES as usize + 5);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("Zelda.autorun");
+        std::fs::write(&path, &run).expect("download");
+        let desktop = crate::platform::autorun::load_autorun_file(&path, None).expect("loads");
+        assert_eq!(desktop, run_file(&run));
+        assert_eq!(desktop.checkpoints.len(), 2);
+    }
+
+    #[test]
+    fn a_run_the_desktop_saved_replays_on_the_web() {
+        let file = run_file(&record(CHECKPOINT_INTERVAL_FRAMES as usize + 3));
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("Zelda.autorun");
+        crate::platform::autorun::save_autorun_file(&path, &file, AutorunFormat::Binary, None)
+            .expect("the desktop saves");
+        let desktop_run = std::fs::read(&path).expect("read");
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&desktop_run, Some(0), false)
+            .expect("plays from its checkpoint");
+        assert_eq!(web.autorun_frame_index(), CHECKPOINT_INTERVAL_FRAMES);
+        assert_eq!(replay_to_the_end(&mut web).0, 0, "no checkpoint differs");
     }
 
     #[test]
@@ -1459,24 +1528,17 @@ mod tests {
 
     #[test]
     fn a_gba_run_records_the_shoulder_buttons_in_the_second_byte_as_the_desktop_does() {
-        let file: serde_json::Value = serde_json::from_slice(gba_recording()).expect("json");
-        let frames: u64 = file["frames"]
-            .as_array()
-            .unwrap()
+        let file = run_file(gba_recording());
+        assert_eq!(file.frames.len(), GBA_FRAMES);
+        // One run-length entry per press: L held, then R held.
+        let shoulders: Vec<u8> = crate::platform::autorun::encode_rle_frames(&file.frames)
             .iter()
-            .map(|f| f["repeat"].as_u64().unwrap())
-            .sum();
-        assert_eq!(frames, GBA_FRAMES as u64);
-        let shoulders: Vec<u64> = file["frames"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|f| f["player2"].as_u64().unwrap())
+            .map(|f| f.player2)
             .filter(|&p2| p2 != 0)
             .collect();
         assert_eq!(shoulders, [0b01, 0b10], "L, then R");
         assert!(
-            file["checkpoints"].as_array().unwrap().len() >= 3,
+            file.checkpoints.len() >= 3,
             "two interval checkpoints and a last one"
         );
     }
@@ -1519,12 +1581,10 @@ mod tests {
     /// A run of one interval checkpoint and a final one, with checkpoint 0's state packed and
     /// the final one's `last` (a damaged packed state, say).
     fn run_with_packed_first_checkpoint(last: &[u8]) -> Vec<u8> {
-        let mut run: serde_json::Value =
-            serde_json::from_slice(&record(CHECKPOINT_INTERVAL_FRAMES as usize + 7)).expect("json");
-        let first = checkpoint_state(&serde_json::to_vec(&run).unwrap(), 0);
-        run["checkpoints"][0]["state_bytes"] = serde_json::json!(pack_state(&first));
-        run["checkpoints"][1]["state_bytes"] = serde_json::json!(last);
-        serde_json::to_vec(&run).expect("json")
+        edited_run(&record(CHECKPOINT_INTERVAL_FRAMES as usize + 7), |file| {
+            file.checkpoints[0].state_bytes = pack_state(&file.checkpoints[0].state_bytes);
+            file.checkpoints[1].state_bytes = last.to_vec();
+        })
     }
 
     #[test]
