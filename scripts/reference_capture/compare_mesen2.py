@@ -25,6 +25,10 @@ The confounds it removes, each paid for by an earlier comparison:
 * Region (nr-f6o). NESER's ``Hardware:`` line, printed with every comparison, names the region
   it picked.
 
+One difference it keeps on purpose: NESER delays an NMI that arrives in a taken same-page
+branch's second cycle (NESdev), Mesen2 does not (nr-046). On a NES ROM that differs, rerun with
+``--neser-arg=--nes-debug-nmi-rule=mesen2`` first: a match then is that difference (nr-dt39).
+
 Mesen2 needs ``"AllowIoOsAccess": true`` in its ``settings.json`` (see README.md); without it
 the capture script prints one ``ERROR:`` line, which this command passes on.
 """

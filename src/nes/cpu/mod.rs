@@ -5,6 +5,7 @@ mod dma;
 mod master_clock;
 pub mod opcode;
 
+pub use cpu::BranchNmiRule;
 pub use cpu::Cpu;
 pub use cpu::CpuState;
 pub use cpu::InterruptKind;

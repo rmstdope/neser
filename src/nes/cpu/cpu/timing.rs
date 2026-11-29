@@ -68,6 +68,10 @@ impl Cpu {
         // Some edge cases require skipping latching for a single cycle.
         if self.skip_interrupt_latch_this_cycle {
             self.skip_interrupt_latch_this_cycle = false;
+            // Mesen2 skips only the IRQ latch here (nr-046); a debug switch (nr-dt39).
+            if self.branch_nmi_rule == BranchNmiRule::Mesen2 {
+                self.latch_nmi_line();
+            }
         } else {
             self.end_cpu_cycle_latch_interrupt_lines();
         }
