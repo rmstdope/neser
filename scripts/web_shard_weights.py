@@ -25,15 +25,19 @@ SPECS = "web/integration/specs/*.integration.spec.ts"
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PASSED = re.compile(
-    r"✓\s+\d+\s+(?P<id>web/integration/specs/\S+:\d+:\d+ › .*?)(?: \(retry #\d+\))?"
+    r"✓\s+\d+\s+(?P<file>web/integration/specs/\S+?):\d+:\d+(?P<title> › .*?)(?: \(retry #\d+\))?"
     r" \((?P<value>[\d.]+)(?P<unit>ms|s|m)\)\s*$"
 )
-LISTED = re.compile(r"^\s+(web/integration/specs/\S+:\d+:\d+ › .*\S)\s*$")
+LISTED = re.compile(r"^\s+(?P<file>web/integration/specs/\S+?):\d+:\d+(?P<title> › .*\S)\s*$")
 UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0}
 
 
 def parse_durations(logs: Iterable[Iterable[str]]) -> dict[str, float]:
-    """Each passing test's duration in seconds, keyed by its id, averaged over every log."""
+    """Each passing test's duration in seconds, keyed by its id, averaged over every log.
+
+    An id is the spec file and the title path, without the line and column, so a measurement
+    survives an edit that moves a test; Playwright refuses two tests of one title in one file.
+    """
 
     seen: dict[str, list[float]] = {}
     for log in logs:
@@ -41,14 +45,14 @@ def parse_durations(logs: Iterable[Iterable[str]]) -> dict[str, float]:
             match = PASSED.search(ANSI.sub("", line))
             if match:
                 seconds = float(match["value"]) * UNIT_SECONDS[match["unit"]]
-                seen.setdefault(match["id"], []).append(seconds)
+                seen.setdefault(match["file"] + match["title"], []).append(seconds)
     return {test: sum(times) / len(times) for test, times in seen.items()}
 
 
 def list_ids(output: str) -> list[str]:
-    """The test ids in the output of ``playwright test --list``."""
+    """The test ids, as ``parse_durations`` keys them, in the output of ``playwright test --list``."""
 
-    return [match[1] for match in map(LISTED.match, output.splitlines()) if match]
+    return [match["file"] + match["title"] for match in map(LISTED.match, output.splitlines()) if match]
 
 
 def best_cut(total_tests: int, shard_one: Callable[[int], float]) -> int:
