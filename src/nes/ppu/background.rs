@@ -77,6 +77,12 @@ impl Background {
         self.fetch_address.take().unwrap_or(v)
     }
 
+    /// The address `take_fetch_address` will hand the fetch, without taking it: what the
+    /// fetch puts on the bus (nr-42pa).
+    pub fn fetch_address(&self, v: u16) -> u16 {
+        self.fetch_address.unwrap_or(v)
+    }
+
     // Debug: Get shift register state
     // pub fn debug_shift_registers(&self) -> (u16, u16) {
     //     (self.bg_pattern_shift_lo, self.bg_pattern_shift_hi)

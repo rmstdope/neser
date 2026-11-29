@@ -63,7 +63,7 @@ pub use hardware_type::HardwareType;
 #[allow(unused_imports)]
 pub use ines::{ConsoleType, InesHeader, NametableLayout, ParsedRom, RomParseError, TimingMode};
 #[allow(unused_imports)]
-pub use mapper::{Mapper, MapperCapabilities, MapperContext};
+pub use mapper::{Mapper, MapperCapabilities, MapperContext, PpuBusAccess};
 #[allow(unused_imports)]
 pub use mapper_templates::{DualBank32Mapper, SimpleBankedPrgMapper, SimpleFixedPrgMapper};
 #[allow(unused_imports)]
