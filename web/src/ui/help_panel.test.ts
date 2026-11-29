@@ -104,21 +104,21 @@ describe("renderPad", () => {
 
     it("Given the NES's first player, When the pad is drawn, Then every button shows its key", () => {
         const pad = document.createElement("div");
-        renderPad(pad, "W/A/S/D: D-Pad\nR: A\nT: B\n4: Select\n5: Start");
+        renderPad(pad, "W/A/S/D: D-Pad\nR: B\nT: A\n4: Select\n5: Start");
         expect(keysOf(pad, "D-Pad")).toEqual(["W", "A", "S", "D"]);
-        expect(keysOf(pad, "A")).toEqual(["R"]);
-        expect(keysOf(pad, "B")).toEqual(["T"]);
+        expect(keysOf(pad, "A")).toEqual(["T"]);
+        expect(keysOf(pad, "B")).toEqual(["R"]);
         expect(keysOf(pad, "Select")).toEqual(["4"]);
         expect(keysOf(pad, "Start")).toEqual(["5"]);
         expect(pad.querySelector('[data-button="X"]')).toBeNull();
         expect(pad.dataset.layout).toBe("two-button");
         expect(pad.querySelector('[data-button="A"]')!.getAttribute("role")).toBe("img");
-        expect(pad.querySelector('[data-button="A"]')!.getAttribute("aria-label")).toBe("A: R");
+        expect(pad.querySelector('[data-button="A"]')!.getAttribute("aria-label")).toBe("A: T");
     });
 
     it("Given a player with a gamepad, When the pad is drawn, Then one Gamepad label replaces the keys on every button", () => {
         const pad = document.createElement("div");
-        renderPad(pad, "W/A/S/D: D-Pad\nR: A\nT: B\n4: Select\n5: Start", true);
+        renderPad(pad, "W/A/S/D: D-Pad\nR: B\nT: A\n4: Select\n5: Start", true);
         for (const button of ["D-Pad", "A", "B", "Select", "Start"]) expect(keysOf(pad, button), button).toEqual([]);
         expect([...pad.querySelectorAll(".pad-gamepad kbd")].map((k) => k.textContent)).toEqual(["Gamepad"]);
         expect(pad.querySelector('[data-button="A"]')!.getAttribute("aria-label")).toBe("A: Gamepad");
@@ -157,8 +157,8 @@ describe("renderPadKeyList", () => {
         renderPadKeyList(list, helpPadKeys("nes", 0));
         expect(rows(list)).toEqual([
             ["D-Pad", "W A S D"],
-            ["A", "R"],
-            ["B", "T"],
+            ["B", "R"],
+            ["A", "T"],
             ["Select", "4"],
             ["Start", "5"],
         ]);
@@ -173,7 +173,7 @@ describe("renderPadKeyList", () => {
     it("Given the GBA, When the list is drawn, Then it has the shoulders and no X or Y", () => {
         const list = document.createElement("div");
         renderPadKeyList(list, helpPadKeys("gba", 0));
-        expect(rows(list).map(([label]) => label)).toEqual(["D-Pad", "A", "B", "L", "R", "Select", "Start"]);
+        expect(rows(list).map(([label]) => label)).toEqual(["D-Pad", "B", "A", "L", "R", "Select", "Start"]);
     });
 
     it("Given the NES's second player, When the list is drawn, Then the D-Pad row carries all four of its keys", () => {

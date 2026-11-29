@@ -119,7 +119,10 @@ async function connected() {
     joinEnd = new End();
     hostEnd.other = joinEnd;
     joinEnd.other = hostEnd;
-    starts = [];
+    // This test's sessions record into this test's array, so a test that overran its timeout and
+    // kept running can never put a start into the next test's (nr-qymp).
+    const mine: typeof starts = [];
+    starts = mine;
     checkGame = async () => 0;
     confirmStart = () => true;
     const signaling = liaisonRoom();
@@ -128,14 +131,14 @@ async function connected() {
         links: linksTo(hostEnd),
         build: BUILD,
         confirmStart: (g) => confirmStart(g),
-        onStart: (start) => starts.push({ side: "host", at: performance.now(), start }),
+        onStart: (start) => mine.push({ side: "host", at: performance.now(), start }),
     });
     join = createNetplaySession({
         signaling,
         links: linksTo(joinEnd),
         build: BUILD,
         checkGame: (g) => checkGame(g),
-        onStart: (start) => starts.push({ side: "join", at: performance.now(), start }),
+        onStart: (start) => mine.push({ side: "join", at: performance.now(), start }),
     });
     host.host();
     await settle();
@@ -151,11 +154,16 @@ async function connected() {
     expect(join.view().phase).toBe("connected");
 }
 
-/** Moves the clock in small steps, letting the async checks run between them. */
+/**
+ * Moves the clock in small steps, letting the async checks run between them. Only microtasks are
+ * flushed between steps: everything the sessions wait on is a fake timer or a promise, and a real
+ * macrotask per step (`settle`) made a long `run` take seconds of wall time on a loaded machine,
+ * past the test timeout (nr-qymp).
+ */
 async function run(ms: number) {
     for (let t = 0; t < ms; t += ONE_WAY_MS) {
         await vi.advanceTimersByTimeAsync(ONE_WAY_MS);
-        await settle();
+        for (let i = 0; i < 20; i++) await Promise.resolve();
     }
 }
 

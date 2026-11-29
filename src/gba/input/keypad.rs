@@ -120,8 +120,8 @@ impl Keypad {
     ///
     /// Bit layout: A=0, B=1, Select=2, Start=3, Up=4, Down=5, Left=6,
     /// Right=7. The 8-bit return value cannot represent the GBA-only
-    /// `L` and `R` shoulder buttons; those remain accessible via
-    /// [`Self::set_button`].
+    /// `L` and `R` shoulder buttons; those are read through
+    /// [`Self::get_shoulder_states`].
     pub fn get_states(&self) -> u8 {
         let actions = (self.pressed & 0x000F) as u8; // A,B,Sel,Start
         let right = ((self.pressed >> 4) & 1) as u8;
@@ -151,6 +151,23 @@ impl Keypad {
         // Preserve L (bit 9) / R (bit 8).
         let lr = self.pressed & 0x0300;
         self.pressed = actions | (right << 4) | (left << 5) | (up << 6) | (down << 7) | lr;
+        self.update_irq(ic);
+    }
+
+    /// Return the shoulder buttons as a bitmask: bit 0 = L, bit 1 = R
+    /// (button ids 8 and 9). This is the byte an autorun recording keeps
+    /// in its otherwise unused second-player slot.
+    pub fn get_shoulder_states(&self) -> u8 {
+        let r = ((self.pressed >> 8) & 1) as u8;
+        let l = ((self.pressed >> 9) & 1) as u8;
+        l | (r << 1)
+    }
+
+    /// Bulk-set L (bit 0) and R (bit 1), preserving the other eight buttons.
+    pub fn set_shoulder_states(&mut self, state: u8, ic: &mut InterruptController) {
+        let l = (state & 1) as u16;
+        let r = ((state >> 1) & 1) as u16;
+        self.pressed = (self.pressed & 0x00FF) | (r << 8) | (l << 9);
         self.update_irq(ic);
     }
 

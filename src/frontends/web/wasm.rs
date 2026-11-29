@@ -9,10 +9,8 @@ use crate::nes::frontend_toasts::{
 };
 use crate::nes::input::{Button, ControllerType, SnesButton};
 use crate::platform::app_context::{AppContext, SharedAppContext};
-use crate::platform::autorun::crc32;
 use crate::platform::frontend_toasts::gamepad_init_toast_message as shared_gamepad_init_toast_message;
 use crate::platform::rom_extensions::{ROM_EXTENSIONS, console_key};
-use crate::wasm_autorun::WebAutorun;
 use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,12 +25,6 @@ pub struct WasmNes {
     debugger_paused: bool,
     /// Stateful debugger view state for disassembly window persistence.
     debugger_view_state: DebuggerViewState,
-    /// The run being recorded or replayed, if any.
-    autorun: WebAutorun,
-    /// Bitmask of currently pressed buttons on controller 1 (for autorun recording).
-    controller1_buttons: u8,
-    /// Bitmask of currently pressed buttons on controller 2 (for autorun recording).
-    controller2_buttons: u8,
     /// Pre-allocated RGBA frame buffer; reused every frame to avoid per-frame heap allocation.
     frame_rgba_buffer: Vec<u8>,
 }
@@ -47,11 +39,13 @@ impl Default for WasmNes {
 
 #[wasm_bindgen]
 impl WasmNes {
+    /// Runs one frame, unless the debugger holds the game: a held frame is neither run nor
+    /// replayed nor recorded.
     fn run_until_frame_ready(&mut self) {
         if self.debugger_paused {
             return;
         }
-        self.web.core_mut().run_one_frame();
+        self.web.run_frame_with(|nes| nes.run_one_frame());
     }
 
     fn overscan(&self) -> (u32, u32) {
@@ -72,9 +66,6 @@ impl WasmNes {
             app_context,
             debugger_paused: false,
             debugger_view_state: DebuggerViewState::default(),
-            autorun: WebAutorun::default(),
-            controller1_buttons: 0,
-            controller2_buttons: 0,
             frame_rgba_buffer: Vec::new(),
         }
     }
@@ -192,185 +183,15 @@ impl WasmNes {
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
 
-        // ── Autorun pre-frame: the run's input replaces the player's while it replays ──
-        if let Some(frame) = self.autorun.begin_frame() {
-            self.inject_autorun_buttons(frame.player1, frame.player2);
-        }
-
         self.run_until_frame_ready();
-
-        if self.autorun.is_active() {
-            // Autorun path: compute CRC from RGB for compatibility with existing recordings.
-            let rgb = self.web.core().get_screen_buffer().cropped_snapshot(h, v);
-            let screen_crc = crc32(&rgb);
-
-            // ── Autorun post-frame: record or verify, with a checkpoint when one is due ──
-            let core = self.web.core();
-            self.autorun.end_frame(
-                screen_crc,
-                self.controller1_buttons,
-                self.controller2_buttons,
-                || core.save_state().to_bytes().unwrap_or_default(),
-            );
-
-            // Fill pre-alloc buffer from the already-computed RGB snapshot.
-            Self::fill_rgba_buffer_from_rgb(&rgb, &mut self.frame_rgba_buffer);
-        } else {
-            // Fast path: write crop + RGB→RGBA directly into the pre-alloc buffer.
-            // No intermediate Vec is allocated.
-            self.web.core().get_screen_buffer().write_cropped_rgba_into(
-                h,
-                v,
-                &mut self.frame_rgba_buffer,
-            );
-        }
+        self.web.core().get_screen_buffer().write_cropped_rgba_into(
+            h,
+            v,
+            &mut self.frame_rgba_buffer,
+        );
 
         // SAFETY: see doc comment on this function.
         unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) }
-    }
-
-    /// Fill `out` with RGBA8888 data derived from a packed RGB888 slice.
-    /// `out` is resized to `rgb.len() / 3 * 4` bytes.  Alpha is always `0xFF`.
-    fn fill_rgba_buffer_from_rgb(rgb: &[u8], out: &mut Vec<u8>) {
-        let pixel_count = rgb.len() / 3;
-        let required = pixel_count * 4;
-        if out.len() != required {
-            out.resize(required, 0xFF);
-        }
-        for i in 0..pixel_count {
-            let src = i * 3;
-            let dst = i * 4;
-            out[dst] = rgb[src];
-            out[dst + 1] = rgb[src + 1];
-            out[dst + 2] = rgb[src + 2];
-            out[dst + 3] = 0xFF;
-        }
-    }
-
-    /// Inject controller buttons directly into the NES without affecting tracking bitmasks.
-    fn inject_autorun_buttons(&mut self, controller1: u8, controller2: u8) {
-        for bit in 0..8u8 {
-            let btn = match bit {
-                0 => Button::A,
-                1 => Button::B,
-                2 => Button::Select,
-                3 => Button::Start,
-                4 => Button::Up,
-                5 => Button::Down,
-                6 => Button::Left,
-                _ => Button::Right,
-            };
-            self.web
-                .core_mut()
-                .set_button(1, btn, controller1 & (1 << bit) != 0);
-            self.web
-                .core_mut()
-                .set_button(2, btn, controller2 & (1 << bit) != 0);
-        }
-    }
-
-    /// Start autorun recording mode.
-    ///
-    /// Call before `load_rom`.  Every subsequent frame rendered by `render_frame_rgba`
-    /// will be recorded.  Retrieve the recording with `stop_autorun`.
-    #[wasm_bindgen]
-    pub fn start_autorun_recording(&mut self) {
-        self.autorun.start_recording();
-    }
-
-    /// Load an autorun file for playback (or extend-recording).
-    ///
-    /// # Arguments
-    /// * `bytes`          – JSON-serialized AutorunFile bytes.
-    /// * `checkpoint_idx` – 0-based checkpoint to seek to, or -1 for "from beginning".
-    /// * `extend`         – `true` to play back and then continue recording.
-    ///
-    /// Returns the save-state bytes that the caller must restore before running the
-    /// first frame.  Returns an empty slice when no restore is needed.
-    #[wasm_bindgen]
-    pub fn load_autorun_playback(
-        &mut self,
-        bytes: &[u8],
-        checkpoint_idx: i32,
-        extend: bool,
-    ) -> Result<Vec<u8>, JsValue> {
-        self.autorun
-            .load_playback(bytes, checkpoint_idx, extend)
-            .map_err(|e| JsValue::from_str(&e))
-    }
-
-    /// Finalize autorun recording and return the serialized file bytes.
-    ///
-    /// Appends a final checkpoint with the current screen CRC and emulator state,
-    /// then clears the autorun state.  The returned bytes can be offered to the user
-    /// as a browser download.
-    ///
-    /// Returns an empty `Vec` if no recording is active.
-    #[wasm_bindgen]
-    pub fn stop_autorun(&mut self) -> Vec<u8> {
-        if !self.autorun.is_recording() {
-            self.autorun.clear();
-            return Vec::new();
-        }
-        let screen_crc = {
-            let (h, v) = self.overscan();
-            let rgb = self.web.core().get_screen_buffer().cropped_snapshot(h, v);
-            crc32(&rgb)
-        };
-        let save_state_bytes = self.web.core().save_state().to_bytes().unwrap_or_default();
-        self.autorun.stop(screen_crc, save_state_bytes)
-    }
-
-    /// Clear any active autorun state without finalizing a recording.
-    #[wasm_bindgen]
-    pub fn clear_autorun(&mut self) {
-        self.autorun.clear();
-    }
-
-    /// Returns `true` if an autorun (recording or playback) is currently active.
-    #[wasm_bindgen]
-    pub fn is_autorun_active(&self) -> bool {
-        self.autorun.is_active()
-    }
-
-    /// Returns `true` if the emulator is currently recording an autorun.
-    #[wasm_bindgen]
-    pub fn autorun_is_recording(&self) -> bool {
-        self.autorun.is_recording()
-    }
-
-    /// Returns `true` if the emulator is currently playing back an autorun.
-    #[wasm_bindgen]
-    pub fn autorun_is_playback(&self) -> bool {
-        self.autorun.is_playback()
-    }
-
-    /// Returns `true` when pure playback has exhausted all recorded frames.
-    ///
-    /// The JavaScript layer should call this after each `render_frame_rgba` and
-    /// stop emulation when it returns `true`.
-    #[wasm_bindgen]
-    pub fn autorun_playback_finished(&self) -> bool {
-        self.autorun.playback_finished()
-    }
-
-    /// Returns `true` while the run's own input is being played: pure playback, or an
-    /// extend still inside the recorded part. The web Record chip says Replaying exactly then.
-    #[wasm_bindgen]
-    pub fn autorun_is_replaying(&self) -> bool {
-        self.autorun.is_replaying()
-    }
-
-    /// Frames of the run played or recorded so far, in any mode (0 with no run).
-    #[wasm_bindgen]
-    pub fn autorun_frame_index(&self) -> u32 {
-        self.autorun.frame_index()
-    }
-
-    /// The run's length in frames: what was recorded so far, or the loaded run's length.
-    #[wasm_bindgen]
-    pub fn autorun_total_frames(&self) -> u32 {
-        self.autorun.total_frames()
     }
 
     /// Returns the display width in pixels after overscan removal.
@@ -407,20 +228,7 @@ impl WasmNes {
             _ => return, // Invalid button, ignore
         };
         self.web
-            .core_mut()
-            .set_button(controller, nes_button, pressed);
-
-        // Track button state bitmask for autorun recording
-        let bitmask = match controller {
-            1 => &mut self.controller1_buttons,
-            2 => &mut self.controller2_buttons,
-            _ => return,
-        };
-        if pressed {
-            *bitmask |= 1 << button;
-        } else {
-            *bitmask &= !(1 << button);
-        }
+            .with_player_pads(|nes| nes.set_button(controller, nes_button, pressed));
     }
 
     /// Insert a coin into VS System coin slot 0 or 1: the coin line pulses for four
@@ -459,9 +267,11 @@ impl WasmNes {
             _ => return false,
         };
 
-        self.web
-            .core_mut()
-            .set_snes_button(controller, snes_button, pressed)
+        let mut supported = false;
+        self.web.with_player_pads(|nes| {
+            supported = nes.set_snes_button(controller, snes_button, pressed);
+        });
+        supported
     }
 
     #[wasm_bindgen]
@@ -1132,7 +942,7 @@ mod tests {
         // WasmNes::set_button and the GB/GBA/SNES set_button take platform ids.
         assert_eq!(row("w", "nes", "pad")[0].button, 4);
         assert_eq!(row("y", "snes", "pad")[0].button, 10); // X
-        assert_eq!(row("b", "gba", "pad")[0].button, 9); // R
+        assert_eq!(row("e", "gba", "pad")[0].button, 9); // R
         // WasmNes::set_snes_button takes its own order: 0=B, 1=Y, …, 8=A, 9=X, 10=L, 11=R.
         assert_eq!(row("r", "nes", "snesPad")[0].button, 0); // B
         assert_eq!(row("t", "nes", "snesPad")[0].button, 8); // A
@@ -1295,7 +1105,7 @@ mod tests {
     #[test]
     fn a_panel_key_changed_only_in_consoles_ts_is_named() {
         let source = consoles_ts();
-        let doctored = source.replacen("R: A\\nT: B", "R: B\\nT: A", 1);
+        let doctored = source.replacen("R: B\\nT: A\\n4", "R: A\\nT: B\\n4", 1);
         assert_ne!(doctored, source, "the NES player 1 string moved");
         let report = panel_mismatches(&doctored, &web_key_binding_rows()).join("\n");
         assert!(report.contains("nes player 1"), "{report}");
@@ -1377,6 +1187,40 @@ mod tests {
             .nes
             .expansion_port = crate::nes::console::ExpansionPort::Playchoice10;
         assert_eq!(wasm.get_expansion_port(), "playchoice10");
+    }
+
+    /// nr-r1ki: a frame the debugger holds does not run, so a run neither replays nor records
+    /// it; before, each held frame still took a frame of the replay and recorded one.
+    #[test]
+    fn a_frame_the_debugger_holds_is_not_part_of_the_run() {
+        let mut rom = vec![0u8; 16 + 16384 + 8192];
+        rom[0..4].copy_from_slice(b"NES\x1A");
+        rom[4] = 1; // 1 * 16KB PRG
+        rom[5] = 1; // 1 * 8KB CHR
+        let mut wasm = WasmNes::new();
+        let cart = Cartridge::load_from_file(&rom, "nrom.nes", None).expect("the ROM loads");
+        wasm.web.core_mut().insert_cartridge(cart);
+        wasm.web.core_mut().reset(true);
+        wasm.web.start_autorun_recording();
+
+        wasm.debugger_open();
+        wasm.run_until_frame_ready();
+        assert_eq!(wasm.web.autorun_frame_index(), 0, "held: nothing recorded");
+        wasm.debugger_continue();
+        wasm.run_until_frame_ready();
+        assert_eq!(wasm.web.autorun_frame_index(), 1);
+
+        let run = wasm.web.stop_autorun();
+        wasm.web.core_mut().reset(true);
+        wasm.web
+            .load_autorun_playback(&run, None, false)
+            .expect("plays");
+        wasm.debugger_open();
+        wasm.run_until_frame_ready();
+        assert_eq!(wasm.web.autorun_frame_index(), 0, "held: nothing replayed");
+        wasm.debugger_continue();
+        wasm.run_until_frame_ready();
+        assert!(wasm.web.autorun_playback_finished());
     }
 
     /// nr-use, failed on web: Vs. Duck Hunt needs a coin, and key 6 inserts one on desktop.

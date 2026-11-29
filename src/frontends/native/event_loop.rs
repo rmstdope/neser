@@ -446,13 +446,10 @@ impl NativeEventLoop {
             let (state, pending) =
                 AutorunState::new(mode, rom_path, overwrite, extend, from_checkpoint, format)?;
             if let Some(restore) = pending {
-                let save_state =
-                    crate::nes::console::SaveState::from_bytes(&restore.state_bytes)
-                        .map_err(|e| format!("Failed to deserialize checkpoint state: {e}"))?;
-                if let Some(nes) = self.console.as_nes_mut() {
-                    nes.load_state(&save_state)
-                        .map_err(|e| format!("Failed to restore checkpoint state: {e}"))?;
-                }
+                // Each console reads its own checkpoint state format.
+                self.console
+                    .load_state_bytes(&restore.state_bytes)
+                    .map_err(|e| format!("Failed to restore checkpoint state: {e}"))?;
             }
             self.autorun_state = Some(state);
         }
@@ -589,6 +586,12 @@ impl NativeEventLoop {
     /// Run in headless mode (no window, no GL, no audio). Returns when playback
     /// finishes or recording is interrupted.
     pub fn run_headless(mut self) -> Result<(), String> {
+        self.run_headless_frames()
+    }
+
+    /// The headless loop itself, borrowing the loop so a test can read the
+    /// autorun result once it returns.
+    fn run_headless_frames(&mut self) -> Result<(), String> {
         loop {
             match self.handle_autorun_before_frame() {
                 Ok(true) => {}
@@ -601,9 +604,7 @@ impl NativeEventLoop {
 
             let checkpoint_due = self.handle_autorun_after_input();
 
-            if let Some(nes) = self.console.as_nes_mut() {
-                nes.run_one_frame_discarding_audio();
-            }
+            self.console.run_one_frame_discarding_audio();
 
             self.handle_autorun_after_frame(checkpoint_due);
         }
@@ -1286,6 +1287,274 @@ fn nes_catalog_lines(content: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    // ── GBA autorun record and replay (nr-gghl.1) ─────────────────────────────
+
+    mod gba_autorun {
+        use super::*;
+        use crate::platform::app_context::AppContext;
+        use crate::platform::autorun::{
+            AutorunFormat, CHECKPOINT_INTERVAL_FRAMES, autorun_path_for_rom, load_autorun_file,
+        };
+        use crate::platform::config::Config;
+        use std::cell::RefCell;
+        use std::path::{Path, PathBuf};
+        use std::rc::Rc;
+
+        const ROM: &str = "roms/gba/automated_tests/armwrestler/armwrestler.gba";
+        /// Long enough for two interval checkpoints and the final one.
+        const FRAMES: u32 = CHECKPOINT_INTERVAL_FRAMES * 2 + 40;
+        const BUTTON_A: u8 = 0;
+        const BUTTON_START: u8 = 3;
+        const BUTTON_DOWN: u8 = 5;
+        const BUTTON_L: u8 = 8;
+        const BUTTON_R: u8 = 9;
+
+        /// Copy the ROM into its own directory, since the recording lives beside it.
+        fn rom_in_tempdir() -> (tempfile::TempDir, PathBuf) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let rom = dir.path().join("armwrestler.gba");
+            std::fs::copy(ROM, &rom).expect("copy GBA ROM");
+            (dir, rom)
+        }
+
+        /// One scripted recording, made once and shared: the bytes of its `.autorun` file.
+        fn shared_recording() -> &'static [u8] {
+            static RECORDING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            RECORDING.get_or_init(|| {
+                let (_dir, rom) = rom_in_tempdir();
+                record(&rom);
+                std::fs::read(autorun_path_for_rom(&rom)).expect("read recording")
+            })
+        }
+
+        /// A fresh directory holding the ROM and a copy of the shared recording beside it.
+        fn recorded_rom_in_tempdir() -> (tempfile::TempDir, PathBuf) {
+            let (dir, rom) = rom_in_tempdir();
+            std::fs::write(autorun_path_for_rom(&rom), shared_recording()).expect("copy recording");
+            (dir, rom)
+        }
+
+        fn event_loop_for(rom: &Path, headless: bool) -> NativeEventLoop {
+            let mut config = Config::default();
+            config.gba.bios_path = Some("embedded".to_string());
+            config.gba.skip_bios_intro = true;
+            config.frontend.gamepads_enabled = false;
+            let app_context = Rc::new(RefCell::new(AppContext::new_with_config(config)));
+            let console = crate::platform::rom_loader::load_console(
+                &app_context,
+                rom.to_str().expect("utf-8 path"),
+            )
+            .expect("load GBA console");
+            assert_eq!(console.system_type(), SystemType::Gba);
+            NativeEventLoop::new(app_context, console, None, Tracing::default(), headless)
+        }
+
+        /// The buttons a player holds on frame `frame`, L and R included.
+        fn scripted_buttons(frame: u32) -> [(u8, bool); 5] {
+            [
+                (BUTTON_START, (20..24).contains(&frame)),
+                (BUTTON_DOWN, frame % 60 < 4),
+                (BUTTON_A, (400..404).contains(&frame)),
+                (
+                    BUTTON_L,
+                    (100..160).contains(&frame) || (500..520).contains(&frame),
+                ),
+                (BUTTON_R, (200..260).contains(&frame)),
+            ]
+        }
+
+        /// Record `FRAMES` frames of scripted play through the windowed frame path.
+        fn record(rom: &Path) {
+            let mut lp = event_loop_for(rom, false);
+            lp.init_autorun(
+                AutorunMode::Record,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("init recording");
+            for frame in 0..FRAMES {
+                for (button, pressed) in scripted_buttons(frame) {
+                    lp.console.set_button(0, button, pressed);
+                }
+                lp.run_frame();
+            }
+            lp.finish_recording().expect("save recording");
+        }
+
+        fn play_headless(rom: &Path, from_checkpoint: Option<i64>) -> Result<(), String> {
+            let mut lp = event_loop_for(rom, true);
+            lp.init_autorun(
+                AutorunMode::Playback,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                from_checkpoint,
+                AutorunFormat::Binary,
+            )?;
+            lp.run_headless()
+        }
+
+        #[test]
+        fn gba_recording_keeps_l_and_r() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
+            assert_eq!(file.frames.len(), FRAMES as usize);
+            assert_eq!(file.frames[120].player2, 0b01, "L held on frame 120");
+            assert_eq!(file.frames[220].player2, 0b10, "R held on frame 220");
+            assert_eq!(
+                file.frames[300].player2, 0,
+                "no shoulder button on frame 300"
+            );
+            assert!(
+                file.checkpoints.len() >= 3,
+                "two interval checkpoints and a final one"
+            );
+        }
+
+        #[test]
+        fn gba_playback_presses_l_and_r_again() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            let mut lp = event_loop_for(&rom, false);
+            lp.init_autorun(
+                AutorunMode::Playback,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("init playback");
+            // Frames 0..=120 played: the input on the pad is frame 120's, where L is held.
+            for _ in 0..=120 {
+                lp.run_frame();
+            }
+            assert_eq!(lp.console.get_joypad_button_states(2), 0b01, "L held again");
+            for _ in 121..=220 {
+                lp.run_frame();
+            }
+            assert_eq!(lp.console.get_joypad_button_states(2), 0b10, "R held again");
+        }
+
+        #[test]
+        fn gba_recording_replays_headless_with_checkpoints() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            assert_eq!(
+                play_headless(&rom, None),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "every checkpoint CRC must match"
+            );
+        }
+
+        #[test]
+        fn gba_recording_replays_headless_from_checkpoint() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            assert_eq!(
+                play_headless(&rom, Some(1)),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "playback restored from checkpoint 1 must match the rest"
+            );
+        }
+
+        #[test]
+        fn gba_recording_extends_from_its_checkpoints() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            let mut lp = event_loop_for(&rom, false);
+            lp.init_autorun(
+                AutorunMode::Record,
+                rom.to_str().unwrap(),
+                false,
+                true,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("extend restores a GBA checkpoint");
+            // Replay the stretch between the last two checkpoints, then record more.
+            for _ in 0..(FRAMES + 60) {
+                lp.run_frame();
+            }
+            let state = lp.autorun_state.as_ref().expect("autorun state");
+            assert_eq!(
+                state.crc_mismatches(),
+                0,
+                "the replayed stretch must not diverge"
+            );
+            assert!(
+                state.total_frames() > FRAMES as usize,
+                "new frames were recorded"
+            );
+            lp.finish_recording().expect("save extended recording");
+            assert_eq!(
+                play_headless(&rom, None),
+                Err("AUTORUN_EXIT:0".to_string()),
+                "the extended recording replays from the start"
+            );
+        }
+    }
+
+    // ── a console with no autorun arm of its own replays headless (nr-geeu) ──
+
+    /// SNES has no headless branch of its own: the console-generic frame-step
+    /// replays its recording, so its checkpoints match.
+    #[test]
+    fn snes_recording_replays_headless_with_every_checkpoint_matching() {
+        use crate::platform::app_context::AppContext;
+        use crate::platform::autorun::AutorunFormat;
+        use crate::platform::config::Config;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        const ROM: &str = "roms/snes/automated_tests/snes_test_roms/PeterLemon/SNES-PPU-Mode7/RotZoom/RotZoom.sfc";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rom = dir.path().join("RotZoom.sfc");
+        std::fs::copy(ROM, &rom).expect("copy SNES ROM");
+        let rom = rom.to_str().expect("utf-8 path").to_string();
+        let event_loop_for = |headless: bool| {
+            let mut config = Config::default();
+            config.frontend.gamepads_enabled = false;
+            let app_context = Rc::new(RefCell::new(AppContext::new_with_config(config)));
+            let console = crate::platform::rom_loader::load_console(&app_context, &rom)
+                .expect("load SNES console");
+            assert_eq!(console.system_type(), SystemType::Snes);
+            NativeEventLoop::new(app_context, console, None, Tracing::default(), headless)
+        };
+
+        let mut recorder = event_loop_for(false);
+        recorder
+            .init_autorun(
+                AutorunMode::Record,
+                &rom,
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("start recording");
+        for _ in 0..90 {
+            recorder.run_frame();
+        }
+        recorder.finish_recording().expect("save recording");
+
+        let mut player = event_loop_for(true);
+        player
+            .init_autorun(
+                AutorunMode::Playback,
+                &rom,
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("start playback");
+        assert_eq!(
+            player.run_headless_frames(),
+            Err("AUTORUN_EXIT:0".to_string()),
+            "every SNES checkpoint CRC must match"
+        );
+    }
+
     // ── cartridge switch dialog catalog filter ────────────────────────────────
 
     #[test]
@@ -1398,5 +1667,236 @@ mod tests {
             !audio_should_be_paused(true, false),
             "audio must play when window is focused and emulator is running"
         );
+    }
+
+    // ── autorun on the Game Boy and Game Boy Color (nr-516e.1) ───────────────
+
+    const AUTORUN_GB_ROM: &str =
+        "roms/gb/automated_tests/blargg/cpu_instrs/individual/01-special.gb";
+    /// Past the second 300-frame checkpoint, so a recording carries two
+    /// periodic checkpoints and the final one.
+    const AUTORUN_GB_FRAMES: usize = 650;
+
+    /// A desktop loop for `rom_path` with deterministic RAM, no audio and no window.
+    fn autorun_gb_loop(
+        rom_path: &str,
+        hardware: Option<crate::gb::model::GbHardware>,
+    ) -> NativeEventLoop {
+        use crate::platform::app_context::{AppContext, IntoSharedAppContext};
+        use crate::platform::config::{Config, FrontendConfig, RamInitMode};
+
+        let mut config = Config {
+            frontend: FrontendConfig {
+                ram_init_mode: RamInitMode::Zero,
+                gamepads_enabled: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        config.gb.hardware = hardware;
+        let app_context = AppContext::new_with_config(config).into_shared();
+        let console = crate::platform::rom_loader::load_console(&app_context, rom_path)
+            .expect("load Game Boy ROM");
+        NativeEventLoop::new(app_context, console, None, Tracing::default(), true)
+    }
+
+    /// Record a run of the blargg ROM through the windowed frame path, pressing
+    /// buttons as a player would. Returns the temp dir holding the ROM copy and
+    /// its `.autorun`, the ROM's path and the recording.
+    fn record_gb(
+        hardware: Option<crate::gb::model::GbHardware>,
+    ) -> (
+        tempfile::TempDir,
+        String,
+        crate::platform::autorun::AutorunFile,
+    ) {
+        use crate::platform::autorun::{AutorunFormat, autorun_path_for_rom, load_autorun_file};
+
+        let temp = tempfile::TempDir::new().expect("create temp dir");
+        let rom_path = temp.path().join("01-special.gb");
+        std::fs::copy(AUTORUN_GB_ROM, &rom_path).expect("copy ROM");
+        let rom_path = rom_path.to_str().expect("utf-8 path").to_string();
+
+        let mut recorder = autorun_gb_loop(&rom_path, hardware);
+        recorder
+            .init_autorun(
+                AutorunMode::Record,
+                &rom_path,
+                true,
+                false,
+                None,
+                AutorunFormat::default(),
+            )
+            .expect("start recording");
+        for frame in 0..AUTORUN_GB_FRAMES {
+            // A player holding Start for a while, then tapping A (the keyboard
+            // writes port 0, as the desktop's key handler does).
+            recorder
+                .console
+                .set_button(0, 3, (100..160).contains(&frame));
+            recorder.console.set_button(0, 0, frame % 40 < 5);
+            recorder.run_frame();
+        }
+        recorder.finish_recording().expect("save recording");
+
+        let recording =
+            load_autorun_file(&autorun_path_for_rom(std::path::Path::new(&rom_path)), None)
+                .expect("load recording");
+        assert_eq!(recording.frames.len(), AUTORUN_GB_FRAMES);
+        assert_eq!(recording.checkpoints.len(), 3, "two periodic and the final");
+        // The keyboard's presses reach the recording as player 1 (Start is bit 3, A bit 0).
+        assert_eq!(recording.frames[130].player1, 0b1000, "Start held");
+        assert_eq!(recording.frames[200].player1, 0b0001, "A tapped");
+        assert_eq!(recording.frames[210].player1, 0, "nothing held");
+        (temp, rom_path, recording)
+    }
+
+    /// A desktop loop that has started headless playback of `rom_path`'s recording.
+    fn start_headless_playback_gb(
+        rom_path: &str,
+        hardware: Option<crate::gb::model::GbHardware>,
+        from_checkpoint: Option<i64>,
+    ) -> NativeEventLoop {
+        let mut player = autorun_gb_loop(rom_path, hardware);
+        player
+            .init_autorun(
+                AutorunMode::Playback,
+                rom_path,
+                false,
+                false,
+                from_checkpoint,
+                crate::platform::autorun::AutorunFormat::default(),
+            )
+            .expect("start playback");
+        player
+    }
+
+    /// Run a started headless playback to its end and return the exit string the
+    /// desktop turns into its exit code, and how many checkpoints it verified.
+    fn finish_headless_playback_gb(mut player: NativeEventLoop) -> (String, usize) {
+        let exit = player
+            .run_headless_frames()
+            .expect_err("playback ends with an exit string");
+        let verified = player
+            .autorun_state
+            .as_ref()
+            .map_or(0, AutorunState::total_checkpoints_verified);
+        (exit, verified)
+    }
+
+    /// Record a run, then replay it headless.
+    fn record_then_replay_gb(
+        hardware: Option<crate::gb::model::GbHardware>,
+        from_checkpoint: Option<i64>,
+    ) -> (String, usize) {
+        let (_temp, rom_path, recording) = record_gb(hardware);
+        let player = start_headless_playback_gb(&rom_path, hardware, from_checkpoint);
+        if let Some(cp) = from_checkpoint {
+            // The console now holds the checkpoint's state, not a fresh power-on:
+            // a static screen after the checkpoint would otherwise hide a lost restore.
+            // The CPU's registers and cycle count identify the moment exactly.
+            let cpu_of = |bytes: &[u8]| {
+                serde_json::from_slice::<serde_json::Value>(bytes).expect("GB state is JSON")["cpu"]
+                    .clone()
+            };
+            let checkpoint = &recording.checkpoints[cp as usize];
+            assert_eq!(
+                cpu_of(&player.console.save_state_bytes().expect("save state")),
+                cpu_of(&checkpoint.state_bytes),
+                "playback starts from the restored checkpoint state"
+            );
+        }
+        finish_headless_playback_gb(player)
+    }
+
+    /// Record a run, spoil every checkpoint CRC (as an emulation change would),
+    /// check playback now fails, recalculate the CRCs the way
+    /// `--recalculate-autorun` does, and return the replay afterwards.
+    fn recalculate_stale_gb_recording(
+        hardware: Option<crate::gb::model::GbHardware>,
+    ) -> (String, usize) {
+        use crate::platform::autorun::{
+            AutorunFormat, autorun_path_for_rom, recalculate_console_checkpoint_crcs,
+            save_autorun_file,
+        };
+
+        let (_temp, rom_path, mut file) = record_gb(hardware);
+        let autorun_path = autorun_path_for_rom(std::path::Path::new(&rom_path));
+        let recorded_crcs: Vec<u32> = file.checkpoints.iter().map(|cp| cp.screen_crc).collect();
+        for checkpoint in &mut file.checkpoints {
+            checkpoint.screen_crc ^= 0xFFFF_FFFF;
+        }
+        save_autorun_file(&autorun_path, &file, AutorunFormat::default(), None)
+            .expect("save spoiled recording");
+        assert_eq!(
+            finish_headless_playback_gb(start_headless_playback_gb(&rom_path, hardware, None)).0,
+            "AUTORUN_EXIT:1",
+            "spoiled CRCs fail playback"
+        );
+
+        let mut console = autorun_gb_loop(&rom_path, hardware).console;
+        let mut progress = Vec::new();
+        let updated =
+            recalculate_console_checkpoint_crcs(&mut console, &mut file, |done, total| {
+                progress.push((done, total))
+            });
+        assert_eq!(updated, 3);
+        assert_eq!(progress, vec![(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(
+            file.checkpoints
+                .iter()
+                .map(|cp| cp.screen_crc)
+                .collect::<Vec<_>>(),
+            recorded_crcs,
+            "recalculation reads each CRC at the frame the recording took it"
+        );
+        save_autorun_file(&autorun_path, &file, AutorunFormat::default(), None)
+            .expect("save recalculated recording");
+
+        finish_headless_playback_gb(start_headless_playback_gb(&rom_path, hardware, None))
+    }
+
+    #[test]
+    fn gb_recording_with_stale_crcs_verifies_after_recalculation() {
+        let (exit, verified) = recalculate_stale_gb_recording(None);
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 3);
+    }
+
+    #[test]
+    fn cgb_recording_with_stale_crcs_verifies_after_recalculation() {
+        let (exit, verified) =
+            recalculate_stale_gb_recording(Some(crate::gb::model::GbHardware::Cgb));
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 3);
+    }
+
+    #[test]
+    fn gb_recording_replays_headless_with_every_checkpoint_matching() {
+        let (exit, verified) = record_then_replay_gb(None, None);
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 3);
+    }
+
+    #[test]
+    fn cgb_recording_replays_headless_with_every_checkpoint_matching() {
+        let (exit, verified) = record_then_replay_gb(Some(crate::gb::model::GbHardware::Cgb), None);
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 3);
+    }
+
+    #[test]
+    fn gb_recording_replays_headless_from_a_checkpoint() {
+        let (exit, verified) = record_then_replay_gb(None, Some(0));
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 2, "the checkpoints after the one restored");
+    }
+
+    #[test]
+    fn cgb_recording_replays_headless_from_a_checkpoint() {
+        let (exit, verified) =
+            record_then_replay_gb(Some(crate::gb::model::GbHardware::Cgb), Some(0));
+        assert_eq!(exit, "AUTORUN_EXIT:0");
+        assert_eq!(verified, 2, "the checkpoints after the one restored");
     }
 }

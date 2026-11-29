@@ -63,8 +63,8 @@ Default keyboard mapping for standard NES controllers:
 | Control | Player 1 | Player 2 |
 | --- | --- | --- |
 | D-pad | `W`/`A`/`S`/`D` | `I`/`J`/`K`/`L` |
-| A | `T` | `O` |
-| B | `R` | `P` |
+| A | `T` | `P` |
+| B | `R` | `O` |
 | Select | `4` | `9` |
 | Start | `5` | `0` |
 
@@ -142,7 +142,6 @@ NES automated tests live under:
 
 - `src/nes/integration_tests/`
 - `roms/nes/automated_tests/`
-- `roms/automated_tests/`
 
 They cover CPU behavior, PPU behavior, APU/audio behavior, DMA, input devices, mapper behavior, autorun workflows, RAM initialization, and assorted regression ROMs.
 

@@ -13,10 +13,10 @@ import {
 const RAW = [
     { key: "w", console: "nes", input: "snesPad", player: 1, button: 4 },
     { key: "w", console: "nes", input: "pad", player: 1, button: 4 },
-    { key: "o", console: "nes", input: "pad", player: 2, button: 0 },
+    { key: "p", console: "nes", input: "pad", player: 2, button: 0 },
     { key: "6", console: "nes", input: "vsCoin", player: 1, button: 0 },
     { key: "y", console: "nes", input: "snesPad", player: 1, button: 9 },
-    { key: "g", console: "gba", input: "pad", player: 1, button: 0 },
+    { key: "t", console: "gba", input: "pad", player: 1, button: 0 },
     { key: "4", console: "snes", input: "scopeTurbo", player: 1, button: 0 },
     { key: "4", console: "snes", input: "pad", player: 1, button: 2 },
     { key: "5", console: "snes", input: "scopePause", player: 1, button: 0 },
@@ -88,13 +88,13 @@ describe("applyKeyBindings", () => {
 
     it("routes player 2 keys to the second keyboard port", () => {
         const { calls, sink } = recorder();
-        press("nes", "o", [3, 4], sink, false);
+        press("nes", "p", [3, 4], sink, false);
         expect(calls).toEqual(["pad 4 0 false"]);
     });
 
     it("does nothing, and is not handled, for a player with no keyboard port", () => {
         const { calls, sink } = recorder();
-        expect(press("nes", "o", [], sink)).toBe(false);
+        expect(press("nes", "p", [], sink)).toBe(false);
         expect(press("nes", "w", [], sink)).toBe(false);
         expect(calls).toEqual([]);
     });
@@ -123,7 +123,7 @@ describe("applyKeyBindings", () => {
 
     it("is not handled for a key with no rows", () => {
         const { calls, sink } = recorder();
-        expect(press("gba", "q", [1], sink)).toBe(false);
+        expect(press("gba", "f", [1], sink)).toBe(false);
         expect(calls).toEqual([]);
     });
 });

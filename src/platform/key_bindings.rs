@@ -255,13 +255,11 @@ pub const KEY_BINDINGS: &[KeyBinding] = &[
     desktop(NES, KeyX, PowerPad(One, PP::Eleven)),
     desktop(NES, KeyC, PowerPad(One, PP::Twelve)),
     desktop(NES, KeyT, SnesPadOnNes(One, Y)),
-    desktop(NES, KeyT, Pad(One, A)),
     web(NES, KeyT, SnesPadOnNes(One, A)),
-    web(NES, KeyT, Pad(One, B)),
+    both(NES, KeyT, Pad(One, A)),
     desktop(NES, KeyR, SnesPadOnNes(One, X)),
-    desktop(NES, KeyR, Pad(One, B)),
     web(NES, KeyR, SnesPadOnNes(One, B)),
-    web(NES, KeyR, Pad(One, A)),
+    both(NES, KeyR, Pad(One, B)),
     desktop(NES, KeyF, SnesPadOnNes(One, B)),
     web(NES, KeyY, SnesPadOnNes(One, X)),
     desktop(NES, KeyG, SnesPadOnNes(One, A)),
@@ -280,7 +278,7 @@ pub const KEY_BINDINGS: &[KeyBinding] = &[
     desktop(NES, KeyI, PowerPad(Two, PP::Five)),
     both(NES, KeyI, Pad(Two, Up)),
     desktop(NES, KeyO, PowerPad(Two, PP::Six)),
-    both(NES, KeyO, Pad(Two, A)),
+    both(NES, KeyO, Pad(Two, B)),
     desktop(NES, KeyJ, PowerPad(Two, PP::Seven)),
     both(NES, KeyJ, Pad(Two, Left)),
     desktop(NES, KeyK, PowerPad(Two, PP::Eight)),
@@ -290,15 +288,13 @@ pub const KEY_BINDINGS: &[KeyBinding] = &[
     desktop(NES, KeyM, PowerPad(Two, PP::Ten)),
     desktop(NES, Comma, PowerPad(Two, PP::Eleven)),
     desktop(NES, Period, PowerPad(Two, PP::Twelve)),
-    both(NES, KeyP, Pad(Two, B)),
+    both(NES, KeyP, Pad(Two, A)),
     // ── NES, Vs. System ───────────────────────────────────────────────────────────
     both(NES, Digit6, VsCoin),
     desktop(NES, Minus, VsService),
     // ── Game Boy ──────────────────────────────────────────────────────────────────
-    desktop(GB, KeyT, Pad(One, A)),
-    web(GB, KeyT, Pad(One, B)),
-    desktop(GB, KeyR, Pad(One, B)),
-    web(GB, KeyR, Pad(One, A)),
+    both(GB, KeyT, Pad(One, A)),
+    both(GB, KeyR, Pad(One, B)),
     both(GB, Digit4, Pad(One, Select)),
     both(GB, Digit5, Pad(One, Start)),
     both(GB, KeyW, Pad(One, Up)),
@@ -310,14 +306,10 @@ pub const KEY_BINDINGS: &[KeyBinding] = &[
     both(GB, KeyD, Pad(One, Right)),
     desktop(GB, ArrowRight, Pad(One, Right)),
     // ── Game Boy Advance ──────────────────────────────────────────────────────────
-    desktop(GBA, KeyT, Pad(One, A)),
-    web(GBA, KeyG, Pad(One, A)),
-    desktop(GBA, KeyR, Pad(One, B)),
-    web(GBA, KeyF, Pad(One, B)),
-    desktop(GBA, KeyQ, Pad(One, L)),
-    web(GBA, KeyV, Pad(One, L)),
-    desktop(GBA, KeyE, Pad(One, R)),
-    web(GBA, KeyB, Pad(One, R)),
+    both(GBA, KeyT, Pad(One, A)),
+    both(GBA, KeyR, Pad(One, B)),
+    both(GBA, KeyQ, Pad(One, L)),
+    both(GBA, KeyE, Pad(One, R)),
     both(GBA, Digit4, Pad(One, Select)),
     both(GBA, Digit5, Pad(One, Start)),
     both(GBA, KeyW, Pad(One, Up)),
@@ -442,11 +434,9 @@ mod tests {
             "Nes KeyZ PowerPad(One, Ten)",
             "Nes KeyX PowerPad(One, Eleven)",
             "Nes KeyC PowerPad(One, Twelve)",
-            // T and R are A and B on the desktop, B and A on the web (NES pad, SNES pad).
+            // An SNES pad on the NES port has its own keys per shell (nr-n8gn kept them).
             "Nes KeyT SnesPadOnNes(One, Y)",
-            "Nes KeyT Pad(One, A)",
             "Nes KeyR SnesPadOnNes(One, X)",
-            "Nes KeyR Pad(One, B)",
             "Nes KeyF SnesPadOnNes(One, B)",
             "Nes KeyG SnesPadOnNes(One, A)",
             "Nes Digit7 PowerPad(Two, One)",
@@ -463,16 +453,10 @@ mod tests {
             "Nes Period PowerPad(Two, Twelve)",
             // The Vs. System service button is bound on the desktop only.
             "Nes Minus VsService",
-            "GameBoy KeyT Pad(One, A)",
-            "GameBoy KeyR Pad(One, B)",
             "GameBoy ArrowUp Pad(One, Up)",
             "GameBoy ArrowDown Pad(One, Down)",
             "GameBoy ArrowLeft Pad(One, Left)",
             "GameBoy ArrowRight Pad(One, Right)",
-            "Gba KeyT Pad(One, A)",
-            "Gba KeyR Pad(One, B)",
-            "Gba KeyQ Pad(One, L)",
-            "Gba KeyE Pad(One, R)",
             "Gba ArrowUp Pad(One, Up)",
             "Gba ArrowDown Pad(One, Down)",
             "Gba ArrowLeft Pad(One, Left)",
@@ -484,17 +468,9 @@ mod tests {
         ];
         let web_only = [
             "Nes KeyT SnesPadOnNes(One, A)",
-            "Nes KeyT Pad(One, B)",
             "Nes KeyR SnesPadOnNes(One, B)",
-            "Nes KeyR Pad(One, A)",
             "Nes KeyY SnesPadOnNes(One, X)",
             "Nes KeyG SnesPadOnNes(One, Y)",
-            "GameBoy KeyT Pad(One, B)",
-            "GameBoy KeyR Pad(One, A)",
-            "Gba KeyG Pad(One, A)",
-            "Gba KeyF Pad(One, B)",
-            "Gba KeyV Pad(One, L)",
-            "Gba KeyB Pad(One, R)",
             // The SNES console has a keyboard player 2 on the web only.
             "Snes KeyI Pad(Two, Up)",
             "Snes KeyK Pad(Two, Down)",
@@ -524,6 +500,8 @@ mod tests {
             "Nes KeyS Pad(One, Down)",
             "Nes KeyD SnesPadOnNes(One, Right)",
             "Nes KeyD Pad(One, Right)",
+            "Nes KeyT Pad(One, A)",
+            "Nes KeyR Pad(One, B)",
             "Nes Digit4 SnesPadOnNes(One, Select)",
             "Nes Digit4 Pad(One, Select)",
             "Nes Digit5 SnesPadOnNes(One, Start)",
@@ -531,18 +509,24 @@ mod tests {
             "Nes Digit9 Pad(Two, Select)",
             "Nes Digit0 Pad(Two, Start)",
             "Nes KeyI Pad(Two, Up)",
-            "Nes KeyO Pad(Two, A)",
+            "Nes KeyO Pad(Two, B)",
             "Nes KeyJ Pad(Two, Left)",
             "Nes KeyK Pad(Two, Down)",
             "Nes KeyL Pad(Two, Right)",
-            "Nes KeyP Pad(Two, B)",
+            "Nes KeyP Pad(Two, A)",
             "Nes Digit6 VsCoin",
+            "GameBoy KeyT Pad(One, A)",
+            "GameBoy KeyR Pad(One, B)",
             "GameBoy Digit4 Pad(One, Select)",
             "GameBoy Digit5 Pad(One, Start)",
             "GameBoy KeyW Pad(One, Up)",
             "GameBoy KeyS Pad(One, Down)",
             "GameBoy KeyA Pad(One, Left)",
             "GameBoy KeyD Pad(One, Right)",
+            "Gba KeyT Pad(One, A)",
+            "Gba KeyR Pad(One, B)",
+            "Gba KeyQ Pad(One, L)",
+            "Gba KeyE Pad(One, R)",
             "Gba Digit4 Pad(One, Select)",
             "Gba Digit5 Pad(One, Start)",
             "Gba KeyW Pad(One, Up)",
@@ -589,6 +573,45 @@ mod tests {
                 }
                 let same = rows.iter().filter(|r| r.input == b.input).count();
                 assert_eq!(same, 1, "{shell:?} {} is declared twice", describe(b));
+            }
+        }
+    }
+
+    /// The pad's own layout, B left of A (nr-n8gn): R/T for player 1 on the NES, GB and
+    /// GBA, O/P for NES player 2, Q/E for the GBA shoulders, the same on both shells.
+    #[test]
+    fn nes_gb_gba_pads_put_b_left_and_a_right_on_both_shells() {
+        let pad = |shell, console, key| {
+            bindings_for(shell, console, key)
+                .filter_map(|b| match b.input {
+                    Input::Pad(player, button) => Some((player, button)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for shell in [Shell::Desktop, Shell::Web] {
+            for console in [NES, GB, GBA] {
+                assert_eq!(
+                    pad(shell, console, KeyR),
+                    [(One, B)],
+                    "{shell:?} {console:?} R"
+                );
+                assert_eq!(
+                    pad(shell, console, KeyT),
+                    [(One, A)],
+                    "{shell:?} {console:?} T"
+                );
+            }
+            assert_eq!(pad(shell, NES, KeyO), [(Two, B)], "{shell:?} NES O");
+            assert_eq!(pad(shell, NES, KeyP), [(Two, A)], "{shell:?} NES P");
+            assert_eq!(pad(shell, GBA, KeyQ), [(One, L)], "{shell:?} GBA Q");
+            assert_eq!(pad(shell, GBA, KeyE), [(One, R)], "{shell:?} GBA E");
+            for key in [KeyF, KeyG, KeyV, KeyB] {
+                assert_eq!(
+                    bindings_for(shell, GBA, key).count(),
+                    0,
+                    "{shell:?} GBA {key:?}"
+                );
             }
         }
     }

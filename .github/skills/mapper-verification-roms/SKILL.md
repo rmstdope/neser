@@ -1,13 +1,13 @@
 ---
 name: mapper-verification-roms
-description: Create and update mapper verification ROMs in roms/automated_tests/mapper_verification using shared tests, per-mapper defs/configs, and specification-driven behavior.
+description: Create and update mapper verification ROMs in roms/nes/automated_tests/mapper_verification using shared tests, per-mapper defs/configs, and specification-driven behavior.
 ---
 
 # Mapper Verification ROMs
 
 ## Introduction
 
-Use this skill every time you create or update a ROM under `roms/automated_tests/mapper_verification/`. This ROM suite is configuration-driven: shared test behavior belongs in `tests/` and `common/`, while mapper-specific behavior belongs in `defs/` and `configs/`. Treat these ROMs as hardware-verification artifacts, not emulator-behavior snapshots.
+Use this skill every time you create or update a ROM under `roms/nes/automated_tests/mapper_verification/`. This ROM suite is configuration-driven: shared test behavior belongs in `tests/` and `common/`, while mapper-specific behavior belongs in `defs/` and `configs/`. Treat these ROMs as hardware-verification artifacts, not emulator-behavior snapshots.
 
 ## Instructions
 
@@ -45,7 +45,7 @@ Use this skill every time you create or update a ROM under `roms/automated_tests
    - Wire the new aspect into only the mappers that actually support or need it.
 
 8. Keep Rust runner wiring in sync.
-   - Update `src/integration_tests/mapper_tests.rs` with `setup_rom_test!` or `setup_rom_console_test!` when ROM coverage changes.
+   - Update `src/nes/integration_tests/mapper_tests.rs` with `setup_rom_test!` or `setup_rom_console_test!` when ROM coverage changes.
    - Build the affected ROMs and keep committed `bin/` outputs up to date for CI.
 
 9. Bias toward reusable assembly.

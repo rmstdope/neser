@@ -110,6 +110,9 @@ pub struct Cpu {
     /// Metal Mech, Toki, Ikari III, Days of Thunder and Last Action Hero a frame behind
     /// Mesen2's scene changes.
     skip_interrupt_latch_this_cycle: bool,
+    /// Which rule that skipped cycle follows for NMI. A debug setting, not machine state:
+    /// left out of save states and kept across reset.
+    branch_nmi_rule: BranchNmiRule,
 
     // DMC DMA state machine
     dmc_dma_phase: DmcDmaPhase,
@@ -146,6 +149,38 @@ const NMI_VECTOR: u16 = 0xFFFA;
 const RESET_VECTOR: u16 = 0xFFFC;
 const IRQ_VECTOR: u16 = 0xFFFE;
 
+/// Whether the NMI line is latched in the last cycle of a taken same-page branch, a debug
+/// switch for comparing with Mesen2 (nr-dt39). The rules differ for an NMI that first
+/// appears during the branch's second cycle: that last-cycle latch is the poll it needs.
+///
+/// Both rules skip the IRQ latch there (blargg `cpu_interrupts_v2/5-branch_delays_irq`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BranchNmiRule {
+    /// NESdev "CPU interrupts": the NMI waits one more instruction, as after a two-cycle
+    /// instruction. The emulator's behaviour, kept by the navigator in nr-046.
+    #[default]
+    Nesdev,
+    /// Mesen2 (`NesCpu.h` `BranchRelative`) delays only IRQ, so an NMI that first appears
+    /// in the branch's second cycle is taken straight after the branch. Rerun a game with this to rule the nr-046 difference in or out.
+    Mesen2,
+}
+
+impl BranchNmiRule {
+    /// The values `--nes-debug-nmi-rule` takes.
+    pub const CLI_VALUES: &'static str = "nesdev, mesen2";
+
+    /// The rule a `--nes-debug-nmi-rule` value names, ignoring case.
+    pub fn from_cli_value(value: &str) -> Option<Self> {
+        if value.eq_ignore_ascii_case("nesdev") {
+            Some(Self::Nesdev)
+        } else if value.eq_ignore_ascii_case("mesen2") {
+            Some(Self::Mesen2)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InterruptKind {
     Nmi,
@@ -180,6 +215,16 @@ pub struct CpuRegisters {
 }
 
 impl Cpu {
+    /// The rule a taken same-page branch's last cycle follows for NMI.
+    pub fn branch_nmi_rule(&self) -> BranchNmiRule {
+        self.branch_nmi_rule
+    }
+
+    /// Choose the rule a taken same-page branch's last cycle follows for NMI.
+    pub fn set_branch_nmi_rule(&mut self, rule: BranchNmiRule) {
+        self.branch_nmi_rule = rule;
+    }
+
     /// Create a new CPU with default register values at power-on
     pub fn new(
         tv_system: TimingMode,
@@ -217,6 +262,7 @@ impl Cpu {
             master_clock: MasterClock::new(tv_system),
 
             skip_interrupt_latch_this_cycle: false,
+            branch_nmi_rule: BranchNmiRule::Nesdev,
 
             // DMC DMA state machine
             dmc_dma_phase: DmcDmaPhase::Idle,

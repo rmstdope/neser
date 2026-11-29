@@ -73,6 +73,12 @@ pub trait Emulator {
     fn get_joypad_button_states(&self, port: u8) -> u8;
     fn save_state_bytes(&self) -> Result<Vec<u8>, String>;
     fn load_state_bytes(&mut self, data: &[u8]) -> Result<(), String>;
+    /// Powers the game on again as the console `state`, a save state of this core, was saved
+    /// on, before a run recorded there is replayed. Only a core that runs as more than one
+    /// console (the Game Boy, as an original Game Boy or a Game Boy Color) has anything to do.
+    fn power_on_as_saved_in(&mut self, _state: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
     /// A hash of the whole game state for network play to compare (nr-ayk5.6): two consoles
     /// that ran the same frames hash the same. Cores whose save state carries audio the
     /// frontend has not taken out yet leave that queue out, since how much of it a page has
@@ -474,6 +480,35 @@ impl Console {
     pub fn clear_ready_to_render(&mut self) {
         self.as_core_mut().clear_ready_to_render()
     }
+
+    /// Run to the end of the current frame, discarding its audio, and consume
+    /// the frame: the one autorun frame-step, so desktop headless playback and
+    /// `--recalculate-autorun` step every console the same way and a CRC
+    /// written by one is the CRC the other checks.
+    ///
+    /// Returns early on a console that makes no progress: one with no ROM
+    /// loaded, whose every tick returns 0 cycles and where no frame would ever
+    /// complete. A single zero is not enough, since the cycle count is
+    /// truncated to `u8` and a real tick of a multiple of 256 cycles reads 0;
+    /// a run of [`Self::NO_PROGRESS_TICKS`] zeros in a row is.
+    pub fn run_one_frame_discarding_audio(&mut self) {
+        let mut zero_ticks = 0u32;
+        while !self.is_ready_to_render() {
+            if self.run_tick() == 0 {
+                zero_ticks += 1;
+                if zero_ticks >= Self::NO_PROGRESS_TICKS {
+                    return;
+                }
+            } else {
+                zero_ticks = 0;
+            }
+            while self.get_sample().is_some() {}
+        }
+        self.clear_ready_to_render();
+    }
+
+    /// Consecutive zero-cycle ticks after which a frame-step gives up.
+    const NO_PROGRESS_TICKS: u32 = 1024;
 
     /// Width of the emulated display in pixels.
     pub fn screen_width(&self) -> u32 {
@@ -1527,5 +1562,164 @@ mod tests_console_abstraction {
             cropped.len() < full.len(),
             "NES must truly crop when overscan > 0, unlike the default"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Console::run_one_frame_discarding_audio: the one autorun frame-step, used by
+// desktop headless playback and --recalculate-autorun for every console (nr-geeu)
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests_frame_step {
+    use super::*;
+    use crate::nes::console::Config;
+    use crate::platform::app_context::AppContext;
+
+    fn make_shared_context() -> SharedAppContext {
+        AppContext::new_with_config(Config::default()).into_shared()
+    }
+
+    fn make_console() -> Console {
+        Console::new_nes(make_shared_context())
+    }
+
+    /// A 16 KB NROM running `JMP $8000` from reset.
+    fn create_minimal_rom() -> Vec<u8> {
+        let mut rom = b"NES\x1A".to_vec();
+        rom.extend_from_slice(&[1, 0, 0, 0]);
+        rom.extend_from_slice(&[0; 8]);
+        let mut prg_rom = vec![0; 16384];
+        prg_rom[0x3FFC] = 0x00;
+        prg_rom[0x3FFD] = 0x80;
+        prg_rom[..3].copy_from_slice(&[0x4C, 0x00, 0x80]);
+        rom.extend_from_slice(&prg_rom);
+        rom
+    }
+
+    const NES_FRAME_STEP_ROM: &str =
+        "roms/nes/automated_tests/branch_timing_tests/1.Branch_Basics.nes";
+
+    fn nes_console_with_test_rom() -> Console {
+        let mut console = make_console();
+        let rom = std::fs::read(NES_FRAME_STEP_ROM).expect("read NES test ROM");
+        console
+            .load_rom(&rom, NES_FRAME_STEP_ROM)
+            .expect("load NES test ROM");
+        console
+    }
+
+    fn snes_console_with_nop_rom() -> Console {
+        let mut rom = vec![0u8; 0x10000];
+        let header = 0x7FC0;
+        rom[header..header + 21].copy_from_slice(b"SNES TEST ROM        ");
+        rom[header + 0x15] = 0x20; // LoROM
+        rom[header + 0x17] = 0x07;
+        rom[header + 0x1C] = 0x34;
+        rom[header + 0x1D] = 0x12;
+        rom[header + 0x1E] = 0xCB;
+        rom[header + 0x1F] = 0xED;
+        rom[header + 0x3C] = 0x00; // reset vector $8000
+        rom[header + 0x3D] = 0x80;
+        rom[0x0000] = 0xEA; // NOP
+        let mut console = Console::new_snes(make_shared_context());
+        console.load_rom(&rom, "test.sfc").expect("load SNES ROM");
+        console
+    }
+
+    #[test]
+    fn console_frame_step_matches_the_nes_frame_loop() {
+        let mut generic = nes_console_with_test_rom();
+        let mut reference = nes_console_with_test_rom();
+        let mut crcs = std::collections::HashSet::new();
+        for frame in 0..60 {
+            generic.run_one_frame_discarding_audio();
+            reference
+                .as_nes_mut()
+                .expect("NES")
+                .run_one_frame_discarding_audio();
+            assert_eq!(
+                generic.screen_crc32(),
+                reference.screen_crc32(),
+                "frame {frame}: the generic step must show the NES frame loop's screen"
+            );
+            crcs.insert(generic.screen_crc32());
+        }
+        assert!(crcs.len() > 1, "the test ROM draws, so the screen changes");
+    }
+
+    #[test]
+    fn console_frame_step_discards_audio_and_clears_ready() {
+        let mut gba = Console::new_gba(make_shared_context());
+        let gba_rom = std::fs::read("roms/gba/automated_tests/armwrestler/armwrestler.gba")
+            .expect("read GBA test ROM");
+        gba.load_rom(&gba_rom, "armwrestler.gba")
+            .expect("load GBA ROM");
+        let mut consoles = vec![
+            nes_console_with_test_rom(),
+            snes_console_with_nop_rom(),
+            gba,
+        ];
+        let mut gb = Console::new_gameboy(make_shared_context());
+        let gb_rom =
+            std::fs::read("roms/gb/automated_tests/blargg/cpu_instrs/individual/01-special.gb")
+                .expect("read GB test ROM");
+        gb.load_rom(&gb_rom, "01-special.gb").expect("load GB ROM");
+        consoles.push(gb);
+        for mut console in consoles {
+            let system = console.system_type();
+            console.run_one_frame_discarding_audio();
+            assert!(
+                !console.is_ready_to_render(),
+                "{system:?}: ready flag cleared"
+            );
+            assert!(
+                !console.sample_ready(),
+                "{system:?}: every sample discarded"
+            );
+        }
+    }
+
+    #[test]
+    fn console_frame_step_finishes_frames_with_a_jammed_nes_cpu() {
+        let mut rom = create_minimal_rom();
+        rom[16] = 0x02; // KIL at the reset target: the CPU jams on its first instruction
+        let mut console = make_console();
+        console.load_rom(&rom, "jam.nes").expect("load ROM");
+        console.run_one_frame_discarding_audio();
+        let frame_count = |c: &Console| {
+            c.as_nes()
+                .expect("NES")
+                .ppu()
+                .borrow()
+                .timing()
+                .frame_count()
+        };
+        let before = frame_count(&console);
+
+        console.run_one_frame_discarding_audio();
+        console.run_one_frame_discarding_audio();
+
+        assert_eq!(frame_count(&console), before + 2);
+    }
+
+    #[test]
+    fn console_frame_step_without_a_rom_returns() {
+        for mut console in [
+            Console::new_gameboy(make_shared_context()),
+            Console::new_gba(make_shared_context()),
+            Console::new_snes(make_shared_context()),
+        ] {
+            console.run_one_frame_discarding_audio();
+            assert!(!console.is_ready_to_render());
+        }
+    }
+
+    #[test]
+    fn console_frame_step_completes_a_snes_frame() {
+        let mut console = snes_console_with_nop_rom();
+        // Each step runs to a new frame and returns: two in a row must both end.
+        console.run_one_frame_discarding_audio();
+        console.run_one_frame_discarding_audio();
+        assert!(!console.is_ready_to_render(), "the ready flag is cleared");
     }
 }

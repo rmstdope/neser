@@ -1,6 +1,5 @@
 use crate::gb::console::gameboy::GameBoy;
 use crate::platform::app_context::{AppContext, SharedAppContext};
-use crate::wasm_autorun::WebAutorun;
 use crate::web_console::{WebConsole, opaque_black_rgba, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,10 +9,6 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub struct WasmGb {
     web: WebConsole<GameBoy>,
-    /// The run being recorded or replayed, if any (nr-516e.2).
-    autorun: WebAutorun,
-    /// The player's pressed buttons as a bitmask (NES-convention IDs), which a recording records.
-    buttons: u8,
 }
 
 web_console_bindings!(WasmGb);
@@ -50,8 +45,6 @@ impl WasmGb {
         )));
         WasmGb {
             web: WebConsole::new(GameBoy::new(app_context)),
-            autorun: WebAutorun::default(),
-            buttons: 0,
         }
     }
 
@@ -85,10 +78,10 @@ impl WasmGb {
         self.gb_mut()
     }
 
-    /// Test access to the run's checkpoints that did not match the recording.
+    /// Test access to the shared web console, e.g. to read a run's checkpoint results.
     #[cfg(all(test, target_arch = "wasm32"))]
-    pub(crate) fn autorun_crc_mismatches(&self) -> usize {
-        self.autorun.crc_mismatches()
+    pub(crate) fn web_console(&self) -> &WebConsole<GameBoy> {
+        &self.web
     }
 
     /// Called when a game starts, with whether the Game Boy LCD filter is on.
@@ -119,24 +112,7 @@ impl WasmGb {
         if !self.web.rom_loaded() {
             return opaque_black_rgba(GameBoy::SCREEN_WIDTH, GameBoy::SCREEN_HEIGHT);
         }
-        // While a run replays its input drives the game; otherwise the player's does, which also
-        // hands the joypad back to the player the frame after a Keep-recording run's replay ends.
-        match self.autorun.begin_frame() {
-            Some(frame) => self.gb_mut().set_joypad_button_states(frame.player1),
-            None if self.autorun.is_active() => {
-                let buttons = self.buttons;
-                self.gb_mut().set_joypad_button_states(buttons);
-            }
-            None => {}
-        }
         self.web.run_until_frame_ready();
-        if self.autorun.is_active() {
-            let gb = self.web.core();
-            self.autorun
-                .end_frame(gb.screen_crc32(), self.buttons, 0, || {
-                    gb.save_state_bytes().unwrap_or_default()
-                });
-        }
         let rgb = self.gb().screen_snapshot();
         Self::rgb_to_rgba(&rgb)
     }
@@ -215,120 +191,11 @@ impl WasmGb {
     /// Only controller port 1 is used (Game Boy has a single joypad).
     #[wasm_bindgen]
     pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
-        if controller == 1 && button < 8 {
-            // While a run records or replays, the game takes the buttons once a frame (in
-            // `render_frame_rgba`), from exactly what is recorded; a replay ignores them. A press
-            // passed straight on would raise the joypad interrupt between frames, which the run
-            // could neither record nor replay.
-            if !self.autorun.is_active() {
-                self.gb_mut().set_button(button, pressed);
-            }
-            if pressed {
-                self.buttons |= 1 << button;
-            } else {
-                self.buttons &= !(1 << button);
-            }
+        // While a run is armed the press waits for the next frame (nr-516e.2).
+        if controller == 1 && button < 8 && !self.web.hold_player_button(1, button, pressed) {
+            self.web
+                .with_player_pads(|gb| gb.set_button(button, pressed));
         }
-    }
-
-    /// Arm a recording; call before `load_rom` so it starts at power-on. Every frame rendered
-    /// after it is recorded until `stop_autorun`.
-    #[wasm_bindgen]
-    pub fn start_autorun_recording(&mut self) {
-        self.autorun.start_recording();
-    }
-
-    /// Arm a replay of a saved run from checkpoint `checkpoint_idx` (-1: the beginning), recording
-    /// on after it when `extend`. Returns the state to restore with `load_state_bytes` before the
-    /// first frame, empty when none.
-    #[wasm_bindgen]
-    pub fn load_autorun_playback(
-        &mut self,
-        bytes: &[u8],
-        checkpoint_idx: i32,
-        extend: bool,
-    ) -> Result<Vec<u8>, JsValue> {
-        let restore = self
-            .autorun
-            .load_playback(bytes, checkpoint_idx, extend)
-            .map_err(|e| JsValue::from_str(&e))?;
-        // A replay from power-on starts on the console the run was recorded on, as a checkpoint's
-        // state does when it is restored, whatever "Game Boy games run on" says now.
-        if restore.is_empty()
-            && let Some(state) = self.autorun.last_checkpoint_state().map(<[u8]>::to_vec)
-        {
-            let _ = self.gb_mut().power_on_console_saved_in(&state);
-        }
-        Ok(restore)
-    }
-
-    /// End the run: a recording is returned as its saved file's bytes, anything else as empty.
-    #[wasm_bindgen]
-    pub fn stop_autorun(&mut self) -> Vec<u8> {
-        if !self.autorun.is_recording() {
-            self.clear_autorun();
-            return Vec::new();
-        }
-        let crc = self.gb().screen_crc32();
-        let state = self.gb().save_state_bytes().unwrap_or_default();
-        let bytes = self.autorun.stop(crc, state);
-        self.hand_joypad_to_player();
-        bytes
-    }
-
-    /// Throw away any run.
-    #[wasm_bindgen]
-    pub fn clear_autorun(&mut self) {
-        self.autorun.clear();
-        self.hand_joypad_to_player();
-    }
-
-    /// The player's buttons drive the game again once no run takes them a frame at a time.
-    fn hand_joypad_to_player(&mut self) {
-        let buttons = self.buttons;
-        self.gb_mut().set_joypad_button_states(buttons);
-    }
-
-    /// `true` while a run records or replays.
-    #[wasm_bindgen]
-    pub fn is_autorun_active(&self) -> bool {
-        self.autorun.is_active()
-    }
-
-    /// `true` while the run records, a Keep-recording replay included.
-    #[wasm_bindgen]
-    pub fn autorun_is_recording(&self) -> bool {
-        self.autorun.is_recording()
-    }
-
-    /// `true` for a pure replay.
-    #[wasm_bindgen]
-    pub fn autorun_is_playback(&self) -> bool {
-        self.autorun.is_playback()
-    }
-
-    /// `true` once a pure replay has played every frame of its run.
-    #[wasm_bindgen]
-    pub fn autorun_playback_finished(&self) -> bool {
-        self.autorun.playback_finished()
-    }
-
-    /// `true` while the run's own input plays (the Record chip's Replaying).
-    #[wasm_bindgen]
-    pub fn autorun_is_replaying(&self) -> bool {
-        self.autorun.is_replaying()
-    }
-
-    /// Frames of the run played or recorded so far (0 with no run).
-    #[wasm_bindgen]
-    pub fn autorun_frame_index(&self) -> u32 {
-        self.autorun.frame_index()
-    }
-
-    /// The run's length in frames: recorded so far, or the loaded run's length.
-    #[wasm_bindgen]
-    pub fn autorun_total_frames(&self) -> u32 {
-        self.autorun.total_frames()
     }
 
     /// Reset the emulator; an original Game Boy game starts over on the

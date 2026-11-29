@@ -25,17 +25,22 @@ Caddy serves port 8080 with `/healthz` and `/release.json`. Missing files return
 are immutable; the HTML, identity and ROM manifest are not cached. Directory
 listing and Caddy's admin API are disabled.
 
-CI's `web-container` job runs for every main push and PR, after every other
-required job succeeds or is legitimately path-skipped. It builds the normal
-Rust/WASM/Vite output, tests the real production image (HTTP, WASM startup and
-local ROM loading), then exports that same image to a separate main-push-only
-`publish-web` job with registry-write permission. PR builds stay read-only. Tag
+CI's `web-container` job runs for every main push and for every PR that changes
+the web app or the image, as soon as `web-integration` has passed or been
+legitimately path-skipped. It packs the Rust/WASM/Vite output `web-integration`
+built (the `web-dist` artifact), building it only when that job was skipped,
+tests the real production image (HTTP, WASM startup and local ROM loading), then
+exports that same image to a separate main-push-only `publish-web` job with
+registry-write permission, which runs only after every other required job
+succeeds or is legitimately path-skipped. PR builds stay read-only. Tag
 release workflow calls and PRs cannot publish deployment manifests.
 `deployment-manifest/deployment.json` contains the full revision and immutable
 `web` image digest. The VPS selects the newest successful main run, not a mutable
 image tag; it may skip intermediate commits. No VPS credentials are held in CI.
 Reruns retain an existing deployment manifest and its original image digest
-rather than republishing different images for the same run.
+rather than republishing different images for the same run. Both the
+`web-dist` and the exported-image artifacts are kept for one day, so a
+`web-container` or `publish-web` rerun must happen within a day of the run.
 
 Runtime definitions, routing, token/package access, initial deployment approval
 and poller enrollment belong to `rmstdope-infra` (`docs/neser.md`). Deployment

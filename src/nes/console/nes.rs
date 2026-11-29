@@ -167,7 +167,8 @@ fn build_hardware(app_context: &SharedAppContext) -> Hardware {
         apu.clone(),
         app_context.clone(),
     )));
-    let cpu = Cpu::new(tv_system, bus.clone(), ppu.clone(), apu.clone());
+    let mut cpu = Cpu::new(tv_system, bus.clone(), ppu.clone(), apu.clone());
+    cpu.set_branch_nmi_rule(config.nes.branch_nmi_rule);
 
     // A console that is never reset (unit tests that set PC directly) keeps this 1-dot PPU
     // lead. Loading a ROM resets the console, and `Nes::reset` replaces it with the
@@ -1650,6 +1651,26 @@ mod tests {
         let mut nes = vs_system_nes();
         nes.insert_vs_coin(0);
         assert_eq!(frames_with_coin_slot1(&mut nes, 30), 4);
+    }
+
+    #[test]
+    fn test_configured_branch_nmi_rule_reaches_the_cpu() {
+        use crate::nes::cpu::BranchNmiRule;
+        let nes = Nes::new(crate::platform::app_context::AppContext::new_with_config(
+            Config::default(),
+        ));
+        assert_eq!(nes.cpu.branch_nmi_rule(), BranchNmiRule::Nesdev);
+        let config = Config {
+            nes: NesConfig {
+                branch_nmi_rule: BranchNmiRule::Mesen2,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let nes = Nes::new(crate::platform::app_context::AppContext::new_with_config(
+            config,
+        ));
+        assert_eq!(nes.cpu.branch_nmi_rule(), BranchNmiRule::Mesen2);
     }
 
     #[test]

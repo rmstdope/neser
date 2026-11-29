@@ -992,6 +992,10 @@ impl Emulator for GameBoy {
         GameBoy::load_state_bytes(self, data)
     }
 
+    fn power_on_as_saved_in(&mut self, state: &[u8]) -> Result<(), String> {
+        self.power_on_console_saved_in(state)
+    }
+
     fn reset(&mut self, soft_reset: bool) {
         GameBoy::reset(self, soft_reset)
     }

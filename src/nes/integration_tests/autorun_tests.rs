@@ -2,12 +2,12 @@
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use crate::nes::autorun::headless_playback::run_headless_playback;
     use crate::nes::cartridge::{Cartridge, TimingMode as CartridgeTimingMode, load_rom_db};
     use crate::nes::console::{Config, HardwareModel, Nes, RamInitMode};
     use crate::platform::app_context::AppContext;
-    use crate::platform::autorun::load_autorun_file;
+    use crate::platform::autorun::{load_autorun_file, replay_checkpoint_crcs};
     use crate::platform::config::FrontendConfig;
+    use crate::platform::emulator::Console;
 
     fn deterministic_config() -> Config {
         Config {
@@ -83,26 +83,31 @@ mod tests {
             ));
         }
 
-        let mut nes =
+        let nes =
             make_nes_for_rom(&rom_path).map_err(|e| format!("{}: {e}", rom_path.display()))?;
+        let mut console = Console::Nes(Box::new(nes));
 
-        let result = run_headless_playback(&mut nes, &recording, None)
-            .map_err(|e| format!("{}: playback failed: {e}", autorun_path.display()))?;
+        let mut crc_mismatches = 0usize;
+        let verified = replay_checkpoint_crcs(&mut console, &recording, |index, crc| {
+            if crc != recording.checkpoints[index].screen_crc {
+                crc_mismatches += 1;
+            }
+        });
 
-        if result.total_checkpoints_verified != recording.checkpoints.len() {
+        if verified != recording.checkpoints.len() {
             return Err(format!(
                 "{}: not all checkpoints were verified (verified {}, expected {})",
                 autorun_path.display(),
-                result.total_checkpoints_verified,
+                verified,
                 recording.checkpoints.len()
             ));
         }
 
-        if result.crc_mismatches != 0 {
+        if crc_mismatches != 0 {
             return Err(format!(
                 "{}: CRC mismatch detected ({} mismatches)",
                 autorun_path.display(),
-                result.crc_mismatches
+                crc_mismatches
             ));
         }
 

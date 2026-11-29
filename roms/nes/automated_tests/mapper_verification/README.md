@@ -358,17 +358,17 @@ Examples:
 
 ### Rust Test Runner
 
-The emulator's Rust test suite (`src/integration_tests/mapper_tests.rs`) integrates the verification ROMs using both `setup_rom_test!` and `setup_rom_console_test!`:
+The emulator's Rust test suite (`src/nes/integration_tests/mapper_tests.rs`) integrates the verification ROMs using both `setup_rom_test!` and `setup_rom_console_test!`:
 
 ```rust
 setup_rom_test!(
     test_mv_m004_0_prg_banking,
-    "roms/automated_tests/mapper_verification/bin/rom_singles/m004.0_prg_banking.nes"
+    "roms/nes/automated_tests/mapper_verification/bin/rom_singles/m004.0_prg_banking.nes"
 );
 
 setup_rom_console_test!(
     test_mv_m045_0_block_select,
-    "roms/automated_tests/mapper_verification/bin/rom_singles/m045.0_block_select.nes"
+    "roms/nes/automated_tests/mapper_verification/bin/rom_singles/m045.0_block_select.nes"
 );
 ```
 
@@ -418,7 +418,7 @@ For these features, the framework uses **CRC-based framebuffer verification**:
 ```rust
 setup_rom_crc_test!(
     test_mv_m005_0_mmc5_ext_attr,
-    "roms/automated_tests/mapper_verification/bin/rom_singles/m005.0_mmc5_ext_attr.nes",
+    "roms/nes/automated_tests/mapper_verification/bin/rom_singles/m005.0_mmc5_ext_attr.nes",
     [(60, 38994255u32)]
 );
 ```

@@ -108,7 +108,7 @@ The command owns the flags and removes the confounds earlier comparisons paid fo
   makes some "NTSC" files PAL or Dendy. Record it per ROM with a sweep's results, so a
   region-gated change is read per region. NESER prints no cartridge lines for SNES ROMs.
 
-What it runs, for reading only: Mesen2 `--testRunner --enableStdout --timeout=30
+What it runs, for reading only: Mesen2 `--testRunner --enableStdout --timeout=300
 --Video.VideoFilter=None --Video.AspectRatio=NoStretching`, frame skipping off, zero RAM and the
 port flags above, with `CAPTURE_FRAME=N CAPTURE_OUT=<absolute path>` and `mesen2_capture.lua`;
 NESER `--config <empty> --headless --frames N` (`--nes-palette mesen` for the NES), whose
@@ -164,7 +164,24 @@ against fake emulators, so it runs in the gate with no Mesen2 installed.
 
 ## Tracing against Mesen2 (NES and SNES)
 
-For a game that drifts from Mesen2, compare *when* things happen before comparing
+**First, on the NES, rule out the known NMI difference.** NESER delays an NMI that arrives
+in the second cycle of a taken same-page branch, as the NESdev "CPU interrupts" page says;
+Mesen2 delays only IRQ there, and the navigator kept the NESdev rule (nr-046, nr-3wg,
+nr-nb0). A game that waits for vblank in a `BEQ`/`BNE` loop then runs a frame behind
+Mesen2's scene changes. Rerun the comparison with NESER under Mesen2's rule:
+
+```bash
+python -m scripts.reference_capture.compare_mesen2 <rom> --frames <frames> \
+  --neser-arg=--nes-debug-nmi-rule=mesen2
+```
+
+If every frame matches now, the drift is that kept difference and needs no trace. If a
+frame still differs, the difference is something else: trace it as below. The switch is a
+debug flag of `neser` (`--nes-debug-nmi-rule nesdev|mesen2`); `nesdev` is the default and
+what ships, and `timing_trace` always runs it. Write `--neser-arg=...` with the `=`, since argparse
+reads a separate value that starts with `--` as an option (nr-dt39).
+
+Then, for a game that still drifts, compare *when* things happen before comparing
 pictures. A picture shows only what the game has drawn, and RAM can differ long before
 that reaches the screen (nr-046). Two traces do it, each written by both emulators in the
 same format and compared by `scripts/diff_timing_traces.py` (nr-ggx):
