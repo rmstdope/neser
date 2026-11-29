@@ -1544,4 +1544,105 @@ mod tests {
         assert!(web.load_autorun_playback(&run, Some(1), false).is_err());
         assert!(!web.is_autorun_active());
     }
+
+    // ── nr-ughd.2: an SNES run's checkpoints on the web, as the Record window replays them ──
+
+    /// Just over two checkpoint intervals: two interval checkpoints and a final one.
+    const SNES_FRAMES: usize = 610;
+
+    fn snes_test_rom() -> Vec<u8> {
+        std::fs::read("roms/snes/automated_tests/blargg_apu/spc_smp.sfc").expect("test ROM")
+    }
+
+    /// An SNES web console as `WasmSnes` builds it: checkpoint states packed.
+    fn packing_web_snes() -> WebConsole<crate::snes::console::Snes> {
+        web_snes().pack_checkpoint_states()
+    }
+
+    fn web_snes_with_test_rom() -> WebConsole<crate::snes::console::Snes> {
+        let mut web = packing_web_snes();
+        web.load_rom(&snes_test_rom(), "spc_smp.sfc")
+            .expect("ROM loads");
+        web
+    }
+
+    /// One recording, made once and shared: from power-on, player 1 holding A, then L, then Y.
+    fn snes_recording() -> &'static [u8] {
+        static RUN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        RUN.get_or_init(|| {
+            let mut web = packing_web_snes();
+            web.start_autorun_recording();
+            web.load_rom(&snes_test_rom(), "spc_smp.sfc")
+                .expect("ROM loads");
+            for f in 0..SNES_FRAMES {
+                let held: &[u8] = match f {
+                    100..140 => &[SNES_A],
+                    200..240 => &[SNES_L],
+                    300..320 => &[SNES_Y],
+                    _ => &[],
+                };
+                for id in 0..12u8 {
+                    let pressed = held.contains(&id);
+                    web.with_player_pads(|snes: &mut crate::snes::console::Snes| {
+                        snes.set_button(SNES_PLAYER1, id, pressed)
+                    });
+                }
+                web.run_until_frame_ready();
+            }
+            web.stop_autorun()
+        })
+    }
+
+    fn replay_snes_to_the_end(web: &mut WebConsole<crate::snes::console::Snes>) -> (usize, usize) {
+        while !web.autorun_playback_finished() {
+            web.run_until_frame_ready();
+        }
+        let state = web.autorun.as_ref().expect("still armed");
+        (state.crc_mismatches(), state.total_checkpoints_verified())
+    }
+
+    #[test]
+    fn a_snes_run_replays_from_power_on_with_every_checkpoint_matching() {
+        let mut web = web_snes_with_test_rom();
+        web.load_autorun_playback(snes_recording(), None, false)
+            .expect("plays");
+        let (mismatches, verified) = replay_snes_to_the_end(&mut web);
+        assert_eq!(mismatches, 0);
+        assert!(verified >= 3, "{verified} checkpoints compared");
+    }
+
+    #[test]
+    fn a_snes_run_replays_from_a_checkpoint_with_every_later_checkpoint_matching() {
+        let mut web = web_snes_with_test_rom();
+        web.load_autorun_playback(snes_recording(), Some(0), false)
+            .expect("restores the checkpoint's state and plays");
+        assert_eq!(web.autorun_frame_index(), CHECKPOINT_INTERVAL_FRAMES);
+        let (mismatches, verified) = replay_snes_to_the_end(&mut web);
+        assert_eq!(mismatches, 0);
+        assert!(verified >= 2, "{verified} checkpoints compared");
+    }
+
+    #[test]
+    fn a_snes_run_keeps_its_checkpoint_states_small() {
+        // Plain, each SNES checkpoint was about 8.5 MB of the run file (nr-ughd.2).
+        let run = snes_recording();
+        assert!(run.len() < 3_000_000, "{} bytes", run.len());
+        for checkpoint in 0..3 {
+            assert!(
+                checkpoint_state(run, checkpoint)
+                    .starts_with(crate::platform::autorun::PACKED_STATE_MAGIC),
+                "checkpoint {checkpoint} is packed"
+            );
+        }
+        // The Record window tells an SNES run by its last state's `rom_identity` (autorun_file.ts).
+        let state: serde_json::Value = serde_json::from_slice(
+            &crate::platform::autorun::unpack_state(&last_checkpoint_state(run)).expect("inflates"),
+        )
+        .expect("a JSON state");
+        assert!(
+            state.get("rom_identity").is_some(),
+            "names the ROM identity"
+        );
+        assert!(state["bus"].get("bus_type").is_none() && state["bus"].get("ewram").is_none());
+    }
 }

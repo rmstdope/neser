@@ -2715,10 +2715,10 @@ function stop() {
     updateSaveStateButtons();
 }
 
-/** A saved run's file name without `.autorun`: the game's file name without its folder or `.nes`, `.gb`, `.gbc` or `.gba`. */
+/** A saved run's file name without `.autorun`: the game's file name without its folder or `.nes`, `.gb`, `.gbc`, `.gba`, `.sfc` or `.smc`. */
 function autorunFileBase(romName: string | undefined): string {
     const file = romName ? romName.slice(romName.lastIndexOf("/") + 1) : "";
-    return file.replace(/\.(nes|gb|gbc|gba)$/i, "") || "recording";
+    return file.replace(/\.(nes|gb|gbc|gba|sfc|smc)$/i, "") || "recording";
 }
 
 /**
@@ -3882,7 +3882,6 @@ recordRun = createRecordRun({
     unavailable: () =>
         recordUnavailable({
             game: running && emulator !== null,
-            recordable: emulator?.kind === "nes" || emulator?.kind === "gb" || emulator?.kind === "gba",
             fromFile: romFromFile,
             together: playing() || netplaySession.view().phase === "connected",
         }),
@@ -3891,7 +3890,7 @@ recordRun = createRecordRun({
         if (!core || !emulator || !romMetadata) return null;
         const romName = romMetadata.name.slice(romMetadata.name.lastIndexOf("/") + 1);
         // A Game Boy game is a Game Boy Color one when it is shown in colour, as its GBC badge says.
-        const system = emulator.kind === "gb" ? (emulator.inst.is_color() ? "cgb" : "gb") : emulator.kind === "gba" ? "gba" : "nes";
+        const system = emulator.kind === "gb" ? (emulator.inst.is_color() ? "cgb" : "gb") : emulator.kind;
         const title = gameTitle(romMetadata.name, emulator.kind).title;
         return { title, romName, fileBase: autorunFileBase(romMetadata.name), fps: core.frame_rate_hz(), system };
     },

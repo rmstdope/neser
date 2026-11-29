@@ -10,7 +10,7 @@ const MAX_LOGICAL_FRAMES = 10_000_000;
  * @param {Uint8Array} bytes - Raw bytes of a JSON-serialized AutorunFile.
  * @returns The version, the run's length in frames, and each checkpoint's frame (the Record
  *          window's Start at list, nr-5qo5).
- * @throws {Error} If the bytes are not valid JSON or the version is unsupported.
+ * Rejects with an Error if the bytes are not valid JSON or the version is unsupported.
  */
 export type AutorunFileInfo = {
     version: number;
@@ -25,37 +25,57 @@ export type AutorunFileInfo = {
  * The consoles a run can be recorded on: the hardware, not the web console that ran it, so the
  * Game Boy Color is its own (the console table's `gb` runs both Game Boys).
  */
-const RUN_SYSTEMS = ["nes", "gb", "cgb", "gba"] as const;
+const RUN_SYSTEMS = ["nes", "gb", "cgb", "gba", "snes"] as const;
 export type RunSystem = (typeof RUN_SYSTEMS)[number];
 
 /** The prefix of a checkpoint state stored deflated (`platform::autorun::PACKED_STATE_MAGIC`). */
 const PACKED_STATE_MAGIC = [..."NSZ1"].map((c) => c.charCodeAt(0));
 
+/** A packed state's JSON bytes: what follows the prefix, raw-deflated as `pack_state` writes it. */
+async function inflate(deflated: Uint8Array): Promise<Uint8Array> {
+    // A Response's body rather than Blob.stream(), which jsdom lacks (review of PR #3461).
+    const stream = new Response(deflated as BodyInit).body!.pipeThrough(new DecompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 /**
- * The console a run was recorded on, from the state its last checkpoint saved: a packed state is a
- * Game Boy Advance one, the only web console that packs its states (nr-gghl.2); a plain Game Boy
- * Advance state holds `bus.ewram`; a Game Boy state names its console in `bus.bus_type`; any other
- * run, every one saved before the Game Boy could record included, is an NES run. The file format
- * carries no system of its own.
+ * The console a run was recorded on, from the state its last checkpoint saved, inflated first
+ * when it was packed (the Game Boy Advance and the Super Nintendo pack theirs, nr-gghl.2 and
+ * nr-ughd.2): a Super Nintendo state holds `rom_identity`; a Game Boy Advance one `bus.ewram`; a
+ * Game Boy state names its console in `bus.bus_type`; a packed state that does not inflate is a
+ * Game Boy Advance run, as it was while only that console packed; any other run, every one saved
+ * before the Game Boy could record included, is an NES run. The file format carries no system of
+ * its own.
  */
-function runSystem(checkpoints: unknown[]): RunSystem {
+async function runSystem(checkpoints: unknown[]): Promise<RunSystem> {
     const last = checkpoints[checkpoints.length - 1] as { state_bytes?: unknown } | undefined;
-    const bytes = last?.state_bytes;
-    if (!Array.isArray(bytes) || bytes.length === 0) return "nes";
-    if (PACKED_STATE_MAGIC.every((b, i) => bytes[i] === b)) return "gba";
+    const stored = last?.state_bytes;
+    if (!Array.isArray(stored) || stored.length === 0) return "nes";
+    let bytes: Uint8Array = Uint8Array.from(stored as number[]);
+    if (PACKED_STATE_MAGIC.every((b, i) => bytes[i] === b)) {
+        try {
+            bytes = await inflate(bytes.subarray(PACKED_STATE_MAGIC.length));
+        } catch {
+            return "gba";
+        }
+    }
     try {
-        const state = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes as number[])));
-        const bus = (state as { bus?: { bus_type?: unknown; ewram?: unknown } } | null)?.bus;
+        const state = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as {
+            rom_identity?: unknown;
+            bus?: { bus_type?: unknown; ewram?: unknown };
+        } | null;
+        if (state?.rom_identity !== undefined) return "snes";
+        const bus = state?.bus;
         if (bus?.bus_type === "Dmg") return "gb";
         if (bus?.bus_type === "Cgb") return "cgb";
         if (bus?.ewram !== undefined) return "gba";
     } catch {
-        // Not a JSON state: no Game Boy state, so an NES run.
+        // Not a JSON state: no other console's, so an NES run.
     }
     return "nes";
 }
 
-export function parseAutorunFile(bytes: Uint8Array): AutorunFileInfo {
+export async function parseAutorunFile(bytes: Uint8Array): Promise<AutorunFileInfo> {
     let obj: Record<string, unknown>;
     try {
         const text = new TextDecoder().decode(bytes);
@@ -95,6 +115,6 @@ export function parseAutorunFile(bytes: Uint8Array): AutorunFileInfo {
         frameCount,
         checkpointCount: checkpoints.length,
         checkpointFrames,
-        system: runSystem(checkpoints)
+        system: await runSystem(checkpoints)
     };
 }
