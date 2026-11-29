@@ -235,7 +235,7 @@ async function tamperWithHostLink(host: Page) {
  * integration test needs is only that it fires (nr-dezp). So the page's timer of exactly that
  * length is cut to `SHORT_RESYNC_LIMIT_MS`, and every other timer runs as it would.
  */
-const SHORT_RESYNC_LIMIT_MS = 2_000;
+const SHORT_RESYNC_LIMIT_MS = 1_000;
 
 async function shortenResyncLimit(page: Page) {
     await page.addInitScript(
@@ -486,7 +486,11 @@ test.describe("Play together", () => {
         await shortenResyncLimit(host);
         const joiner = await startPlaying(host, browser, shortenResyncLimit);
         await tamper(host, { dropState: true, corruptHash: true });
-        await expect(resyncScreen(joiner)).toBeVisible({ timeout: CONNECT_TIMEOUT_MS });
+        // The resync screen stands only as long as the shortened limit, no longer than the 1 s that
+        // toBeVisible ends up polling at, so it is looked for every 100 ms.
+        await expect
+            .poll(() => resyncScreen(joiner).isVisible(), { timeout: CONNECT_TIMEOUT_MS, intervals: [100] })
+            .toBe(true);
         await expect(endedScreen(host).locator("p")).toHaveText(["The games couldn't be resynced.", "You can keep playing on your own from here."], {
             // Well short of the real limit, so a shortening that stops working fails here rather
             // than quietly costing CI its 15 seconds again.
