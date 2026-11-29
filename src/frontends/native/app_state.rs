@@ -7,6 +7,7 @@
 use crate::platform::autorun::AutorunMode;
 use crate::platform::autorun::state::AutorunState;
 use crate::platform::emulator::{Console, SystemType};
+use crate::platform::key_bindings::{Player, Shell, pad_key_lines};
 use winit::keyboard::ModifiersState;
 
 /// State for the in-game cartridge-switch dialog.
@@ -366,83 +367,53 @@ M/,/.: Buttons 10-12"
     }
 }
 
-/// Joypad key bindings for a given keyboard slot (0 = primary WASD, 1 = secondary IJKL).
+/// The desktop's joypad keys of `player` on `console`, one line each, from the key table.
+fn joypad_key_lines(console: SystemType, player: Player) -> String {
+    pad_key_lines(Shell::Desktop, console, player).join("\n")
+}
+
+/// Joypad key bindings for a given keyboard slot (0 = player 1's keys, 1 = player 2's).
 fn joypad_keyboard_section(port: usize, slot: usize) -> String {
-    if slot == 0 {
-        format!(
-            "\n\nPort {port}: Keyboard\n\
-W/A/S/D: D-Pad\n\
-R: B\n\
-T: A\n\
-4: Select\n\
-5: Start"
-        )
-    } else {
-        format!(
-            "\n\nPort {port}: Keyboard\n\
-I/J/K/L: D-Pad\n\
-O: B\n\
-P: A\n\
-9: Select\n\
-0: Start"
-        )
-    }
+    let player = if slot == 0 { Player::One } else { Player::Two };
+    format!(
+        "\n\nPort {port}: Keyboard\n{}",
+        joypad_key_lines(SystemType::Nes, player)
+    )
 }
 
 fn gameboy_keyboard_section(gamepad_count: usize) -> String {
     let controller = if gamepad_count == 0 {
-        "Keyboard".to_string()
+        "Keyboard"
     } else {
-        "Gamepad + Keyboard aliases".to_string()
+        "Gamepad + Keyboard aliases"
     };
     format!(
-        "\n\nGame Boy: {controller}\n\
-W/A/S/D: D-Pad\n\
-Arrow keys: D-Pad\n\
-R: B\n\
-T: A\n\
-4: Select\n\
-5: Start"
+        "\n\nGame Boy: {controller}\n{}",
+        joypad_key_lines(SystemType::GameBoy, Player::One)
     )
 }
 
 fn gba_keyboard_section(gamepad_count: usize) -> String {
     let controller = if gamepad_count == 0 {
-        "Keyboard".to_string()
+        "Keyboard"
     } else {
-        "Gamepad + Keyboard shoulders/aliases".to_string()
+        "Gamepad + Keyboard shoulders/aliases"
     };
     format!(
-        "\n\nGBA: {controller}\n\
-W/A/S/D: D-Pad\n\
-Arrow keys: D-Pad\n\
-Q: L\n\
-E: R\n\
-R: B\n\
-T: A\n\
-4: Select\n\
-5: Start"
+        "\n\nGBA: {controller}\n{}",
+        joypad_key_lines(SystemType::Gba, Player::One)
     )
 }
 
 fn snes_keyboard_section(gamepad_count: usize) -> String {
     let controller = if gamepad_count == 0 {
-        "Keyboard".to_string()
+        "Keyboard"
     } else {
-        "Gamepad + Keyboard shoulders/aliases".to_string()
+        "Gamepad + Keyboard shoulders/aliases"
     };
     format!(
-        "\n\nSNES: {controller} (controller input not yet implemented)\n\
-W/A/S/D: D-Pad\n\
-Arrow keys: D-Pad\n\
-Q: L\n\
-E: R\n\
-R: B\n\
-T: A\n\
-Y: Y\n\
-U: X\n\
-4: Select\n\
-5: Start"
+        "\n\nSNES: {controller} (controller input not yet implemented)\n{}",
+        joypad_key_lines(SystemType::Snes, Player::One)
     )
 }
 
@@ -561,6 +532,10 @@ mod tests {
 
     fn make_gameboy_console() -> Console {
         Console::new_gameboy(AppContext::new_with_config(Config::default()))
+    }
+
+    fn make_snes_console() -> Console {
+        Console::new_snes(AppContext::new_with_config(Config::default()))
     }
 
     // ── overlay_text: help overlay ────────────────────────────────────────────
@@ -1202,23 +1177,6 @@ mod tests {
     }
 
     #[test]
-    fn test_help_overlay_lists_b_left_of_a_for_both_nes_keyboard_players() {
-        let state = NativeAppState {
-            help_overlay_visible: true,
-            ..NativeAppState::default()
-        };
-        let text = state.overlay_text(&make_console(), None).unwrap();
-        assert!(
-            text.contains("W/A/S/D: D-Pad\nR: B\nT: A\n4: Select\n5: Start"),
-            "player 1 should list R: B then T: A, got:\n{text}"
-        );
-        assert!(
-            text.contains("I/J/K/L: D-Pad\nO: B\nP: A\n9: Select\n0: Start"),
-            "player 2 should list O: B then P: A, got:\n{text}"
-        );
-    }
-
-    #[test]
     fn test_help_overlay_lists_gba_keyboard_shoulders() {
         let state = NativeAppState {
             help_overlay_visible: true,
@@ -1310,5 +1268,61 @@ mod tests {
             !text.contains("Keyboard shoulders/aliases"),
             "Game Boy help overlay should not use GBA shoulder wording, got:\n{text}"
         );
+    }
+
+    // ── The help's joypad keys come from the one key table (nr-063h) ────────────────
+
+    fn help_text(console: &Console) -> String {
+        NativeAppState {
+            help_overlay_visible: true,
+            ..NativeAppState::default()
+        }
+        .overlay_text(console, None)
+        .unwrap()
+    }
+
+    fn table_lines(console: SystemType, player: Player) -> String {
+        pad_key_lines(Shell::Desktop, console, player).join("\n")
+    }
+
+    #[test]
+    fn snes_help_shows_the_keys_the_desktop_binds() {
+        let text = help_text(&make_snes_console());
+        assert!(text.contains("G: Y\nY: X"), "{text}");
+        assert!(!text.contains("U: X") && !text.contains("Y: Y"), "{text}");
+    }
+
+    #[test]
+    fn every_joypad_section_lists_exactly_the_desktop_rows_of_the_key_table() {
+        let nes = help_text(&make_console());
+        assert!(
+            nes.contains(&format!(
+                "Port 1: Keyboard\n{}",
+                table_lines(SystemType::Nes, Player::One)
+            )),
+            "{nes}"
+        );
+        assert!(
+            nes.contains(&format!(
+                "Port 2: Keyboard\n{}",
+                table_lines(SystemType::Nes, Player::Two)
+            )),
+            "{nes}"
+        );
+        for (console, header) in [
+            (make_gameboy_console(), "Game Boy: Keyboard\n"),
+            (make_gba_console(), "GBA: Keyboard\n"),
+            (
+                make_snes_console(),
+                "SNES: Keyboard (controller input not yet implemented)\n",
+            ),
+        ] {
+            let text = help_text(&console);
+            let expected = format!(
+                "{header}{}",
+                table_lines(console.system_type(), Player::One)
+            );
+            assert!(text.ends_with(&expected), "{text}");
+        }
     }
 }

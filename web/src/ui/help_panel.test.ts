@@ -5,8 +5,10 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
+import { PLAYER_KEY_TABLE } from "../console/player_key_table.fixture";
+import { installPlayerKeyTable } from "../console/player_keys";
 import {
     HELP_PAD_WIDTH,
     HELP_SHORTCUTS,
@@ -18,6 +20,8 @@ import {
     renderPad,
     renderPadKeyList,
 } from "./help_panel";
+
+beforeEach(() => installPlayerKeyTable(PLAYER_KEY_TABLE));
 
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const page = () => new DOMParser().parseFromString(readFileSync(resolve(webDir, "index.html"), "utf8"), "text/html");
@@ -130,6 +134,20 @@ describe("renderPad", () => {
         expect(pad.dataset.layout).toBe("four-button");
         for (const button of ["A", "B", "X", "Y", "L", "R"]) expect(pad.querySelector(`[data-button="${button}"]`), button).not.toBeNull();
         expect(keysOf(pad, "L")).toEqual(["Q"]);
+    });
+});
+
+describe("helpPadKeys", () => {
+    it("Given the key table, When asking for a player past the console's last, Then the last player's keys come back", () => {
+        expect(helpPadKeys("gb", 1)).toBe(PLAYER_KEY_TABLE[1][1][0]);
+    });
+
+    it("Given no key table installed yet, When the pad is drawn, Then it carries no buttons rather than failing", () => {
+        installPlayerKeyTable([]);
+        expect(helpPadKeys("nes", 0)).toBe("");
+        const pad = document.createElement("div");
+        renderPad(pad, helpPadKeys("nes", 0));
+        expect(pad.querySelectorAll(".pad-button")).toHaveLength(0);
     });
 });
 
