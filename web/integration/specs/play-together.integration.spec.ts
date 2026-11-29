@@ -9,6 +9,7 @@ import {
     waitForPausedState,
     waitForRunningState
 } from "../helpers/lifecycle.helpers";
+import { RESYNC_LIMIT_MS } from "../../src/netplay/play";
 
 // Two browser contexts on one runner connect over WebRTC by their own addresses, as two browsers on
 // one network do (the STUN address from outpost, nr-ri8n, is offered too, but not needed here).
@@ -163,11 +164,13 @@ async function confirmEnd(page: Page) {
 }
 
 /** The host runs a NES game, the two connect, the host starts it, and both are playing after the count. */
-async function startPlaying(host: Page, browser: Browser): Promise<Page> {
+/** `prepareJoiner` runs on the joiner's page before it opens, as an init script must. */
+async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joiner: Page) => Promise<void>): Promise<Page> {
     await openApp(host);
     await loadRomFromFileInput(host);
     await waitForRunningState(host);
     const joiner = await secondBrowser(browser);
+    await prepareJoiner?.(joiner);
     await openApp(joiner);
     await connect(host, joiner);
     await panel(host).getByRole("button", { name: "Start game" }).click();
@@ -223,6 +226,24 @@ async function tamperWithHostLink(host: Page) {
             return (send as (this: RTCDataChannel, d: unknown) => void).call(this, data);
         };
     });
+}
+
+/**
+ * The resync limit (`RESYNC_LIMIT_MS`, 15 s) is proven with fake timers in play.test.ts; what an
+ * integration test needs is only that it fires (nr-dezp). So the page's timer of exactly that
+ * length is cut to `SHORT_RESYNC_LIMIT_MS`, and every other timer runs as it would.
+ */
+const SHORT_RESYNC_LIMIT_MS = 2_000;
+
+async function shortenResyncLimit(page: Page) {
+    await page.addInitScript(
+        ({ limit, short }) => {
+            const setTimeout = window.setTimeout;
+            window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) =>
+                setTimeout(handler, delay === limit ? short : delay, ...rest)) as typeof window.setTimeout;
+        },
+        { limit: RESYNC_LIMIT_MS, short: SHORT_RESYNC_LIMIT_MS }
+    );
 }
 
 async function tamper(host: Page, change: { corruptHash?: boolean; stateDelayMs?: number; dropState?: boolean }) {
@@ -451,18 +472,19 @@ test.describe("Play together", () => {
         }
     });
 
-    test("Given two players playing together, when the host's game never reaches the joiner during a resync, then after 15 seconds playing together ends on both because the games couldn't be resynced", async ({
+    test("Given two players playing together, when the host's game never reaches the joiner during a resync, then once the resync limit runs out playing together ends on both because the games couldn't be resynced", async ({
         page: host,
         browser
     }) => {
-        // Two browsers connect, play, and wait out the resync's 15 seconds.
+        // Two browsers connect, play, and wait out the resync limit, shortened on both pages.
         test.slow();
         await tamperWithHostLink(host);
-        const joiner = await startPlaying(host, browser);
+        await shortenResyncLimit(host);
+        const joiner = await startPlaying(host, browser, shortenResyncLimit);
         await tamper(host, { dropState: true, corruptHash: true });
         await expect(resyncScreen(joiner)).toBeVisible({ timeout: CONNECT_TIMEOUT_MS });
         await expect(endedScreen(host).locator("p")).toHaveText(["The games couldn't be resynced.", "You can keep playing on your own from here."], {
-            timeout: 25_000
+            timeout: CONNECT_TIMEOUT_MS
         });
         await expect(endedScreen(joiner).locator("p")).toHaveText(["The games couldn't be resynced.", "The host's game isn't kept on this computer."], {
             timeout: CONNECT_TIMEOUT_MS
