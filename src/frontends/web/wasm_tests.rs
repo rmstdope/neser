@@ -2727,3 +2727,22 @@ fn nes_keep_recording_runs_the_players_buttons_after_the_replay() {
     let players: Vec<u8> = extended.frames.iter().map(|f| f.player1).collect();
     assert_eq!(players, [0x01, 0x01, 0x01, 0x02]);
 }
+
+/// nr-ughd.2: the page's SNES console packs its checkpoint states, as the GBA's does; plain, each
+/// was about 8.5 MB of the run file.
+#[wasm_bindgen_test]
+fn a_snes_run_recorded_on_the_page_packs_its_checkpoint_states() {
+    let mut snes = WasmSnes::new();
+    snes.start_autorun_recording();
+    snes.load_rom(&minimal_snes_rom(), "game.sfc").unwrap();
+    for _ in 0..2 {
+        snes.render_frame_rgba();
+    }
+    let run = crate::wasm_autorun::parse_autorun_bytes(&snes.stop_autorun()).expect("a run");
+    let last = run.checkpoints.last().expect("a final checkpoint");
+    assert!(
+        last.state_bytes
+            .starts_with(crate::platform::autorun::PACKED_STATE_MAGIC),
+        "the checkpoint's state is packed"
+    );
+}

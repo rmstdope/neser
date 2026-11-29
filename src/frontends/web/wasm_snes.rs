@@ -131,7 +131,9 @@ impl WasmSnes {
             Default::default(),
         )));
         WasmSnes {
-            web: WebConsole::new(Snes::new(app_context)),
+            // Plain, an SNES checkpoint is megabytes of the run file, so its runs keep it
+            // deflated, as the GBA's do (nr-ughd.2).
+            web: WebConsole::new(Snes::new(app_context)).pack_checkpoint_states(),
             mouse_motion: crate::snes::input::mouse_motion::MouseMotionScale::default(),
         }
     }
