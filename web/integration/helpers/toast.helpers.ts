@@ -19,8 +19,9 @@ export async function recordToasts(page: Page): Promise<void> {
                     }
                 }
             }
+        })
             // The document itself: an init script runs before the parser has made <html>.
-        }).observe(document, { childList: true, subtree: true });
+            .observe(document, { childList: true, subtree: true });
     });
 }
 
