@@ -285,8 +285,8 @@ pub fn recorded_system(bytes: &[u8]) -> Option<SystemType> {
 
 /// A GBA pad's held buttons, by platform button id (0 A … 7 Right, 8 L, 9 R), as one run frame:
 /// the eight NES-convention buttons in the first player's byte, L in bit 0 and R in bit 1 of the
-/// second's. The GBA has one pad, so the second byte is otherwise unused; the desktop writes the
-/// same (nr-gghl.1), so a run moves between the two.
+/// second's. The GBA has one pad, so the second byte is otherwise unused; the desktop's
+/// recordings encode the pad the same way (nr-gghl.1).
 pub fn gba_frame_from_buttons(buttons: u16) -> (u8, u8) {
     ((buttons & 0xFF) as u8, ((buttons >> 8) & 0b11) as u8)
 }
@@ -939,6 +939,7 @@ mod tests {
 
     #[test]
     fn recorded_system_is_unknown_without_a_state_it_recognises() {
+        use crate::platform::emulator::Emulator;
         assert_eq!(recorded_system(&run_with_state(vec![])), None);
         assert_eq!(
             recorded_system(&run_with_state(b"not a state".to_vec())),
@@ -953,6 +954,14 @@ mod tests {
         gb.load_rom(&rom, "gb.gb").unwrap();
         let gb_state = gb.save_state_bytes().unwrap();
         assert_eq!(recorded_system(&run_with_state(gb_state)), None);
+        let mut snes = crate::snes::console::Snes::new(app());
+        snes.load_rom(
+            &crate::snes::test_support::minimal_lorom(b"RUN TEST"),
+            "snes.sfc",
+        )
+        .unwrap();
+        let snes_state = snes.save_state_bytes().unwrap();
+        assert_eq!(recorded_system(&run_with_state(snes_state)), None);
         assert_eq!(recorded_system(b"hello"), None);
     }
 

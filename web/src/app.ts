@@ -1996,6 +1996,8 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
                 const pendingRestore = recorder.load_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
                 if (pendingRestore && pendingRestore.length > 0) {
                     recorder.load_state_bytes(pendingRestore);
+                    // A GBA checkpoint carries the Colors setting it was recorded with; the player's choice stays.
+                    if (emulator?.kind === "gba") emulator.inst.set_color_correction(gbaColorCorrection);
                 }
             } catch (autorunErr) {
                 // A checkpoint's state the core cannot restore: the run is not one NESER can play.

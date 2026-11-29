@@ -58,8 +58,15 @@ impl WasmGba {
                 None
             }
         });
-        if let Some(frame) = replayed {
-            let pad = gba_buttons_from_frame(frame.player1, frame.player2);
+        // A replayed frame drives the pad from the run; a recorded one from the player, so
+        // once a Keep-recording replay ends the core lets go of the run's last buttons and runs
+        // exactly what the file records.
+        let pad = match replayed {
+            Some(frame) => Some(gba_buttons_from_frame(frame.player1, frame.player2)),
+            None if self.autorun_is_recording() => Some(self.buttons),
+            None => None,
+        };
+        if let Some(pad) = pad {
             for id in 0..10u8 {
                 self.web.core_mut().set_button(1, id, pad & (1 << id) != 0);
             }
@@ -437,6 +444,45 @@ mod tests {
         let (mismatches, verified) = play_to_end(&mut shell);
         assert_eq!(mismatches, 0);
         assert!(verified >= 1);
+    }
+
+    #[test]
+    fn gba_keep_recording_lets_go_of_the_replayed_buttons_when_the_player_holds_none() {
+        // A run ending with R held, extended while the player touches nothing: the core must
+        // run what the file records after the replay, not the replay's last buttons.
+        let mut shell = WasmGba::new();
+        shell.start_autorun_recording();
+        shell
+            .web
+            .load_rom(&rom(), "armwrestler.gba")
+            .expect("ROM loads");
+        for f in 0..320 {
+            press(&mut shell, if f >= 310 { R } else { 0 });
+            shell.step_frame();
+        }
+        let run = shell.stop_autorun();
+
+        let mut shell = loaded();
+        let pending = shell.load_autorun_playback(&run, 0, true).unwrap();
+        shell.load_state_bytes(&pending).unwrap();
+        while shell.autorun_is_replaying() {
+            shell.step_frame();
+        }
+        for _ in 0..30 {
+            shell.step_frame();
+            let pressed = !shell.web.core().bus().keypad.read_keyinput() & 0x03FF;
+            assert_eq!(pressed, 0, "nothing held after the replay");
+        }
+        let last = run_json(&shell.stop_autorun())["frames"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (last["player2"].as_u64(), last["repeat"].as_u64()),
+            (Some(0), Some(30))
+        );
     }
 
     #[test]
