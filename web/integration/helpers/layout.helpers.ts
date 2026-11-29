@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { loadRomFromFileInput, waitForRunningState } from "./lifecycle.helpers";
 
 /**
  * The box's centre is the centre of what the person sees of the page, to within a pixel of
@@ -35,14 +36,17 @@ export async function expectCentred(page: Page, box: Locator) {
 export const DIALOG_OPENERS = [
     { what: "Play together", box: "#netplay-panel", open: (page: Page) => page.locator("#netplay-open").click() },
     { what: "Keys and controls", box: "#help-panel", open: (page: Page) => page.locator("#help-open").click() },
-    {
-        what: "the autorun dialog",
-        box: "#autorun-modal .modal-box",
-        open: (page: Page) => page.locator("#autorun-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal())
-    },
+    { what: "the Record window", box: "#record-panel", open: openRecordWindow },
     {
         what: "the firmware dialog",
         box: "#snes-firmware-modal .modal-box",
         open: (page: Page) => page.locator("#snes-firmware-modal").evaluate((dialog: HTMLDialogElement) => dialog.showModal())
     }
 ];
+
+/** Opens the Record a run window as a player does: an NES game from a file, running, then Record. */
+export async function openRecordWindow(page: Page) {
+    await loadRomFromFileInput(page);
+    await waitForRunningState(page);
+    await page.locator("#record-open").click();
+}

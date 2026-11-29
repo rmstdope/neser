@@ -48,3 +48,22 @@ Playwright launches by default (bars hidden) and with `ignoreDefaultArgs: ["--hi
 window less the bar actually drawn, because a page's `clientWidth` reads the whole window while
 daisyUI's modal holds the strip. `dialog-centring.integration.spec.ts` and
 `dialog-centring-scrollbars.integration.spec.ts` do this.
+
+## The dialog under test was removed on main while the pull request waited
+
+**What happened.** The third CI run went red on both web-integration shards: every autorun case
+timed out at 45 s waiting for `#autorun-modal`. nr-5qo5 (#3404) had merged meanwhile and removed
+the Configure Autorun dialog, putting a Record window (`#record-panel`, a `.netplay-sheet`) in the
+top bar in its place. CI tests the pull request merged with main, so the branch was green locally
+and red there.
+
+**Why.** The specs opened the autorun dialog by its id with `showModal()`, so nothing in the
+branch's own tree noticed it was gone on main; only the merge did.
+
+**Cost.** One shipping round-trip and a fix attempt of the bead's three.
+
+**Prevent by.** Before handing a pull request back to `ship` after a red web-integration run,
+rebase onto `origin/main` and run the failing spec locally on the merged tree, not on the branch
+alone (`produce-bead` *Red CI*: "read the failure before believing it").
+
+**Seen before.** Not in `docs/retrospectives/`.
