@@ -928,7 +928,9 @@ fn debugger_snapshot_json_reset_vector_matches_rom_header() {
 
 // ── WasmGb tests ─────────────────────────────────────────────────────────────
 
-/// Minimal valid DMG ROM: 32 KB ROM-only cartridge with correct header checksum.
+/// Minimal valid DMG ROM: 32 KB ROM-only cartridge with correct header checksum. Good only for
+/// loading: being all zeros, its CPU runs a NOP sled into RAM and stops making frames after about
+/// a hundred, so a test that renders frames uses `idling_gb_rom` instead.
 fn minimal_gb_rom() -> Vec<u8> {
     let mut rom = vec![0u8; 0x8000];
     rom[0x0147] = 0x00; // ROM only
@@ -1383,6 +1385,53 @@ fn gb_autorun_the_player_cannot_press_into_a_replay() {
     );
     gb.render_frame_rgba();
     assert_eq!(gb.game_boy_mut().get_joypad_button_states(), 0x08);
+}
+
+/// The Game Boy's interrupt flags (IF), read from its save state.
+fn gb_interrupt_flags(gb: &WasmGb) -> u8 {
+    fn find(value: &serde_json::Value) -> Option<u64> {
+        match value {
+            serde_json::Value::Object(map) => map
+                .get("if_reg")
+                .and_then(serde_json::Value::as_u64)
+                .or_else(|| map.values().find_map(find)),
+            serde_json::Value::Array(items) => items.iter().find_map(find),
+            _ => None,
+        }
+    }
+    let state: serde_json::Value =
+        serde_json::from_slice(&gb.web_console().core().save_state_bytes().unwrap()).unwrap();
+    find(&state).expect("the state holds IF") as u8
+}
+
+#[wasm_bindgen_test]
+fn gb_autorun_a_press_into_a_replay_raises_no_joypad_interrupt() {
+    let mut gb = WasmGb::new();
+    gb.start_autorun_recording();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    for _ in 0..3 {
+        gb.render_frame_rgba();
+    }
+    let run = gb.stop_autorun();
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.load_autorun_playback(&run, -1, false).unwrap();
+    gb.render_frame_rgba();
+    assert_eq!(
+        gb_interrupt_flags(&gb) & 0x10,
+        0,
+        "precondition: no press in the run"
+    );
+    for button in 0..8 {
+        gb.set_button(1, button, true);
+    }
+    assert_eq!(
+        gb_interrupt_flags(&gb) & 0x10,
+        0,
+        "the player's press is not the game's"
+    );
+    gb.render_frame_rgba();
+    assert_eq!(gb_interrupt_flags(&gb) & 0x10, 0);
 }
 
 #[wasm_bindgen_test]

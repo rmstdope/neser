@@ -1991,6 +1991,9 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         if (runCore && run?.mode === "replay") {
             try {
                 runCore.load_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
+                // A Game Boy run plays on the console it was recorded on, which may not be the one
+                // the game just loaded on: the filter's palette and the buttons follow it.
+                refreshAfterGbConsoleChange();
             } catch (autorunErr) {
                 // A checkpoint's state the core cannot restore: the run is not one NESER can play.
                 console.error("Failed to load autorun for playback:", autorunErr);

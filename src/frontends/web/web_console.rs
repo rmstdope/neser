@@ -290,7 +290,12 @@ impl<E: Emulator> WebConsole<E> {
         let (state, restore) = WasmAutorunState::new_playback(bytes, checkpoint, extend)?;
         // The run plays on the console it was recorded on, whatever the game runs on now: the
         // checkpoint's, or for a replay from power-on the run's last one (nr-516e.2).
-        if let Some(saved) = restore.as_deref().or(state.last_checkpoint_state()) {
+        // An empty state (a recording stopped with no game) names no console.
+        if let Some(saved) = restore
+            .as_deref()
+            .or(state.last_checkpoint_state())
+            .filter(|saved| !saved.is_empty())
+        {
             self.core.power_on_as_saved_in(saved)?;
         }
         if let Some(state_bytes) = restore {
@@ -836,6 +841,18 @@ mod tests {
         web.load_autorun_playback(&run, Some(0), false)
             .expect("plays");
         assert_eq!(web.core().powered_on_as, vec![checkpoint_state(&run, 0)]);
+    }
+
+    #[test]
+    fn a_replay_from_power_on_of_a_run_whose_last_state_is_empty_powers_on_nothing() {
+        let mut file: serde_json::Value = serde_json::from_slice(&record(3)).expect("json");
+        for checkpoint in file["checkpoints"].as_array_mut().expect("checkpoints") {
+            checkpoint["state_bytes"] = serde_json::json!([]);
+        }
+        let run = serde_json::to_vec(&file).expect("json");
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert!(web.core().powered_on_as.is_empty());
     }
 
     #[test]
