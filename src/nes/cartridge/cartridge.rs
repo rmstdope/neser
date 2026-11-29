@@ -521,8 +521,9 @@ mod tests {
     /// keeps its 1-bit latch at $6000-$6FFF (NESdev), so its bit 0 reads back there.
     #[test]
     fn test_rom_db_without_prg_ram_leaves_6000_open_bus_on_every_self_sizing_mapper() {
-        // (mapper, submapper, RAM-enable writes, VRC2 latch at $6000)
-        let enable_ram: &[(u16, u8, &[(u16, u8)], bool)] = &[
+        /// (mapper, submapper, RAM-enable writes, VRC2 latch at $6000)
+        type Case = (u16, u8, &'static [(u16, u8)], bool);
+        let enable_ram: &[Case] = &[
             (21, 0, &[(0x9002, 0x01), (0x9080, 0x01)], false), // VRC4a/c: $9002 bit 0
             (22, 0, &[], true),                                // VRC2a: no enable
             (23, 0, &[(0x9002, 0x01), (0x9008, 0x01)], false), // VRC4e/f
