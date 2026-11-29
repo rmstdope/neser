@@ -1731,6 +1731,30 @@ mod tests {
             )
             .expect("recalculate an SNES recording");
             assert_eq!(rewritten, file.checkpoints.len());
+
+            // The CRCs depend on the recorded input, so a replay that dropped
+            // it could not pass for this one.
+            let mut no_input = file.clone();
+            no_input
+                .frames
+                .fill(crate::platform::autorun::AutorunFrame {
+                    player1: 0,
+                    player2: 0,
+                });
+            recalculate_rom_checkpoint_crcs(
+                &app_context(),
+                rom.to_str().expect("utf-8 path"),
+                &mut no_input,
+                |_, _| {},
+            )
+            .expect("recalculate the same run with no input");
+            let crcs = |f: &crate::platform::autorun::AutorunFile| {
+                f.checkpoints
+                    .iter()
+                    .map(|cp| cp.screen_crc)
+                    .collect::<Vec<_>>()
+            };
+            assert_ne!(crcs(&no_input), crcs(&file), "input changes the screen");
             save_autorun_file(&path, &file, AutorunFormat::Binary, None).expect("save");
             assert_eq!(
                 play_headless(&rom, None),

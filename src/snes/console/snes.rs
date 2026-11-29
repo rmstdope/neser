@@ -960,17 +960,23 @@ mod tests {
     }
 
     #[test]
-    fn apply_autorun_input_round_trips_and_leaves_player2_alone() {
+    fn apply_autorun_input_round_trips_and_releases_the_second_controller() {
         let mut snes = make_snes();
         snes.load_rom(&valid_lorom_nop_rom(), "test.sfc").unwrap();
         snes.set_button(1, 3, true); // player 2 holds Start
+        snes.set_button(1, 8, true); // and L
         snes.apply_autorun_input(0b1010_0101, 0b1111_1010);
         assert_eq!(
             snes.autorun_input(),
             (0b1010_0101, 0b0000_1010),
             "bits 4..=7 of the second byte mean nothing"
         );
-        assert_eq!(snes.get_joypad_button_states(1), 0x08, "player 2 untouched");
+        // A replay is deterministic only if a second pad's live input cannot
+        // reach the game: the recording holds nothing for it, so it is released.
+        snes.set_button(1, 3, true);
+        snes.set_button(1, 8, true);
+        snes.apply_autorun_input(0b1010_0101, 0b0000_1010);
+        assert_eq!(snes.get_joypad_button_states(1), 0, "player 2 released");
 
         snes.apply_autorun_input(0, 0);
         assert_eq!(snes.autorun_input(), (0, 0), "every button released");

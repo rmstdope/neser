@@ -621,8 +621,29 @@ impl InputPorts {
 
     /// Put an autorun frame's two bytes back on controller port 1's player:
     /// the inverse of [`autorun_input`](Self::autorun_input). Bits 4..=7 of
-    /// `player2` are ignored, and the second controller is left alone.
+    /// `player2` are ignored. Every button on controller port 2 (each multitap
+    /// player included) is released: the recording holds nothing for it, so a
+    /// second pad's live input must not reach a replay.
     pub fn apply_autorun_input(&mut self, player1: u8, player2: u8) {
+        const ALL: [SnesButton; 12] = [
+            SnesButton::B,
+            SnesButton::Y,
+            SnesButton::Select,
+            SnesButton::Start,
+            SnesButton::Up,
+            SnesButton::Down,
+            SnesButton::Left,
+            SnesButton::Right,
+            SnesButton::A,
+            SnesButton::X,
+            SnesButton::L,
+            SnesButton::R,
+        ];
+        for player in 0..4 {
+            for button in ALL {
+                let _ = self.port2.set_player_button(player, button, false);
+            }
+        }
         self.set_joypad_button_states(0, player1);
         const EXTRA: [SnesButton; 4] = [SnesButton::L, SnesButton::R, SnesButton::X, SnesButton::Y];
         for (bit, button) in EXTRA.into_iter().enumerate() {
@@ -1185,6 +1206,23 @@ mod tests {
         let mut ports = InputPorts::new();
         let value = ports.read_joyb(0xE0);
         assert_eq!(value & 0xE0, 0xE0, "bits 7-5 reflect open bus");
+    }
+
+    #[test]
+    fn apply_autorun_input_releases_every_button_on_controller_port_2() {
+        // A recording holds only player 1, so a replay releases the second
+        // controller: its live input must not reach the game (nr-ughd.1).
+        let mut ports = InputPorts::new();
+        for button in [SnesButton::A, SnesButton::L, SnesButton::X, SnesButton::Y] {
+            ports.set_button(1, button, true);
+        }
+        ports.apply_autorun_input(0x01, 0x01);
+        assert_eq!(ports.port2.button_states(), 0, "all twelve released");
+        assert_eq!(
+            ports.port1.button_states(),
+            1 << 8 | 1 << 10,
+            "player 1 holds A and L"
+        );
     }
 
     #[test]
