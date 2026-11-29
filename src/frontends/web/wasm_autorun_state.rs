@@ -4,6 +4,7 @@ use crate::platform::autorun::{
     AutorunFileV3Ser, AutorunFrame, CHECKPOINT_INTERVAL_FRAMES, decode_rle_frames,
     encode_rle_frames,
 };
+use crate::platform::emulator::SystemType;
 
 /// In-memory autorun state for the WASM frontend.
 ///
@@ -262,6 +263,39 @@ impl WasmAutorunState {
     }
 }
 
+/// The console a run was recorded on, told by which core's save state its first checkpoint
+/// with a state is: `None` when it has none, or one neither the NES nor the GBA core reads (a
+/// Game Boy or SNES run from the desktop, say). The run file names no system, so this is how the
+/// Record window refuses a run from the other console without a format change (nr-gghl.2).
+pub fn recorded_system(bytes: &[u8]) -> Option<SystemType> {
+    let autorun = parse_autorun_bytes(bytes).ok()?;
+    let state = autorun
+        .checkpoints
+        .iter()
+        .map(|cp| cp.state_bytes.as_slice())
+        .find(|state| !state.is_empty())?;
+    if crate::nes::console::SaveState::from_bytes(state).is_ok() {
+        Some(SystemType::Nes)
+    } else if crate::gba::console::save_state::GbaSaveState::from_bytes(state).is_ok() {
+        Some(SystemType::Gba)
+    } else {
+        None
+    }
+}
+
+/// A GBA pad's held buttons, by platform button id (0 A … 7 Right, 8 L, 9 R), as one run frame:
+/// the eight NES-convention buttons in the first player's byte, L in bit 0 and R in bit 1 of the
+/// second's. The GBA has one pad, so the second byte is otherwise unused; the desktop writes the
+/// same (nr-gghl.1), so a run moves between the two.
+pub fn gba_frame_from_buttons(buttons: u16) -> (u8, u8) {
+    ((buttons & 0xFF) as u8, ((buttons >> 8) & 0b11) as u8)
+}
+
+/// The inverse of [`gba_frame_from_buttons`]; bits of the second byte above R are dropped.
+pub fn gba_buttons_from_frame(player1: u8, player2: u8) -> u16 {
+    u16::from(player1) | (u16::from(player2 & 0b11) << 8)
+}
+
 fn parse_autorun_bytes(bytes: &[u8]) -> Result<AutorunFile, String> {
     let json_value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| format!("Failed to parse autorun file: {e}"))?;
@@ -293,6 +327,73 @@ fn parse_autorun_bytes(bytes: &[u8]) -> Result<AutorunFile, String> {
         _ => Err(format!("Unsupported autorun version: {version}")),
     }
 }
+
+/// The run bindings every recording console shares, read from its `autorun_state` field: the
+/// page asks each the same questions of its run (nr-5qo5; the GBA joined in nr-gghl.2). The
+/// frame hook, the start and the stop stay on each console, since each takes its own CRC and state.
+#[cfg(feature = "wasm")]
+macro_rules! wasm_autorun_status_bindings {
+    ($shell:ident) => {
+        #[::wasm_bindgen::prelude::wasm_bindgen]
+        impl $shell {
+            /// Clear any active autorun state without finalizing a recording.
+            pub fn clear_autorun(&mut self) {
+                self.autorun_state = None;
+            }
+
+            /// Returns `true` if an autorun (recording or playback) is currently active.
+            pub fn is_autorun_active(&self) -> bool {
+                self.autorun_state.is_some()
+            }
+
+            /// Returns `true` if the emulator is currently recording an autorun.
+            pub fn autorun_is_recording(&self) -> bool {
+                self.autorun_state
+                    .as_ref()
+                    .is_some_and(|s| s.is_recording())
+            }
+
+            /// Returns `true` if the emulator is currently playing back an autorun.
+            pub fn autorun_is_playback(&self) -> bool {
+                self.autorun_state.as_ref().is_some_and(|s| s.is_playback())
+            }
+
+            /// Returns `true` when pure playback has exhausted all recorded frames.
+            ///
+            /// The JavaScript layer should call this after each rendered frame and stop
+            /// emulation when it returns `true`.
+            pub fn autorun_playback_finished(&self) -> bool {
+                self.autorun_state
+                    .as_ref()
+                    .is_some_and(|s| s.is_playback_finished())
+            }
+
+            /// Returns `true` while the run's own input is being played: pure playback, or an
+            /// extend still inside the recorded part. The web Record chip says Replaying exactly then.
+            pub fn autorun_is_replaying(&self) -> bool {
+                self.autorun_state
+                    .as_ref()
+                    .is_some_and(|s| s.is_replaying())
+            }
+
+            /// Frames of the run played or recorded so far, in any mode (0 with no run).
+            pub fn autorun_frame_index(&self) -> u32 {
+                self.autorun_state
+                    .as_ref()
+                    .map_or(0, |s| s.current_frame_index() as u32)
+            }
+
+            /// The run's length in frames: what was recorded so far, or the loaded run's length.
+            pub fn autorun_total_frames(&self) -> u32 {
+                self.autorun_state
+                    .as_ref()
+                    .map_or(0, |s| s.total_frames() as u32)
+            }
+        }
+    };
+}
+#[cfg(feature = "wasm")]
+pub(crate) use wasm_autorun_status_bindings;
 
 #[cfg(test)]
 mod tests {
@@ -782,5 +883,95 @@ mod tests {
         assert_eq!(frames[0]["player1"], 0);
         assert_eq!(frames[1]["repeat"], 1);
         assert_eq!(frames[1]["player1"], 1);
+    }
+
+    // ── which console a run was recorded on (nr-gghl.2) ─────────────────────
+
+    fn run_with_state(state_bytes: Vec<u8>) -> Vec<u8> {
+        autorun_to_v3_bytes(&AutorunFile {
+            version: AUTORUN_VERSION,
+            frames: vec![
+                AutorunFrame {
+                    player1: 0,
+                    player2: 0
+                };
+                300
+            ],
+            checkpoints: vec![
+                AutorunCheckpoint {
+                    frame_index: 0,
+                    screen_crc: 0,
+                    state_bytes: vec![],
+                },
+                AutorunCheckpoint {
+                    frame_index: 299,
+                    screen_crc: 0,
+                    state_bytes,
+                },
+            ],
+        })
+    }
+
+    fn app() -> crate::platform::app_context::AppContext {
+        crate::platform::app_context::AppContext::new_with_config(Default::default())
+    }
+
+    #[test]
+    fn recorded_system_names_the_console_of_the_checkpoint_state() {
+        use crate::platform::emulator::{Emulator, SystemType};
+        let nes_state = crate::nes::console::Nes::new(app())
+            .save_state()
+            .to_bytes()
+            .unwrap();
+        let gba_state = crate::gba::Gba::new(app()).save_state_bytes().unwrap();
+        assert_eq!(
+            recorded_system(&run_with_state(nes_state.clone())),
+            Some(SystemType::Nes)
+        );
+        assert_eq!(
+            recorded_system(&run_with_state(gba_state.clone())),
+            Some(SystemType::Gba)
+        );
+        // Neither core takes the other's state for its own.
+        assert!(crate::gba::console::save_state::GbaSaveState::from_bytes(&nes_state).is_err());
+        assert!(crate::nes::console::SaveState::from_bytes(&gba_state).is_err());
+    }
+
+    #[test]
+    fn recorded_system_is_unknown_without_a_state_it_recognises() {
+        assert_eq!(recorded_system(&run_with_state(vec![])), None);
+        assert_eq!(
+            recorded_system(&run_with_state(b"not a state".to_vec())),
+            None
+        );
+        // A 32 KB ROM-only Game Boy cartridge with a valid header checksum.
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x014D] = rom[0x0134..=0x014C]
+            .iter()
+            .fold(0u8, |acc, &b| acc.wrapping_sub(b).wrapping_sub(1));
+        let mut gb = crate::gb::GameBoy::new(app());
+        gb.load_rom(&rom, "gb.gb").unwrap();
+        let gb_state = gb.save_state_bytes().unwrap();
+        assert_eq!(recorded_system(&run_with_state(gb_state)), None);
+        assert_eq!(recorded_system(b"hello"), None);
+    }
+
+    // ── a GBA pad in a run frame (nr-gghl.2; the desktop's encoding, nr-gghl.1) ──
+
+    #[test]
+    fn gba_buttons_round_trip_through_a_run_frame() {
+        // Button ids: 0 A … 7 Right, 8 L, 9 R. L and R go in the second player's byte.
+        assert_eq!(gba_frame_from_buttons(1 << 8), (0, 0b01));
+        assert_eq!(gba_frame_from_buttons(1 << 9), (0, 0b10));
+        assert_eq!(gba_frame_from_buttons(1 | (1 << 7)), (0b1000_0001, 0));
+        for mask in 0..1024u16 {
+            let (p1, p2) = gba_frame_from_buttons(mask);
+            assert_eq!(gba_buttons_from_frame(p1, p2), mask);
+        }
+        assert_eq!(
+            gba_buttons_from_frame(0, 0xFF),
+            0b11 << 8,
+            "unused bits are dropped"
+        );
     }
 }

@@ -12,11 +12,20 @@ use crate::platform::app_context::{AppContext, SharedAppContext};
 use crate::platform::autorun::crc32;
 use crate::platform::frontend_toasts::gamepad_init_toast_message as shared_gamepad_init_toast_message;
 use crate::platform::rom_extensions::{ROM_EXTENSIONS, console_key};
-use crate::wasm_autorun::WasmAutorunState;
+use crate::wasm_autorun::{WasmAutorunState, wasm_autorun_status_bindings};
 use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
+
+/// The console a saved run was recorded on, as the page names consoles (`"nes"`, `"gba"`), or
+/// `""` when it cannot be told: the Record window refuses a run from the other console (nr-gghl.2).
+#[wasm_bindgen]
+pub fn autorun_recorded_system(bytes: &[u8]) -> String {
+    crate::wasm_autorun::recorded_system(bytes)
+        .map(|system| console_key(system).to_string())
+        .unwrap_or_default()
+}
 
 /// Provides a minimal WASM bridge for running the emulator in the browser.
 #[wasm_bindgen]
@@ -38,6 +47,7 @@ pub struct WasmNes {
 }
 
 web_console_bindings!(WasmNes);
+wasm_autorun_status_bindings!(WasmNes);
 
 impl Default for WasmNes {
     fn default() -> Self {
@@ -364,76 +374,6 @@ impl WasmNes {
         };
         self.autorun_state = None;
         bytes
-    }
-
-    /// Clear any active autorun state without finalizing a recording.
-    #[wasm_bindgen]
-    pub fn clear_autorun(&mut self) {
-        self.autorun_state = None;
-    }
-
-    /// Returns `true` if an autorun (recording or playback) is currently active.
-    #[wasm_bindgen]
-    pub fn is_autorun_active(&self) -> bool {
-        self.autorun_state.is_some()
-    }
-
-    /// Returns `true` if the emulator is currently recording an autorun.
-    #[wasm_bindgen]
-    pub fn autorun_is_recording(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_recording())
-            .unwrap_or(false)
-    }
-
-    /// Returns `true` if the emulator is currently playing back an autorun.
-    #[wasm_bindgen]
-    pub fn autorun_is_playback(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_playback())
-            .unwrap_or(false)
-    }
-
-    /// Returns `true` when pure playback has exhausted all recorded frames.
-    ///
-    /// The JavaScript layer should call this after each `render_frame_rgba` and
-    /// stop emulation when it returns `true`.
-    #[wasm_bindgen]
-    pub fn autorun_playback_finished(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_playback_finished())
-            .unwrap_or(false)
-    }
-
-    /// Returns `true` while the run's own input is being played: pure playback, or an
-    /// extend still inside the recorded part. The web Record chip says Replaying exactly then.
-    #[wasm_bindgen]
-    pub fn autorun_is_replaying(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_replaying())
-            .unwrap_or(false)
-    }
-
-    /// Frames of the run played or recorded so far, in any mode (0 with no run).
-    #[wasm_bindgen]
-    pub fn autorun_frame_index(&self) -> u32 {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.current_frame_index() as u32)
-            .unwrap_or(0)
-    }
-
-    /// The run's length in frames: what was recorded so far, or the loaded run's length.
-    #[wasm_bindgen]
-    pub fn autorun_total_frames(&self) -> u32 {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.total_frames() as u32)
-            .unwrap_or(0)
     }
 
     /// Returns the display width in pixels after overscan removal.
