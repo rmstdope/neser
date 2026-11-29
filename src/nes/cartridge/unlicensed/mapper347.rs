@@ -229,6 +229,33 @@ mod tests {
         ))
     }
 
+    /// With no PRG-RAM the three RAM windows are open bus, but $6C00-$7FFF is still ROM
+    /// (NES 2.0 Mapper 347 on NESdev), not the whole $6000-$7FFF page (nr-cniu).
+    #[test]
+    fn without_prg_ram_only_the_ram_windows_are_open_bus() {
+        let mut mapper = Mapper347::new(
+            MapperContext::new_for_test(
+                347,
+                make_prg_rom(),
+                vec![0xCC; 8 * 1024],
+                NametableLayout::Vertical,
+            )
+            .with_prg_ram_banks(0),
+        );
+        mapper.write_prg(0x6000, 0x42);
+        mapper.write_prg(0xB800, 0x42);
+        assert_eq!(mapper.read_prg_open_bus(0x6000, 0x7E), 0x7E);
+        assert_eq!(mapper.read_prg_open_bus(0xB800, 0x7E), 0x7E);
+        assert_eq!(mapper.read_prg_open_bus(0xCC00, 0x7E), 0x7E);
+        // $7000-$7FFF: 4 KiB bank of the second region, selected by $8000 (bank 0 = 0x40).
+        assert_eq!(mapper.read_prg_open_bus(0x7000, 0x7E), 0x40);
+        assert_eq!(
+            mapper.read_prg_open_bus(0x6C00, 0x7E),
+            mapper.read_prg(0x6C00)
+        );
+        assert_eq!(mapper.wram_size(), 0);
+    }
+
     fn expected_fixed_region_byte(addr: u16) -> u8 {
         let cpu_offset = (addr - 0x8000) as usize;
         0x80 + (cpu_offset / 0x0400) as u8

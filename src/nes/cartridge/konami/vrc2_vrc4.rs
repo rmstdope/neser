@@ -151,6 +151,9 @@ pub struct Vrc2Vrc4Mapper {
     prg_ram: PrgRam,
     /// VRC4 WRAM enable ($9002 bit 0). When false, PRG RAM at $6000-$7FFF is inaccessible.
     prg_ram_enabled: bool,
+    /// VRC2 without PRG-RAM: the Microwire 1-bit latch at $6000-$6FFF, bit 0 of the
+    /// last write there, read back under open bus (NESdev, VRC2 and VRC4).
+    microwire_latch: bool,
 
     /// 8KB PRG bank for $8000-$9FFF (or $C000-$DFFF when swap mode is active)
     prg_bank_0: u8,
@@ -187,6 +190,12 @@ impl Vrc2Vrc4Mapper {
     const FLAG_PRG_SWAP_MODE: u8 = 1 << 4;
 
     const FLAG_PRG_RAM_ENABLED: u8 = 1 << 5;
+    const FLAG_MICROWIRE_LATCH: u8 = 1 << 6;
+
+    /// The VRC2 Microwire latch answers $6000-$6FFF only when no RAM sits there.
+    fn latch_decodes(&self, addr: u16) -> bool {
+        !self.variant.has_irq() && self.prg_ram.is_empty() && (0x6000..=0x6FFF).contains(&addr)
+    }
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
         // One unbanked 8 KiB window (NESdev); the header says whether the RAM is there.
@@ -235,6 +244,7 @@ impl Vrc2Vrc4Mapper {
             base,
             prg_ram: ctx.new_prg_ram_store(),
             prg_ram_enabled: false,
+            microwire_latch: false,
             prg_bank_0: 0,
             prg_bank_1: 0,
             prg_swap_mode: false,
@@ -466,6 +476,7 @@ impl Mapper for Vrc2Vrc4Mapper {
 
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         match addr {
+            _ if self.latch_decodes(addr) => (open_bus & 0xFE) | self.microwire_latch as u8,
             0x6000..=0x7FFF if self.prg_ram.is_empty() => open_bus,
             0x6000..=0x7FFF => {
                 // VRC4 variants gate PRG-RAM on $9002 bit 0; VRC2 variants always expose it.
@@ -494,6 +505,10 @@ impl Mapper for Vrc2Vrc4Mapper {
     }
 
     fn write_prg(&mut self, addr: u16, value: u8) {
+        if self.latch_decodes(addr) {
+            self.microwire_latch = (value & 0x01) != 0;
+            return;
+        }
         // PRG-RAM at $6000-$7FFF (only when WRAM is enabled; VRC2 is always enabled)
         if (!self.variant.has_irq() || self.prg_ram_enabled) && self.prg_ram.try_write(addr, value)
         {
@@ -582,6 +597,9 @@ impl Mapper for Vrc2Vrc4Mapper {
         if self.prg_ram_enabled {
             flags |= Self::FLAG_PRG_RAM_ENABLED;
         }
+        if self.microwire_latch {
+            flags |= Self::FLAG_MICROWIRE_LATCH;
+        }
         snapshot.push(flags);
         snapshot.extend_from_slice(&self.irq.prescaler().to_le_bytes());
         snapshot.push(self.base.mirroring().to_snapshot_byte());
@@ -608,6 +626,7 @@ impl Mapper for Vrc2Vrc4Mapper {
                 .set_asserted((flags & Self::FLAG_IRQ_ASSERTED) != 0);
             self.prg_swap_mode = (flags & Self::FLAG_PRG_SWAP_MODE) != 0;
             self.prg_ram_enabled = (flags & Self::FLAG_PRG_RAM_ENABLED) != 0;
+            self.microwire_latch = (flags & Self::FLAG_MICROWIRE_LATCH) != 0;
             self.irq
                 .set_prescaler(i32::from_le_bytes([data[22], data[23], data[24], data[25]]));
             self.base
@@ -650,6 +669,73 @@ mod tests {
                 .with_submapper(submapper),
         )
         .expect("VRC mapper with submapper should be implemented")
+    }
+
+    /// NESdev (VRC2 and VRC4): without PRG-RAM, VRC2's $6000-$6FFF is a 1-bit latch whose
+    /// last written bit 0 reads back under 7 open-bus bits, and $7000-$7FFF is open bus.
+    /// Contra (J) and Ganbare Goemon 2 (J) lock without the read-back; their database
+    /// rows give no PRG-RAM (nr-cniu).
+    #[test]
+    fn vrc2_without_prg_ram_reads_back_the_microwire_latch_bit() {
+        let mut mapper = create_mapper(
+            MapperContext::new_for_test(
+                23,
+                vec![0u8; 128 * 1024],
+                vec![0u8; 128 * 1024],
+                NametableLayout::Vertical,
+            )
+            .with_submapper(3)
+            .with_prg_ram_banks(0),
+        )
+        .expect("VRC2b is implemented");
+
+        assert_eq!(
+            mapper.read_prg_open_bus(0x6000, 0x7E),
+            0x7E,
+            "latch powers on 0"
+        );
+        mapper.write_prg(0x6000, 0x43);
+        assert_eq!(mapper.read_prg_open_bus(0x6000, 0x7E), 0x7F);
+        assert_eq!(
+            mapper.read_prg_open_bus(0x6100, 0x80),
+            0x81,
+            "mirrored over $6000-$6FFF"
+        );
+        assert_eq!(
+            mapper.read_prg_open_bus(0x7000, 0x7E),
+            0x7E,
+            "$7000-$7FFF open bus"
+        );
+        mapper.write_prg(0x7000, 0x00); // outside the latch
+        assert_eq!(mapper.read_prg_open_bus(0x6FFF, 0x00), 0x01);
+
+        let state = mapper.registers_snapshot();
+        mapper.write_prg(0x6000, 0x00);
+        assert_eq!(mapper.read_prg_open_bus(0x6000, 0x7E), 0x7E);
+        mapper.restore_registers(&state);
+        assert_eq!(
+            mapper.read_prg_open_bus(0x6000, 0x7E),
+            0x7F,
+            "latch in the snapshot"
+        );
+    }
+
+    #[test]
+    fn vrc4_without_prg_ram_has_no_latch() {
+        let mut mapper = create_mapper(
+            MapperContext::new_for_test(
+                21,
+                vec![0u8; 128 * 1024],
+                vec![0u8; 128 * 1024],
+                NametableLayout::Vertical,
+            )
+            .with_submapper(1)
+            .with_prg_ram_banks(0),
+        )
+        .expect("VRC4a is implemented");
+        mapper.write_prg(0x9002, 0x01);
+        mapper.write_prg(0x6000, 0x01);
+        assert_eq!(mapper.read_prg_open_bus(0x6000, 0x7E), 0x7E);
     }
 
     #[test]
