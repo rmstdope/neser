@@ -48,8 +48,9 @@
 # Comma-separated folders scanned recursively for ROM files on startup.
 # Found ROMs are added to the cartridge catalog (~/.neser/cartridges.csv)
 # that the ROM browser lists.
+# Use full paths: "~" is not expanded here.
 # Default: ~/.neser/roms
-#cartridge_search_paths=~/roms/nes,~/roms/snes
+#cartridge_search_paths=/home/me/roms/nes,/home/me/roms/snes
 
 # Scan the cartridge search paths on startup.
 # When false, the ROM browser lists only what the catalog already holds.

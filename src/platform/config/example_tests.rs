@@ -2,7 +2,9 @@
 //!
 //! The keys are read from the source of each `apply_config_value`, so a key
 //! added to a parser without a line in the example turns this test red; a
-//! hand-kept key list would drift the same way the example did.
+//! hand-kept key list would drift the same way the example did. Only arms
+//! whose pattern is a string literal are read: a guard or `const` pattern
+//! would be skipped, and none exists today.
 
 const EXAMPLE: &str = include_str!("../../../neser.conf.example");
 
@@ -72,17 +74,34 @@ fn config_keys(source: &str) -> Vec<String> {
     keys
 }
 
-/// Whether `example` has a `key=` line for `key`, with dashes read as
-/// underscores as the parser reads them, and not as the tail of a longer key.
+/// Whether `example` has a line of its own for `key`: `key=` or `#key=` at
+/// the start of a line, with dashes read as underscores as the parser reads
+/// them. A `key=` inside prose or the header's examples does not count.
 fn documents(example: &str, key: &str) -> bool {
-    let example = example.replace('-', "_");
     let needle = format!("{key}=");
-    example.match_indices(&needle).any(|(at, _)| {
-        !example[..at]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    example.lines().any(|line| {
+        let line = line.strip_prefix('#').unwrap_or(line);
+        line.replace('-', "_").starts_with(&needle)
     })
+}
+
+/// Every file under `dir` whose source defines an `apply_config_value`,
+/// relative to `src/`.
+fn files_defining_apply_config_value(dir: &std::path::Path, src: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("read src directory") {
+        let path = entry.expect("read src entry").path();
+        if path.is_dir() {
+            found.extend(files_defining_apply_config_value(&path, src));
+        } else if path.extension().is_some_and(|ext| ext == "rs")
+            && std::fs::read_to_string(&path)
+                .is_ok_and(|source| source.contains("fn apply_config_value("))
+        {
+            let relative = path.strip_prefix(src).expect("path under src");
+            found.push(relative.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    found
 }
 
 #[test]
@@ -121,6 +140,21 @@ fn config_keys_finds_keys_in_every_parser() {
 }
 
 #[test]
+fn parsers_lists_every_apply_config_value() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let unlisted: Vec<String> = files_defining_apply_config_value(&src, &src)
+        .into_iter()
+        .filter(|path| path != "platform/config/example_tests.rs")
+        .filter(|path| !PARSERS.iter().any(|(listed, _)| listed == path))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "apply_config_value defined in files PARSERS does not list: {}",
+        unlisted.join(", ")
+    );
+}
+
+#[test]
 fn documents_requires_the_whole_key() {
     assert!(!documents(
         "#nes-controller_port1=joypad",
@@ -129,6 +163,9 @@ fn documents_requires_the_whole_key() {
     assert!(documents("#controller-port1=standard", "controller_port1"));
     assert!(documents("#skip-bios-intro=false", "skip_bios_intro"));
     assert!(!documents("# skip-bios-intro is a key", "skip_bios_intro"));
+    assert!(!documents("# need nes-hardware=famicom.", "nes_hardware"));
+    assert!(!documents("#   audio=false  →  --audio false", "audio"));
+    assert!(documents("audio=true", "audio"));
 }
 
 #[test]
