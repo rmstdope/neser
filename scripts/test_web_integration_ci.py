@@ -187,6 +187,8 @@ class WebContainerReusesTheBuildTest(unittest.TestCase):
         self.assertIn("if: matrix.shard == 1", upload)
         self.assertIn("path: dist/", upload)
         self.assertIn("if-no-files-found: error", upload)
+        # A re-run attempt of the same run uploads the name again; without overwrite it is a 409.
+        self.assertIn("overwrite: true", upload)
         self.assertLess(job.index("run: pnpm run build"), job.index("name: web-dist"))
         self.assertLess(job.index("name: web-dist"), job.index("pnpm run test:integration:web"))
 

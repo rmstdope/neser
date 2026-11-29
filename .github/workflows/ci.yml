@@ -481,6 +481,8 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 1
+          # A re-run attempt of this run uploads the name again, which v4 refuses without this.
+          overwrite: true
       # Nothing else type-checks web/: Vite and Vitest strip types unchecked. tsc reads the wasm
       # bindings' types from web/pkg/neser.d.ts, which the build above generates (nr-n48). This job
       # runs on src/** as well as web/**, so a change to the wasm surface is checked too.

@@ -38,7 +38,9 @@ release workflow calls and PRs cannot publish deployment manifests.
 `web` image digest. The VPS selects the newest successful main run, not a mutable
 image tag; it may skip intermediate commits. No VPS credentials are held in CI.
 Reruns retain an existing deployment manifest and its original image digest
-rather than republishing different images for the same run.
+rather than republishing different images for the same run. Both the
+`web-dist` and the exported-image artifacts are kept for one day, so a
+`web-container` or `publish-web` rerun must happen within a day of the run.
 
 Runtime definitions, routing, token/package access, initial deployment approval
 and poller enrollment belong to `rmstdope-infra` (`docs/neser.md`). Deployment
