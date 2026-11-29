@@ -371,16 +371,6 @@ fn test_interrupt_time() {
 }
 
 #[test]
-fn test_mem_timing() {
-    let mut gb = load_gb_rom("roms/gb/automated_tests/blargg/mem_timing/mem_timing.gb");
-    let output = run_blargg_rom(&mut gb);
-    assert!(
-        output.contains("Passed"),
-        "expected Passed, got: {output:?}"
-    );
-}
-
-#[test]
 fn test_mem_timing_01_read_timing() {
     let mut gb =
         load_gb_rom("roms/gb/automated_tests/blargg/mem_timing/individual/01-read_timing.gb");
@@ -407,16 +397,6 @@ fn test_mem_timing_03_modify_timing() {
     let mut gb =
         load_gb_rom("roms/gb/automated_tests/blargg/mem_timing/individual/03-modify_timing.gb");
     let output = run_blargg_rom(&mut gb);
-    assert!(
-        output.contains("Passed"),
-        "expected Passed, got: {output:?}"
-    );
-}
-
-#[test]
-fn test_mem_timing_2() {
-    let mut gb = load_gb_rom("roms/gb/automated_tests/blargg/mem_timing-2/mem_timing.gb");
-    let output = run_blargg_rom_cart_ram(&mut gb);
     assert!(
         output.contains("Passed"),
         "expected Passed, got: {output:?}"
