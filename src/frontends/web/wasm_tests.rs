@@ -2325,3 +2325,91 @@ fn wasm_state_hash_is_the_same_whatever_audio_the_page_has_taken_out() {
         "a frame more is another game"
     );
 }
+
+fn port1_joypad_buttons(nes: &WasmNes) -> u8 {
+    match &read_save_state(nes).bus.port1_controller {
+        ControllerStateWrapper::Joypad(joypad) => joypad.button_states,
+        _ => panic!("expected a joypad on port 1"),
+    }
+}
+
+/// nr-edea: a Keep-recording run whose last frame holds a button, extended while the player
+/// touches nothing, must record no buttons after the replay and run none either. The replay
+/// put the run's buttons on the pad, and nothing put the player's back when it ended.
+#[wasm_bindgen_test]
+fn nes_keep_recording_lets_go_of_the_replayed_buttons_when_the_player_holds_none() {
+    let rom = minimal_nrom_nop_at_8000();
+    let mut recorder = WasmNes::new();
+    recorder.start_autorun_recording();
+    recorder
+        .load_rom(&rom, "test.nes")
+        .expect("rom should load");
+    recorder.set_button(1, 0, true); // A, held to the end of the run
+    for _ in 0..3 {
+        recorder.render_frame_rgba();
+    }
+    let run = recorder.stop_autorun();
+
+    let mut nes = WasmNes::new();
+    nes.load_rom(&rom, "test.nes").expect("rom should load");
+    nes.load_autorun_playback(&run, -1, true)
+        .expect("run should load for Keep recording");
+    for _ in 0..3 {
+        nes.render_frame_rgba();
+    }
+    assert_eq!(
+        port1_joypad_buttons(&nes),
+        0x01,
+        "the replay holds the run's A"
+    );
+    for _ in 0..2 {
+        nes.render_frame_rgba();
+    }
+    assert_eq!(
+        port1_joypad_buttons(&nes),
+        0,
+        "after the replay the core runs the player's buttons, and the player holds none"
+    );
+
+    let extended = crate::wasm_autorun::parse_autorun_bytes(&nes.stop_autorun())
+        .expect("the extended run should parse");
+    let players: Vec<u8> = extended.frames.iter().map(|f| f.player1).collect();
+    assert_eq!(players, [0x01, 0x01, 0x01, 0, 0]);
+}
+
+/// nr-edea: when the player holds a button as the replay ends, the core runs that button and
+/// the run records it, not the run's last one and not nothing.
+#[wasm_bindgen_test]
+fn nes_keep_recording_runs_the_players_buttons_after_the_replay() {
+    let rom = minimal_nrom_nop_at_8000();
+    let mut recorder = WasmNes::new();
+    recorder.start_autorun_recording();
+    recorder
+        .load_rom(&rom, "test.nes")
+        .expect("rom should load");
+    recorder.set_button(1, 0, true); // A
+    for _ in 0..3 {
+        recorder.render_frame_rgba();
+    }
+    let run = recorder.stop_autorun();
+
+    let mut nes = WasmNes::new();
+    nes.load_rom(&rom, "test.nes").expect("rom should load");
+    nes.load_autorun_playback(&run, -1, true)
+        .expect("run should load for Keep recording");
+    for _ in 0..3 {
+        nes.render_frame_rgba();
+    }
+    nes.set_button(1, 1, true); // B, pressed as the replay ends
+    nes.render_frame_rgba();
+    assert_eq!(
+        port1_joypad_buttons(&nes),
+        0x02,
+        "the core runs the player's B"
+    );
+
+    let extended = crate::wasm_autorun::parse_autorun_bytes(&nes.stop_autorun())
+        .expect("the extended run should parse");
+    let players: Vec<u8> = extended.frames.iter().map(|f| f.player1).collect();
+    assert_eq!(players, [0x01, 0x01, 0x01, 0x02]);
+}

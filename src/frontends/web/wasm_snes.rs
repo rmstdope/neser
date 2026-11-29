@@ -240,7 +240,8 @@ impl WasmSnes {
     #[wasm_bindgen]
     pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
         if let Some(port) = Self::physical_port(controller) {
-            self.web.core_mut().set_button(port, button, pressed);
+            self.web
+                .with_player_pads(|snes| snes.set_button(port, button, pressed));
         }
     }
 

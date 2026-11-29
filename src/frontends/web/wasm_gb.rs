@@ -186,7 +186,8 @@ impl WasmGb {
     #[wasm_bindgen]
     pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
         if controller == 1 {
-            self.gb_mut().set_button(button, pressed);
+            self.web
+                .with_player_pads(|gb| gb.set_button(button, pressed));
         }
     }
 

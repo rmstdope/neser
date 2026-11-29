@@ -26,6 +26,9 @@ pub struct WebConsole<E: Emulator> {
     /// game keeps it, since a recording is armed before its game loads so that it starts at
     /// power-on.
     autorun: Option<WasmAutorunState>,
+    /// What the player holds on pads 1 and 2 while a replay holds them instead; `None` when the
+    /// pads are the player's. Given back the moment the run's input stops (nr-edea).
+    player_pads: Option<[u8; 2]>,
 }
 
 impl<E: Emulator> WebConsole<E> {
@@ -36,6 +39,7 @@ impl<E: Emulator> WebConsole<E> {
             rom_loaded: false,
             pending_toasts: Vec::new(),
             autorun: None,
+            player_pads: None,
         }
     }
 
@@ -161,16 +165,25 @@ impl<E: Emulator> WebConsole<E> {
     /// The input the coming frame runs with, as both players' joypad bitmasks: the run's own
     /// when it is replaying, which is set on the core here, otherwise the player's.
     fn begin_autorun_frame(&mut self) -> (u8, u8) {
-        let Some(state) = self.autorun.as_mut() else {
-            return (0, 0);
-        };
-        state.begin_frame();
-        if state.is_replaying()
-            && let Some(frame) = state.next_playback_frame()
-        {
-            self.core.set_joypad_button_states(1, frame.player1);
-            self.core.set_joypad_button_states(2, frame.player2);
+        let replayed = self.autorun.as_mut().and_then(|state| {
+            state.begin_frame();
+            if state.is_replaying() {
+                state.next_playback_frame()
+            } else {
+                None
+            }
+        });
+        if let Some(frame) = replayed {
+            if self.player_pads.is_none() {
+                self.player_pads = Some(self.joypads());
+            }
+            self.set_joypads([frame.player1, frame.player2]);
             return (frame.player1, frame.player2);
+        }
+        // The run's input has stopped: the player's goes on, and it is what gets recorded.
+        self.give_back_player_pads();
+        if self.autorun.is_none() {
+            return (0, 0);
         }
         (
             self.core.get_joypad_button_states(1),
@@ -191,6 +204,39 @@ impl<E: Emulator> WebConsole<E> {
             // The CRC is taken only on a checkpoint's frame, one in an interval.
             state.check_playback_checkpoint(self.core.screen_crc32());
         }
+    }
+
+    /// Applies the player's input (a key pressed or let go) to the core. While a replay holds
+    /// pads 1 and 2 it lands on what the player holds instead, which goes back on the pads when
+    /// the replay ends. Every binding's button setter goes through here.
+    pub fn with_player_pads(&mut self, apply: impl FnOnce(&mut E)) {
+        let Some(player) = self.player_pads else {
+            apply(&mut self.core);
+            return;
+        };
+        let run = self.joypads();
+        self.set_joypads(player);
+        apply(&mut self.core);
+        self.player_pads = Some(self.joypads());
+        self.set_joypads(run);
+    }
+
+    fn give_back_player_pads(&mut self) {
+        if let Some(player) = self.player_pads.take() {
+            self.set_joypads(player);
+        }
+    }
+
+    fn joypads(&self) -> [u8; 2] {
+        [
+            self.core.get_joypad_button_states(1),
+            self.core.get_joypad_button_states(2),
+        ]
+    }
+
+    fn set_joypads(&mut self, [player1, player2]: [u8; 2]) {
+        self.core.set_joypad_button_states(1, player1);
+        self.core.set_joypad_button_states(2, player2);
     }
 
     /// Arms a recording: every frame from now on is recorded, until [`Self::stop_autorun`].
@@ -220,7 +266,10 @@ impl<E: Emulator> WebConsole<E> {
     ) -> Result<(), String> {
         let (state, restore) = WasmAutorunState::new_playback(bytes, checkpoint, extend)?;
         if let Some(state_bytes) = restore {
+            // A restored state holds the run's pads, not the player's: keep the player's.
+            let player = self.player_pads.unwrap_or_else(|| self.joypads());
             self.core.load_state_bytes(&state_bytes)?;
+            self.player_pads = Some(player);
         }
         self.autorun = Some(state);
         Ok(())
@@ -229,6 +278,7 @@ impl<E: Emulator> WebConsole<E> {
     /// Ends the run and returns a recording as the bytes of its file, with a final checkpoint
     /// at the frame shown now; empty for a replay or no run at all.
     pub fn stop_autorun(&mut self) -> Vec<u8> {
+        self.give_back_player_pads();
         let Some(mut state) = self.autorun.take() else {
             return Vec::new();
         };
@@ -241,6 +291,7 @@ impl<E: Emulator> WebConsole<E> {
 
     /// Ends the run without saving anything.
     pub fn clear_autorun(&mut self) {
+        self.give_back_player_pads();
         self.autorun = None;
     }
 
@@ -592,8 +643,10 @@ mod tests {
             }
         }
 
-        fn state(&self) -> [u32; 2] {
-            [self.frames, self.history]
+        /// What a save state holds: the pads too, as a console's does.
+        fn state(&self) -> [u32; 3] {
+            let pads = u32::from(self.pads[0]) | (u32::from(self.pads[1]) << 8);
+            [self.frames, self.history, pads]
         }
     }
 
@@ -640,7 +693,14 @@ mod tests {
             None
         }
         fn set_audio_sample_rate(&mut self, _rate: f32) {}
-        fn set_button(&mut self, _port: u8, _button_id: u8, _pressed: bool) {}
+        fn set_button(&mut self, port: u8, button_id: u8, pressed: bool) {
+            let pad = &mut self.pads[usize::from(port - 1)];
+            if pressed {
+                *pad |= 1 << button_id;
+            } else {
+                *pad &= !(1 << button_id);
+            }
+        }
         fn set_joypad_button_states(&mut self, port: u8, state: u8) {
             self.pads[usize::from(port - 1)] = state;
         }
@@ -651,8 +711,10 @@ mod tests {
             serde_json::to_vec(&self.state()).map_err(|e| e.to_string())
         }
         fn load_state_bytes(&mut self, data: &[u8]) -> Result<(), String> {
-            [self.frames, self.history] =
+            let [frames, history, pads]: [u32; 3] =
                 serde_json::from_slice(data).map_err(|e| e.to_string())?;
+            [self.frames, self.history] = [frames, history];
+            self.pads = [pads as u8, (pads >> 8) as u8];
             Ok(())
         }
         fn reset(&mut self, _soft_reset: bool) {}
@@ -810,8 +872,10 @@ mod tests {
             web.run_until_frame_ready();
         }
         assert!(!web.autorun_is_replaying(), "the recorded part has ended");
-        web.core_mut().set_joypad_button_states(1, 0x5A);
-        web.core_mut().set_joypad_button_states(2, 0xA5);
+        web.with_player_pads(|core| {
+            core.set_joypad_button_states(1, 0x5A);
+            core.set_joypad_button_states(2, 0xA5);
+        });
         web.run_until_frame_ready();
         let extended = web.stop_autorun();
 
@@ -830,6 +894,119 @@ mod tests {
             ),
             (0x5A, 0xA5)
         );
+    }
+
+    fn pads(web: &WebConsole<FakeCore>) -> (u8, u8) {
+        (
+            web.core().get_joypad_button_states(1),
+            web.core().get_joypad_button_states(2),
+        )
+    }
+
+    /// The input each frame of `run` replays.
+    fn replayed_input(run: &[u8]) -> Vec<(u8, u8)> {
+        let mut web = loaded_fake();
+        web.load_autorun_playback(run, None, false).expect("plays");
+        let mut frames = Vec::new();
+        while !web.autorun_playback_finished() {
+            web.run_until_frame_ready();
+            frames.push(pads(&web));
+        }
+        frames
+    }
+
+    /// nr-edea: a Keep-recording run whose last frame holds buttons, extended while the player
+    /// holds none, records none after the replay and runs none either: the replay put the
+    /// run's buttons on the pads, and they must not stay there once it ends.
+    #[test]
+    fn keep_recording_lets_go_of_the_runs_buttons_when_the_player_holds_none() {
+        let run = record(3);
+        assert_ne!(input(2), (0, 0), "the run ends holding buttons");
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, true).expect("plays");
+        for _ in 0..3 {
+            web.run_until_frame_ready();
+        }
+        assert_eq!(pads(&web), input(2), "the replay holds the run's buttons");
+        for _ in 0..2 {
+            web.run_until_frame_ready();
+        }
+        assert_eq!(pads(&web), (0, 0), "the player holds nothing");
+        let extended = web.stop_autorun();
+        assert_eq!(
+            replayed_input(&extended),
+            [input(0), input(1), input(2), (0, 0), (0, 0)]
+        );
+    }
+
+    /// nr-edea: what the player presses and lets go of during the replay is what runs after it.
+    #[test]
+    fn after_a_replay_the_pads_hold_what_the_player_holds() {
+        let run = record(3);
+        let mut web = loaded_fake();
+        web.with_player_pads(|core| core.set_button(1, 0, true)); // held from before the replay
+        web.load_autorun_playback(&run, None, true).expect("plays");
+        web.run_until_frame_ready();
+        web.with_player_pads(|core| core.set_button(1, 0, false));
+        web.with_player_pads(|core| core.set_button(2, 3, true));
+        assert_eq!(pads(&web), input(0), "the run's buttons stay on the pads");
+        for _ in 0..3 {
+            web.run_until_frame_ready();
+        }
+        assert_eq!(pads(&web), (0, 1 << 3));
+        let extended = web.stop_autorun();
+        assert_eq!(replayed_input(&extended)[3], (0, 1 << 3));
+    }
+
+    /// nr-edea: a replay from a checkpoint restores the run's pads with its state, and still
+    /// gives the player's back when it ends.
+    #[test]
+    fn a_replay_from_a_checkpoint_gives_back_the_pads_the_player_held_before_it() {
+        let frames = CHECKPOINT_INTERVAL_FRAMES as usize + 2;
+        let run = record(frames);
+        let mut web = loaded_fake();
+        web.with_player_pads(|core| core.set_button(2, 6, true));
+        web.load_autorun_playback(&run, Some(0), false)
+            .expect("plays");
+        while !web.autorun_playback_finished() {
+            web.run_until_frame_ready();
+        }
+        web.run_until_frame_ready();
+        assert_eq!(pads(&web), (0, 1 << 6));
+    }
+
+    /// nr-edea: a plain replay that has played every frame gives the pads back to the player.
+    #[test]
+    fn a_finished_replay_gives_the_pads_back_to_the_player() {
+        let run = record(3);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        while !web.autorun_playback_finished() {
+            web.run_until_frame_ready();
+        }
+        assert_eq!(pads(&web), input(2));
+        web.run_until_frame_ready(); // the page draws one more frame before it stops
+        assert_eq!(pads(&web), (0, 0));
+    }
+
+    /// nr-edea: ending a run mid-replay gives the pads back to the player at once.
+    #[test]
+    fn ending_a_run_mid_replay_gives_the_pads_back_to_the_player() {
+        let run = record(3);
+        for end in [
+            (|web: &mut WebConsole<FakeCore>| web.clear_autorun()) as fn(&mut _),
+            |web| {
+                web.stop_autorun();
+            },
+        ] {
+            let mut web = loaded_fake();
+            web.with_player_pads(|core| core.set_button(1, 7, true));
+            web.load_autorun_playback(&run, None, true).expect("plays");
+            web.run_until_frame_ready();
+            web.run_until_frame_ready();
+            end(&mut web);
+            assert_eq!(pads(&web), (1 << 7, 0));
+        }
     }
 
     #[test]
