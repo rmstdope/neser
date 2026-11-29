@@ -19,6 +19,8 @@ import unittest
 from pathlib import Path
 
 from scripts.reference_capture.compare_mesen2 import (
+    COMMON_MESEN2_FLAGS,
+    MESEN2_TIMEOUT,
     NES_MESEN2_FLAGS,
     SNES_MESEN2_FLAGS,
     fresh_copy,
@@ -26,6 +28,8 @@ from scripts.reference_capture.compare_mesen2 import (
     merge_flags,
     mesen2_cartridge_lines,
     mesen2_flags,
+    mesen2_timeout,
+    mesen2_wall_clock_limit,
     neser_cartridge_lines,
     remove_mesen2_leftovers,
     system_for,
@@ -122,6 +126,22 @@ class TestMesen2Flags(unittest.TestCase):
             system_for(Path("a/game.gb"))
 
 
+class TestMesen2Timeout(unittest.TestCase):
+    # Under a load average of ~90, --timeout=30 lost late frames; 115 was enough (nr-fbpv).
+    def test_default_timeout_survives_a_loaded_machine(self) -> None:
+        flags = merge_flags([*COMMON_MESEN2_FLAGS, *mesen2_flags("snes", False)], [])
+        self.assertGreaterEqual(mesen2_timeout(flags), 115)
+
+    def test_a_timeout_passed_by_hand_is_read(self) -> None:
+        self.assertEqual(mesen2_timeout(merge_flags(COMMON_MESEN2_FLAGS, ["--timeout=900"])), 900)
+
+    def test_python_waits_longer_than_mesen2(self) -> None:
+        for extra in ([], ["--timeout=900"]):
+            with self.subTest(extra=extra):
+                flags = merge_flags(COMMON_MESEN2_FLAGS, extra)
+                self.assertGreater(mesen2_wall_clock_limit(flags), mesen2_timeout(flags))
+
+
 class TestFreshCopies(unittest.TestCase):
     def test_each_copy_has_its_own_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -202,6 +222,9 @@ FAKE_MESEN2 = textwrap.dedent(
     with log.open("a") as f:
         f.write("mesen2 " + " ".join(sys.argv[1:]) + "\\n")
         f.write("saves-before " + " ".join(sorted(p.name for p in (home / "Saves").glob("*"))) + "\\n")
+    if os.environ.get("FAKE_NON_UTF8"):
+        sys.stdout.buffer.write(b"Game: TMNT\\x80FIGHTERS\\n")
+        sys.stdout.flush()
     if os.environ.get("FAKE_LUA_ERROR"):
         print('ERROR: Lua file access is off; set "AllowIoOsAccess": true')
         sys.exit(1)
@@ -249,7 +272,8 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
         self.rom = root / "roms" / "kirby.nes"
         self.rom.parent.mkdir()
         self.rom.write_bytes(b"NES\x1a")
-        self.mesen2 = self._executable(root / "Mesen", FAKE_MESEN2)
+        # Not "Mesen": wait_for_other_mesen2 would wait on any real testRunner on the machine.
+        self.mesen2 = self._executable(root / "FakeMesen", FAKE_MESEN2)
         self.neser = self._executable(root / "neser", FAKE_NESER)
         self.env = {"FAKE_LOG": str(self.log), "FAKE_MESEN2_HOME": str(self.home)}
 
@@ -353,7 +377,13 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
         self.run_main("--mesen2-arg=--timeout=60")
         args = self.logged("mesen2")[0].split()[1:]
         self.assertIn("--timeout=60", args)
-        self.assertNotIn("--timeout=30", args)
+        self.assertNotIn(f"--timeout={MESEN2_TIMEOUT}", args)
+
+    def test_mesen2_output_that_is_not_utf8_is_compared(self) -> None:
+        # TMNT Tournament Fighters' header prints a 0x80 byte (nr-fbpv).
+        code, out = self.run_main(env={"FAKE_NON_UTF8": "1"})
+        self.assertEqual(code, 0, out)
+        self.assertIn("frame 60: 0 differing pixels", out)
 
     def test_extra_mesen2_arg_replaces_a_pinned_port(self) -> None:
         self.run_main("--mesen2-arg=--nes.port2.type=Zapper")

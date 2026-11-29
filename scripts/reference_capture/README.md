@@ -108,7 +108,7 @@ The command owns the flags and removes the confounds earlier comparisons paid fo
   makes some "NTSC" files PAL or Dendy. Record it per ROM with a sweep's results, so a
   region-gated change is read per region. NESER prints no cartridge lines for SNES ROMs.
 
-What it runs, for reading only: Mesen2 `--testRunner --enableStdout --timeout=30
+What it runs, for reading only: Mesen2 `--testRunner --enableStdout --timeout=300
 --Video.VideoFilter=None --Video.AspectRatio=NoStretching`, frame skipping off, zero RAM and the
 port flags above, with `CAPTURE_FRAME=N CAPTURE_OUT=<absolute path>` and `mesen2_capture.lua`;
 NESER `--config <empty> --headless --frames N` (`--nes-palette mesen` for the NES), whose
