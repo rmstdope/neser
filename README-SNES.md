@@ -345,9 +345,10 @@ Test suites:
 - `jonasquinn_dma_tests.rs` -- canonical DMA/HDMA ROMs from the jonasquinn
   collection (#2884). `test_mdrhdma2/test_mdrhdma.sfc` (MDR-during-HDMA) and
   `hdma_midframe/demo.smc` (mid-frame HDMA visual, also matches the bundled
-  `image001.bmp`) have 0-pixel-diff Mesen2 goldens. `test_dmavalid` (#3111),
-  `test_hdmadisable` (#3116) and the `test_hdma/test_hdmasync.smc`/
-  `test_hdmatiming.smc` byuu mirrors (#3062, #3120) all pass;
+  `image001.bmp`) have 0-pixel-diff Mesen2 goldens. `test_dmavalid` (#3111)
+  and `test_hdmadisable` (#3116) pass; the byte-identical
+  `test_hdma/test_hdmasync.smc`/`test_hdmatiming.smc` byuu mirrors are
+  asserted once, by `kungfufurby_hdma_tests.rs`;
   `test_dmatiming` became a 0-px Mesen2 golden in #3127, which also
   un-ignored `test_dmatiming_latches_hv_after_gpdma`.
 - `kungfufurby_hdma_tests.rs` -- KungFuFurby HDMA ROMs (#2884,

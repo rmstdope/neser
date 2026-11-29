@@ -10,11 +10,15 @@
 //! --snes.disableFrameSkipping=true`) of the identical ROM file.
 //!
 //! Two ROMs render a pixel-exact (0-pixel diff) match for Mesen2 and are
-//! committed goldens. `test_hdma/test_hdmasync.smc` and
+//! committed goldens.
+//!
+//! **Mirrors that are not run here.** `test_hdma/test_hdmasync.smc` and
 //! `test_hdma/test_hdmatiming.smc` are byte-identical byuu-suite mirrors of the
-//! KungFuFurby ROMs (md5 `acec8b53...` for the former); both now pass -- see
-//! `kungfufurby_hdma_tests::test_hdmatiming_passes` for the #3120 fix that
-//! closed the latter's residual.
+//! KungFuFurby ROMs (md5 `acec8b5390f1443351036437aa2f2954` and
+//! `900bfa374d61d91bd76aafc453bd24ad`). Both pass, and are asserted once, by
+//! `kungfufurby_hdma_tests::test_hdmasync_passes` and
+//! `kungfufurby_hdma_tests::test_hdmatiming_passes` (#3116, #3120); this module
+//! ran identical copies of those two tests until nr-2pkw removed them.
 //!
 //! **Golden convention (#3092).** The self-check ROMs above assert the
 //! Mesen2-correct blue PASS screen. See `kungfufurby_irq_tests`' module doc
@@ -63,9 +67,8 @@ mod tests {
             &rom,
             &name,
             "jonasquinn_dma_tests",
-            // Headroom for `test_hdmasync`'s frame-1100 sample point, which
-            // needs ~393M master clocks (1100 x 1364 x 262). The previous
-            // 400M cap cleared that by only ~19 frames; overshooting it would
+            // Ample headroom past every sample point here (frame 600 needs
+            // ~214M master clocks, 600 x 1364 x 262): overshooting it would
             // exit on TickLimit and report a confusing budget failure instead
             // of the golden mismatch the test is actually about.
             RunConfig::new(600_000_000, 0),
@@ -284,21 +287,5 @@ mod tests {
             (0x0023, 0x0001),
             "Base H/V latched after the two 6-byte GPDMA channels"
         );
-    }
-
-    /// Byte-identical byuu mirror of KungFuFurby test_hdmasync: sampled at frame
-    /// 1100 rather than 600 because BOTH emulators render solid black until
-    /// ~frame 1027 -- see `kungfufurby_hdma_tests::test_hdmasync_passes` for the
-    /// full transition timeline and why #3116 turned this green.
-    #[test]
-    fn test_hdmasync_passes() {
-        run_rom_screen_crc("test_hdma/test_hdmasync.smc", 1100, 0x8695_BBB0);
-    }
-
-    /// #3062/#3120 (byte-identical byuu mirror of KungFuFurby test_hdmatiming).
-    /// See `kungfufurby_hdma_tests::test_hdmatiming_passes` for the fix.
-    #[test]
-    fn test_hdmatiming_passes() {
-        run_rom_screen_crc("test_hdma/test_hdmatiming.smc", 600, 0x8695_BBB0);
     }
 }
