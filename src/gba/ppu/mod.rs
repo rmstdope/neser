@@ -257,9 +257,15 @@ pub struct Ppu {
     vcount: u16,
     /// Cycle counter within the current scanline (`0..CYCLES_PER_SCANLINE`).
     line_cycle: u32,
-    /// 240×160 RGB888 framebuffer. Updated incrementally as scanlines
-    /// complete.
+    /// 240×160 RGB888 framebuffer as shown: each row is presented from
+    /// [`Self::canonical_framebuffer`] as its scanline completes, with LCD
+    /// colour correction applied when it is on.
     framebuffer: Vec<u8>,
+    /// 240×160 RGB888 frame before colour correction: what the scanline
+    /// renderer draws, and what the screen CRC hashes so that it does not
+    /// depend on the player's Colors setting (nr-thfz). Not part of a save
+    /// state; seeded from the shown frame on restore.
+    canonical_framebuffer: Vec<u8>,
     /// True after the PPU finishes scanline 159's render and until the
     /// frontend acknowledges via [`Self::clear_frame_ready`].
     frame_ready: bool,
@@ -497,6 +503,7 @@ impl Ppu {
             vcount: 0,
             line_cycle: 0,
             framebuffer: vec![0; FRAMEBUFFER_BYTES],
+            canonical_framebuffer: vec![0; FRAMEBUFFER_BYTES],
             frame_ready: false,
             bg_affine: [BgAffine::default(); 2],
             bg_scroll: [(0, 0); 4],
@@ -536,6 +543,8 @@ impl Ppu {
             vcount,
             line_cycle,
             ref framebuffer,
+            // Derived from the shown frame on restore; not saved.
+            canonical_framebuffer: _,
             frame_ready,
             bg_affine,
             bg_scroll,
@@ -627,6 +636,7 @@ impl Ppu {
         self.vcount = vcount;
         self.line_cycle = line_cycle;
         self.framebuffer.clone_from(framebuffer);
+        self.canonical_framebuffer.clone_from(framebuffer);
         self.frame_ready = frame_ready;
         self.bg_affine = bg_affine;
         self.bg_scroll = bg_scroll;
@@ -1123,6 +1133,28 @@ impl Ppu {
         &self.framebuffer
     }
 
+    /// Borrow the 240×160 RGB888 frame before LCD colour correction. Equal
+    /// to [`Self::framebuffer`] while correction is off.
+    pub fn canonical_framebuffer(&self) -> &[u8] {
+        &self.canonical_framebuffer
+    }
+
+    /// Copy row `y` of the canonical frame into the shown framebuffer,
+    /// applying LCD colour correction when it is on.
+    fn present_scanline(&mut self, y: u32) {
+        let row_start = (y as usize) * (SCREEN_WIDTH as usize) * BYTES_PER_PIXEL;
+        let row_end = row_start + (SCREEN_WIDTH as usize) * BYTES_PER_PIXEL;
+        let src = &self.canonical_framebuffer[row_start..row_end];
+        let dst = &mut self.framebuffer[row_start..row_end];
+        if self.color_correction {
+            for (d, &c) in dst.iter_mut().zip(src) {
+                *d = color::correct_expanded_channel(c);
+            }
+        } else {
+            dst.copy_from_slice(src);
+        }
+    }
+
     /// Step the PPU forward by `cycles` CPU cycles. Drives scanline
     /// timing, DISPSTAT flags, and IRQs via `ic`. Returns counts of
     /// V-Blank / H-Blank / frame edges the bus must propagate to the
@@ -1282,11 +1314,17 @@ impl Ppu {
 
     /// Render scanline `y` (0..160) into the framebuffer.
     fn render_scanline(&mut self, y: u32, vram: &[u8], pram: &[u8], oam: &[u8]) {
+        self.draw_scanline(y, vram, pram, oam);
+        self.present_scanline(y);
+    }
+
+    /// Draw scanline `y` into the canonical (uncorrected) frame.
+    fn draw_scanline(&mut self, y: u32, vram: &[u8], pram: &[u8], oam: &[u8]) {
         if self.forced_blank() {
             // Forced blank → output white per GBATek.
             let row_start = (y as usize) * (SCREEN_WIDTH as usize) * BYTES_PER_PIXEL;
             let row_end = row_start + (SCREEN_WIDTH as usize) * BYTES_PER_PIXEL;
-            for byte in &mut self.framebuffer[row_start..row_end] {
+            for byte in &mut self.canonical_framebuffer[row_start..row_end] {
                 *byte = 0xFF;
             }
             return;
@@ -1312,7 +1350,7 @@ impl Ppu {
             for x in (0..SCREEN_WIDTH as usize).step_by(2) {
                 let i0 = row_start + x * BYTES_PER_PIXEL + 1;
                 let i1 = row_start + (x + 1) * BYTES_PER_PIXEL + 1;
-                self.framebuffer.swap(i0, i1);
+                self.canonical_framebuffer.swap(i0, i1);
             }
         }
     }
@@ -1916,14 +1954,6 @@ impl Ppu {
         let evb = (((self.bldalpha >> 8) & 0x1F) as u8).min(16);
         let evy = self.bldy.min(16);
 
-        // Select the pixel-write function once per scanline to avoid a
-        // per-pixel branch inside the hot 240-pixel loop.
-        let write_pixel: fn(&mut [u8], usize, u16) = if self.color_correction {
-            color::write_pixel_corrected
-        } else {
-            color::write_pixel
-        };
-
         for x in 0..(SCREEN_WIDTH as usize) {
             // Determine layer enable mask for this pixel.
             let layer_mask = if any_window_active {
@@ -2061,7 +2091,7 @@ impl Ppu {
             };
 
             let dst = row_start + x * BYTES_PER_PIXEL;
-            write_pixel(&mut self.framebuffer, dst, final_color);
+            color::write_pixel(&mut self.canonical_framebuffer, dst, final_color);
         }
     }
 
@@ -2192,17 +2222,13 @@ impl Ppu {
             backdrop
         };
 
-        let (r, g, b) = if self.color_correction {
-            color::bgr555_to_rgb888_corrected(final_backdrop)
-        } else {
-            color::bgr555_to_rgb888(final_backdrop)
-        };
+        let (r, g, b) = color::bgr555_to_rgb888(final_backdrop);
         let row_start = (y as usize) * (SCREEN_WIDTH as usize) * BYTES_PER_PIXEL;
         for x in 0..(SCREEN_WIDTH as usize) {
             let dst = row_start + x * BYTES_PER_PIXEL;
-            self.framebuffer[dst] = r;
-            self.framebuffer[dst + 1] = g;
-            self.framebuffer[dst + 2] = b;
+            self.canonical_framebuffer[dst] = r;
+            self.canonical_framebuffer[dst + 1] = g;
+            self.canonical_framebuffer[dst + 2] = b;
         }
     }
 
@@ -6597,6 +6623,43 @@ mod tests {
             !ppu.color_correction,
             "set_color_correction(false) should disable it"
         );
+    }
+
+    /// The shown frame is the canonical frame, corrected pixel by pixel when
+    /// Colors is on, so splitting the two (nr-thfz) changes nothing a player
+    /// sees: green swap included, and identical buffers when Colors is off.
+    #[test]
+    fn shown_framebuffer_is_the_canonical_frame_corrected_when_colors_is_on() {
+        let vram = make_vram();
+        let mut pram = make_pram();
+        let oam = make_oam();
+        let backdrop: u16 = 16 | (9 << 5) | (23 << 10);
+        pram[0] = backdrop as u8;
+        pram[1] = (backdrop >> 8) as u8;
+        let row = (SCREEN_WIDTH as usize) * BYTES_PER_PIXEL;
+
+        for green_swap in [0u16, 1] {
+            let mut off = Ppu::new();
+            off.write_dispcnt(0x0000);
+            off.write_green_swap(green_swap);
+            step_and_render_scanline0(&mut off, &mut make_ic(), &vram, &pram, &oam);
+            assert_eq!(off.framebuffer()[..row], off.canonical_framebuffer()[..row]);
+
+            let mut on = Ppu::new();
+            on.write_dispcnt(0x0000);
+            on.write_green_swap(green_swap);
+            on.set_color_correction(true);
+            step_and_render_scanline0(&mut on, &mut make_ic(), &vram, &pram, &oam);
+            assert_eq!(on.canonical_framebuffer()[..row], off.framebuffer()[..row]);
+            let mut expected = vec![0u8; BYTES_PER_PIXEL];
+            color::write_pixel_corrected(&mut expected, 0, backdrop);
+            assert_eq!(on.framebuffer()[..BYTES_PER_PIXEL], expected[..]);
+            let corrected: Vec<u8> = off.framebuffer()[..row]
+                .iter()
+                .map(|&c| color::correct_expanded_channel(c))
+                .collect();
+            assert_eq!(on.framebuffer()[..row], corrected[..]);
+        }
     }
 
     /// When color correction is enabled, mid-range palette colors are rendered

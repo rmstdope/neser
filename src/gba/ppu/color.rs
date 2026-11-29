@@ -124,6 +124,14 @@ pub fn write_pixel_corrected(buf: &mut [u8], dst: usize, bgr555: u16) {
     buf[dst + 2] = b;
 }
 
+/// Apply LCD gamma correction to a channel already widened by
+/// [`expand5_to_8`]. Exact, since `expand5_to_8(c5) >> 3 == c5`:
+/// `correct_expanded_channel(expand5_to_8(c5)) == expand5_to_8_corrected(c5)`.
+#[inline]
+pub fn correct_expanded_channel(c8: u8) -> u8 {
+    LCD_GAMMA_TABLE[(c8 >> 3) as usize]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +216,17 @@ mod tests {
     fn bgr555_corrected_ignores_high_bit() {
         assert_eq!(bgr555_to_rgb888_corrected(0x8000), (0, 0, 0));
         assert_eq!(bgr555_to_rgb888_corrected(0xFFFF), (0xFF, 0xFF, 0xFF));
+    }
+
+    #[test]
+    fn correct_expanded_channel_matches_the_corrected_expansion() {
+        for c5 in 0..32u8 {
+            assert_eq!(
+                correct_expanded_channel(expand5_to_8(c5)),
+                expand5_to_8_corrected(c5),
+                "c5 = {c5}"
+            );
+        }
     }
 
     // ---- Tests for write_pixel_corrected -----------------------------------
