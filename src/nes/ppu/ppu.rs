@@ -1,4 +1,4 @@
-use crate::nes::cartridge::{Cartridge, NametableLayout, VsPpuType};
+use crate::nes::cartridge::{Cartridge, NametableLayout, PpuBusAccess, VsPpuType};
 use crate::nes::console::TimingMode;
 use crate::nes::ppu::NesPalette;
 use crate::nes::ppu::color_effects::apply_grayscale;
@@ -158,12 +158,13 @@ pub struct Ppu {
     update_vram_addr_delay: u8,
     /// The pending VRAM address value when a delayed v=t update is active.
     pending_vram_addr: u16,
-    /// The address of the latest rendering fetch, which is what the PPU address bus carries
-    /// while it renders. A $2007 read during rendering refills its buffer from here, not
-    /// from v (nr-6wgi; Mesen2 NesPpu.cpp `_ppuBusAddress`). Read only while
-    /// `is_actively_rendering`, so it is not saved in save states: a restore puts v there,
-    /// and the next fetch, at most four dots later, sets it again.
-    rendering_bus_address: u16,
+    /// What the PPU address bus carries ($0000-$3FFF), set only by `drive_bus` (nr-42pa):
+    /// each rendering fetch's address in the fetch's first dot, and v whenever the PPU parks
+    /// the bus there. The mapper is told from here, and a $2007 read during rendering refills
+    /// its buffer from here, not from v (nr-6wgi; Mesen2 NesPpu.cpp `_ppuBusAddress`). Not
+    /// saved in save states: a restore puts v there, which is what the bus carries outside
+    /// rendering, and while rendering the next fetch, at most four dots later, sets it again.
+    bus_address: u16,
     /// The latest PPU tick skipped the pre-render line's last dot (NTSC odd frame), so dot 0
     /// of line 0 leaves the bus alone (Mesen2 NesPpu.cpp ProcessScanlineFirstCycle).
     skipped_last_prerender_dot: bool,
@@ -210,24 +211,22 @@ impl Ppu {
         }
     }
 
-    fn prime_a12_and_notify_mapper(&mut self, old_addr: u16, new_addr: u16) {
-        if old_addr == new_addr {
+    /// Put `addr` on the PPU address bus: the one place the bus changes (nr-42pa). The
+    /// mapper hears it through `ppu_bus_address`; an `Idle` drive of the address already
+    /// there is no new event, so it is not reported.
+    pub(super) fn drive_bus(&mut self, addr: u16, access: PpuBusAccess) {
+        let addr = addr & 0x3FFF;
+        if access == PpuBusAccess::Idle && addr == self.bus_address {
             return;
         }
+        self.bus_address = addr;
+        self.with_mapper_mut(|mapper| mapper.ppu_bus_address(addr, access));
+    }
 
-        if self.cartridge.is_none() {
-            return;
-        }
-
-        self.with_mapper_mut(|mapper| {
-            // MMC3's A12 filter requires several PPU cycles with A12 low before
-            // a rising edge will clock the IRQ counter; replay the old address
-            // to simulate those cycles when the CPU manually changes PPUADDR/PPUDATA.
-            for _ in 0..8 {
-                mapper.ppu_address_changed(old_addr);
-            }
-            mapper.ppu_address_changed(new_addr);
-        });
+    /// The address the PPU address bus carries now.
+    #[cfg(test)]
+    pub(crate) fn bus_address(&self) -> u16 {
+        self.bus_address
     }
 
     fn set_vblank_for_nmi(&mut self) {
@@ -330,7 +329,7 @@ impl Ppu {
             vs_palette: None,
             system_palette: NesPalette::default(),
             update_vram_addr_delay: 0,
-            rendering_bus_address: 0,
+            bus_address: 0,
             skipped_last_prerender_dot: false,
             ignore_vram_read: 0,
             pending_vram_addr: 0,
@@ -388,7 +387,7 @@ impl Ppu {
         self.recent_pixels = [None, None];
         self.vram_increment_pending = false;
         self.update_vram_addr_delay = 0;
-        self.rendering_bus_address = 0;
+        self.bus_address = 0;
         self.skipped_last_prerender_dot = false;
         self.ignore_vram_read = 0;
     }
@@ -479,10 +478,10 @@ impl Ppu {
         let grayscale_after = self.registers.is_grayscale();
         let rendering_enabled_after = self.registers.is_rendering_enabled();
 
-        // Outside rendering the PPU bus carries v (Mesen2 NesPpu.cpp UpdateState puts v back
-        // on the bus when rendering is turned off mid-frame).
+        // Turning rendering off or on puts v on the bus (Mesen2 NesPpu.cpp UpdateState); on a
+        // rendering line that is a change a mapper watching A12 sees (nr-e10).
         if rendering_enabled_before != rendering_enabled_after {
-            self.rendering_bus_address = self.registers.v();
+            self.drive_bus(self.registers.v(), PpuBusAccess::Idle);
         }
 
         // OAMADDR glitch: When rendering is disabled during sprite evaluation (cycles 65-256
@@ -501,12 +500,6 @@ impl Ppu {
                 );
                 self.registers.oam_address = self.registers.oam_address.wrapping_add(1);
                 trace_ppu!(2; "OAMADDR after glitch: {:02X}", self.registers.oam_address);
-            }
-            // Rendering stopped mid-frame: the bus goes back to v, which a mapper watching
-            // A12 sees (Mesen2 NesPpu::UpdateState; nr-e10).
-            if self.is_on_rendering_scanline() {
-                let v = self.registers.v() & 0x3FFF;
-                self.with_mapper_mut(|mapper| mapper.ppu_address_changed(v));
             }
         }
 
@@ -672,6 +665,8 @@ impl Ppu {
             return self.read_data_during_rendering();
         }
         let addr = self.registers.v();
+        // The bus carries v itself: $3000-$3FFF keeps A12 high (nr-e10).
+        self.drive_bus(addr, PpuBusAccess::Ppudata);
         let result = match addr {
             0x0000..=0x1FFF => {
                 // CHR ROM: buffered read
@@ -685,29 +680,21 @@ impl Ppu {
             }
             0x2000..=0x3EFF => {
                 // Nametable: buffered read
-                // The bus carries the address itself: $3000-$3EFF keeps A12 high (nr-e10).
                 let buffered = self.registers.data_buffer();
                 self.registers
-                    .set_data_buffer(self.memory.read_nametable_mapped_on_bus(
-                        addr,
-                        addr & 0x3FFF,
-                        &self.cartridge,
-                    ));
+                    .set_data_buffer(self.memory.read_nametable_mapped(addr, &self.cartridge));
                 buffered
             }
             0x3F00..=0x3FFF => {
                 // Palette: immediate read
                 // Bits 5-0 come from palette, bits 7-6 from open bus
                 let palette_data = self.memory.read_palette(addr);
-                // Update buffer with nametable data underneath. The bus carries the
-                // palette address itself, so A12 stays high (nr-e10).
+                // Update buffer with nametable data underneath.
                 let mirrored_addr = addr & 0x2FFF;
-                self.registers
-                    .set_data_buffer(self.memory.read_nametable_mapped_on_bus(
-                        mirrored_addr,
-                        addr & 0x3FFF,
-                        &self.cartridge,
-                    ));
+                self.registers.set_data_buffer(
+                    self.memory
+                        .read_nametable_mapped(mirrored_addr, &self.cartridge),
+                );
                 // Combine palette data (bits 5-0) with open bus (bits 7-6)
                 let io_bus = self.registers.io_bus();
                 (io_bus & 0xC0) | (palette_data & 0x3F)
@@ -729,12 +716,13 @@ impl Ppu {
     }
 
     /// A $2007 read while the PPU renders: the bus carries the latest rendering fetch, so the
-    /// buffer refills from that address, and the mapper sees no new address (nr-6gs,
-    /// nr-6wgi; Mesen2 NesPpu.cpp ReadRam reads `_ppuBusAddress`). The fetches never put a
-    /// palette address there, but v can still be on the bus right after rendering is turned
-    /// on, and then the read reaches palette RAM as it does outside rendering.
+    /// buffer refills from that address, and the mapper sees that address read again, not v
+    /// (nr-6gs, nr-6wgi; Mesen2 NesPpu.cpp ReadRam reads `_ppuBusAddress`). The fetches never
+    /// put a palette address there, but v can still be on the bus right after rendering is
+    /// turned on, and then the read reaches palette RAM as it does outside rendering.
     fn read_data_during_rendering(&mut self) -> u8 {
-        let addr = self.rendering_bus_address & 0x3FFF;
+        let addr = self.bus_address;
+        self.drive_bus(addr, PpuBusAccess::Ppudata);
         if addr >= 0x3F00 {
             let palette_data = self.memory.read_palette(addr);
             let below = self
@@ -748,8 +736,7 @@ impl Ppu {
         }
         let value = if addr < 0x2000 {
             Self::notify_chr_fetch_is_ppudata(&self.cartridge);
-            self.memory
-                .read_chr_without_address_change(addr, &self.cartridge)
+            self.memory.read_chr(addr, &self.cartridge)
         } else {
             self.memory.read_nametable_mapped(addr, &self.cartridge)
         };
@@ -766,15 +753,15 @@ impl Ppu {
         self.land_pending_vram_addr();
         self.registers.set_io_bus(value); // Update I/O bus
         let addr = self.registers.v();
+        // Outside rendering the write puts v on the bus. While rendering the bus keeps the
+        // fetches' address, which the mapper does not hear again (nr-6gs).
+        if !self.is_actively_rendering() {
+            self.drive_bus(addr, PpuBusAccess::Ppudata);
+        }
         match addr {
             0x0000..=0x1FFF => {
                 // CHR memory - routes through mapper for ROM/RAM handling
-                if self.is_actively_rendering() {
-                    self.memory
-                        .write_chr_without_address_change(addr, value, &self.cartridge);
-                } else {
-                    self.memory.write_chr(addr, value, &self.cartridge);
-                }
+                self.memory.write_chr(addr, value, &self.cartridge);
             }
             0x2000..=0x3EFF => {
                 self.memory
@@ -807,17 +794,15 @@ impl Ppu {
         self.vram_increment_pending = false;
 
         // Use rendering glitch during active rendering
-        let old_addr = self.registers.v();
         if self.should_use_rendering_glitch() {
             self.registers.inc_address_with_rendering_glitch();
         } else {
             self.registers.increment_vram_address();
         }
 
-        // Notify mapper of address change after increment (for MMC3 A12 detection)
-        let new_addr = self.registers.v();
+        // Outside rendering the incremented v goes on the bus (for MMC3 A12 detection).
         if !self.is_actively_rendering() {
-            self.prime_a12_and_notify_mapper(old_addr, new_addr);
+            self.drive_bus(self.registers.v(), PpuBusAccess::Idle);
         }
     }
 
@@ -833,15 +818,14 @@ impl Ppu {
             return;
         }
         self.update_vram_addr_delay = 0;
-        let old_v = self.registers.v();
         let new_v = self.pending_vram_addr;
         self.registers.set_v(new_v);
 
-        // Notify the mapper of the address change exactly once (this also handles MMC3 A12
-        // tracking). While rendering, the bus carries the rendering fetches, not v, so the
-        // mapper sees nothing (nr-6gs).
+        // Outside rendering the new v goes on the bus (this also handles MMC3 A12 tracking).
+        // While rendering, the bus carries the rendering fetches, not v, so the mapper sees
+        // nothing (nr-6gs).
         if !self.is_actively_rendering() {
-            self.prime_a12_and_notify_mapper(old_v, new_v);
+            self.drive_bus(new_v, PpuBusAccess::Idle);
         }
     }
 
@@ -1060,8 +1044,8 @@ impl Ppu {
         self.registers.v()
     }
 
-    /// Read nametable for testing through the mapper, as a rendering fetch does: it does not
-    /// change PPU state, but the mapper sees the address (`ppu_nametable_address`).
+    /// Read nametable for testing through the mapper (which may supply the byte, as MMC5
+    /// does). It changes no PPU state and puts nothing on the bus.
     #[cfg(test)]
     pub fn read_nametable_for_debug(&self, addr: u16) -> u8 {
         self.memory.read_nametable_mapped(addr, &self.cartridge)
@@ -1200,7 +1184,7 @@ impl Ppu {
         self.update_vram_addr_delay = 0;
         // Neither is in the save state: the bus carries v until the next rendering fetch, and
         // no $2007 read of the replaced session can make the next one ignored (nr-6wgi).
-        self.rendering_bus_address = state.registers.v & 0x3FFF;
+        self.bus_address = state.registers.v & 0x3FFF;
         self.skipped_last_prerender_dot = false;
         self.ignore_vram_read = 0;
         // Restore timing
@@ -2125,6 +2109,207 @@ mod tests {
         }
     }
 
+    /// Every notification the PPU sent about its bus, in order.
+    type BusDrives = Rc<RefCell<Vec<(u16, PpuBusAccess)>>>;
+
+    /// Records every notification the PPU sends about its bus, as the PPU sends it.
+    struct BusDriveSpyMapper {
+        base: crate::nes::cartridge::BaseMapper,
+        drives: BusDrives,
+    }
+
+    impl crate::nes::cartridge::Mapper for BusDriveSpyMapper {
+        fn base(&self) -> &crate::nes::cartridge::BaseMapper {
+            &self.base
+        }
+
+        fn base_mut(&mut self) -> &mut crate::nes::cartridge::BaseMapper {
+            &mut self.base
+        }
+
+        fn read_prg(&self, _addr: u16) -> u8 {
+            0
+        }
+
+        fn write_prg(&mut self, _addr: u16, _value: u8) {}
+
+        fn read_chr(&mut self, addr: u16) -> u8 {
+            // A byte that names its address, so a $2007 read shows where it came from.
+            addr as u8
+        }
+
+        fn write_chr(&mut self, _addr: u16, _value: u8) {}
+
+        fn ppu_bus_address(&mut self, addr: u16, access: PpuBusAccess) {
+            self.drives.borrow_mut().push((addr, access));
+        }
+
+        fn get_mirroring(&self) -> NametableLayout {
+            NametableLayout::Horizontal
+        }
+    }
+
+    fn bus_drive_spy_ppu() -> (Ppu, BusDrives) {
+        let drives = Rc::new(RefCell::new(Vec::new()));
+        let cart = Rc::new(RefCell::new(Cartridge::from_mapper_for_test(Box::new(
+            BusDriveSpyMapper {
+                base: create_test_base_mapper(),
+                drives: drives.clone(),
+            },
+        ))));
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        ppu.set_cartridge(cart);
+        (ppu, drives)
+    }
+
+    /// Run `step` and check that what the mapper heard is what the bus carries: if the bus
+    /// address changed, the mapper was told, and the last address it was told is the one on
+    /// the bus now. Returns the drives `step` made.
+    fn assert_mapper_heard_the_bus(
+        ppu: &mut Ppu,
+        drives: &BusDrives,
+        what: &str,
+        step: impl FnOnce(&mut Ppu),
+    ) -> Vec<(u16, PpuBusAccess)> {
+        let bus_before = ppu.bus_address();
+        let heard_before = drives.borrow().len();
+        step(ppu);
+        let heard: Vec<_> = drives.borrow()[heard_before..].to_vec();
+        let bus = ppu.bus_address();
+        if bus != bus_before {
+            assert!(
+                !heard.is_empty(),
+                "{what}: bus went {bus_before:04X} -> {bus:04X} unheard (line {} dot {})",
+                ppu.scanline(),
+                ppu.pixel()
+            );
+        }
+        if let Some(&(last, _)) = heard.last() {
+            assert_eq!(
+                last,
+                bus,
+                "{what}: mapper last heard {last:04X}, bus carries {bus:04X} (line {} dot {})",
+                ppu.scanline(),
+                ppu.pixel()
+            );
+        }
+        heard
+    }
+
+    /// nr-42pa: the PPU works its bus out once and the mapper hears exactly that. A dot
+    /// sequence covering every way the bus is driven: a rendering line (background at $1000,
+    /// sprites at $0000, one sprite in range), rendering toggled off and on mid-line, the
+    /// rest of the frame through the start of vblank, and $2006/$2007 accesses in vblank.
+    #[test]
+    fn test_mapper_hears_every_bus_address_the_ppu_drives() {
+        let (mut ppu, drives) = bus_drive_spy_ppu();
+        ppu.write_control(0x10); // background $1000, sprites $0000
+        ppu.write_oam_address(0);
+        for byte in [9, 0x42, 0, 16] {
+            ppu.write_oam_data(byte); // a sprite on lines 10-17
+        }
+        ppu.write_mask(0x18);
+        while !(ppu.scanline() == 10 && ppu.pixel() == 0) {
+            ppu.run_ppu_cycles(1);
+        }
+
+        let mut line_10 = Vec::new();
+        for _ in 0..341 {
+            line_10.extend(assert_mapper_heard_the_bus(
+                &mut ppu,
+                &drives,
+                "rendering dot",
+                |ppu| ppu.run_ppu_cycles(1),
+            ));
+        }
+        let count = |access| line_10.iter().filter(|&&(_, a)| a == access).count();
+        // 34 tiles x (NT + AT) + 2 dummy NT + 8 sprite slots x 2 garbage fetches.
+        assert_eq!(count(PpuBusAccess::NametableFetch), 68 + 2 + 16);
+        // 34 tiles x 2 planes + 8 sprite slots x 2 planes.
+        assert_eq!(count(PpuBusAccess::PatternFetch), 68 + 16);
+        assert!(
+            line_10.contains(&(0x0421, PpuBusAccess::PatternFetch)),
+            "line 10 fetches line 11's sprite, tile $42 row 1: {line_10:04X?}"
+        );
+
+        while ppu.pixel() != 100 {
+            ppu.run_ppu_cycles(1);
+        }
+        let off =
+            assert_mapper_heard_the_bus(&mut ppu, &drives, "$2001 off", |ppu| ppu.write_mask(0x00));
+        assert_eq!(off, vec![(ppu.registers.v(), PpuBusAccess::Idle)]);
+        assert_mapper_heard_the_bus(&mut ppu, &drives, "$2001 on", |ppu| ppu.write_mask(0x18));
+
+        while !(ppu.scanline() == 241 && ppu.pixel() == 10) {
+            assert_mapper_heard_the_bus(&mut ppu, &drives, "frame dot", |ppu| {
+                ppu.run_ppu_cycles(1)
+            });
+        }
+        assert_eq!(
+            ppu.bus_address(),
+            ppu.registers.v() & 0x3FFF,
+            "vblank parks v"
+        );
+
+        let ppuaddr = assert_mapper_heard_the_bus(&mut ppu, &drives, "$2006", |ppu| {
+            ppu.write_address(0x13, false);
+            ppu.write_address(0x30, false);
+            ppu.run_ppu_cycles(3);
+        });
+        assert_eq!(ppuaddr, vec![(0x1330, PpuBusAccess::Idle)]);
+        let read = assert_mapper_heard_the_bus(&mut ppu, &drives, "$2007 read", |ppu| {
+            ppu.read_data();
+            ppu.run_ppu_cycles(1);
+        });
+        assert_eq!(
+            read,
+            vec![
+                (0x1330, PpuBusAccess::Ppudata),
+                (0x1331, PpuBusAccess::Idle)
+            ]
+        );
+        let write = assert_mapper_heard_the_bus(&mut ppu, &drives, "$2007 write", |ppu| {
+            ppu.write_data(0x55);
+            ppu.run_ppu_cycles(1);
+        });
+        assert_eq!(
+            write,
+            vec![
+                (0x1331, PpuBusAccess::Ppudata),
+                (0x1332, PpuBusAccess::Idle)
+            ]
+        );
+    }
+
+    /// nr-42pa: a $2007 read during rendering reads the address the mapper was last told is
+    /// on the bus, and tells the mapper it is read there again, not v.
+    #[test]
+    fn test_ppudata_read_during_rendering_refills_from_the_address_the_mapper_heard() {
+        let (mut ppu, drives) = bus_drive_spy_ppu();
+        ppu.write_control(0x10); // background $1000
+        ppu.write_mask(0x08);
+        // Line 10, just after the low pattern fetch of a tile has gone out (dot 8n+6).
+        while !(ppu.scanline() == 10 && ppu.pixel() == 46) {
+            ppu.run_ppu_cycles(1);
+        }
+        let (heard, access) = *drives.borrow().last().expect("the fetches were heard");
+        assert_eq!(access, PpuBusAccess::PatternFetch);
+        assert_eq!(heard, ppu.bus_address());
+        assert_ne!(heard, ppu.registers.v() & 0x3FFF);
+
+        ppu.read_data(); // returns the old buffer
+        ppu.run_ppu_cycles(6); // past the ignored-read window
+        assert_eq!(
+            ppu.read_data(),
+            heard as u8,
+            "buffer refilled from {heard:04X}"
+        );
+        assert_eq!(
+            drives.borrow()[drives.borrow().len() - 1].1,
+            PpuBusAccess::Ppudata
+        );
+    }
+
     /// nr-55b: each sprite slot fetches two garbage nametable bytes before its pattern
     /// bytes, so with background at $0000 and sprites at $1000 the mapper sees A12 rise
     /// once per slot, eight times per line (NESdev wiki, PPU rendering, cycles 257-320).
@@ -2169,7 +2354,10 @@ mod tests {
 
     /// nr-55b: with background at $1000 and sprites at $0000, every background tile's
     /// nametable and attribute fetches drop A12 before its pattern fetches: one rise per
-    /// tile fetched, 32 visible plus the two prefetched for the next line.
+    /// tile fetched, 32 visible plus the two prefetched for the next line. Dot 0 adds one:
+    /// the bus carries the first tile's pattern address there (NESdev, PPU rendering, cycle
+    /// 0; Mesen2 NesPpu.cpp ProcessScanlineFirstCycle tells the mapper), and the dot-1
+    /// nametable fetch drops A12 again (nr-42pa).
     #[test]
     fn test_mapper_sees_a12_rise_per_background_tile_with_background_at_1000() {
         let addresses: Rc<RefCell<Vec<u16>>> = Rc::new(RefCell::new(Vec::new()));
@@ -2194,7 +2382,10 @@ mod tests {
             .windows(2)
             .filter(|w| w[0] & 0x1000 == 0 && w[1] & 0x1000 != 0)
             .count();
-        assert_eq!(rises, 34, "one A12 rise per background tile fetched");
+        assert_eq!(
+            rises, 35,
+            "one A12 rise per background tile fetched, and dot 0"
+        );
     }
 
     fn bus_address_spy_ppu() -> (Ppu, Rc<RefCell<Vec<u16>>>) {
@@ -2395,8 +2586,11 @@ mod tests {
         assert_eq!(ppu.read_data(), 0x02);
     }
 
+    /// A $2006 write and a $2007 access in vblank put each new v on the bus once (Mesen2
+    /// NesPpu.cpp SetBusAddress); the old address is not replayed (nr-42pa): MMC3's filter
+    /// counts CPU cycles with A12 low, not notifications.
     #[test]
-    fn test_manual_address_changes_prime_mapper_a12_filter() {
+    fn test_manual_address_changes_put_v_on_the_bus_once() {
         let calls = Rc::new(RefCell::new(Vec::new()));
 
         let cart = Rc::new(RefCell::new(Cartridge::from_mapper_for_test(Box::new(
@@ -2410,27 +2604,19 @@ mod tests {
         let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
         ppu.set_cartridge(cart);
 
-        fn expected_calls(old: u16, new: u16) -> Vec<u16> {
-            let mut calls = vec![old; 8];
-            calls.push(new);
-            calls
-        }
-
         ppu.write_address(0x3F, false);
         ppu.write_address(0x20, false);
         ppu.flush_pending_vram_addr(); // v=t lands 3 PPU cycles after the write
 
-        let expected_ppuaddr_calls = expected_calls(0, 0x3F20);
-        assert_eq!(*calls.borrow(), expected_ppuaddr_calls);
+        assert_eq!(*calls.borrow(), vec![0x3F20]);
 
         calls.borrow_mut().clear();
         let mut state = ppu.debug_state();
         state.registers.v = 0x2000;
         ppu.set_debug_state(state);
-        ppu.read_data();
+        ppu.read_data(); // a nametable read, which this spy's hook does not hear
         ppu.flush_pending_vram_addr(); // the increment lands one PPU cycle later
-        let expected_read_calls = expected_calls(0x2000, 0x2001);
-        assert_eq!(*calls.borrow(), expected_read_calls);
+        assert_eq!(*calls.borrow(), vec![0x2001]);
 
         calls.borrow_mut().clear();
         let mut state = ppu.debug_state();
@@ -2438,8 +2624,7 @@ mod tests {
         ppu.set_debug_state(state);
         ppu.write_data(0x12);
         ppu.flush_pending_vram_addr(); // the increment lands one PPU cycle later
-        let expected_write_calls = expected_calls(0x2000, 0x2001);
-        assert_eq!(*calls.borrow(), expected_write_calls);
+        assert_eq!(*calls.borrow(), vec![0x2001]);
     }
 
     /// A PPU mid-way through a visible scanline with rendering on, whose cartridge records

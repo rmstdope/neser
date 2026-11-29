@@ -90,48 +90,13 @@ impl Memory {
     /// - CHR-RAM support for mappers with writable pattern tables
     /// - Proper hardware-accurate memory access
     ///
-    /// Returns 0 if no cartridge is loaded.
+    /// It only reads: what the PPU address bus carries is `Ppu::drive_bus`'s, which tells
+    /// the mapper (nr-42pa). Returns 0 if no cartridge is loaded.
     pub fn read_chr(&self, addr: u16, cartridge: &Option<Rc<RefCell<Cartridge>>>) -> u8 {
-        let masked_addr = addr & 0x1FFF;
-        if let Some(cart) = cartridge {
-            let mut cart = cart.borrow_mut();
-            let mapper = cart.mapper_mut();
-            mapper.ppu_address_changed(masked_addr);
-            mapper.read_chr(masked_addr)
-        } else {
-            0 // No cartridge loaded, return 0
-        }
-    }
-
-    /// Read CHR without telling the mapper `addr` is on the PPU address bus: a PPUDATA read
-    /// while rendering, when the bus carries the rendering fetches (nr-6gs). No
-    /// `ppu_address_changed` side effect.
-    pub fn read_chr_without_address_change(
-        &self,
-        addr: u16,
-        cartridge: &Option<Rc<RefCell<Cartridge>>>,
-    ) -> u8 {
         self.read_chr_for_debugger(addr, cartridge)
     }
 
-    /// Write CHR without telling the mapper `addr` is on the PPU address bus: a PPUDATA
-    /// write while rendering, when the bus carries the rendering fetches (nr-6gs). No
-    /// `ppu_address_changed` side effect.
-    pub fn write_chr_without_address_change(
-        &mut self,
-        addr: u16,
-        value: u8,
-        cartridge: &Option<Rc<RefCell<Cartridge>>>,
-    ) {
-        if let Some(cart) = cartridge {
-            cart.borrow_mut()
-                .mapper_mut()
-                .write_chr(addr & 0x1FFF, value);
-        }
-    }
-
-    /// Read CHR for debugger purposes — no `ppu_address_changed` side effect.
-    /// Returns 0 if no cartridge is loaded.
+    /// Read CHR for debugger purposes. Returns 0 if no cartridge is loaded.
     pub fn read_chr_for_debugger(
         &self,
         addr: u16,
@@ -153,15 +118,14 @@ impl Memory {
     /// - CHR-RAM: Write is performed
     /// - CHR-ROM: Write is typically ignored (hardware characteristic)
     ///
-    /// The address is masked to 13 bits (0x0000-0x1FFF, 8KB range).
+    /// The address is masked to 13 bits (0x0000-0x1FFF, 8KB range). Like `read_chr`, it
+    /// leaves telling the mapper what the bus carries to `Ppu::drive_bus`.
     /// No-op if no cartridge is loaded.
     pub fn write_chr(&mut self, addr: u16, value: u8, cartridge: &Option<Rc<RefCell<Cartridge>>>) {
-        let masked_addr = addr & 0x1FFF;
         if let Some(cart) = cartridge {
-            let mut cart = cart.borrow_mut();
-            let mapper = cart.mapper_mut();
-            mapper.ppu_address_changed(masked_addr);
-            mapper.write_chr(masked_addr, value);
+            cart.borrow_mut()
+                .mapper_mut()
+                .write_chr(addr & 0x1FFF, value);
         }
     }
 
@@ -173,23 +137,11 @@ impl Memory {
 
     /// Read from nametable, allowing the cartridge mapper to override the value.
     ///
-    /// This is needed for mappers that provide alternative nametable sources (e.g., MMC5 ExRAM/fill).
-    ///
+    /// This is needed for mappers that provide alternative nametable sources (e.g., MMC5
+    /// ExRAM/fill). Telling the mapper the address is on the bus is `Ppu::drive_bus`'s.
     pub fn read_nametable_mapped(
         &self,
         addr: u16,
-        cartridge: &Option<Rc<RefCell<Cartridge>>>,
-    ) -> u8 {
-        self.read_nametable_mapped_on_bus(addr, addr & 0x2FFF, cartridge)
-    }
-
-    /// Read from nametable like `read_nametable_mapped`, telling the mapper `bus_addr` is on
-    /// the PPU bus: a PPUDATA read of $3000-$3FFF puts that address there while the byte
-    /// comes from the $2xxx nametable it mirrors (nr-e10).
-    pub fn read_nametable_mapped_on_bus(
-        &self,
-        addr: u16,
-        bus_addr: u16,
         cartridge: &Option<Rc<RefCell<Cartridge>>>,
     ) -> u8 {
         let masked_addr = addr & 0x2FFF;
@@ -198,26 +150,13 @@ impl Memory {
             "nametable reads must be in $2000-$2FFF after mirroring"
         );
 
-        if let Some(cart) = cartridge {
-            let mut cart = cart.borrow_mut();
-            let mapper = cart.mapper_mut();
-            mapper.ppu_nametable_address(bus_addr);
-            if let Some(value) = mapper.read_nametable(masked_addr) {
-                return value;
-            }
+        if let Some(cart) = cartridge
+            && let Some(value) = cart.borrow_mut().mapper_mut().read_nametable(masked_addr)
+        {
+            return value;
         }
 
         self.read_nametable(masked_addr)
-    }
-
-    /// Tell the mapper the PPU put a nametable address on its bus without reading it: the
-    /// garbage nametable fetches of the sprite slots, whose byte nothing uses.
-    pub fn notify_nametable_address(&self, addr: u16, cartridge: &Option<Rc<RefCell<Cartridge>>>) {
-        if let Some(cart) = cartridge {
-            cart.borrow_mut()
-                .mapper_mut()
-                .ppu_nametable_address(0x2000 | (addr & 0x0FFF));
-        }
     }
 
     /// Write to nametable at the specified address (with mirroring)
@@ -479,89 +418,6 @@ mod tests {
         // Expect mapper override to win.
         // This should fail until Memory starts consulting the mapper.
         assert_eq!(mem.read_nametable_mapped(0x2000, &cartridge), 0xAB);
-    }
-
-    fn create_mmc3_ines_rom() -> Vec<u8> {
-        // Minimal iNES ROM with mapper 4 (MMC3):
-        // - 32KB PRG ROM (2 banks)
-        // - 8KB CHR ROM (1 bank)
-        let prg_rom_banks = 2u8;
-        let chr_rom_banks = 1u8;
-
-        // Mapper 4: lower nibble goes in flags6 high nibble.
-        let flags6 = 0x40; // mapper=4, horizontal mirroring
-        let flags7 = 0x00;
-
-        let mut rom = vec![
-            b'N',
-            b'E',
-            b'S',
-            0x1A,          // iNES header magic
-            prg_rom_banks, // PRG ROM size (16KB units)
-            chr_rom_banks, // CHR ROM size (8KB units)
-            flags6,        // Flags 6
-            flags7,        // Flags 7
-            0,             // Flags 8 (PRG RAM size)
-            0,             // Flags 9
-            0,             // Flags 10
-            0,
-            0,
-            0,
-            0,
-            0, // Reserved
-        ];
-
-        rom.extend(vec![0u8; prg_rom_banks as usize * 16384]);
-        rom.extend(vec![0u8; chr_rom_banks as usize * 8192]);
-        rom
-    }
-
-    fn clock_one_valid_a12_rising_edge_via_chr_reads(
-        mem: &Memory,
-        cartridge: &Option<Rc<RefCell<Cartridge>>>,
-    ) {
-        // MMC3 A12 low-pass filter: requires 3 CPU cycles low.
-        mem.read_chr(0x0FFF, cartridge);
-        if let Some(cart) = cartridge {
-            let mut cart = cart.borrow_mut();
-            for _ in 0..3 {
-                cart.mapper_mut().cpu_cycle();
-            }
-        }
-        mem.read_chr(0x1000, cartridge);
-    }
-
-    #[test]
-    fn test_chr_reads_notify_mapper_address_changes_for_mmc3_irq() {
-        // RED: MMC3 scanline IRQ relies on seeing PPU address bus activity (A12 rising edges).
-        // If PPU CHR reads don't call mapper.ppu_address_changed(addr), MMC3 IRQ can never fire
-        // during real rendering.
-
-        let cartridge =
-            Cartridge::load_from_file(&create_mmc3_ines_rom(), "ppu-memory-mmc3-test.nes", None)
-                .expect("MMC3 test ROM should load");
-        let cartridge_rc = Rc::new(RefCell::new(cartridge));
-        let cartridge_opt = Some(cartridge_rc.clone());
-
-        // Program MMC3 IRQ: latch=1, reload requested, IRQ enabled.
-        {
-            let mut cart = cartridge_rc.borrow_mut();
-            let mapper = cart.mapper_mut();
-            mapper.write_prg(0xC000, 1);
-            mapper.write_prg(0xC001, 0);
-            mapper.write_prg(0xE001, 0);
-        }
-
-        let mem = Memory::default();
-
-        // First valid A12 rising edge
-        clock_one_valid_a12_rising_edge_via_chr_reads(&mem, &cartridge_opt);
-        assert!(!cartridge_rc.borrow().mapper().irq_pending());
-
-        // Second valid A12 rising edge should assert IRQ.
-        clock_one_valid_a12_rising_edge_via_chr_reads(&mem, &cartridge_opt);
-
-        assert!(cartridge_rc.borrow().mapper().irq_pending());
     }
 
     #[test]

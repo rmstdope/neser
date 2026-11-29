@@ -1,4 +1,5 @@
 use super::Ppu;
+use crate::nes::cartridge::PpuBusAccess;
 use crate::nes::ppu::color_effects::{apply_color_emphasis, apply_grayscale};
 use crate::nes::ppu::timing::{
     BG_PREFETCH_END, BG_PREFETCH_SHIFT_START, BG_PREFETCH_START, DUMMY_NT_FETCH_1,
@@ -64,7 +65,7 @@ pub(super) fn tick(ppu: &mut Ppu) {
     tick_vblank_and_nmi(ppu);
     tick_background(ppu);
     tick_sprites(ppu);
-    tick_rendering_bus_address(ppu);
+    tick_bus(ppu);
     tick_pixel_output(ppu);
     tick_delayed_updates(ppu);
 }
@@ -105,16 +106,6 @@ fn tick_timing(ppu: &mut Ppu) {
     if ppu.timing.pixel() == 0 {
         let scanline = ppu.timing.scanline();
         ppu.with_mapper_mut(|mapper| mapper.ppu_scanline(scanline, is_rendering_enabled));
-    }
-
-    // At the start of vblank the PPU puts v back on its address bus (Mesen2, after Visual NES:
-    // scanline 240, cycle 1), so PPU A12 through vblank is bit 12 of v, not the last rendering
-    // fetch. MMC3 sees a vblank $2006/$2007 access as a rising edge only from there (nr-5ex).
-    if ppu.timing.scanline() == LAST_VISIBLE_SCANLINE_PLUS_ONE
-        && ppu.timing.pixel() == FIRST_VISIBLE_PIXEL
-    {
-        let v = ppu.registers.v() & 0x3FFF;
-        ppu.with_mapper_mut(|mapper| mapper.ppu_address_changed(v));
     }
 
     // Tick the registers for decay timing
@@ -470,12 +461,6 @@ fn tick_sprites(ppu: &mut Ppu) {
     {
         let sprite_pattern_table = ppu.registers.sprite_pattern_table_addr();
         let cartridge = &ppu.cartridge;
-        // Each sprite slot opens with two garbage nametable fetches (second cycles at
-        // slot dots 1 and 3), which pull A12 low between the sprite pattern fetches.
-        if matches!((pixel - SPRITE_TILE_LOAD_START) % 8, 1 | 3) {
-            ppu.memory
-                .notify_nametable_address(ppu.registers.v(), cartridge);
-        }
         ppu.sprites.fetch_sprite_pattern(
             pixel,
             scanline,
@@ -497,57 +482,70 @@ fn tick_sprites(ppu: &mut Ppu) {
     }
 }
 
-/// Track the address the rendering fetches put on the PPU bus, which a $2007 read during
-/// rendering refills its buffer from (nr-6wgi). Each address goes out in the first dot of
-/// its fetch, as in Mesen2 NesPpu.cpp (`_ppuBusAddress`): the nametable, attribute and two
-/// pattern fetches of each background tile at dots 8n+1, +3, +5 and +7; per sprite slot the
-/// garbage nametable and attribute fetches at 257+8k and 259+8k and both pattern planes at
-/// 261+8k; the dummy nametable fetches at 337 and 339; and at dot 0 of a visible line, the
-/// pattern address of the tile the dot-339 fetch named (except at line 0 after an odd
-/// frame skipped the pre-render line's last dot), or v at dot 0 of the pre-render
-/// line, since the bus has carried v through vblank. A $2001 write that turns rendering
-/// on or off puts v there (`Ppu::write_mask`).
-fn tick_rendering_bus_address(ppu: &mut Ppu) {
+/// Phase 4b: what the PPU puts on its address bus this dot (nr-42pa). This is the one place
+/// a rendering dot changes the bus: `Ppu::drive_bus` keeps it, tells the mapper, and a $2007
+/// read during rendering refills its buffer from it (nr-6wgi). A fetch's address is on the
+/// bus for both of its dots; NESER drives it on the second, where the fetch reads it,
+/// because MMC3's IRQ timing is measured there (mmc3_test_2 4-scanline_timing fails a dot
+/// earlier). So: the nametable, attribute and two pattern fetches of each background tile at
+/// dots 8n+2, +4, +6 and +8; per sprite slot the garbage nametable and attribute fetches at
+/// 258+8k and 260+8k, and both pattern planes at 262+8k, low then high, as Mesen2 NesPpu.cpp
+/// LoadSprite fetches them; the dummy nametable fetches at 337 and 339; at dot 0 of a visible
+/// line, the pattern address of the tile the dot-339 fetch named (NESdev, PPU rendering,
+/// cycle 0; not at line 0 after an odd frame skipped the pre-render line's last dot), and v
+/// at dot 0 of the pre-render line. At the start of vblank (line 240, dot 1; Mesen2, after
+/// Visual NES) the bus goes back to v, so PPU A12 through vblank is bit 12 of v and MMC3 sees
+/// a vblank $2006/$2007 access as a rising edge only from there (nr-5ex). The register sites
+/// ($2001, $2006, $2007) drive it in `Ppu`.
+fn tick_bus(ppu: &mut Ppu) {
     let scanline = ppu.timing.scanline();
+    let pixel = ppu.timing.pixel();
+    if scanline == LAST_VISIBLE_SCANLINE_PLUS_ONE && pixel == FIRST_VISIBLE_PIXEL {
+        ppu.drive_bus(ppu.registers.v(), PpuBusAccess::Idle);
+        return;
+    }
     let prerender = ppu.timing.region().prerender_scanline;
     let is_visible_scanline = scanline < LAST_VISIBLE_SCANLINE_PLUS_ONE;
     if !ppu.registers.is_rendering_enabled() || !(is_visible_scanline || scanline == prerender) {
         return;
     }
-    let pixel = ppu.timing.pixel();
     let v = ppu.registers.v();
     let nametable = 0x2000 | (v & 0x0FFF);
     let attribute = 0x23C0 | (v & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 0x07);
-    let address = match pixel {
+    match pixel {
         0 if is_visible_scanline && !ppu.skipped_last_prerender_dot => {
-            Some(ppu.background.tile_addr())
+            ppu.drive_bus(ppu.background.tile_addr(), PpuBusAccess::Idle);
         }
-        0 if is_visible_scanline => None,
-        0 => Some(v & 0x3FFF),
+        0 if is_visible_scanline => {}
+        0 => ppu.drive_bus(v, PpuBusAccess::Idle),
         1..=256 | 321..=336 => match (pixel - 1) % 8 {
-            0 => Some(nametable),
-            2 => Some(attribute),
-            4 => Some(ppu.background.tile_addr()),
-            6 => Some(ppu.background.tile_addr() | 0x08),
-            _ => None,
+            1 => ppu.drive_bus(nametable, PpuBusAccess::NametableFetch),
+            3 => ppu.drive_bus(attribute, PpuBusAccess::NametableFetch),
+            5 => ppu.drive_bus(ppu.background.tile_addr(), PpuBusAccess::PatternFetch),
+            7 => ppu.drive_bus(
+                ppu.background.tile_addr() | 0x08,
+                PpuBusAccess::PatternFetch,
+            ),
+            _ => {}
         },
         257..=320 => match (pixel - 257) % 8 {
-            0 => Some(nametable),
-            2 => Some(attribute),
-            4 => Some(ppu.sprites.pattern_bus_address(
-                usize::from((pixel - 257) / 8),
-                scanline,
-                prerender,
-                ppu.registers.sprite_height(),
-                ppu.registers.sprite_pattern_table_addr(),
-            )),
-            _ => None,
+            1 => ppu.drive_bus(nametable, PpuBusAccess::NametableFetch),
+            3 => ppu.drive_bus(attribute, PpuBusAccess::NametableFetch),
+            5 => {
+                let low_plane = ppu.sprites.pattern_bus_address(
+                    usize::from((pixel - 257) / 8),
+                    scanline,
+                    prerender,
+                    ppu.registers.sprite_height(),
+                    ppu.registers.sprite_pattern_table_addr(),
+                );
+                ppu.drive_bus(low_plane, PpuBusAccess::PatternFetch);
+                ppu.drive_bus(low_plane + 8, PpuBusAccess::PatternFetch);
+            }
+            _ => {}
         },
-        337 | 339 => Some(nametable),
-        _ => None,
-    };
-    if let Some(address) = address {
-        ppu.rendering_bus_address = address;
+        337 | 339 => ppu.drive_bus(nametable, PpuBusAccess::NametableFetch),
+        _ => {}
     }
 }
 

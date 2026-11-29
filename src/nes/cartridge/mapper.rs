@@ -564,6 +564,26 @@ impl Default for MapperCapabilities {
     }
 }
 
+/// What put an address on the PPU address bus, passed with every `Mapper::ppu_bus_address`
+/// notification (nr-42pa). The PPU decides the address once, per dot, and the mapper is told
+/// what kind of drive it was, so a mapper that wants only part of the bus filters here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PpuBusAccess {
+    /// A rendering nametable or attribute fetch ($2000-$2FFF): the background's, the two
+    /// garbage fetches of each sprite slot, and the dummy fetches at dots 337 and 339.
+    NametableFetch,
+    /// A rendering pattern fetch ($0000-$1FFF), background or sprite.
+    PatternFetch,
+    /// A CPU $2007 read or write; the address is v, or while rendering whatever the fetches
+    /// left on the bus.
+    Ppudata,
+    /// The bus carries an address without a memory access: v after a $2006 write or a $2007
+    /// increment lands, when rendering is turned off or on, from the start of vblank and at
+    /// dot 0 of the pre-render line; at dot 0 of a visible line, the pattern address of the
+    /// tile the dot-339 fetch named. Sent only when the address changes.
+    Idle,
+}
+
 pub trait Mapper {
     /// Return a reference to the embedded [`BaseMapper`], if present.
     ///
@@ -653,13 +673,32 @@ pub trait Mapper {
         self.base_mut().write_chr(addr, value);
     }
 
-    /// Notify mapper of PPU address bus changes: every CHR ($0000-$1FFF) rendering fetch,
-    /// and v ($0000-$3FFF, usually $2xxx or $3Fxx) whenever the PPU parks its bus there: a
-    /// CPU $2006/$2007 access, rendering turned off on a rendering line, and the start of
-    /// vblank (line 240 dot 1). Used for detecting A12 rising edges (for MMC3 IRQ); a mapper
-    /// that latches on CHR addresses must ignore addresses at $2000 and above. Rendering
-    /// nametable fetches arrive through `ppu_nametable_address`; a mapper counting every A12
-    /// edge needs both.
+    /// The PPU put `addr` ($0000-$3FFF) on its address bus (nr-42pa). This is the one
+    /// notification the PPU sends about its bus, at the dot the address goes out, from the
+    /// same value a $2007 read during rendering refills its buffer from (`Ppu::drive_bus`).
+    ///
+    /// Every rendering fetch and every $2007 access is reported, even when the address
+    /// repeats; an `Idle` drive only when the address changes. A mapper that wants every
+    /// edge of a PPU address line overrides this method. The default hands nametable
+    /// fetches and $2007 accesses at $2000 and above to `ppu_nametable_address`, and
+    /// everything else, pattern fetches, $2007 accesses below $2000 and idle drives, to
+    /// `ppu_address_changed`.
+    fn ppu_bus_address(&mut self, addr: u16, access: PpuBusAccess) {
+        match access {
+            PpuBusAccess::NametableFetch => self.ppu_nametable_address(addr),
+            PpuBusAccess::Ppudata if addr >= 0x2000 => self.ppu_nametable_address(addr),
+            PpuBusAccess::PatternFetch | PpuBusAccess::Ppudata | PpuBusAccess::Idle => {
+                self.ppu_address_changed(addr)
+            }
+        }
+    }
+
+    /// The part of the PPU bus most mappers watch, as `ppu_bus_address` routes it: every
+    /// pattern fetch, a $2007 access below $2000, and v (or the dot-0 pattern address)
+    /// whenever the bus idles on a new address. Rendering nametable fetches do not arrive
+    /// here, so a mapper counting every A12 edge overrides `ppu_bus_address` or also
+    /// implements `ppu_nametable_address`. Used for detecting A12 rising edges (for MMC3
+    /// IRQ); a mapper that latches on CHR addresses must ignore addresses at $2000 and above.
     /// Default delegates to MMC3 when available, otherwise is a no-op.
     fn ppu_address_changed(&mut self, addr: u16) {
         if let Some(mmc3) = self.mmc3_delegate_mut() {
@@ -667,16 +706,11 @@ pub trait Mapper {
         }
     }
 
-    /// Notify mapper that the PPU put a nametable address ($2000-$2FFF) on its bus, or, for
-    /// a PPUDATA read of $3000-$3FFF, that address itself.
-    ///
-    /// The PPU reports CHR fetches through `ppu_address_changed`; this reports the
-    /// nametable and attribute fetches in between, including the two garbage nametable
-    /// fetches of each sprite slot, so a mapper counting every PPU A12 rise sees A12 fall
-    /// between sprite pattern fetches. A PPUDATA read of $3000-$3FFF (a nametable
-    /// mirror or palette RAM) reports that address here, since that is what the bus carries
-    /// while the byte or read buffer comes from the nametable underneath. Default
-    /// implementation is a no-op.
+    /// The rest of the PPU bus, as `ppu_bus_address` routes it: rendering nametable and
+    /// attribute fetches, including the two garbage fetches of each sprite slot, and a $2007
+    /// access at $2000-$3FFF (a nametable, a mirror or palette RAM), whose address is what the
+    /// bus carries while the byte comes from the nametable underneath. Default implementation
+    /// is a no-op.
     fn ppu_nametable_address(&mut self, _addr: u16) {}
 
     /// Set the current PPU CHR fetch kind.
@@ -2404,5 +2438,72 @@ mod tests {
 
         // Then
         assert_eq!(ctx.vs_hardware_type, None);
+    }
+
+    /// Records which of the two routed hooks the default `ppu_bus_address` calls.
+    struct HookSpy {
+        base: crate::nes::cartridge::BaseMapper,
+        calls: Vec<(&'static str, u16)>,
+    }
+
+    impl Mapper for HookSpy {
+        fn base(&self) -> &crate::nes::cartridge::BaseMapper {
+            &self.base
+        }
+
+        fn base_mut(&mut self) -> &mut crate::nes::cartridge::BaseMapper {
+            &mut self.base
+        }
+
+        fn read_prg(&self, _addr: u16) -> u8 {
+            0
+        }
+
+        fn write_prg(&mut self, _addr: u16, _value: u8) {}
+
+        fn ppu_address_changed(&mut self, addr: u16) {
+            self.calls.push(("address_changed", addr));
+        }
+
+        fn ppu_nametable_address(&mut self, addr: u16) {
+            self.calls.push(("nametable", addr));
+        }
+
+        fn get_mirroring(&self) -> NametableLayout {
+            NametableLayout::Horizontal
+        }
+    }
+
+    /// nr-42pa: the PPU sends one bus notification; its default keeps the split the PPU used
+    /// to make itself, so a mapper implementing only the two older hooks hears what it did.
+    #[test]
+    fn test_ppu_bus_address_default_routes_to_the_two_hooks() {
+        let ctx = MapperContext::new_for_test(
+            0,
+            vec![0; 0x8000],
+            vec![0; 8192],
+            NametableLayout::Horizontal,
+        );
+        let mut spy = HookSpy {
+            base: crate::nes::cartridge::BaseMapper::new(&ctx, MapperCapabilities::default()),
+            calls: Vec::new(),
+        };
+
+        spy.ppu_bus_address(0x23C1, PpuBusAccess::NametableFetch);
+        spy.ppu_bus_address(0x1FF8, PpuBusAccess::PatternFetch);
+        spy.ppu_bus_address(0x0123, PpuBusAccess::Ppudata);
+        spy.ppu_bus_address(0x3F00, PpuBusAccess::Ppudata);
+        spy.ppu_bus_address(0x2400, PpuBusAccess::Idle);
+
+        assert_eq!(
+            spy.calls,
+            vec![
+                ("nametable", 0x23C1),
+                ("address_changed", 0x1FF8),
+                ("address_changed", 0x0123),
+                ("nametable", 0x3F00),
+                ("address_changed", 0x2400),
+            ]
+        );
     }
 }
