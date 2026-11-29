@@ -163,6 +163,13 @@ pub(crate) mod tests {
         pub captures: Vec<FrameCapture>,
     }
 
+    /// Result of a branched run: the prefix's last frame, then each branch's.
+    #[derive(Debug, Clone)]
+    pub(crate) struct BranchedRomTestResult {
+        pub prefix: FrameCapture,
+        pub branches: Vec<FrameCapture>,
+    }
+
     /// Run any ROM with the given config and frame script, using a custom
     /// tile-to-char function for nametable text conversion.
     pub(crate) fn run_rom_with_script(
@@ -173,6 +180,73 @@ pub(crate) mod tests {
         capture_interval: u32,
         tile_to_char: impl Fn(u8) -> char,
     ) -> RomTestResult {
+        let mut nes = boot_rom(rom_path, config);
+        let captures = run_scripted_frames(
+            &mut nes,
+            script,
+            1..=total_frames,
+            capture_interval,
+            &tile_to_char,
+        );
+        RomTestResult { captures }
+    }
+
+    /// Boot a ROM once, run `prefix` to frame `prefix_frames` and save state,
+    /// then for each branch restore that state and run frames
+    /// `prefix_frames + 1 ..= prefix_frames + branch_frames` with the branch's
+    /// script. Script frames are absolute, as in [`run_rom_with_script`].
+    ///
+    /// Equivalent to one cold boot per branch running `prefix` followed by the
+    /// branch, but the shared prefix is emulated only once. The restore covers
+    /// both controller ports, so input held in one branch does not leak into
+    /// the next.
+    pub(crate) fn run_rom_with_branches(
+        rom_path: &str,
+        config: &Config,
+        prefix: &[ScriptEntry],
+        prefix_frames: u32,
+        branches: &[Vec<ScriptEntry>],
+        branch_frames: u32,
+        tile_to_char: impl Fn(u8) -> char,
+    ) -> BranchedRomTestResult {
+        let mut nes = boot_rom(rom_path, config);
+        let prefix_capture = last_capture(run_scripted_frames(
+            &mut nes,
+            prefix,
+            1..=prefix_frames,
+            0,
+            &tile_to_char,
+        ));
+        let saved = nes.save_state();
+        let branch_range = prefix_frames + 1..=prefix_frames + branch_frames;
+        let branch_captures = branches
+            .iter()
+            .map(|branch| {
+                nes.load_state(&saved)
+                    .expect("a state saved by this console should load back into it");
+                last_capture(run_scripted_frames(
+                    &mut nes,
+                    branch,
+                    branch_range.clone(),
+                    0,
+                    &tile_to_char,
+                ))
+            })
+            .collect();
+        BranchedRomTestResult {
+            prefix: prefix_capture,
+            branches: branch_captures,
+        }
+    }
+
+    fn last_capture(captures: Vec<FrameCapture>) -> FrameCapture {
+        captures
+            .into_iter()
+            .last()
+            .expect("a run of at least one frame captures its last frame")
+    }
+
+    fn boot_rom(rom_path: &str, config: &Config) -> Nes {
         let rom_data =
             std::fs::read(rom_path).unwrap_or_else(|_| panic!("{rom_path} ROM should be readable"));
         let cartridge = Cartridge::load_from_file(&rom_data, rom_path, None)
@@ -183,11 +257,23 @@ pub(crate) mod tests {
         ));
         nes.insert_cartridge(cartridge);
         nes.reset(false);
+        nes
+    }
 
+    /// Run `frames`, applying each script entry at its absolute frame, and
+    /// capture at `capture_interval` (or, when 0, the last frame of `frames`).
+    fn run_scripted_frames(
+        nes: &mut Nes,
+        script: &[ScriptEntry],
+        frames: std::ops::RangeInclusive<u32>,
+        capture_interval: u32,
+        tile_to_char: &impl Fn(u8) -> char,
+    ) -> Vec<FrameCapture> {
+        let last_frame = *frames.end();
         let mut captures = Vec::new();
-        let mut script_idx = 0;
+        let mut script_idx = script.partition_point(|entry| entry.frame < *frames.start());
 
-        for frame in 1..=total_frames {
+        for frame in frames {
             // Apply any scripted actions for this frame
             while script_idx < script.len() && script[script_idx].frame == frame {
                 for action in &script[script_idx].actions {
@@ -224,13 +310,13 @@ pub(crate) mod tests {
             }
 
             // Run one frame
-            run_nes_for_frames(&mut nes, 1);
+            run_nes_for_frames(nes, 1);
 
             // Capture nametable text at the requested interval or at the final frame
             let should_capture = if capture_interval > 0 {
                 frame % capture_interval == 0
             } else {
-                frame == total_frames
+                frame == last_frame
             };
 
             if should_capture {
@@ -261,6 +347,6 @@ pub(crate) mod tests {
             }
         }
 
-        RomTestResult { captures }
+        captures
     }
 }

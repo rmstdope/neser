@@ -3,7 +3,8 @@ mod tests {
     use crate::nes::console::Config;
     use crate::nes::input::{Button, SnesButton};
     use crate::nes::integration_tests::romtest_harness::tests::{
-        ControllerConfig, InputAction, RomTestResult, ScriptEntry, run_rom_with_script,
+        BranchedRomTestResult, ControllerConfig, InputAction, RomTestResult, ScriptEntry,
+        run_rom_with_branches, run_rom_with_script,
     };
     use crate::setup_rom_console_test;
 
@@ -20,6 +21,16 @@ mod tests {
         run_allpads_with_config(&config, script, total_frames, capture_interval)
     }
 
+    /// allpads218.nes tiles are ASCII - 0x20 (tile 0x21 = 'A', tile 0x10 = '0').
+    fn allpads_tile_to_char(b: u8) -> char {
+        let ascii = b.wrapping_add(0x20);
+        if (0x20..=0x7E).contains(&ascii) {
+            ascii as char
+        } else {
+            ' '
+        }
+    }
+
     /// Run `allpads.nes` with a fully specified config and frame script.
     fn run_allpads_with_config(
         config: &Config,
@@ -33,15 +44,27 @@ mod tests {
             script,
             total_frames,
             capture_interval,
-            |b| {
-                // allpads218.nes tiles are ASCII - 0x20 (tile 0x21 = 'A', tile 0x10 = '0')
-                let ascii = b.wrapping_add(0x20);
-                if (0x20..=0x7E).contains(&ascii) {
-                    ascii as char
-                } else {
-                    ' '
-                }
-            },
+            allpads_tile_to_char,
+        )
+    }
+
+    /// Boot `allpads.nes` once, run `prefix` to `prefix_frames`, then run each
+    /// branch from that saved state for `branch_frames` more frames.
+    fn run_allpads_branches(
+        controller_config: &ControllerConfig,
+        prefix: &[ScriptEntry],
+        prefix_frames: u32,
+        branches: &[Vec<ScriptEntry>],
+        branch_frames: u32,
+    ) -> BranchedRomTestResult {
+        run_rom_with_branches(
+            ALLPADS_ROM_PATH,
+            &controller_config.to_config(),
+            prefix,
+            prefix_frames,
+            branches,
+            branch_frames,
+            allpads_tile_to_char,
         )
     }
 
@@ -411,35 +434,6 @@ mod tests {
         ]
     }
 
-    fn script_enter_snes_test_and_press_snes(button: SnesButton) -> Vec<ScriptEntry> {
-        vec![
-            ScriptEntry {
-                frame: 300,
-                actions: vec![InputAction::Button {
-                    port: 1,
-                    button: Button::B,
-                    pressed: true,
-                }],
-            },
-            ScriptEntry {
-                frame: 305,
-                actions: vec![InputAction::Button {
-                    port: 1,
-                    button: Button::B,
-                    pressed: false,
-                }],
-            },
-            ScriptEntry {
-                frame: 400,
-                actions: vec![InputAction::SnesButton {
-                    port: 1,
-                    button,
-                    pressed: true,
-                }],
-            },
-        ]
-    }
-
     fn snes_button_attrs(oam: &[u8]) -> Vec<u8> {
         (0..12).map(|sprite| oam_sprite_attr(oam, sprite)).collect()
     }
@@ -532,24 +526,77 @@ mod tests {
         );
     }
 
+    fn script_b_press_and_release() -> Vec<ScriptEntry> {
+        vec![
+            ScriptEntry {
+                frame: 300,
+                actions: vec![InputAction::Button {
+                    port: 1,
+                    button: Button::B,
+                    pressed: true,
+                }],
+            },
+            ScriptEntry {
+                frame: 305,
+                actions: vec![InputAction::Button {
+                    port: 1,
+                    button: Button::B,
+                    pressed: false,
+                }],
+            },
+        ]
+    }
+
+    fn script_snes_press_at(frame: u32, button: SnesButton) -> Vec<ScriptEntry> {
+        vec![ScriptEntry {
+            frame,
+            actions: vec![InputAction::SnesButton {
+                port: 1,
+                button,
+                pressed: true,
+            }],
+        }]
+    }
+
+    #[test]
+    fn allpads_branched_run_matches_cold_boot_runs() {
+        let config = ControllerConfig::snes_controller_port1();
+        let prefix = script_b_press_and_release();
+        let branches = vec![
+            script_snes_press_at(311, SnesButton::Right),
+            script_snes_press_at(311, SnesButton::A),
+        ];
+
+        let branched = run_allpads_branches(&config, &prefix, 310, &branches, 10);
+
+        assert_eq!(
+            branched.prefix.frame, 310,
+            "prefix capture is its last frame"
+        );
+        assert_eq!(branched.branches.len(), branches.len());
+        assert_ne!(
+            branched.branches[0].oam_data, branched.branches[1].oam_data,
+            "Right and A must highlight different sprites, or the comparison proves nothing"
+        );
+        for (branch, capture) in branches.iter().zip(&branched.branches) {
+            assert_eq!(capture.frame, 320, "branch frames continue the prefix's");
+            let mut combined = prefix.clone();
+            combined.extend(branch.iter().cloned());
+            let cold = run_allpads(&config, &combined, 320, 0);
+            assert_eq!(
+                capture.nametable_raw, cold.captures[0].nametable_raw,
+                "branch {branch:?}: nametable should match a cold boot"
+            );
+            assert_eq!(
+                capture.oam_data, cold.captures[0].oam_data,
+                "branch {branch:?}: OAM should match a cold boot"
+            );
+        }
+    }
+
     #[test]
     fn allpads_snes_adapter_each_button_is_one_hot_highlighted() {
         let config = ControllerConfig::snes_controller_port1();
-
-        let baseline = run_allpads(
-            &config,
-            &script_enter_snes_test_and_press(Button::B),
-            395,
-            0,
-        );
-        let baseline_attrs = snes_button_attrs(&baseline.captures[0].oam_data);
-        let baseline_highlighted = highlighted_snes_button_indices(&baseline_attrs);
-        assert!(
-            baseline_highlighted.is_empty(),
-            "No SNES buttons should be highlighted without held input, got {:?} (attrs={:?})",
-            baseline_highlighted,
-            baseline_attrs
-        );
 
         let cases: &[(SnesButton, usize, &str)] = &[
             (SnesButton::B, 0, "B"),
@@ -565,11 +612,28 @@ mod tests {
             (SnesButton::L, 10, "L"),
             (SnesButton::R, 11, "R"),
         ];
+        // B at 300/305 enters the test screen; each button is pressed at 400
+        // and read at 430, from one saved state at 399 rather than a cold boot.
+        let branches: Vec<_> = cases
+            .iter()
+            .map(|(button, _, _)| script_snes_press_at(400, *button))
+            .collect();
+        let result =
+            run_allpads_branches(&config, &script_b_press_and_release(), 399, &branches, 31);
 
-        for (button, expected_index, label) in cases {
-            let script = script_enter_snes_test_and_press_snes(*button);
-            let result = run_allpads(&config, &script, 430, 0);
-            let attrs = snes_button_attrs(&result.captures[0].oam_data);
+        assert_eq!(result.branches.len(), cases.len());
+
+        let baseline_attrs = snes_button_attrs(&result.prefix.oam_data);
+        let baseline_highlighted = highlighted_snes_button_indices(&baseline_attrs);
+        assert!(
+            baseline_highlighted.is_empty(),
+            "No SNES buttons should be highlighted without held input, got {:?} (attrs={:?})",
+            baseline_highlighted,
+            baseline_attrs
+        );
+
+        for ((_, expected_index, label), capture) in cases.iter().zip(&result.branches) {
+            let attrs = snes_button_attrs(&capture.oam_data);
             let highlighted = highlighted_snes_button_indices(&attrs);
 
             assert_eq!(
