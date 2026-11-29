@@ -324,7 +324,7 @@ impl<E: Emulator> WebConsole<E> {
     }
 
     /// Checkpoints of the armed run whose screen did not match the recording (0 with no run).
-    #[cfg(test)]
+    #[cfg(all(test, target_arch = "wasm32"))]
     pub(crate) fn autorun_crc_mismatches(&self) -> usize {
         self.autorun.as_ref().map_or(0, |s| s.crc_mismatches())
     }
