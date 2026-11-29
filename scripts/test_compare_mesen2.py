@@ -17,6 +17,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts.reference_capture.compare_mesen2 import (
     COMMON_MESEN2_FLAGS,
@@ -250,6 +251,9 @@ FAKE_MESEN2 = textwrap.dedent(
         out = os.environ["CAPTURE_OUT"].replace("{frame}", frame)
         Image.new("RGB", (2, 1), (1, 2, 3)).save(out)
         print("SAVED " + out)
+        if frame == os.environ.get("FAKE_HANG_AFTER"):
+            import time
+            time.sleep(30)
     """
 )
 
@@ -410,6 +414,25 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
                 code, out = self.run_main(flag, str(Path(self.tmp.name) / "nonexistent"))
                 self.assertEqual(code, 2)
                 self.assertNotIn("differing pixels", out)
+
+    def test_frames_saved_before_a_hung_mesen2_is_killed_are_still_compared(self) -> None:
+        # Python kills Mesen2 at the wall-clock limit; what it saved by then still counts (#3435 review).
+        with mock.patch("scripts.reference_capture.compare_mesen2.mesen2_wall_clock_limit", return_value=3):
+            code, out = self.run_main(env={"FAKE_HANG_AFTER": "60"})
+        self.assertEqual(code, 2)
+        self.assertIn("frame 60: 0 differing pixels", out)
+        self.assertIn("frame 120: capture failed: Mesen2", out)
+
+    def test_the_wall_clock_limit_follows_the_derived_timeout(self) -> None:
+        with mock.patch("subprocess.run", wraps=__import__("subprocess").run) as run:
+            self.run_main()
+        caps = [call.kwargs["timeout"] for call in run.call_args_list if "FakeMesen" in str(call.args[0][0])]
+        self.assertEqual(caps, [mesen2_timeout_for([60, 120]) + 60])
+
+    def test_frames_before_the_first_are_refused(self) -> None:
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_main("--frames", "0")
+        self.assertFalse(self.log.exists())
 
     def test_mesen2_timeout_is_derived_from_the_frames(self) -> None:
         self.run_main()

@@ -1389,7 +1389,7 @@ kill $MESEN_PID
 - `emu.takeScreenshot()` returns PNG binary data as string
 - `emu.stop(0)` does not work in regular mode; use external process control instead
 
-The same script, parameterised by `CAPTURE_FRAME` and `CAPTURE_OUT`, is committed as
+The same script, parameterised by `CAPTURE_FRAMES` (one run saves every listed frame) and `CAPTURE_OUT`, is committed as
 `scripts/reference_capture/mesen2_capture.lua`; prefer it over pasting the pattern above.
 
 **Frame N is `emu.getScreenBuffer()` at the N-th `startFrame` (from nr-mxn).** The

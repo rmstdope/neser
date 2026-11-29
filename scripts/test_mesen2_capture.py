@@ -175,5 +175,29 @@ class TestMesen2CaptureWithoutFileAccess(unittest.TestCase):
         self.assertLess(elapsed, 25, "must stop at load, not run until the 30 s timeout")
 
 
+# os.getenv answering nothing is a run started without CAPTURE_OUT and CAPTURE_FRAMES.
+NO_ENVIRONMENT_SHIM = "os.getenv = function(k) return nil end\n"
+
+
+@unittest.skipUnless(os.environ.get("NESER_MESEN2_CAPTURE_TEST") == "1", "opt-in, see docstring")
+@unittest.skipUnless(MESEN2.is_file() and shutil.which("pgrep"), "Mesen2 binary not found")
+class TestMesen2CaptureWithoutOutput(unittest.TestCase):
+    def test_stops_at_load_naming_the_variables(self) -> None:
+        # Without CAPTURE_OUT the script would fail at its first frame and sit until --timeout.
+        rom = REPO / CASES[0][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "capture.lua"
+            script.write_text(NO_ENVIRONMENT_SHIM + SCRIPT.read_text())
+            wait_for_other_mesen2(MESEN2)
+            cmd = [str(MESEN2), "--testRunner", "--enableStdout", "--timeout=30", str(rom), str(script)]
+            start = time.monotonic()
+            run = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            elapsed = time.monotonic() - start
+        named = [line for line in run.stdout.splitlines() if "CAPTURE_OUT" in line and line.startswith("ERROR")]
+        self.assertEqual(len(named), 1, f"one ERROR line naming CAPTURE_OUT; stdout was:\n{run.stdout}")
+        self.assertEqual(run.returncode, 1)
+        self.assertLess(elapsed, 25, "must stop at load, not run until the 30 s timeout")
+
+
 if __name__ == "__main__":
     unittest.main()

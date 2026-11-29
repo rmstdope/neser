@@ -125,10 +125,11 @@ def mesen2_timeout_for(frames: list[int]) -> int:
 def mesen2_timeout(flags: list[str]) -> int:
     """The seconds Mesen2's testRunner may run, from the last ``--timeout=`` in ``flags``.
 
-    Without one Mesen2 uses its own default, which is shorter than ours; callers pass one.
+    Without one, Mesen2 uses its own default and this returns ``MESEN2_BASE_TIMEOUT``, which
+    is only a bound for waiting on such a run; ``compare`` always passes one.
     """
     values = [flag.split("=", 1)[1] for flag in flags if flag.lower().startswith("--timeout=")]
-    return int(values[-1]) if values else mesen2_timeout_for([0])
+    return int(values[-1]) if values else MESEN2_BASE_TIMEOUT
 
 
 def mesen2_wall_clock_limit(flags: list[str]) -> int:
@@ -281,9 +282,9 @@ def compare(rom: Path, frames: list[int], out_dir: Path, args: argparse.Namespac
         try:
             m_out = capture_mesen2(rom, frames, out_dir, args.mesen2_bin, args.mesen2_home, flags_m, work)
         except (OSError, subprocess.TimeoutExpired, TimeoutError) as failure:
-            # Exit 1 means "a frame differs"; a run that never captured must not read as one.
-            print(f"capture failed: Mesen2: {failure}")
-            return 2
+            # The frames it saved before it was killed are still compared; each missing one
+            # reports this (#3435 review).
+            m_out = f"ERROR: {failure}"
         for line in mesen2_cartridge_lines(m_out) or ["(no cartridge lines printed)"]:
             print(f"Mesen2: {line}")
         reported_neser = False
@@ -313,13 +314,27 @@ def compare(rom: Path, frames: list[int], out_dir: Path, args: argparse.Namespac
     return worst
 
 
+def first_frame_or_later(value: str) -> int:
+    """A ``--frames`` value: frame 1 is the first frame either emulator renders."""
+    frame = int(value)
+    if frame < 1:
+        raise argparse.ArgumentTypeError(f"{value}: frames count from 1")
+    return frame
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.reference_capture.compare_mesen2",
         description="Compare a NES or SNES ROM between NESER and Mesen2 at given frames.",
     )
     parser.add_argument("rom", type=Path)
-    parser.add_argument("--frames", type=int, nargs="+", required=True, help="frames to compare, from power-on")
+    parser.add_argument(
+        "--frames",
+        type=first_frame_or_later,
+        nargs="+",
+        required=True,
+        help="frames to compare, from power-on (1 or more)",
+    )
     parser.add_argument("--out-dir", type=Path, help="where the PNGs go (default: a new temporary directory)")
     parser.add_argument(
         "--no-game-database",
