@@ -16,6 +16,8 @@ mod audio;
 mod autorun;
 mod cartridge;
 mod debugger;
+#[cfg(test)]
+mod example_tests;
 pub(crate) mod headless;
 mod parse;
 mod video;

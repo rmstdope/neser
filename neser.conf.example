@@ -45,6 +45,24 @@
 # -----------------------------------------------------------------------------
 # ROM Browser Settings
 # -----------------------------------------------------------------------------
+# Comma-separated folders scanned recursively for ROM files on startup.
+# Found ROMs are added to the cartridge catalog (~/.neser/cartridges.csv)
+# that the ROM browser lists.
+# Use full paths: "~" is not expanded here.
+# Default: ~/.neser/roms
+#cartridge_search_paths=/home/me/roms/nes,/home/me/roms/snes
+
+# Scan the cartridge search paths on startup.
+# When false, the ROM browser lists only what the catalog already holds.
+# Default: true
+#scan_cartridges=true
+
+# Rebuild the cartridge catalog from scratch on startup: forget every ROM it
+# holds and keep only what the scan finds now. Useful after moving or deleting
+# ROMs.
+# Default: false
+#rebuild_cartridge_catalog=false
+
 # Path to the TheGamesDB metadata SQLite database.
 # This database is used to enrich ROM entries with cover art, descriptions,
 # genres, and other metadata in the graphical ROM browser.
@@ -286,6 +304,31 @@ nes-enable_4_score=false
 # Valid range: 0-255
 nes-zapper_detection_size=0
 
+# NES expansion port device.
+# Valid values: none, famicom-four-players, arkanoid, zapper, power-pad,
+#               vs-system, playchoice10
+# "powerpad", "vssystem" and "playchoice-10" are accepted as other spellings.
+# The Famicom devices (famicom-four-players, arkanoid, zapper, power-pad)
+# need nes-hardware=famicom.
+# When not set, the device is picked from the ROM database for known games.
+# Default: none
+#nes-expansion-port=none
+
+# VS System DIP switches, one bit per switch (bit 0 = switch 1).
+# The switches set game options such as difficulty, lives and coins per credit;
+# each VS game uses them differently.
+# Valid values: hex 0x00-0xFF or decimal 0-255.
+# Default: 0x00 (all switches off)
+#nes-vs-dip-switches=0x00
+
+# VS System swapped controller wiring: player 1 is read from $4017 and
+# player 2 from $4016, as some VS cabinets were wired.
+# The ROM database sets this for every NES game it loads (on for the VS games
+# known to be wired this way, off otherwise), so a value here is replaced
+# when a game loads.
+# Default: false
+#nes-vs-controllers-swapped=false
+
 # -----------------------------------------------------------------------------
 # Debugging
 # -----------------------------------------------------------------------------
@@ -296,6 +339,25 @@ debugger=false
 # Load save-state on startup (uses ROM .state path).
 # This will automatically restore the emulator state from the last save.
 load_state=false
+
+# Debugger window opacity: 0.1 (transparent) to 1.0 (opaque).
+# Values outside that range are clamped.
+# Default: 0.7
+#debugger_alpha=0.7
+
+# Emulator trace output, for diagnosing emulation problems.
+# Each level is 0 (off) to 5; higher levels print more detail. trace_ppu and
+# trace_mapper are clamped to 5. NES CPU instruction traces are printed in
+# debug builds only. Any level above 0 turns tracing on.
+# trace_nestest prints CPU traces in the nestest.log format (true/false).
+# The same settings are available as --trace-cpu, --trace-ppu, --trace-apu,
+# --trace-mapper and --trace-nestest on the command line.
+# Default: 0 (off) for each level, false for trace_nestest
+#trace_cpu=0
+#trace_ppu=0
+#trace_apu=0
+#trace_mapper=0
+#trace_nestest=false
 
 # -----------------------------------------------------------------------------
 # Emulation Speed (DISABLED - not supported with current eventloop design)
@@ -354,6 +416,8 @@ ram_init_mode=zero
 # Valid values: true, false
 #
 nes-oam_dram_decay=false
+# nes-oam_dram_decay_enabled is accepted as another name for the same setting:
+#nes-oam_dram_decay_enabled=false
 
 # -----------------------------------------------------------------------------
 # Overscan Removal
@@ -483,6 +547,8 @@ nes-vertical_overscan=8
 # The file must be exactly 64 bytes. If missing or invalid, NESER falls back
 # to the built-in clean-room IPL ROM.
 #snes-spc-ipl-path=/absolute/path/to/spc_ipl.bin
+# spc-ipl-path is accepted as another name for the same setting:
+#spc-ipl-path=/absolute/path/to/spc_ipl.bin
 #
 # Folder holding SNES coprocessor firmware files.
 # Some SNES cartridges carry a math chip (DSP-1, DSP-2, DSP-3, DSP-4) whose program is
@@ -514,3 +580,7 @@ nes-vertical_overscan=8
 # port 1 automatically for that game, unless snes-controller-port1 is set: a set value wins.
 #snes-controller-port1=standard
 #snes-controller-port2=standard
+# controller-port1 and controller-port2 (no prefix) are accepted as other names
+# for the SNES ports; they do not set the NES ports:
+#controller-port1=standard
+#controller-port2=standard
