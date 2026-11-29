@@ -8,7 +8,8 @@ import {
     startFromBundledRom,
     waitForPausedState,
     waitForRunningState,
-    loadRomFromFileInput
+    loadRomFromFileInput,
+    loadGbaRomFromFileInput
 } from "../helpers/lifecycle.helpers";
 
 const RECORD_BUTTON = "#record-open";
@@ -169,7 +170,7 @@ test.describe("Phase 3 extended UX", () => {
         await startFromBundledRom(page);
         const record = page.locator(RECORD_BUTTON);
         await expect(record).toHaveAttribute("aria-disabled", "true");
-        await expect(record).toHaveAttribute("data-tip", "Recording works for NES, Game Boy and Game Boy Color games opened from a file.");
+        await expect(record).toHaveAttribute("data-tip", "Recording works for NES, Game Boy, Game Boy Color and Game Boy Advance games opened from a file.");
         // Playwright will not press an aria-disabled button, so the press is sent as the page would get it.
         await record.dispatchEvent("click");
         await expect(page.locator(RECORD_PANEL)).toBeHidden();
@@ -210,6 +211,48 @@ test.describe("Phase 3 extended UX", () => {
         await expect(page.locator(RECORD_PANEL)).toContainText("This run was recorded on a Game Boy game, so it can’t be replayed on an NES game.");
         await expect(page.getByRole("button", { name: "▶ Replay" })).toBeDisabled();
         await expect(page.locator(RECORD_PANEL)).not.toContainText("Keep recording");
+    });
+
+    test("Given a Game Boy Advance game from a file, when a run is recorded and saved, then it replays on that game and is refused by an NES game", async ({ page }) => {
+        test.slow(); // loads, records, saves, replays, then loads an NES game: the longest journey here
+        await openApp(page);
+        await loadGbaRomFromFileInput(page);
+        await waitForRunningState(page);
+        const record = page.locator(RECORD_BUTTON);
+        await expect(record).not.toHaveAttribute("aria-disabled", "true");
+
+        await record.click();
+        await page.getByRole("button", { name: "● Start recording" }).click();
+        await expect(record).toHaveAttribute("data-tone", "rec");
+        // A loaded machine runs the GBA slowly, so the clock is not waited on (nr-gghl.2).
+        await expect(record).toHaveText(/^Recording \d\d:\d\d$/);
+        await record.click();
+        await expect(page.locator(RECORD_PANEL)).toContainText("Stop and save downloads the run as suite.autorun.");
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: "■ Stop and save" }).click();
+        const saved = await download;
+        expect(saved.suggestedFilename()).toBe("suite.autorun");
+        const run = readFileSync(await saved.path());
+        await expect(record).toHaveText("Record");
+
+        await record.click();
+        await chooseRun(page, "suite.autorun", run);
+        await expect(page.locator(RECORD_PANEL)).toContainText(/suite\.autorun · 0:0\d/);
+        await expect(page.locator(`${RECORD_PANEL} [data-tone]`)).toHaveCount(0);
+        await page.getByRole("button", { name: "▶ Replay" }).click();
+        // The run is as long as the page took to save it, so it is played to its end rather than watched.
+        await expect(page.locator(".neser-toast-container")).toContainText("Replay finished.", { timeout: 30_000 });
+        await expect(record).toHaveText("Record");
+
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+        await record.click();
+        await chooseRun(page, "suite.autorun", run);
+        await expect(page.locator(`${RECORD_PANEL} [data-tone="err"]`)).toHaveText(
+            "This run was recorded on a Game Boy Advance game, so it can’t be replayed on an NES game."
+        );
+        await expect(page.getByRole("button", { name: "▶ Replay" })).toBeDisabled();
+        await expect(page.locator(`${RECORD_PANEL} select`)).toHaveCount(0);
     });
 
     test("Given the settings, then no autorun control is left there", async ({ page }) => {
