@@ -60,7 +60,10 @@ def cargo_binaries(cargo_toml: str, bin_files: list[str]) -> dict[str, tuple[str
 
 def binaries_table(text: str) -> dict[str, tuple[str, str]]:
     """Name -> (source, feature) from the Rust Binaries table, each the cell's first token."""
-    section = text.split("### Rust Binaries", 1)[1].split("\n#", 1)[0]
+    heading = "### Rust Binaries"
+    if heading not in text:
+        raise ValueError(f"architecture.md has no {heading!r} heading; update this test with it")
+    section = text.split(heading, 1)[1].split("\n#", 1)[0]
     rows = {}
     for line in section.splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -77,7 +80,11 @@ def _first_token(cell: str) -> str:
 
 
 def _is_ignored(path: str) -> bool:
-    """True when git ignores the path: a generated or local location the row describes."""
+    """True when git ignores the path: a generated or local location the row describes.
+
+    The escape is as broad as the ignore rules: a made-up path under `target/` or `roms/games/`
+    also passes, since nothing on a fresh checkout can say what such a location will hold.
+    """
     result = subprocess.run(
         ["git", "check-ignore", "--quiet", "--no-index", path],
         cwd=ROOT,
