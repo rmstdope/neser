@@ -54,21 +54,21 @@ class WebIntegrationShardsTest(unittest.TestCase):
         shards = [int(entry) for entry in matrix.group(1).split(",")]
         self.assertEqual(shards, list(range(1, int(total.group(1)) + 1)))
 
-    def test_shards_are_weighted_at_the_measured_midpoint(self) -> None:
-        """Playwright splits by test count in file order, so the weights place the cut.
+    def test_one_integer_weight_per_shard(self) -> None:
+        """Playwright splits by test count, so the weights place the cut; they drift with every spec.
 
-        2:1 (nr-ks6) suited a suite whose slow specs sorted last; by nr-y7yu the slow specs sorted
-        early and, on one worker, shard 1's test step took 789 s to shard 2's 166 s. 29:30 cuts
-        between the last gb-hardware-choice test and gba-filter; the list reporter's passing
-        durations on run 40049199903 summed 397 s and 373 s. One weight per matrix entry;
-        Playwright parses them as integers.
+        The values are measured, not pinned here: ``scripts/web_shard_weights.py`` computes them
+        from the shards' CI logs (nr-uwqk). What holds whatever they are is that there is one
+        weight per matrix entry and that each is an integer, which is all Playwright parses.
         """
 
-        weights = re.search(r'PWTEST_SHARD_WEIGHTS: "([0-9:]+)"', self.job)
+        weights = re.search(r'PWTEST_SHARD_WEIGHTS: "([^"]*)"', self.job)
         matrix = re.search(r"shard: \[([^\]]*)\]", self.job)
         assert weights is not None and matrix is not None
-        self.assertEqual(weights.group(1), "29:30")
-        self.assertEqual(len(weights.group(1).split(":")), len(matrix.group(1).split(",")))
+        values = weights.group(1).split(":")
+        self.assertEqual(len(values), len(matrix.group(1).split(",")))
+        for value in values:
+            self.assertRegex(value, r"^[0-9]+$")
 
     def test_test_step_reports_each_test_duration(self) -> None:
         """The list reporter logs every test's duration, the data the next rebalance needs."""

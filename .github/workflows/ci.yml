@@ -489,17 +489,18 @@ jobs:
       - name: Type-check web frontend
         run: pnpm run typecheck
       - name: Run web integration tests
-        # Playwright splits shards by test count in file order, so the weights place the cut. The
-        # 2:1 of nr-ks6 suited slow specs that sorted last; by nr-y7yu they sorted early (app-shell,
-        # gb-hardware-choice, gba-filter) and, on one worker, shard 1's tests took 789 s to shard 2's
-        # 166. 29:30 cuts between the last gb-hardware-choice test and gba-filter: run 40049199903
-        # summed 397 s and 373 s of passing tests. The list reporter logs each test's duration;
-        # sum them by position to recompute the cut when specs move. Weights are integers.
-        # PWTEST_SHARD_WEIGHTS is read by the Playwright 1.60 CLI; a Playwright upgrade that drops
-        # it silently falls back to an even split, so check it then.
+        # Playwright splits shards by test count, so the weights place the cut, and not in plain
+        # file order: it groups tests by worker hash first, so a spec with launch options of its
+        # own (dialog-centring-scrollbars) sorts after every other. Weights equal to the shard sizes
+        # place the cut exactly. 107:60 is what scripts/web_shard_weights.py computed from main's
+        # runs 46250633120 and 46245803260, whose shards were 426 s/1258 s and 324 s/1068 s at
+        # 29:30; it predicts 761 s and 777 s (nr-uwqk). Every new spec moves the cut: rerun the
+        # script on the latest shard logs (gh run view --job <id> --log), which the list reporter
+        # fills with each test's duration. PWTEST_SHARD_WEIGHTS is read by the Playwright 1.60 CLI;
+        # a Playwright upgrade that drops it silently falls back to an even split, so check it then.
         # NESER_WEB_PREBUILT makes Playwright's webServer serve the build above.
         env:
-          PWTEST_SHARD_WEIGHTS: "29:30"
+          PWTEST_SHARD_WEIGHTS: "107:60"
           NESER_WEB_PREBUILT: "1"
         run: pnpm run test:integration:web --shard=${{ matrix.shard }}/2 --reporter=list
       # Playwright keeps a trace, the error context and screenshots for every failed test under
