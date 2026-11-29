@@ -480,17 +480,29 @@ impl Console {
     /// `--recalculate-autorun` step every console the same way and a CRC
     /// written by one is the CRC the other checks.
     ///
-    /// Returns early if a tick makes no progress, which is a console with no
-    /// ROM loaded, where no frame would ever complete.
+    /// Returns early on a console that makes no progress: one with no ROM
+    /// loaded, whose every tick returns 0 cycles and where no frame would ever
+    /// complete. A single zero is not enough, since the cycle count is
+    /// truncated to `u8` and a real tick of a multiple of 256 cycles reads 0;
+    /// a run of [`Self::NO_PROGRESS_TICKS`] zeros in a row is.
     pub fn run_one_frame_discarding_audio(&mut self) {
+        let mut zero_ticks = 0u32;
         while !self.is_ready_to_render() {
             if self.run_tick() == 0 {
-                return;
+                zero_ticks += 1;
+                if zero_ticks >= Self::NO_PROGRESS_TICKS {
+                    return;
+                }
+            } else {
+                zero_ticks = 0;
             }
             while self.get_sample().is_some() {}
         }
         self.clear_ready_to_render();
     }
+
+    /// Consecutive zero-cycle ticks after which a frame-step gives up.
+    const NO_PROGRESS_TICKS: u32 = 1024;
 
     /// Width of the emulated display in pixels.
     pub fn screen_width(&self) -> u32 {
@@ -1631,7 +1643,16 @@ mod tests_frame_step {
 
     #[test]
     fn console_frame_step_discards_audio_and_clears_ready() {
-        let mut consoles = vec![nes_console_with_test_rom(), snes_console_with_nop_rom()];
+        let mut gba = Console::new_gba(make_shared_context());
+        let gba_rom = std::fs::read("roms/gba/automated_tests/armwrestler/armwrestler.gba")
+            .expect("read GBA test ROM");
+        gba.load_rom(&gba_rom, "armwrestler.gba")
+            .expect("load GBA ROM");
+        let mut consoles = vec![
+            nes_console_with_test_rom(),
+            snes_console_with_nop_rom(),
+            gba,
+        ];
         let mut gb = Console::new_gameboy(make_shared_context());
         let gb_rom =
             std::fs::read("roms/gb/automated_tests/blargg/cpu_instrs/individual/01-special.gb")
