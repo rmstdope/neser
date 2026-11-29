@@ -381,8 +381,8 @@ T: A\n\
         format!(
             "\n\nPort {port}: Keyboard\n\
 I/J/K/L: D-Pad\n\
-O: A\n\
-P: B\n\
+O: B\n\
+P: A\n\
 9: Select\n\
 0: Start"
         )
@@ -1198,6 +1198,23 @@ mod tests {
         assert!(
             !text.contains("Power Pad"),
             "Help overlay should not show Power Pad section for default joypads, got:\n{text}"
+        );
+    }
+
+    #[test]
+    fn test_help_overlay_lists_b_left_of_a_for_both_nes_keyboard_players() {
+        let state = NativeAppState {
+            help_overlay_visible: true,
+            ..NativeAppState::default()
+        };
+        let text = state.overlay_text(&make_console(), None).unwrap();
+        assert!(
+            text.contains("W/A/S/D: D-Pad\nR: B\nT: A\n4: Select\n5: Start"),
+            "player 1 should list R: B then T: A, got:\n{text}"
+        );
+        assert!(
+            text.contains("I/J/K/L: D-Pad\nO: B\nP: A\n9: Select\n0: Start"),
+            "player 2 should list O: B then P: A, got:\n{text}"
         );
     }
 

@@ -557,26 +557,26 @@ mod tests {
     }
 
     #[test]
-    fn test_p2_o_sets_a() {
+    fn test_p2_o_sets_b() {
         let mut console = make_nes_console();
         let mut state = make_state();
         handle_key_pressed(&mut console, KeyCode::KeyO, &mut state, None);
-        assert_ne!(
-            console.get_joypad_button_states(2) & BIT_A,
-            0,
-            "O should set A on P2"
+        assert_eq!(
+            console.get_joypad_button_states(2) & (BIT_A | BIT_B),
+            BIT_B,
+            "O should set B (only) on P2"
         );
     }
 
     #[test]
-    fn test_p2_p_sets_b() {
+    fn test_p2_p_sets_a() {
         let mut console = make_nes_console();
         let mut state = make_state();
         handle_key_pressed(&mut console, KeyCode::KeyP, &mut state, None);
-        assert_ne!(
-            console.get_joypad_button_states(2) & BIT_B,
-            0,
-            "P should set B on P2"
+        assert_eq!(
+            console.get_joypad_button_states(2) & (BIT_A | BIT_B),
+            BIT_A,
+            "P should set A (only) on P2"
         );
     }
 

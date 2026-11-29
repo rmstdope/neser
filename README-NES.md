@@ -63,8 +63,8 @@ Default keyboard mapping for standard NES controllers:
 | Control | Player 1 | Player 2 |
 | --- | --- | --- |
 | D-pad | `W`/`A`/`S`/`D` | `I`/`J`/`K`/`L` |
-| A | `T` | `O` |
-| B | `R` | `P` |
+| A | `T` | `P` |
+| B | `R` | `O` |
 | Select | `4` | `9` |
 | Start | `5` | `0` |
 

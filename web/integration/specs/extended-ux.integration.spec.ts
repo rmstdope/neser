@@ -174,9 +174,11 @@ test.describe("Phase 3 extended UX", () => {
         await expect(panel.locator("#help-chips button")).toHaveText(["NES · Player 1", "Player 2", "GB", "GBA", "SNES"]);
         await expect(panel.locator("#help-chips button").first()).toHaveAttribute("aria-pressed", "true");
         await expect(panel.locator("#help-gamepad-note")).toHaveText("Plug in a gamepad and press any button to use it instead.");
-        await expect(panel.locator('#help-pad [data-button="A"] kbd')).toHaveText(["R"]);
+        await expect(panel.locator('#help-pad [data-button="B"] kbd')).toHaveText(["R"]);
+        await expect(panel.locator('#help-pad [data-button="A"] kbd')).toHaveText(["T"]);
         await panel.locator("#help-chips button", { hasText: "Player 2" }).click();
-        await expect(panel.locator('#help-pad [data-button="A"] kbd')).toHaveText(["O"]);
+        await expect(panel.locator('#help-pad [data-button="B"] kbd')).toHaveText(["O"]);
+        await expect(panel.locator('#help-pad [data-button="A"] kbd')).toHaveText(["P"]);
 
         await page.keyboard.press("h");
         await expect(panel).toBeHidden();
@@ -190,7 +192,8 @@ test.describe("Phase 3 extended UX", () => {
         await expect(panel).toBeVisible();
         await panel.locator("#help-chips button", { hasText: /^GBA$/ }).click();
         await expect(panel.locator("#help-chips button")).toHaveText(["GBA · Player 1", "NES", "GB", "SNES"]);
-        await expect(panel.locator('#help-pad [data-button="L"] kbd')).toHaveText(["V"]);
+        await expect(panel.locator('#help-pad [data-button="L"] kbd')).toHaveText(["Q"]);
+        await expect(panel.locator('#help-pad [data-button="R"] kbd')).toHaveText(["E"]);
         await expect(panel.locator('#help-pad [data-button="X"]')).toHaveCount(0);
 
         // The Super Nintendo's second player has keys too.
@@ -278,7 +281,7 @@ test.describe("Phase 3 extended UX", () => {
         await panel.locator("#help-chips button", { hasText: /^NES( · Player 1)?$/ }).click();
         await expect(list).toBeVisible();
         await expect(panel.locator("#help-pad .pad-keys kbd").first()).toBeHidden();
-        await expect(list.locator(".pad-key-label")).toHaveText(["D-Pad", "A", "B", "Select", "Start"]);
+        await expect(list.locator(".pad-key-label")).toHaveText(["D-Pad", "B", "A", "Select", "Start"]);
         await expect(list.locator(".pad-key-row").first().locator("kbd")).toHaveText(["W", "A", "S", "D"]);
         const height = (selector: string) => panel.locator(selector).first().evaluate((el) => el.getBoundingClientRect().height);
         expect(await height("#help-pad-keys kbd")).toBe(await height(".help-shortcut kbd"));
