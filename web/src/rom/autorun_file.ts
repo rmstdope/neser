@@ -21,8 +21,12 @@ export type AutorunFileInfo = {
     system: RunSystem;
 };
 
-/** The console a run was recorded on. */
-export type RunSystem = "nes" | "gb" | "cgb";
+/**
+ * The consoles a run can be recorded on: the hardware, not the web console that ran it, so the
+ * Game Boy Color is its own (the console table's `gb` runs both Game Boys).
+ */
+const RUN_SYSTEMS = ["nes", "gb", "cgb"] as const;
+export type RunSystem = (typeof RUN_SYSTEMS)[number];
 
 /**
  * The console a run was recorded on, from the state its last checkpoint saved: a Game Boy state
