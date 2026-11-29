@@ -1313,11 +1313,32 @@ mod tests {
         assert_eq!(result.frames, 2);
     }
 
+    /// A fixture whose screen differs every frame: once per VBlank (polled
+    /// through RDNMI `$4210`) it writes the next red level into backdrop
+    /// colour CGRAM 0, so a sample taken a frame early or late shows a
+    /// different CRC.
+    fn backdrop_counter_rom() -> Vec<u8> {
+        let mut fixture = FixtureRom::new(b"BACKDROP COUNTER");
+        fixture.force_blank_off();
+        fixture.ldx_imm(1); // 0 would repeat the power-on black backdrop
+        let wait_vblank = fixture.pos();
+        fixture.lda_abs(0x4210);
+        fixture.and_imm(0x80);
+        fixture.beq_to(wait_vblank);
+        fixture.store_imm_abs(0x2121, 0);
+        fixture.txa();
+        fixture.sta_abs(0x2122);
+        fixture.store_imm_abs(0x2122, 0);
+        fixture.inx();
+        fixture.jmp_abs(0x8000 + wait_vblank as u16);
+        fixture.build()
+    }
+
     #[test]
     fn screen_crcs_match_single_frame_runs() {
         // One run sampled at several frames must see exactly what a separate
         // power-on run to each frame sees: the multi-frame tests rely on it.
-        let rom = pass_marker_rom();
+        let rom = backdrop_counter_rom();
         let samples = run_rom_screen_crcs(
             &rom,
             "screen-crc-probe.sfc",
@@ -1343,6 +1364,11 @@ mod tests {
             })
             .collect();
         assert_eq!(samples, single);
+        let crcs: Vec<u32> = samples.iter().map(|(_, crc)| *crc).collect();
+        assert!(
+            crcs[0] != crcs[1] && crcs[1] != crcs[2] && crcs[0] != crcs[2],
+            "the fixture must change its screen every frame, got {crcs:08X?}"
+        );
     }
 
     #[test]
