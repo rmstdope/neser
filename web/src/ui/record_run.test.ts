@@ -42,6 +42,19 @@ function gbaRunBytes(): Uint8Array {
     return new TextEncoder().encode(JSON.stringify(file));
 }
 
+const DKC: RecordGame = { title: "Donkey Kong Country", romName: "Donkey Kong Country.smc", fileBase: "Donkey Kong Country", fps: 60, system: "snes" };
+
+/** A 30-second run recorded on a Super Nintendo, its checkpoint state plain (nr-ughd.2). */
+function snesRunBytes(): Uint8Array {
+    const state = [...new TextEncoder().encode(JSON.stringify({ version: 1, rom_identity: { crc32: 1 }, bus: {} }))];
+    const file = {
+        version: 3,
+        frames: [{ player1: 0, player2: 0, repeat: 30 * 60 }],
+        checkpoints: [{ frame_index: 599, screen_crc: 0, state_bytes: state }],
+    };
+    return new TextEncoder().encode(JSON.stringify(file));
+}
+
 describe("the times", () => {
     it("Given seconds, When shown as a clock, Then it is mm:ss padded", () => {
         expect(clock(83)).toBe("01:23");
@@ -82,9 +95,9 @@ describe("what Eject and Reset do to a run", () => {
 });
 
 describe("why the Record button is greyed", () => {
-    const ok = { game: true, recordable: true, fromFile: true, together: false };
+    const ok = { game: true, fromFile: true, together: false };
 
-    it("Given an NES, Game Boy or Game Boy Color game from a file, Then it is available", () => {
+    it("Given a game of any console from a file, Then it is available", () => {
         expect(recordUnavailable(ok)).toBeNull();
     });
 
@@ -92,15 +105,13 @@ describe("why the Record button is greyed", () => {
         expect(recordUnavailable({ ...ok, game: false })).toBe("Start a game to record or replay a run.");
     });
 
-    it("Given another system or a bundled game, Then the tip lists where recording works", () => {
-        const tip = "Recording works for NES, Game Boy, Game Boy Color and Game Boy Advance games opened from a file.";
-        expect(recordUnavailable({ ...ok, recordable: false })).toBe(tip);
-        expect(recordUnavailable({ ...ok, fromFile: false })).toBe(tip);
+    it("Given a bundled game, Then the tip says recording works for games opened from a file, naming no console", () => {
+        expect(recordUnavailable({ ...ok, fromFile: false })).toBe("Recording works for games opened from a file.");
     });
 
     it("Given playing together, Then that is the reason, whatever the game", () => {
         expect(recordUnavailable({ ...ok, together: true })).toBe("Not while playing together.");
-        expect(recordUnavailable({ game: false, recordable: false, fromFile: false, together: true })).toBe("Not while playing together.");
+        expect(recordUnavailable({ game: false, fromFile: false, together: true })).toBe("Not while playing together.");
     });
 });
 
@@ -523,6 +534,65 @@ describe("a run from another console (nr-516e.2)", () => {
         const { run } = setup(bytesOf, FUSION);
         run.open();
         await choose("Metroid Fusion.autorun", gbaRunBytes());
+        expect(body().querySelector('[data-tone="warn"]')).toBeNull();
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
+        expect(button("▶ Replay")!.disabled).toBe(false);
+    });
+
+    // ── the Super Nintendo (nr-ughd.2) ──
+
+    it("Given a Super Nintendo run while an NES game runs, Then it is refused in red", async () => {
+        const { run } = setup();
+        run.open();
+        await choose("Super Mario World.autorun", snesRunBytes());
+        expectRefused("This run was recorded on a Super Nintendo game, so it can’t be replayed on an NES game.");
+    });
+
+    it("Given an NES run while a Super Nintendo game runs, Then it is refused in red", async () => {
+        const { run } = setup(bytesOf, DKC);
+        run.open();
+        await choose("Zelda.autorun", runBytes(30, [10]));
+        expectRefused("This run was recorded on an NES game, so it can’t be replayed on a Super Nintendo game.");
+        expect(text()).toContain("Zelda.autorun · 0:30");
+    });
+
+    it("Given a Game Boy Color run while a Super Nintendo game runs, Then it is refused in red", async () => {
+        const { run } = setup(bytesOf, DKC);
+        run.open();
+        await choose("Crystal.autorun", gbRunBytes("Cgb"));
+        expectRefused("This run was recorded on a Game Boy Color game, so it can’t be replayed on a Super Nintendo game.");
+    });
+
+    it("Given a Super Nintendo run while a Game Boy or Game Boy Advance game runs, Then it is refused in red", async () => {
+        for (const [game, words] of [
+            [TETRIS, "a Game Boy game"],
+            [FUSION, "a Game Boy Advance game"],
+        ] as const) {
+            document.body.replaceChildren();
+            const { run } = setup(bytesOf, game);
+            run.open();
+            await choose("Super Mario World.autorun", snesRunBytes());
+            expectRefused(`This run was recorded on a Super Nintendo game, so it can’t be replayed on ${words}.`);
+        }
+    });
+
+    it("Given a Super Nintendo run of another game, Then the amber warning names its .sfc and it can be replayed", async () => {
+        const { run, deps } = setup(bytesOf, DKC);
+        run.open();
+        const bytes = snesRunBytes();
+        await choose("Super Mario World.autorun", bytes);
+        expect(body().querySelector('[data-tone="err"]')).toBeNull();
+        expect(body().querySelector('[data-tone="warn"]')!.textContent).toBe(
+            "⚠ This run was recorded on Super Mario World.sfc. It may not play correctly on Donkey Kong Country."
+        );
+        button("▶ Replay")!.click();
+        expect(deps.replay).toHaveBeenCalledWith(bytes, null, false);
+    });
+
+    it("Given an .smc game's own run, Then there is no warning and no refusal", async () => {
+        const { run } = setup(bytesOf, DKC);
+        run.open();
+        await choose("donkey kong country.autorun", snesRunBytes());
         expect(body().querySelector('[data-tone="warn"]')).toBeNull();
         expect(body().querySelector('[data-tone="err"]')).toBeNull();
         expect(button("▶ Replay")!.disabled).toBe(false);

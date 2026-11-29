@@ -65,18 +65,26 @@ export function resetDiscards(core: RunCore): boolean {
 }
 
 /**
- * Why a run cannot be recorded or replayed now, or null when it can. `recordable` is whether the
- * running game's console records runs: the NES, the Game Boy, the Game Boy Color and the Game Boy Advance.
+ * Why a run cannot be recorded or replayed now, or null when it can. Every console records runs
+ * (nr-ughd.2), so the words name none.
  */
-export function recordUnavailable(s: { game: boolean; recordable: boolean; fromFile: boolean; together: boolean }): string | null {
+export function recordUnavailable(s: { game: boolean; fromFile: boolean; together: boolean }): string | null {
     if (s.together) return "Not while playing together.";
     if (!s.game) return "Start a game to record or replay a run.";
-    if (!s.recordable || !s.fromFile) return "Recording works for NES, Game Boy, Game Boy Color and Game Boy Advance games opened from a file.";
+    if (!s.fromFile) return "Recording works for games opened from a file.";
     return null;
 }
 
-const CONSOLE_NAME: Record<RunSystem, string> = { nes: "an NES", gb: "a Game Boy", cgb: "a Game Boy Color", gba: "a Game Boy Advance" };
-const RUN_EXTENSION: Record<RunSystem, string> = { nes: ".nes", gb: ".gb", cgb: ".gbc", gba: ".gba" };
+const CONSOLE_NAME: Record<RunSystem, string> = {
+    nes: "an NES",
+    gb: "a Game Boy",
+    cgb: "a Game Boy Color",
+    gba: "a Game Boy Advance",
+    snes: "a Super Nintendo",
+};
+const RUN_EXTENSION: Record<RunSystem, string> = { nes: ".nes", gb: ".gb", cgb: ".gbc", gba: ".gba", snes: ".sfc" };
+/** The extensions a console's games come in, when there is more than one. */
+const GAME_EXTENSIONS: Partial<Record<RunSystem, RegExp>> = { gb: /\.(gb|gbc|cgb)$/i, snes: /\.(sfc|smc)$/i };
 /** The Game Boy and the Game Boy Color count as one console: a run plays on either. */
 const family = (system: RunSystem) => (system === "cgb" ? "gb" : system);
 
@@ -88,15 +96,16 @@ export function otherConsole(run: RunSystem, game: RunSystem): string | null {
 
 /**
  * The ROM a run was recorded on, named from its file name and console ("Mario.autorun" on the
- * NES → "Mario.nes", on the Game Boy Advance → "Mario.gba"), or null when that is the running
- * game's ROM. A Game Boy run is the game's own whatever its extension, since either Game Boy may
- * have played a Game Boy game.
+ * NES → "Mario.nes", on the Super Nintendo → "Mario.sfc"), or null when that is the running
+ * game's ROM. A Game Boy or Super Nintendo run is the game's own whatever its extension, since
+ * either Game Boy may have played a Game Boy game and a Super Nintendo game is an .sfc or an .smc.
  */
 function recordedOnOther(fileName: string, run: RunSystem, game: RecordGame): string | null {
     const base = fileName.replace(/\.autorun$/i, "");
     const named = base + RUN_EXTENSION[run];
-    if (family(run) !== "gb") return named.toLowerCase() === game.romName.toLowerCase() ? null : named;
-    const gameBase = game.romName.replace(/\.(gb|gbc|cgb)$/i, "");
+    const extensions = GAME_EXTENSIONS[family(run)];
+    if (!extensions) return named.toLowerCase() === game.romName.toLowerCase() ? null : named;
+    const gameBase = game.romName.replace(extensions, "");
     return base.toLowerCase() === gameBase.toLowerCase() ? null : named;
 }
 
@@ -190,7 +199,7 @@ export function createRecordRun({
         let info: AutorunFileInfo | null = null;
         try {
             bytes = await readFile(file);
-            info = parseAutorunFile(bytes);
+            info = await parseAutorunFile(bytes);
         } catch {
             // A file that cannot be read is shown as one that is not a run.
             info = null;

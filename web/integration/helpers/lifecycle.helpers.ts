@@ -1,6 +1,7 @@
 import { expect, Locator, Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { makeMinimalSnesRomBytes } from "./snes_rom.helpers";
 
 const EXPECT_TIMEOUT_MS = 15_000;
 const STATUS_SELECTOR = "#status";
@@ -114,6 +115,15 @@ export async function loadGbaRomFromFileInput(page: Page, name = "suite.gba") {
         name,
         mimeType: "application/octet-stream",
         buffer: makeMinimalGbaRomBytes()
+    });
+}
+
+/** Load a minimal SNES ROM via the file input, setting romFromFile = true (nr-ughd.2). */
+export async function loadSnesRomFromFileInput(page: Page, name = "game.sfc") {
+    await page.locator("#rom").setInputFiles({
+        name,
+        mimeType: "application/octet-stream",
+        buffer: makeMinimalSnesRomBytes()
     });
 }
 
