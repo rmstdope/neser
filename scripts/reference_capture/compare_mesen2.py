@@ -26,7 +26,7 @@ The confounds it removes, each paid for by an earlier comparison:
   it picked.
 
 One difference it keeps on purpose: NESER delays an NMI that arrives in a taken same-page
-branch's last cycle (NESdev), Mesen2 does not (nr-046). On a NES ROM that differs, rerun with
+branch's second cycle (NESdev), Mesen2 does not (nr-046). On a NES ROM that differs, rerun with
 ``--neser-arg=--nes-debug-nmi-rule=mesen2`` first: a match then is that difference (nr-dt39).
 
 Mesen2 needs ``"AllowIoOsAccess": true`` in its ``settings.json`` (see README.md); without it

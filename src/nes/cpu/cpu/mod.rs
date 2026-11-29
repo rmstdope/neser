@@ -149,8 +149,9 @@ const NMI_VECTOR: u16 = 0xFFFA;
 const RESET_VECTOR: u16 = 0xFFFC;
 const IRQ_VECTOR: u16 = 0xFFFE;
 
-/// Whether an NMI that first appears during the last cycle of a taken same-page branch is
-/// latched in that cycle, a debug switch for comparing with Mesen2 (nr-dt39).
+/// Whether the NMI line is latched in the last cycle of a taken same-page branch, a debug
+/// switch for comparing with Mesen2 (nr-dt39). The rules differ for an NMI that first
+/// appears during the branch's second cycle: that last-cycle latch is the poll it needs.
 ///
 /// Both rules skip the IRQ latch there (blargg `cpu_interrupts_v2/5-branch_delays_irq`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -159,8 +160,8 @@ pub enum BranchNmiRule {
     /// instruction. The emulator's behaviour, kept by the navigator in nr-046.
     #[default]
     Nesdev,
-    /// Mesen2 (`NesCpu.h` `BranchRelative`) delays only IRQ, so the NMI is taken straight
-    /// after the branch. Rerun a game with this to rule the nr-046 difference in or out.
+    /// Mesen2 (`NesCpu.h` `BranchRelative`) delays only IRQ, so an NMI that first appears
+    /// in the branch's second cycle is taken straight after the branch. Rerun a game with this to rule the nr-046 difference in or out.
     Mesen2,
 }
 

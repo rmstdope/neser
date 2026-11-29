@@ -14705,7 +14705,7 @@ fn test_taken_branch_without_page_cross_delays_nmi_like_a_two_cycle_instruction(
 #[test]
 fn test_taken_branch_without_page_cross_takes_nmi_at_once_under_mesen2_rule() {
     // Mesen2's BranchRelative delays only IRQ on a taken same-page branch, so an NMI that
-    // first appears during the branch's last cycle is taken straight after it, as after
+    // first appears during the branch's second cycle is taken straight after it, as after
     // a three-cycle LDA zp. The debug switch for comparisons with Mesen2 (nr-dt39).
     const BEQ_TAKEN_SAME_PAGE: &[u8] = &[0xF0, 0x00];
     const NOP: &[u8] = &[0xEA];

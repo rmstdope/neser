@@ -165,7 +165,7 @@ against fake emulators, so it runs in the gate with no Mesen2 installed.
 ## Tracing against Mesen2 (NES and SNES)
 
 **First, on the NES, rule out the known NMI difference.** NESER delays an NMI that arrives
-in the last cycle of a taken same-page branch, as the NESdev "CPU interrupts" page says;
+in the second cycle of a taken same-page branch, as the NESdev "CPU interrupts" page says;
 Mesen2 delays only IRQ there, and the navigator kept the NESdev rule (nr-046, nr-3wg,
 nr-nb0). A game that waits for vblank in a `BEQ`/`BNE` loop then runs a frame behind
 Mesen2's scene changes. Rerun the comparison with NESER under Mesen2's rule:
