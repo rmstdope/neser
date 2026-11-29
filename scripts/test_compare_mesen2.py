@@ -20,6 +20,7 @@ from pathlib import Path
 
 from scripts.reference_capture.compare_mesen2 import (
     COMMON_MESEN2_FLAGS,
+    MESEN2_TIMEOUT,
     NES_MESEN2_FLAGS,
     SNES_MESEN2_FLAGS,
     fresh_copy,
@@ -376,7 +377,7 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
         self.run_main("--mesen2-arg=--timeout=60")
         args = self.logged("mesen2")[0].split()[1:]
         self.assertIn("--timeout=60", args)
-        self.assertNotIn("--timeout=30", args)
+        self.assertNotIn(f"--timeout={MESEN2_TIMEOUT}", args)
 
     def test_mesen2_output_that_is_not_utf8_is_compared(self) -> None:
         # TMNT Tournament Fighters' header prints a 0x80 byte (nr-fbpv).

@@ -163,9 +163,12 @@ def testrunner_pattern(mesen2: Path) -> str:
     return f"{re.escape(mesen2.name)} --testRunner"
 
 
-def wait_for_other_mesen2(mesen2: Path) -> None:
-    """A concurrent testRunner makes Mesen2 exit 0 with no output (snes-hardware-research)."""
-    deadline = time.monotonic() + 2 * mesen2_wall_clock_limit(COMMON_MESEN2_FLAGS)
+def wait_for_other_mesen2(mesen2: Path, flags: list[str] = COMMON_MESEN2_FLAGS) -> None:
+    """A concurrent testRunner makes Mesen2 exit 0 with no output (snes-hardware-research).
+
+    The other run's flags are unknown; it is given twice as long as this run's own limit.
+    """
+    deadline = time.monotonic() + 2 * mesen2_wall_clock_limit(flags)
     pattern = testrunner_pattern(mesen2)
     while subprocess.run(["pgrep", "-f", pattern], capture_output=True).returncode == 0:
         if time.monotonic() > deadline:
@@ -182,7 +185,7 @@ def capture_mesen2(
     env = {**os.environ, "CAPTURE_FRAME": str(frame), "CAPTURE_OUT": str(out.resolve())}
     try:
         if shutil.which("pgrep"):
-            wait_for_other_mesen2(mesen2)
+            wait_for_other_mesen2(mesen2, flags)
         cmd = [str(mesen2), *flags, str(copy), str(CAPTURE_SCRIPT)]
         # Mesen2 prints the cartridge title as raw bytes, which need not be UTF-8 (nr-fbpv).
         run = subprocess.run(
