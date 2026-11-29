@@ -3,7 +3,7 @@
 //! Mappers embed `BaseMapper` via composition and delegate boilerplate to it,
 //! only implementing the truly mapper-specific logic themselves.
 
-use super::common::{ChrMemory, DEFAULT_CHR_RAM_SIZE, DEFAULT_PRG_RAM_SIZE, PrgRam};
+use super::common::{ChrMemory, DEFAULT_CHR_RAM_SIZE, PrgRam};
 use super::mapper::{MapperCapabilities, MapperContext};
 use super::rom_db::VsHardwareType;
 use crate::nes::cartridge::NametableLayout;
@@ -706,6 +706,7 @@ impl BaseMapper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nes::cartridge::common::DEFAULT_PRG_RAM_SIZE;
 
     fn make_base_mapper_with_prg_ram(prg_ram_banks: u8) -> BaseMapper {
         let ctx = MapperContext::new_for_test(
