@@ -19,6 +19,7 @@ jobs:
     outputs:
       web: ${{ steps.filter.outputs.web }}
       web_integration: ${{ steps.filter.outputs.web_integration }}
+      container: ${{ steps.filter.outputs.container }}
       python: ${{ steps.filter.outputs.python }}
       shader_assets: ${{ steps.filter.outputs.shader_assets }}
       rust: ${{ steps.filter.outputs.rust }}
@@ -62,6 +63,12 @@ jobs:
               - 'tsconfig.json'
               - 'package.json'
               - 'pnpm-lock.yaml'
+              - '.github/workflows/ci.yml'
+            # What the production image is made of besides the web app web_integration covers.
+            container:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'deploy/**'
               - '.github/workflows/ci.yml'
             python:
               - 'scripts/**'
@@ -463,6 +470,19 @@ jobs:
       # binary players get. The test step below only serves it (nr-1pl).
       - name: Build web app
         run: pnpm run build
+      # web-container packs this build into the production image rather than building it again,
+      # which once put two minutes on the end of every run (nr-0dac). One shard is enough: both
+      # build the same commit.
+      - name: Upload built web app
+        if: matrix.shard == 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          # A re-run attempt of this run uploads the name again, which v4 refuses without this.
+          overwrite: true
       # Nothing else type-checks web/: Vite and Vitest strip types unchecked. tsc reads the wasm
       # bindings' types from web/pkg/neser.d.ts, which the build above generates (nr-n48). This job
       # runs on src/** as well as web/**, so a change to the wasm surface is checked too.
@@ -499,35 +519,49 @@ jobs:
     # with a Playwright that supports the new image.
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    needs: [changes, python-tests, rust-test-build, rust-test-run, rust-lint, wasm, web, web-integration]
+    # Only web-integration, whose build it packs: publish-web is what waits for every check, so
+    # this job no longer starts after the slowest of them (nr-0dac). A pull request that changes
+    # neither the app nor the image skips it; a push to main always runs it, since it publishes.
+    needs: [changes, web-integration]
     if: >-
       always() && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')
+      && (github.event_name != 'pull_request'
+          || needs.changes.outputs.web_integration == 'true'
+          || needs.changes.outputs.container == 'true')
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: web-container
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: taiki-e/install-action@v2
+      - name: Download the web app web-integration built
+        if: needs.web-integration.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+      # Built here only when path filtering skipped web-integration.
+      - if: needs.web-integration.result != 'success'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: web-container
+      - if: needs.web-integration.result != 'success'
+        uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.108
-      - run: pnpm run build
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          platforms: linux/amd64
-          tags: ghcr.io/rmstdope/neser-web:${{ github.sha }}
-          build-args: REVISION=${{ github.sha }}
+      - if: needs.web-integration.result != 'success'
+        run: pnpm run build
+      # The runner's own docker builds with BuildKit; setting up a buildx builder first cost 12 s
+      # of a job that runs after everything else (nr-0dac).
+      - name: Build production image
+        run: >-
+          docker build --platform linux/amd64 --build-arg REVISION=${{ github.sha }}
+          --tag ghcr.io/rmstdope/neser-web:${{ github.sha }} .
       - name: Start production container
         run: |
           docker run -d --name neser-web-test -p 127.0.0.1:18081:8080 \
@@ -538,7 +572,14 @@ jobs:
           done
           docker logs neser-web-test
           exit 1
-      - run: pnpm exec playwright install chromium
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-ubuntu-24.04-${{ hashFiles('pnpm-lock.yaml') }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium
       - name: Check Playwright system dependencies
         run: bash scripts/ensure_playwright_deps.sh
       - name: Verify production HTTP and browser behavior
@@ -566,11 +607,14 @@ jobs:
 
   publish-web:
     runs-on: ubuntu-latest
-    needs: web-container
-    # Skipped Rust/Python test jobs upstream would otherwise skip this job via
-    # the implicit success() check, so only web-container's result counts.
+    # Every other check gates publishing, as web-container once did for both (nr-0dac). Path
+    # filtering skips some of them, which the implicit success() would treat as a reason to skip
+    # this job, so the condition names failure and cancellation instead.
+    needs: [changes, python-tests, rust-test-build, rust-test-run, rust-lint, wasm, web, web-integration, web-container]
     if: >-
-      !cancelled() && needs.web-container.result == 'success'
+      !cancelled() && !contains(needs.*.result, 'failure')
+      && !contains(needs.*.result, 'cancelled')
+      && needs.web-container.result == 'success'
       && github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
