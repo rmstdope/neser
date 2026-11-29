@@ -166,7 +166,10 @@ impl Mapper for Mapper289 {
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {
-        vec![self.inner_prg, self.outer_prg, self.mode]
+        // Mode 3 keeps whatever pages were selected before, so the pages are saved too.
+        let mut v = vec![self.inner_prg, self.outer_prg, self.mode];
+        v.extend(self.base.prg_page_snapshot());
+        v
     }
 
     fn restore_registers(&mut self, data: &[u8]) {
@@ -177,6 +180,7 @@ impl Mapper for Mapper289 {
         self.outer_prg = data[1];
         self.mode = data[2] & 0x0F;
         self.apply_state();
+        self.base.restore_prg_page_snapshot(&data[3..]);
     }
 
     fn reset(&mut self) {

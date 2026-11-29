@@ -134,10 +134,9 @@ fn first_difference(a: &mut dyn Mapper, b: &mut dyn Mapper) -> Option<String> {
     None
 }
 
-fn round_trip_failures(chr: Chr) -> Vec<String> {
+fn round_trip_failures(chr: Chr, submapper: u8) -> Vec<String> {
     let mut failures = Vec::new();
     for &id in supported_mappers() {
-        let submapper = 0;
         let seed = u64::from(id) << 8 | u64::from(submapper);
         let outcome = std::panic::catch_unwind(|| {
             let mut rng = XorShift::new(seed);
@@ -160,14 +159,28 @@ fn round_trip_failures(chr: Chr) -> Vec<String> {
     failures
 }
 
-#[test]
-fn every_mapper_with_chr_rom_reads_the_same_after_a_save_state_round_trip() {
-    let failures = round_trip_failures(Chr::Rom);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+/// One test per cartridge shape and submapper, so the harness runs them in parallel.
+/// Submappers 0-3 cover every submapper a registered board distinguishes in practice; a
+/// mapper that ignores the submapper simply runs the same board again.
+macro_rules! round_trip_tests {
+    ($($name:ident: $chr:expr, $submapper:expr;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                let failures = round_trip_failures($chr, $submapper);
+                assert!(failures.is_empty(), "{}", failures.join("\n"));
+            }
+        )*
+    };
 }
 
-#[test]
-fn every_mapper_with_chr_ram_reads_the_same_after_a_save_state_round_trip() {
-    let failures = round_trip_failures(Chr::Ram);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+round_trip_tests! {
+    every_mapper_with_chr_rom_reads_the_same_after_a_save_state_round_trip: Chr::Rom, 0;
+    every_mapper_with_chr_ram_reads_the_same_after_a_save_state_round_trip: Chr::Ram, 0;
+    every_submapper_1_with_chr_rom_reads_the_same_after_a_save_state_round_trip: Chr::Rom, 1;
+    every_submapper_1_with_chr_ram_reads_the_same_after_a_save_state_round_trip: Chr::Ram, 1;
+    every_submapper_2_with_chr_rom_reads_the_same_after_a_save_state_round_trip: Chr::Rom, 2;
+    every_submapper_2_with_chr_ram_reads_the_same_after_a_save_state_round_trip: Chr::Ram, 2;
+    every_submapper_3_with_chr_rom_reads_the_same_after_a_save_state_round_trip: Chr::Rom, 3;
+    every_submapper_3_with_chr_ram_reads_the_same_after_a_save_state_round_trip: Chr::Ram, 3;
 }
