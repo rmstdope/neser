@@ -3,12 +3,14 @@
 //! `wasm_bindgen` cannot export a generic type, so each console keeps its own exported struct
 //! (`WasmNes`, `WasmGb`, `WasmGba`, `WasmSnes`). Each holds a [`WebConsole`] in a field named
 //! `web`, and `web_console_bindings!` generates the exported methods that only forward to it.
-//! A new web-facing concept every console shares is written here once and added to that macro.
+//! A new web-facing concept every console shares is written here once and added to that macro:
+//! recording and replaying runs (autorun: record, replay, checkpoints, status) is one of them.
 //!
 //! This module does not depend on `wasm_bindgen`, so its tests run in the host build.
 
 use crate::platform::emulator::Emulator;
 use crate::platform::frontend_toasts::cartridge_load_toast_message;
+use crate::wasm_autorun::WasmAutorunState;
 
 /// The sample rate a console plays at from the moment a game loads, until the page sets its own.
 pub const WEB_AUDIO_SAMPLE_RATE: f32 = 44_100.0;
@@ -20,6 +22,10 @@ pub struct WebConsole<E: Emulator> {
     audio_muted: bool,
     rom_loaded: bool,
     pending_toasts: Vec<String>,
+    /// The run being recorded or replayed, if any. Only the page arms or clears it; loading a
+    /// game keeps it, since a recording is armed before its game loads so that it starts at
+    /// power-on.
+    autorun: Option<WasmAutorunState>,
 }
 
 impl<E: Emulator> WebConsole<E> {
@@ -29,6 +35,7 @@ impl<E: Emulator> WebConsole<E> {
             audio_muted: false,
             rom_loaded: false,
             pending_toasts: Vec::new(),
+            autorun: None,
         }
     }
 
@@ -134,16 +141,158 @@ impl<E: Emulator> WebConsole<E> {
 
     /// Runs the core until it has a frame to show, and takes it.
     pub fn run_until_frame_ready(&mut self) {
-        while !self.core.is_ready_to_render() {
-            self.core.run_tick();
+        self.run_frame_with(|core| {
+            while !core.is_ready_to_render() {
+                core.run_tick();
+            }
+            core.clear_ready_to_render();
+        });
+    }
+
+    /// Runs one frame with `run`, inside the run's frame hooks: a replayed frame's input is set
+    /// before it, and after it the frame is recorded or its checkpoint verified. Every frame a
+    /// console shows goes through here, so a console records runs by being a `WebConsole`.
+    pub fn run_frame_with(&mut self, run: impl FnOnce(&mut E)) {
+        let input = self.begin_autorun_frame();
+        run(&mut self.core);
+        self.end_autorun_frame(input);
+    }
+
+    /// The input the coming frame runs with, as both players' joypad bitmasks: the run's own
+    /// when it is replaying, which is set on the core here, otherwise the player's.
+    fn begin_autorun_frame(&mut self) -> (u8, u8) {
+        let Some(state) = self.autorun.as_mut() else {
+            return (0, 0);
+        };
+        state.begin_frame();
+        if state.is_replaying()
+            && let Some(frame) = state.next_playback_frame()
+        {
+            self.core.set_joypad_button_states(1, frame.player1);
+            self.core.set_joypad_button_states(2, frame.player2);
+            return (frame.player1, frame.player2);
         }
-        self.core.clear_ready_to_render();
+        (
+            self.core.get_joypad_button_states(1),
+            self.core.get_joypad_button_states(2),
+        )
+    }
+
+    fn end_autorun_frame(&mut self, (player1, player2): (u8, u8)) {
+        let Some(state) = self.autorun.as_mut() else {
+            return;
+        };
+        if state.should_record_frame() {
+            if state.record_frame(player1, player2) {
+                let state_bytes = self.core.save_state_bytes().unwrap_or_default();
+                state.record_checkpoint(self.core.screen_crc32(), state_bytes);
+            }
+        } else if state.playback_checkpoint_due() {
+            // The CRC is taken only on a checkpoint's frame, one in an interval.
+            state.check_playback_checkpoint(self.core.screen_crc32());
+        }
+    }
+
+    /// Arms a recording: every frame from now on is recorded, until [`Self::stop_autorun`].
+    pub fn start_autorun_recording(&mut self) {
+        self.autorun = Some(WasmAutorunState::new_recording());
+    }
+
+    /// Whether `bytes` is a run this console can replay from `checkpoint` (power-on when
+    /// `None`), keeping on recording after it when `extend`. Nothing is armed.
+    pub fn check_autorun_playback(
+        &self,
+        bytes: &[u8],
+        checkpoint: Option<u32>,
+        extend: bool,
+    ) -> Result<(), String> {
+        WasmAutorunState::new_playback(bytes, checkpoint, extend).map(|_| ())
+    }
+
+    /// Arms a replay of `bytes` from `checkpoint` (power-on when `None`), keeping on recording
+    /// after it when `extend`. Starting at a checkpoint restores its state into the core first;
+    /// a state the core cannot restore leaves no run armed.
+    pub fn load_autorun_playback(
+        &mut self,
+        bytes: &[u8],
+        checkpoint: Option<u32>,
+        extend: bool,
+    ) -> Result<(), String> {
+        let (state, restore) = WasmAutorunState::new_playback(bytes, checkpoint, extend)?;
+        if let Some(state_bytes) = restore {
+            self.core.load_state_bytes(&state_bytes)?;
+        }
+        self.autorun = Some(state);
+        Ok(())
+    }
+
+    /// Ends the run and returns a recording as the bytes of its file, with a final checkpoint
+    /// at the frame shown now; empty for a replay or no run at all.
+    pub fn stop_autorun(&mut self) -> Vec<u8> {
+        let Some(mut state) = self.autorun.take() else {
+            return Vec::new();
+        };
+        if !state.is_recording() {
+            return Vec::new();
+        }
+        let state_bytes = self.core.save_state_bytes().unwrap_or_default();
+        state.finalize_recording(self.core.screen_crc32(), state_bytes)
+    }
+
+    /// Ends the run without saving anything.
+    pub fn clear_autorun(&mut self) {
+        self.autorun = None;
+    }
+
+    /// Whether a run is armed: recording or replaying.
+    pub fn is_autorun_active(&self) -> bool {
+        self.autorun.is_some()
+    }
+
+    /// Whether the run records: a recording, or a Keep-recording replay.
+    pub fn autorun_is_recording(&self) -> bool {
+        self.autorun.as_ref().is_some_and(|s| s.is_recording())
+    }
+
+    /// Whether the run is a pure replay.
+    pub fn autorun_is_playback(&self) -> bool {
+        self.autorun.as_ref().is_some_and(|s| s.is_playback())
+    }
+
+    /// Whether a pure replay has played every recorded frame.
+    pub fn autorun_playback_finished(&self) -> bool {
+        self.autorun
+            .as_ref()
+            .is_some_and(|s| s.is_playback_finished())
+    }
+
+    /// Whether the run's own input is playing: a pure replay, or a Keep-recording one still
+    /// inside the recorded part.
+    pub fn autorun_is_replaying(&self) -> bool {
+        self.autorun.as_ref().is_some_and(|s| s.is_replaying())
+    }
+
+    /// Frames of the run played or recorded so far (0 with no run).
+    pub fn autorun_frame_index(&self) -> u32 {
+        self.autorun
+            .as_ref()
+            .map_or(0, |s| s.current_frame_index() as u32)
+    }
+
+    /// The run's length in frames: what was recorded so far, or the loaded run's length.
+    pub fn autorun_total_frames(&self) -> u32 {
+        self.autorun.as_ref().map_or(0, |s| s.total_frames() as u32)
     }
 }
 
 /// A `width` × `height` RGBA8888 frame, black and fully opaque: what a console shows with no game.
 pub fn opaque_black_rgba(width: u32, height: u32) -> Vec<u8> {
     [0, 0, 0, 0xFF].repeat((width * height) as usize)
+}
+
+/// The page's checkpoint number: 0-based, or negative for power-on.
+pub fn checkpoint_from_js(checkpoint_idx: i32) -> Option<u32> {
+    u32::try_from(checkpoint_idx).ok()
 }
 
 /// Generates the exported methods that every console binding forwards unchanged to the
@@ -194,6 +343,96 @@ macro_rules! web_console_bindings {
             pub fn is_audio_muted(&self) -> bool {
                 self.web.is_audio_muted()
             }
+
+            /// Arm a recording of a run: every frame from now on is recorded. Call before
+            /// `load_rom`, so the run starts at power-on; `stop_autorun` saves it.
+            pub fn start_autorun_recording(&mut self) {
+                self.web.start_autorun_recording();
+            }
+
+            /// Whether `bytes` is a run this core can replay from `checkpoint_idx` (0-based, or
+            /// -1 for power-on), keeping on recording after it when `extend`. Arms nothing.
+            pub fn check_autorun_playback(
+                &self,
+                bytes: &[u8],
+                checkpoint_idx: i32,
+                extend: bool,
+            ) -> Result<(), ::wasm_bindgen::JsValue> {
+                self.web
+                    .check_autorun_playback(
+                        bytes,
+                        $crate::web_console::checkpoint_from_js(checkpoint_idx),
+                        extend,
+                    )
+                    .map_err(|e| ::wasm_bindgen::JsValue::from_str(&e))
+            }
+
+            /// Arm a replay of `bytes` from `checkpoint_idx` (0-based, or -1 for power-on),
+            /// keeping on recording after it when `extend`. Call after `load_rom`: starting at a
+            /// checkpoint restores its state into the core.
+            pub fn load_autorun_playback(
+                &mut self,
+                bytes: &[u8],
+                checkpoint_idx: i32,
+                extend: bool,
+            ) -> Result<(), ::wasm_bindgen::JsValue> {
+                self.web
+                    .load_autorun_playback(
+                        bytes,
+                        $crate::web_console::checkpoint_from_js(checkpoint_idx),
+                        extend,
+                    )
+                    .map_err(|e| ::wasm_bindgen::JsValue::from_str(&e))
+            }
+
+            /// End the run and return a recording's file bytes, for the page to download;
+            /// empty for a replay or no run.
+            pub fn stop_autorun(&mut self) -> Vec<u8> {
+                self.web.stop_autorun()
+            }
+
+            /// End the run without saving anything.
+            pub fn clear_autorun(&mut self) {
+                self.web.clear_autorun();
+            }
+
+            /// Returns `true` while a run is armed, recording or replaying.
+            pub fn is_autorun_active(&self) -> bool {
+                self.web.is_autorun_active()
+            }
+
+            /// Returns `true` while the run records: a recording, or a Keep-recording replay.
+            pub fn autorun_is_recording(&self) -> bool {
+                self.web.autorun_is_recording()
+            }
+
+            /// Returns `true` while the run is a pure replay.
+            pub fn autorun_is_playback(&self) -> bool {
+                self.web.autorun_is_playback()
+            }
+
+            /// Returns `true` once a pure replay has played every recorded frame: the page
+            /// stops the game then.
+            pub fn autorun_playback_finished(&self) -> bool {
+                self.web.autorun_playback_finished()
+            }
+
+            /// Returns `true` while the run's own input plays: a pure replay, or a
+            /// Keep-recording one still inside its recorded part. The Record chip says
+            /// Replaying exactly then.
+            pub fn autorun_is_replaying(&self) -> bool {
+                self.web.autorun_is_replaying()
+            }
+
+            /// Frames of the run played or recorded so far (0 with no run).
+            pub fn autorun_frame_index(&self) -> u32 {
+                self.web.autorun_frame_index()
+            }
+
+            /// The run's length in frames: what was recorded so far, or the loaded run's.
+            pub fn autorun_total_frames(&self) -> u32 {
+                self.web.autorun_total_frames()
+            }
         }
     };
 }
@@ -205,6 +444,7 @@ mod tests {
     use super::*;
     use crate::gb::GameBoy;
     use crate::platform::app_context::AppContext;
+    use crate::platform::autorun::CHECKPOINT_INTERVAL_FRAMES;
     use crate::platform::frontend_toasts::cartridge_load_toast_message;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -326,6 +566,396 @@ mod tests {
         web.run_until_frame_ready();
         assert!(web.core().sample_ready(), "a frame's worth of the core ran");
         assert!(!web.core().is_ready_to_render(), "the frame was taken");
+    }
+
+    /// A console whose every tick is a whole frame, and whose picture and state are the
+    /// input history: a replay that plays anything but the recorded input, or restores the
+    /// wrong state, shows a different picture at the next checkpoint.
+    struct FakeCore {
+        app_context: crate::platform::app_context::SharedAppContext,
+        ready: bool,
+        pads: [u8; 2],
+        frames: u32,
+        history: u32,
+    }
+
+    impl FakeCore {
+        fn new() -> Self {
+            Self {
+                app_context: Rc::new(RefCell::new(
+                    AppContext::new_with_config(Default::default()),
+                )),
+                ready: false,
+                pads: [0; 2],
+                frames: 0,
+                history: 0,
+            }
+        }
+
+        fn state(&self) -> [u32; 2] {
+            [self.frames, self.history]
+        }
+    }
+
+    impl Emulator for FakeCore {
+        fn system_type(&self) -> crate::platform::emulator::SystemType {
+            crate::platform::emulator::SystemType::GameBoy
+        }
+        fn allowed_shaders(&self) -> &'static [&'static str] {
+            &[]
+        }
+        fn load_rom(&mut self, _bytes: &[u8], _name: &str) -> Result<(), String> {
+            *self = Self::new();
+            Ok(())
+        }
+        fn run_tick(&mut self) -> u8 {
+            self.frames += 1;
+            let pads = u32::from(self.pads[0]) | (u32::from(self.pads[1]) << 8);
+            self.history = self.history.wrapping_mul(31).wrapping_add(pads + 1);
+            self.ready = true;
+            1
+        }
+        fn is_ready_to_render(&self) -> bool {
+            self.ready
+        }
+        fn clear_ready_to_render(&mut self) {
+            self.ready = false;
+        }
+        fn screen_width(&self) -> u32 {
+            1
+        }
+        fn screen_height(&self) -> u32 {
+            1
+        }
+        fn screen_snapshot(&self) -> Vec<u8> {
+            self.history.to_le_bytes().to_vec()
+        }
+        fn screen_crc32(&self) -> u32 {
+            crate::platform::autorun::crc32(&self.screen_snapshot())
+        }
+        fn sample_ready(&self) -> bool {
+            false
+        }
+        fn get_sample(&mut self) -> Option<f32> {
+            None
+        }
+        fn set_audio_sample_rate(&mut self, _rate: f32) {}
+        fn set_button(&mut self, _port: u8, _button_id: u8, _pressed: bool) {}
+        fn set_joypad_button_states(&mut self, port: u8, state: u8) {
+            self.pads[usize::from(port - 1)] = state;
+        }
+        fn get_joypad_button_states(&self, port: u8) -> u8 {
+            self.pads[usize::from(port - 1)]
+        }
+        fn save_state_bytes(&self) -> Result<Vec<u8>, String> {
+            serde_json::to_vec(&self.state()).map_err(|e| e.to_string())
+        }
+        fn load_state_bytes(&mut self, data: &[u8]) -> Result<(), String> {
+            [self.frames, self.history] =
+                serde_json::from_slice(data).map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        fn reset(&mut self, _soft_reset: bool) {}
+        fn save_ram(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn app_context(&self) -> &crate::platform::app_context::SharedAppContext {
+            &self.app_context
+        }
+        fn target_frame_duration(&self) -> std::time::Duration {
+            std::time::Duration::ZERO
+        }
+        fn f8_action(&mut self) -> Option<String> {
+            None
+        }
+    }
+
+    fn loaded_fake() -> WebConsole<FakeCore> {
+        let mut web = WebConsole::new(FakeCore::new());
+        web.load_rom(&[], "game.gb").expect("loads");
+        web
+    }
+
+    /// Both players' input for frame `i` of a recording: different every frame.
+    fn input(i: usize) -> (u8, u8) {
+        ((i * 7 % 256) as u8, (i * 13 % 256) as u8)
+    }
+
+    /// Records `frames` frames from power-on, with [`input`]'s input, and returns the saved run.
+    fn record(frames: usize) -> Vec<u8> {
+        let mut web = WebConsole::new(FakeCore::new());
+        web.start_autorun_recording();
+        web.load_rom(&[], "game.gb").expect("loads");
+        for i in 0..frames {
+            let (p1, p2) = input(i);
+            web.core_mut().set_joypad_button_states(1, p1);
+            web.core_mut().set_joypad_button_states(2, p2);
+            web.run_until_frame_ready();
+        }
+        web.stop_autorun()
+    }
+
+    /// Replays `web`'s armed run to its end; returns (CRC mismatches, checkpoints verified).
+    fn replay_to_the_end(web: &mut WebConsole<FakeCore>) -> (usize, usize) {
+        while !web.autorun_playback_finished() {
+            // The player's keys lose to the run's.
+            web.core_mut().set_joypad_button_states(1, 0xFF);
+            web.run_until_frame_ready();
+        }
+        let state = web.autorun.as_ref().expect("still armed");
+        (state.crc_mismatches(), state.total_checkpoints_verified())
+    }
+
+    fn checkpoint_state(run: &[u8], checkpoint: usize) -> Vec<u8> {
+        let file: serde_json::Value = serde_json::from_slice(run).expect("json");
+        serde_json::from_value(file["checkpoints"][checkpoint]["state_bytes"].clone())
+            .expect("state bytes")
+    }
+
+    #[test]
+    fn a_recording_replays_the_input_it_recorded() {
+        let run = record(5);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert!(web.autorun_is_replaying() && web.autorun_is_playback());
+        for i in 0..5 {
+            web.core_mut().set_joypad_button_states(1, 0xFF);
+            web.run_until_frame_ready();
+            assert_eq!(
+                (
+                    web.core().get_joypad_button_states(1),
+                    web.core().get_joypad_button_states(2)
+                ),
+                input(i),
+                "frame {i}"
+            );
+        }
+        assert!(web.autorun_playback_finished());
+    }
+
+    #[test]
+    fn a_replay_of_a_recording_verifies_every_checkpoint() {
+        let frames = 2 * CHECKPOINT_INTERVAL_FRAMES as usize + 5;
+        let run = record(frames);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert_eq!(web.autorun_total_frames(), frames as u32);
+        assert_eq!(
+            replay_to_the_end(&mut web),
+            (0, 3),
+            "two periodic, one final"
+        );
+    }
+
+    #[test]
+    fn a_replay_that_plays_differently_is_caught_at_its_checkpoint() {
+        let mut run: serde_json::Value = serde_json::from_slice(&record(4)).expect("json");
+        run["checkpoints"][0]["screen_crc"] = serde_json::json!(0);
+        let run = serde_json::to_vec(&run).expect("json");
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert_eq!(replay_to_the_end(&mut web), (1, 1));
+    }
+
+    #[test]
+    fn a_run_of_no_frames_replays_without_failing() {
+        let run = record(0);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert!(web.autorun_playback_finished());
+        web.run_until_frame_ready(); // the page draws one more frame before it stops
+        assert_eq!(web.autorun_frame_index(), 0);
+    }
+
+    #[test]
+    fn a_checkpoint_holds_the_cores_own_save_state() {
+        let interval = CHECKPOINT_INTERVAL_FRAMES as usize;
+        let run = record(interval + 2);
+        let mut web = WebConsole::new(FakeCore::new());
+        web.load_rom(&[], "game.gb").expect("loads");
+        for i in 0..interval {
+            let (p1, p2) = input(i);
+            web.core_mut().set_joypad_button_states(1, p1);
+            web.core_mut().set_joypad_button_states(2, p2);
+            web.run_until_frame_ready();
+        }
+        assert_eq!(
+            checkpoint_state(&run, 0),
+            web.core().save_state_bytes().expect("saves")
+        );
+    }
+
+    #[test]
+    fn a_replay_from_a_checkpoint_restores_its_state_and_plays_on() {
+        let frames = CHECKPOINT_INTERVAL_FRAMES as usize + 7;
+        let run = record(frames);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, Some(0), false)
+            .expect("plays");
+        assert_eq!(
+            web.core().save_state_bytes().expect("saves"),
+            checkpoint_state(&run, 0)
+        );
+        assert_eq!(web.autorun_frame_index(), CHECKPOINT_INTERVAL_FRAMES);
+        assert_eq!(replay_to_the_end(&mut web), (0, 1), "the final checkpoint");
+    }
+
+    #[test]
+    fn keep_recording_replays_then_records_the_players_input() {
+        let run = record(3);
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, None, true).expect("plays");
+        assert!(web.autorun_is_recording() && web.autorun_is_replaying());
+        for _ in 0..3 {
+            web.run_until_frame_ready();
+        }
+        assert!(!web.autorun_is_replaying(), "the recorded part has ended");
+        web.core_mut().set_joypad_button_states(1, 0x5A);
+        web.core_mut().set_joypad_button_states(2, 0xA5);
+        web.run_until_frame_ready();
+        let extended = web.stop_autorun();
+
+        let mut replay = loaded_fake();
+        replay
+            .load_autorun_playback(&extended, None, false)
+            .expect("plays");
+        assert_eq!(replay.autorun_total_frames(), 4);
+        for _ in 0..4 {
+            replay.run_until_frame_ready();
+        }
+        assert_eq!(
+            (
+                replay.core().get_joypad_button_states(1),
+                replay.core().get_joypad_button_states(2)
+            ),
+            (0x5A, 0xA5)
+        );
+    }
+
+    #[test]
+    fn a_state_the_core_cannot_restore_arms_nothing() {
+        let mut run: serde_json::Value = serde_json::from_slice(&record(2)).expect("json");
+        run["checkpoints"][0]["state_bytes"] = serde_json::json!([1, 2, 3]);
+        let run = serde_json::to_vec(&run).expect("json");
+        let mut web = loaded_fake();
+        assert!(web.load_autorun_playback(&run, Some(0), false).is_err());
+        assert!(!web.is_autorun_active());
+    }
+
+    #[test]
+    fn checking_a_run_arms_nothing_and_changes_nothing() {
+        let run = record(2);
+        let mut web = loaded_fake();
+        web.run_until_frame_ready();
+        let before = web.core().state();
+        web.check_autorun_playback(&run, Some(0), true)
+            .expect("readable");
+        assert!(!web.is_autorun_active());
+        assert_eq!(web.core().state(), before);
+    }
+
+    #[test]
+    fn an_unreadable_run_is_refused_and_arms_nothing() {
+        let mut web = loaded_fake();
+        assert!(
+            web.check_autorun_playback(b"not a run", None, false)
+                .is_err()
+        );
+        assert!(
+            web.load_autorun_playback(b"not a run", None, false)
+                .is_err()
+        );
+        assert!(
+            web.check_autorun_playback(&record(1), Some(5), false)
+                .is_err()
+        );
+        assert!(!web.is_autorun_active());
+    }
+
+    #[test]
+    fn stopping_without_a_recording_returns_nothing_and_clears_the_run() {
+        let run = record(1);
+        let mut web = loaded_fake();
+        assert!(web.stop_autorun().is_empty(), "no run at all");
+        web.load_autorun_playback(&run, None, false).expect("plays");
+        assert!(web.stop_autorun().is_empty(), "a replay saves nothing");
+        assert!(!web.is_autorun_active());
+    }
+
+    #[test]
+    fn clearing_a_recording_saves_nothing() {
+        let mut web = loaded_fake();
+        web.start_autorun_recording();
+        web.run_until_frame_ready();
+        web.clear_autorun();
+        assert!(!web.is_autorun_active());
+        assert!(web.stop_autorun().is_empty());
+    }
+
+    #[test]
+    fn status_reads_idle_with_no_run() {
+        let web = loaded_fake();
+        assert!(!web.is_autorun_active());
+        assert!(!web.autorun_is_recording());
+        assert!(!web.autorun_is_playback());
+        assert!(!web.autorun_is_replaying());
+        assert!(!web.autorun_playback_finished());
+        assert_eq!(web.autorun_frame_index(), 0);
+        assert_eq!(web.autorun_total_frames(), 0);
+    }
+
+    #[test]
+    fn a_recording_armed_before_loading_counts_its_frames() {
+        let mut web = WebConsole::new(FakeCore::new());
+        web.start_autorun_recording();
+        web.load_rom(&[], "game.gb").expect("loads");
+        assert!(web.autorun_is_recording() && !web.autorun_is_replaying());
+        web.run_until_frame_ready();
+        web.run_until_frame_ready();
+        assert_eq!(web.autorun_frame_index(), 2);
+        assert_eq!(web.autorun_total_frames(), 2);
+    }
+
+    #[test]
+    fn a_frame_run_another_way_is_recorded_too() {
+        let mut web = loaded_fake();
+        web.start_autorun_recording();
+        web.run_frame_with(|core| {
+            core.run_tick();
+        });
+        assert_eq!(web.autorun_frame_index(), 1);
+    }
+
+    /// A checkpoint's CRC is the core's own `screen_crc32`, the one the desktop verifies a run
+    /// with: an NES run recorded on the web checks out on the desktop. It used to be the CRC of
+    /// the picture cropped by the default 8-line vertical overscan, which never matched there.
+    #[test]
+    fn an_nes_checkpoint_has_the_crc_the_desktop_verifies() {
+        let app_context = Rc::new(RefCell::new(AppContext::new_with_config(
+            crate::nes::console::Config::default(),
+        )));
+        let mut web = WebConsole::new(crate::nes::console::Nes::new(app_context));
+        web.core()
+            .get_screen_buffer()
+            .set_pixel(17, 2, 0x21, 0x42, 0x63);
+        web.start_autorun_recording();
+        let run = web.stop_autorun();
+        let file: serde_json::Value = serde_json::from_slice(&run).expect("json");
+        let crc = file["checkpoints"][0]["screen_crc"].as_u64().expect("crc") as u32;
+        assert_eq!(crc, Emulator::screen_crc32(web.core()));
+        let cropped = web.core().get_screen_buffer().cropped_snapshot(0, 8);
+        assert_ne!(
+            crc,
+            crate::platform::autorun::crc32(&cropped),
+            "the row is outside the crop"
+        );
+    }
+
+    #[test]
+    fn a_negative_checkpoint_from_the_page_is_power_on() {
+        assert_eq!(checkpoint_from_js(-1), None);
+        assert_eq!(checkpoint_from_js(0), Some(0));
+        assert_eq!(checkpoint_from_js(7), Some(7));
     }
 
     #[test]

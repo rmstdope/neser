@@ -43,7 +43,7 @@ impl WasmAutorunState {
     /// Create a playback state from serialized [`AutorunFile`] bytes.
     ///
     /// Returns `(state, pending_restore)` where `pending_restore` is `Some(state_bytes)` when
-    /// the caller must restore the NES state before starting emulation (checkpoint seek or
+    /// the caller must restore the core's state before starting emulation (checkpoint seek or
     /// extend mode).
     ///
     /// # Parameters
@@ -182,6 +182,15 @@ impl WasmAutorunState {
             checkpoints: &self.autorun.checkpoints,
         };
         serde_json::to_vec_pretty(&v3).unwrap_or_default()
+    }
+
+    /// Whether the frame just played has a checkpoint still to verify: the one frame in a
+    /// checkpoint interval whose screen CRC [`Self::check_playback_checkpoint`] needs.
+    pub fn playback_checkpoint_due(&self) -> bool {
+        self.autorun
+            .checkpoints
+            .get(self.playback_checkpoint_idx)
+            .is_some_and(|cp| cp.frame_index as usize + 1 == self.frame_index)
     }
 
     /// Check whether the just-completed frame has a playback checkpoint, verify CRC.
@@ -335,6 +344,20 @@ mod tests {
             checkpoints: &file.checkpoints,
         };
         serde_json::to_vec(&v3).expect("serialize")
+    }
+
+    #[test]
+    fn a_playback_checkpoint_is_due_only_on_its_frame() {
+        // Checkpoints at frames 1 and 3.
+        let (mut state, _) =
+            WasmAutorunState::new_playback(&make_autorun_bytes(4, 2), None, false).unwrap();
+        assert!(!state.playback_checkpoint_due(), "no frame has run");
+        let mut due = Vec::new();
+        while state.next_playback_frame().is_some() {
+            due.push(state.playback_checkpoint_due());
+            state.check_playback_checkpoint(0);
+        }
+        assert_eq!(due, [false, true, false, true]);
     }
 
     // ── new_recording ────────────────────────────────────────────────────────
