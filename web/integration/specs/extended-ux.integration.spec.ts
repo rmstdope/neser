@@ -178,6 +178,7 @@ test.describe("Phase 3 extended UX", () => {
     });
 
     test("Given a Game Boy game from a file, when a run is recorded and saved, then it downloads under the game's name and replays from the window", async ({ page }) => {
+        test.slow(); // loads, records a second, saves and replays: the longest journey here
         await runGbGameFromFile(page);
         const record = page.locator(RECORD_BUTTON);
         await expect(record).not.toHaveAttribute("aria-disabled", "true");
