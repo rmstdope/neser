@@ -3,7 +3,9 @@
 use crate::nes::bus::ControllerStateWrapper;
 use crate::nes::console::SaveState;
 use crate::nes::input::ArkanoidState;
-use crate::wasm::{WasmNes, gamepad_init_toast_message, key_binding_table, rom_extension_table};
+use crate::wasm::{
+    WasmNes, gamepad_init_toast_message, key_binding_table, player_key_table, rom_extension_table,
+};
 use crate::wasm_gb::WasmGb;
 use crate::wasm_gba::WasmGba;
 use crate::wasm_lockstep::WasmLockstep;
@@ -251,6 +253,28 @@ fn key_binding_table_has_exactly_the_web_rows() {
         .collect();
     assert!(!rows.is_empty());
     assert_eq!(rows, expected);
+}
+
+/// The page receives each console's player key texts as `[consoleKind, [text, ...]]`.
+#[wasm_bindgen_test]
+fn player_key_table_is_the_web_key_texts() {
+    let entries: Vec<(String, Vec<String>)> = player_key_table()
+        .iter()
+        .map(|entry| {
+            let entry = js_sys::Array::from(&entry);
+            let texts = js_sys::Array::from(&entry.get(1))
+                .iter()
+                .map(|text| text.as_string().unwrap())
+                .collect();
+            (entry.get(0).as_string().unwrap(), texts)
+        })
+        .collect();
+    let expected: Vec<_> = crate::wasm::web_player_key_texts()
+        .into_iter()
+        .map(|(console, texts)| (console.to_string(), texts))
+        .collect();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries, expected);
 }
 
 #[wasm_bindgen_test]
