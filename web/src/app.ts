@@ -2686,7 +2686,7 @@ function stop() {
     // same NES core may run the next game.
     if (nes?.is_debugger_open()) nes.debugger_continue();
     hideDebuggerPanel();
-    // ── NES-only: Eject saves a recording and stops a replay ──────────────
+    // ── NES and Game Boy: Eject saves a recording and stops a replay ──────
     endRun();
 
     running = false;

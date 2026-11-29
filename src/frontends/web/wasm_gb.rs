@@ -85,6 +85,12 @@ impl WasmGb {
         self.gb_mut()
     }
 
+    /// Test access to the run's checkpoints that did not match the recording.
+    #[cfg(all(test, target_arch = "wasm32"))]
+    pub(crate) fn autorun_crc_mismatches(&self) -> usize {
+        self.autorun.crc_mismatches()
+    }
+
     /// Called when a game starts, with whether the Game Boy LCD filter is on.
     #[wasm_bindgen]
     pub fn start_lcd_filter(&mut self, active: bool) {
@@ -210,7 +216,13 @@ impl WasmGb {
     #[wasm_bindgen]
     pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
         if controller == 1 && button < 8 {
-            self.gb_mut().set_button(button, pressed);
+            // While a run records or replays, the game takes the buttons once a frame (in
+            // `render_frame_rgba`), from exactly what is recorded; a replay ignores them. A press
+            // passed straight on would raise the joypad interrupt between frames, which the run
+            // could neither record nor replay.
+            if !self.autorun.is_active() {
+                self.gb_mut().set_button(button, pressed);
+            }
             if pressed {
                 self.buttons |= 1 << button;
             } else {
@@ -236,27 +248,45 @@ impl WasmGb {
         checkpoint_idx: i32,
         extend: bool,
     ) -> Result<Vec<u8>, JsValue> {
-        self.autorun
+        let restore = self
+            .autorun
             .load_playback(bytes, checkpoint_idx, extend)
-            .map_err(|e| JsValue::from_str(&e))
+            .map_err(|e| JsValue::from_str(&e))?;
+        // A replay from power-on starts on the console the run was recorded on, as a checkpoint's
+        // state does when it is restored, whatever "Game Boy games run on" says now.
+        if restore.is_empty()
+            && let Some(state) = self.autorun.last_checkpoint_state().map(<[u8]>::to_vec)
+        {
+            let _ = self.gb_mut().power_on_console_saved_in(&state);
+        }
+        Ok(restore)
     }
 
     /// End the run: a recording is returned as its saved file's bytes, anything else as empty.
     #[wasm_bindgen]
     pub fn stop_autorun(&mut self) -> Vec<u8> {
         if !self.autorun.is_recording() {
-            self.autorun.clear();
+            self.clear_autorun();
             return Vec::new();
         }
         let crc = self.gb().screen_crc32();
         let state = self.gb().save_state_bytes().unwrap_or_default();
-        self.autorun.stop(crc, state)
+        let bytes = self.autorun.stop(crc, state);
+        self.hand_joypad_to_player();
+        bytes
     }
 
     /// Throw away any run.
     #[wasm_bindgen]
     pub fn clear_autorun(&mut self) {
         self.autorun.clear();
+        self.hand_joypad_to_player();
+    }
+
+    /// The player's buttons drive the game again once no run takes them a frame at a time.
+    fn hand_joypad_to_player(&mut self) {
+        let buttons = self.buttons;
+        self.gb_mut().set_joypad_button_states(buttons);
     }
 
     /// `true` while a run records or replays.

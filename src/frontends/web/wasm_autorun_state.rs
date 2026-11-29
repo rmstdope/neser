@@ -260,6 +260,14 @@ impl WasmAutorunState {
     pub fn total_frames(&self) -> usize {
         self.autorun.frames.len()
     }
+
+    /// The state saved with the run's last checkpoint, if it has one.
+    pub fn last_checkpoint_state(&self) -> Option<&[u8]> {
+        self.autorun
+            .checkpoints
+            .last()
+            .map(|cp| cp.state_bytes.as_slice())
+    }
 }
 
 /// The run a web console bridge holds, if any: what `WasmNes` and `WasmGb` both export as their
@@ -373,6 +381,17 @@ impl WebAutorun {
 
     pub fn total_frames(&self) -> u32 {
         self.state.as_ref().map_or(0, |s| s.total_frames() as u32)
+    }
+
+    /// The state saved with the run's last checkpoint: where a console that runs on more than one
+    /// kind of hardware reads which one the run was recorded on.
+    pub fn last_checkpoint_state(&self) -> Option<&[u8]> {
+        self.state.as_ref()?.last_checkpoint_state()
+    }
+
+    /// Checkpoints of the run so far whose screen did not match the recording.
+    pub fn crc_mismatches(&self) -> usize {
+        self.state.as_ref().map_or(0, |s| s.crc_mismatches())
     }
 }
 

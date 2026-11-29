@@ -440,6 +440,14 @@ impl GameBoy {
     /// first when the game runs on the other one. A Game Boy Color-only game
     /// still refuses a state saved on the original Game Boy.
     pub fn load_state_bytes_as_saved(&mut self, data: &[u8]) -> Result<(), String> {
+        self.power_on_console_saved_in(data)?;
+        self.load_state_bytes(data)
+    }
+
+    /// Powers the game on again on the console `data`, a save state, was saved on, when it now
+    /// runs on the other one; a Game Boy Color-only game stays on the Game Boy Color. A web replay
+    /// from the beginning uses it so the run plays on the console it was recorded on (nr-516e.2).
+    pub fn power_on_console_saved_in(&mut self, data: &[u8]) -> Result<(), String> {
         let state = GbSaveState::from_bytes(data)
             .map_err(|e| format!("save state deserialization failed: {e}"))?;
         let saved_on_cgb = state.bus.bus_type == GbBusType::Cgb;
@@ -447,7 +455,7 @@ impl GameBoy {
         if self.gb.is_some() && saved_on_cgb != self.is_cgb_mode() && (saved_on_cgb || !cgb_only) {
             self.power_on_on(saved_on_cgb);
         }
-        self.load_state_bytes(data)
+        Ok(())
     }
 
     /// Reset the console.
