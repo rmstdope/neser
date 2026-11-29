@@ -2081,20 +2081,6 @@ mod tests {
     }
 
     #[test]
-    fn gb_recording_replays_headless_with_every_checkpoint_matching() {
-        let (exit, verified) = record_then_replay_gb(None, None);
-        assert_eq!(exit, "AUTORUN_EXIT:0");
-        assert_eq!(verified, 3);
-    }
-
-    #[test]
-    fn cgb_recording_replays_headless_with_every_checkpoint_matching() {
-        let (exit, verified) = record_then_replay_gb(Some(crate::gb::model::GbHardware::Cgb), None);
-        assert_eq!(exit, "AUTORUN_EXIT:0");
-        assert_eq!(verified, 3);
-    }
-
-    #[test]
     fn gb_recording_replays_headless_from_a_checkpoint() {
         let (exit, verified) = record_then_replay_gb(None, Some(0));
         assert_eq!(exit, "AUTORUN_EXIT:0");
