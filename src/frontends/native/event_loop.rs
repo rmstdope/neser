@@ -15,8 +15,8 @@ use crate::gb::debugging::control::GbDebuggerController;
 use crate::nes::debugging::control::DebuggerController;
 use crate::platform::app_context::SharedAppContext;
 use crate::platform::audio::EmulatorAudio;
-use crate::platform::autorun::AutorunMode;
 use crate::platform::autorun::state::AutorunState;
+use crate::platform::autorun::{AutorunMode, pack_state};
 use crate::platform::debugging::Tracing;
 use crate::platform::emulator::{Console, SystemType};
 use crate::platform::frontend_toasts::{
@@ -502,13 +502,25 @@ impl NativeEventLoop {
         false
     }
 
+    /// The console's state as a checkpoint stores it: a GBA state is deflated with
+    /// [`pack_state`], as the web stores it (nr-gghl.2), since unpacked it is megabytes per
+    /// checkpoint; every other console's state stays plain.
+    fn checkpoint_state_bytes(&self) -> Vec<u8> {
+        let state = self.console.save_state_bytes().unwrap_or_default();
+        if self.console.system_type() == SystemType::Gba && !state.is_empty() {
+            pack_state(&state)
+        } else {
+            state
+        }
+    }
+
     /// Handle autorun actions after a frame has been fully rendered.
     ///
     /// Captures checkpoints in record mode and verifies CRCs in playback mode.
     fn handle_autorun_after_frame(&mut self, checkpoint_due: bool) {
         if checkpoint_due {
             let crc = self.console.screen_crc32();
-            let state_bytes = self.console.save_state_bytes().unwrap_or_default();
+            let state_bytes = self.checkpoint_state_bytes();
             if let Some(ref mut autorun_state) = self.autorun_state {
                 autorun_state.record_checkpoint(crc, state_bytes);
             }
@@ -562,16 +574,15 @@ impl NativeEventLoop {
 
     /// Finish recording by saving the autorun file with a final checkpoint.
     fn finish_recording(&mut self) -> Result<(), String> {
-        let Some(ref mut autorun_state) = self.autorun_state else {
-            return Ok(());
-        };
-
-        if autorun_state.mode() != AutorunMode::Record {
+        if self.autorun_state.as_ref().map(AutorunState::mode) != Some(AutorunMode::Record) {
             return Ok(());
         }
 
         let crc = self.console.screen_crc32();
-        let state_bytes = self.console.save_state_bytes().unwrap_or_default();
+        let state_bytes = self.checkpoint_state_bytes();
+        let Some(ref mut autorun_state) = self.autorun_state else {
+            return Ok(());
+        };
 
         autorun_state.save_with_final_checkpoint(crc, state_bytes)?;
         crate::platform::debugging::log_info(format!(
@@ -1319,7 +1330,8 @@ mod tests {
         use super::*;
         use crate::platform::app_context::AppContext;
         use crate::platform::autorun::{
-            AutorunFormat, CHECKPOINT_INTERVAL_FRAMES, autorun_path_for_rom, load_autorun_file,
+            AutorunFormat, CHECKPOINT_INTERVAL_FRAMES, PACKED_STATE_MAGIC, autorun_path_for_rom,
+            load_autorun_file, unpack_state,
         };
         use crate::platform::config::Config;
         use std::cell::RefCell;
@@ -1468,13 +1480,37 @@ mod tests {
             );
         }
 
-        fn gba_recording_replays_headless_from_checkpoint(recording: &[u8]) {
+        fn gba_recording_stores_packed_checkpoint_states(recording: &[u8]) {
             let (_dir, rom) = recorded_rom_in_tempdir(recording);
-            assert_eq!(
-                play_headless(&rom, Some(1)),
-                Err("AUTORUN_EXIT:0".to_string()),
-                "playback restored from checkpoint 1 must match the rest"
-            );
+            let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
+            assert!(file.checkpoints.len() >= 3);
+            for (i, cp) in file.checkpoints.iter().enumerate() {
+                assert!(
+                    cp.state_bytes.starts_with(PACKED_STATE_MAGIC),
+                    "checkpoint {i} is stored packed"
+                );
+                let mut console = event_loop_for(&rom, true).console;
+                console
+                    .load_state_bytes(&unpack_state(&cp.state_bytes).expect("unpacks"))
+                    .unwrap_or_else(|e| panic!("checkpoint {i} loads into a GBA console: {e}"));
+            }
+        }
+
+        /// The desktop packs with the web's own `pack_state`, so its recording is shaped like a
+        /// web run: each packed checkpoint must restore and verify the rest.
+        fn gba_recording_replays_headless_from_every_packed_checkpoint(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
+            let checkpoints = load_autorun_file(&autorun_path_for_rom(&rom), None)
+                .expect("load")
+                .checkpoints;
+            assert!(checkpoints.len() >= 3);
+            for k in 0..checkpoints.len() as i64 {
+                assert_eq!(
+                    play_headless(&rom, Some(k)),
+                    Err("AUTORUN_EXIT:0".to_string()),
+                    "playback from packed checkpoint {k} must verify"
+                );
+            }
         }
 
         fn gba_recording_extends_from_its_checkpoints(recording: &[u8]) {
@@ -1527,8 +1563,12 @@ mod tests {
                         gba_recording_replays_headless_with_checkpoints,
                     ),
                     (
-                        "gba_recording_replays_headless_from_checkpoint",
-                        gba_recording_replays_headless_from_checkpoint,
+                        "gba_recording_stores_packed_checkpoint_states",
+                        gba_recording_stores_packed_checkpoint_states,
+                    ),
+                    (
+                        "gba_recording_replays_headless_from_every_packed_checkpoint",
+                        gba_recording_replays_headless_from_every_packed_checkpoint,
                     ),
                     (
                         "gba_recording_extends_from_its_checkpoints",
@@ -1653,6 +1693,21 @@ mod tests {
                 AutorunFormat::Binary,
             )?;
             lp.run_headless()
+        }
+
+        fn snes_recording_stores_plain_checkpoint_states(recording: &[u8]) {
+            let (_dir, rom) = recorded_rom_in_tempdir(recording);
+            let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
+            assert!(!file.checkpoints.is_empty());
+            for (i, cp) in file.checkpoints.iter().enumerate() {
+                assert!(
+                    !cp.state_bytes.is_empty()
+                        && !cp
+                            .state_bytes
+                            .starts_with(crate::platform::autorun::PACKED_STATE_MAGIC),
+                    "SNES checkpoint {i} stays plain"
+                );
+            }
         }
 
         fn snes_recording_keeps_player1s_twelve_buttons(recording: &[u8]) {
@@ -1797,6 +1852,10 @@ mod tests {
             run_checks_in_parallel(
                 &scripted_recording(),
                 &[
+                    (
+                        "snes_recording_stores_plain_checkpoint_states",
+                        snes_recording_stores_plain_checkpoint_states,
+                    ),
                     (
                         "snes_recording_keeps_player1s_twelve_buttons",
                         snes_recording_keeps_player1s_twelve_buttons,
