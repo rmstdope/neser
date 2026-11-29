@@ -2419,6 +2419,7 @@ mod tests {
         ppu.clear_frame_ready();
         ppu.step(CYCLES_PER_SCANLINE * 3, &mut ic, &vram, &pram, &oam);
         ppu.framebuffer[0..3].copy_from_slice(&[0, 0, 0]);
+        ppu.canonical_framebuffer[0..3].copy_from_slice(&[0, 0, 0]);
 
         ppu.restore_state(&saved);
 
@@ -2426,6 +2427,8 @@ mod tests {
         assert_eq!(ppu.read_vcount(), VISIBLE_SCANLINES as u16);
         assert_eq!(ppu.line_cycle, 17);
         assert_eq!(&ppu.framebuffer()[0..3], saved_pixel.as_slice());
+        // The screen CRC's frame is seeded from the saved one (nr-thfz).
+        assert_eq!(ppu.canonical_framebuffer(), ppu.framebuffer());
     }
 
     #[test]
@@ -6660,6 +6663,21 @@ mod tests {
                 .collect();
             assert_eq!(on.framebuffer()[..row], corrected[..]);
         }
+
+        // Forced blank is white whatever the Colors setting.
+        let mut blank = Ppu::new();
+        blank.write_dispcnt(dispcnt::FORCED_BLANK);
+        blank.set_color_correction(true);
+        step_and_render_scanline0(&mut blank, &mut make_ic(), &vram, &pram, &oam);
+        assert!(
+            blank.canonical_framebuffer()[..row]
+                .iter()
+                .all(|&b| b == 0xFF)
+        );
+        assert_eq!(
+            blank.framebuffer()[..row],
+            blank.canonical_framebuffer()[..row]
+        );
     }
 
     /// When color correction is enabled, mid-range palette colors are rendered
