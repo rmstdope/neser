@@ -9,7 +9,7 @@
 //!   is out of scope for this implementation.
 
 use crate::nes::cartridge::BaseMapper;
-use crate::nes::cartridge::common::{DEFAULT_PRG_RAM_SIZE, PrgRam};
+use crate::nes::cartridge::common::PrgRam;
 use crate::nes::cartridge::vrc_irq::VrcIrq;
 use crate::nes::cartridge::{Mapper, MapperCapabilities, NametableLayout};
 
@@ -58,6 +58,9 @@ pub struct VRC7Mapper {
 
 impl VRC7Mapper {
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // One unbanked 8 KiB window (NESdev); the header says whether the RAM is there.
+        let mut ctx = ctx;
+        ctx.clamp_board_prg_ram(0..=1);
         let mirroring = ctx.mirroring;
         let capabilities = MapperCapabilities {
             has_irq: true,
@@ -77,7 +80,7 @@ impl VRC7Mapper {
 
         let mut mapper = Self {
             base,
-            prg_ram: PrgRam::new(DEFAULT_PRG_RAM_SIZE),
+            prg_ram: ctx.new_prg_ram_store(),
             prg_banks_8k: [0; 3],
             chr_banks_1k: [0; 8],
             control: 0,
@@ -259,7 +262,9 @@ impl Mapper for VRC7Mapper {
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         // Reads from $6000-$7FFF return open bus when PRG-RAM is disabled.
         // All other addresses (PRG-ROM at $8000-$FFFF) return ROM data.
-        if (self.control & 0x80) == 0 && (0x6000..=0x7FFF).contains(&addr) {
+        if ((self.control & 0x80) == 0 || self.prg_ram.is_empty())
+            && (0x6000..=0x7FFF).contains(&addr)
+        {
             return open_bus;
         }
         self.read_prg(addr)

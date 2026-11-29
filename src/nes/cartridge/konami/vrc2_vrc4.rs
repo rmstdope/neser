@@ -4,7 +4,7 @@
 //! - Edge-case behavior may still differ from hardware in untested timing and board-variant scenarios.
 
 use crate::nes::cartridge::BaseMapper;
-use crate::nes::cartridge::common::{DEFAULT_PRG_RAM_SIZE, PrgRam};
+use crate::nes::cartridge::common::PrgRam;
 use crate::nes::cartridge::vrc_irq::VrcIrq;
 use crate::nes::cartridge::{Mapper, MapperCapabilities, NametableLayout};
 use crate::trace_mapper;
@@ -189,6 +189,9 @@ impl Vrc2Vrc4Mapper {
     const FLAG_PRG_RAM_ENABLED: u8 = 1 << 5;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // One unbanked 8 KiB window (NESdev); the header says whether the RAM is there.
+        let mut ctx = ctx;
+        ctx.clamp_board_prg_ram(0..=1);
         let mapper_number = ctx.mapper as u8;
         let submapper = ctx.submapper;
         let mirroring = ctx.mirroring;
@@ -230,7 +233,7 @@ impl Vrc2Vrc4Mapper {
         let mut mapper = Self {
             variant,
             base,
-            prg_ram: PrgRam::new(DEFAULT_PRG_RAM_SIZE),
+            prg_ram: ctx.new_prg_ram_store(),
             prg_ram_enabled: false,
             prg_bank_0: 0,
             prg_bank_1: 0,
@@ -463,6 +466,7 @@ impl Mapper for Vrc2Vrc4Mapper {
 
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         match addr {
+            0x6000..=0x7FFF if self.prg_ram.is_empty() => open_bus,
             0x6000..=0x7FFF => {
                 // VRC4 variants gate PRG-RAM on $9002 bit 0; VRC2 variants always expose it.
                 if self.variant.has_irq() && !self.prg_ram_enabled {

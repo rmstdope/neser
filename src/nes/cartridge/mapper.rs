@@ -1,4 +1,5 @@
 use crate::nes::cartridge::NametableLayout;
+use crate::nes::cartridge::common::{DEFAULT_PRG_RAM_SIZE, PrgRam};
 use crate::nes::cartridge::hardware_type::HardwareType;
 use crate::nes::cartridge::ines::ParsedRom;
 use crate::nes::cartridge::rom_db::VsHardwareType;
@@ -434,6 +435,14 @@ impl MapperContext {
         } else {
             0
         }
+    }
+
+    /// A PRG-RAM store of exactly [`header_prg_ram_banks_8k`](Self::header_prg_ram_banks_8k)
+    /// banks, empty when the cart has none. `BaseMapper::new` and every mapper owning its
+    /// own store allocate through this; a store with an 8 KiB window declares that with
+    /// [`clamp_board_prg_ram`](Self::clamp_board_prg_ram) first.
+    pub fn new_prg_ram_store(&self) -> PrgRam {
+        PrgRam::new(self.header_prg_ram_banks_8k() as usize * DEFAULT_PRG_RAM_SIZE)
     }
 
     /// [`header_prg_ram_banks_8k`](Self::header_prg_ram_banks_8k) in KiB, the unit of
@@ -2342,6 +2351,66 @@ mod tests {
         assert_eq!(clamp(header_ctx().with_prg_ram_banks(0)), 1);
         assert_eq!(clamp(header_ctx().with_prg_ram_banks(8)), 4);
         assert_eq!(clamp(header_ctx().with_prg_ram_banks(2)), 2);
+    }
+
+    /// VRC2/4, VRC6, VRC7, Namco 163, 254, 347 and Sunsoft-4 each map one unbanked 8 KiB
+    /// PRG-RAM window (NESdev), so the header decides between none and 8 KiB (nr-cniu).
+    #[test]
+    fn self_sizing_mappers_take_prg_ram_from_the_header_up_to_one_8k_window() {
+        let wram = |mapper: u16, ctx: fn(MapperContext) -> MapperContext| {
+            create_mapper(ctx(MapperContext::new_for_test(
+                mapper,
+                vec![0u8; 128 * 1024],
+                vec![0u8; 8 * 1024],
+                NametableLayout::Horizontal,
+            )))
+            .expect("mapper is supported")
+            .wram_size()
+        };
+        for mapper in [19, 21, 22, 23, 24, 25, 26, 68, 85, 254, 347] {
+            assert_eq!(wram(mapper, |c| c), 8192, "mapper {mapper}: header 8 KiB");
+            assert_eq!(
+                wram(mapper, |c| c.with_prg_ram_banks(2)),
+                8192,
+                "mapper {mapper}: header 16 KiB, window 8 KiB"
+            );
+            assert_eq!(
+                wram(mapper, |c| c.with_prg_ram_banks(0)),
+                0,
+                "mapper {mapper}: header none"
+            );
+            assert_eq!(
+                wram(mapper, MapperContext::with_unspecified_prg_ram_size),
+                0,
+                "mapper {mapper}: header unspecified"
+            );
+        }
+    }
+
+    /// The header-sizing rule lives in `MapperContext` (nr-4q3); a mapper allocating its
+    /// own fixed 8 KiB store skips it, and the ROM database's "no PRG-RAM" with it (nr-cniu).
+    #[test]
+    fn no_mapper_allocates_a_fixed_default_prg_ram_store() {
+        fn walk(dir: &std::path::Path, offenders: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("cartridge dir is readable") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    walk(&path, offenders);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("source is readable");
+                    if text.contains(concat!("PrgRam::new(", "DEFAULT_PRG_RAM_SIZE)")) {
+                        offenders.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/nes/cartridge");
+        let mut offenders = Vec::new();
+        walk(&dir, &mut offenders);
+        assert!(
+            offenders.is_empty(),
+            "size PRG-RAM with MapperContext::new_prg_ram_store, not a fixed 8 KiB: {offenders:?}"
+        );
     }
 
     #[test]

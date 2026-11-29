@@ -8,7 +8,7 @@
 use std::cell::Cell;
 
 use crate::nes::cartridge::BaseMapper;
-use crate::nes::cartridge::common::{DEFAULT_PRG_RAM_SIZE, PrgRam};
+use crate::nes::cartridge::common::PrgRam;
 use crate::nes::cartridge::{Mapper, MapperCapabilities, NametableLayout};
 
 /// Where the nametable RAM starts in `registers_snapshot`, after the register bytes.
@@ -72,6 +72,10 @@ impl Namco163Mapper {
     const IRQ_HIGH_ENABLE_REG: usize = 13;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // One unbanked 8 KiB window (NESdev); the header says whether the
+        // optional external RAM is there.
+        let mut ctx = ctx;
+        ctx.clamp_board_prg_ram(0..=1);
         let mirroring = ctx.mirroring;
         let capabilities = MapperCapabilities {
             has_irq: true,
@@ -91,7 +95,7 @@ impl Namco163Mapper {
 
         let mut mapper = Self {
             base,
-            prg_ram: PrgRam::new(DEFAULT_PRG_RAM_SIZE),
+            prg_ram: ctx.new_prg_ram_store(),
             ciram: [0; 0x800],
             chr_nt_regs: [0; 12],
             prg_select: [0; 3],
@@ -449,6 +453,7 @@ impl Mapper for Namco163Mapper {
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
         match addr {
             // N163 PRG-RAM at $6000-$7FFF is always accessible (no enable gate).
+            0x6000..=0x7FFF if self.prg_ram.is_empty() => open_bus,
             0x6000..=0x7FFF => self.read_prg(addr),
             _ if addr < 0x6000 => open_bus,
             _ => self.read_prg(addr),

@@ -113,14 +113,8 @@ impl BaseMapper {
     /// capabilities declare any; the header-sizing rule lives there, not here.
     /// CHR memory is ROM when `chr_rom` is non-empty, otherwise CHR-RAM is allocated.
     pub fn new(ctx: &MapperContext, capabilities: MapperCapabilities) -> Self {
-        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
-        let prg_ram = if capabilities.max_prg_ram_kb > 0 && prg_ram_banks_8k > 0 {
-            Some(PrgRam::new(
-                prg_ram_banks_8k as usize * DEFAULT_PRG_RAM_SIZE,
-            ))
-        } else {
-            None
-        };
+        let prg_ram = Some(ctx.new_prg_ram_store())
+            .filter(|ram| capabilities.max_prg_ram_kb > 0 && !ram.is_empty());
         Self {
             prg_rom: ctx.prg_rom.clone(),
             prg_ram,

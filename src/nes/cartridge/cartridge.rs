@@ -514,6 +514,59 @@ mod tests {
         );
     }
 
+    /// The mappers that own their PRG-RAM store size it through the same rule as
+    /// `BaseMapper` (nr-cniu), so a database row stating no PRG-RAM reaches them too. Each
+    /// row names the mapper (the iNES 1 header says 0), and the writes switch the chip's
+    /// RAM on first, so open bus can only come from there being no RAM.
+    #[test]
+    fn test_rom_db_without_prg_ram_leaves_6000_open_bus_on_every_self_sizing_mapper() {
+        let enable_ram: &[(u16, &[(u16, u8)])] = &[
+            (21, &[(0x9002, 0x01), (0x9080, 0x01)]), // VRC4a/c: $9002 bit 0
+            (22, &[]),                               // VRC2a: no enable
+            (23, &[(0x9002, 0x01), (0x9008, 0x01)]), // VRC4e/f, VRC2b
+            (25, &[(0x9001, 0x01), (0x9004, 0x01)]), // VRC4b/d, VRC2c
+            (24, &[(0xB003, 0x80)]),                 // VRC6a: $B003 bit 7
+            (26, &[(0xB003, 0x80)]),                 // VRC6b
+            (85, &[(0xE000, 0x80)]),                 // VRC7: $E000 bit 7
+            (19, &[(0xF800, 0x40)]),                 // Namco 163: $F800 = $40 write-enables
+            (254, &[]),                              // MMC3 clone, WRAM always on
+            (347, &[]),                              // KS-7030, RAM always on
+            (68, &[(0xF000, 0x10)]),                 // Sunsoft-4: $F000 bit 4
+        ];
+        for &(mapper, writes) in enable_ram {
+            let rom = create_test_rom_with_mapper(2, 1, 0, false, 0);
+            let crc = crate::nes::cartridge::calculate_rom_crc32(
+                &rom[16..16 + 32768],
+                &rom[16 + 32768..],
+            );
+            let db = RomDb::from_csv_content(&format!(
+                "1,No PRG-RAM board,,{crc:08X},0,Licensed,{mapper},0,H,32768,,0,0,8192,,0,0,0,,,1\n"
+            ));
+            let mut cart = Cartridge::load_from_file(
+                &rom,
+                unique_temp_path(&format!("no_prg_ram_{mapper}.nes")),
+                Some(&db),
+            )
+            .expect("load_from_file should succeed");
+
+            for &(addr, value) in writes {
+                cart.mapper_mut().write_prg(addr, value);
+            }
+            cart.mapper_mut().write_prg(0x6000, 0x42);
+
+            assert_eq!(
+                cart.mapper().read_prg_open_bus(0x6000, 0x7E),
+                0x7E,
+                "mapper {mapper}: the database says the board has no PRG-RAM, so $6000 is open bus"
+            );
+            assert_eq!(
+                cart.mapper().wram_size(),
+                0,
+                "mapper {mapper}: no PRG-RAM store"
+            );
+        }
+    }
+
     #[test]
     fn test_load_from_file_parses_ines_rom() {
         // iNES Flags 6 bit 0 set => vertical mirroring.
