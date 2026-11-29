@@ -1038,4 +1038,23 @@ mod tests {
         assert!(!mapper.extended_mirroring);
         assert!(!mapper.irq_pending());
     }
+
+    // ── nr-u0c7: characterization of behaviour the shared core must keep ──
+
+    #[test]
+    fn prg_32k_switchable_uses_8003_as_8k_page_base() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xD000, 0x04); // 32KB mode, $8003 switchable
+        mapper.write_prg(0x8003, 4);
+        assert_eq!(mapper.read_prg(0x8000), 4);
+        assert_eq!(mapper.read_prg(0xE000), 7);
+    }
+
+    #[test]
+    fn prg_at_6000_follows_reg0_in_32k_mode() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xD000, 0x80); // 32KB mode, last bank fixed, PRG at $6000
+        mapper.write_prg(0x8000, 3);
+        assert_eq!(mapper.read_prg(0x6000), 3);
+    }
 }

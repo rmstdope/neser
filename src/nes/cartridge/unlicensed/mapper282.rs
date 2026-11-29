@@ -1021,4 +1021,15 @@ mod tests {
             "state must be unchanged after short restore"
         );
     }
+
+    // ── nr-u0c7: characterization of behaviour the shared core must keep ──
+
+    #[test]
+    fn snapshot_is_35_bytes_with_outer_bank_at_index_3() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xD003, 0x24);
+        let snap = mapper.registers_snapshot();
+        assert_eq!(snap.len(), 35);
+        assert_eq!(snap[3], 0x24);
+    }
 }

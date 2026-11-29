@@ -1128,4 +1128,12 @@ mod tests {
             "Mapper 209 window 3 must be fixed to last bank at power-on"
         );
     }
+
+    // ── nr-u0c7: characterization of the snapshot layout ───────────
+
+    #[test]
+    fn snapshot_is_30_bytes() {
+        assert_eq!(make_mapper().registers_snapshot().len(), 30);
+        assert_eq!(make_mapper_209().registers_snapshot().len(), 30);
+    }
 }

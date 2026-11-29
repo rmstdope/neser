@@ -933,4 +933,53 @@ mod tests {
             "state must be unchanged after short restore"
         );
     }
+
+    // ── nr-u0c7: characterization of behaviour the shared core must keep ──
+
+    #[test]
+    fn snapshot_is_35_bytes_with_outer_bank_at_index_3() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xD003, 0x02);
+        let snap = mapper.registers_snapshot();
+        assert_eq!(snap.len(), 35);
+        assert_eq!(snap[3], 0x02);
+    }
+
+    #[test]
+    fn prg_32k_switchable_selects_32k_bank_within_outer_window() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xD000, 0x04); // 32KB mode, $8003 switchable
+        mapper.write_prg(0xD003, 1); // outer window base 32
+        mapper.write_prg(0x8003, 1); // 32KB bank 1 of the window → pages 36-39
+        assert_eq!(mapper.read_prg(0x8000), 36);
+        assert_eq!(mapper.read_prg(0xE000), 39);
+    }
+
+    #[test]
+    fn prg_16k_switchable_banks_stay_within_outer_window() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xD000, 0x05); // 16KB mode, $8003 switchable
+        mapper.write_prg(0xD003, 1);
+        mapper.write_prg(0x8001, 2); // pages 36, 37
+        mapper.write_prg(0x8003, 3); // pages 38, 39
+        assert_eq!(mapper.read_prg(0x8000), 36);
+        assert_eq!(mapper.read_prg(0xA000), 37);
+        assert_eq!(mapper.read_prg(0xC000), 38);
+        assert_eq!(mapper.read_prg(0xE000), 39);
+    }
+
+    #[test]
+    fn prg_8k_fixed_last_bank_is_last_of_outer_window() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xD000, 0x02); // 8KB mode, last bank fixed
+        mapper.write_prg(0xD003, 1);
+        assert_eq!(mapper.read_prg(0xE000), 63);
+    }
+
+    #[test]
+    fn prg_32k_fixed_bank_is_last_of_whole_rom() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xD003, 1); // power-on 32KB mode, last bank fixed
+        assert_eq!(mapper.read_prg(0xE000), (PRG_8K_BANKS - 1) as u8);
+    }
 }
