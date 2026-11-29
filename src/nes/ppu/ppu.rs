@@ -2332,10 +2332,10 @@ mod tests {
     /// and is told before it reads, as `Memory::read_chr` did before. A mapper that switches
     /// banks on the address it hears (mapper 165's MMC2-style latch) must have heard it by
     /// the read. A sprite's two planes go out together (Mesen2 LoadSprite), so its low-plane
-    /// read follows the high plane's address. The line has eight sprites, so no slot fetches
-    /// tile $FF (whose row the bus and the fetch take differently), and a $2006 copy lands
-    /// at the end of dot 97, the first dot of a nametable fetch, which reads the v it latched
-    /// before the copy (nr-3jh).
+    /// read follows the high plane's address. The line has eight sprites, so no slot is empty
+    /// (an empty slot's tile $FF row is taken differently by the bus and the fetch), and a
+    /// $2006 copy lands at the end of dot 97, the first dot of a nametable fetch, which reads
+    /// the v it latched before the copy (nr-3jh).
     #[test]
     fn test_every_rendering_fetch_reads_the_address_the_mapper_was_just_told() {
         let events = Rc::new(RefCell::new(Vec::new()));
