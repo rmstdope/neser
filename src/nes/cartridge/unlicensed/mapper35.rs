@@ -547,4 +547,18 @@ mod tests {
         assert_eq!(b.irq_counter, a.irq_counter);
         assert_eq!(b.irq_enabled, a.irq_enabled);
     }
+
+    #[test]
+    fn a_snapshot_in_the_original_h_v_encoding_still_restores() {
+        // Before nr-5q9j the mirroring byte was 0 for vertical and 1 for horizontal.
+        let mut snapshot = make_mapper().registers_snapshot();
+        snapshot[0] = 1;
+        let mut restored = make_mapper();
+        restored.restore_registers(&snapshot);
+        assert_eq!(restored.get_mirroring(), NametableLayout::Horizontal);
+
+        snapshot[0] = 0;
+        restored.restore_registers(&snapshot);
+        assert_eq!(restored.get_mirroring(), NametableLayout::Vertical);
+    }
 }

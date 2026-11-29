@@ -2138,6 +2138,20 @@ mod tests {
     }
 
     #[test]
+    fn an_mmc3_based_board_battery_saves_the_mmc3_prg_ram() {
+        // Mapper 176 delegates to an MMC3 without overriding the WRAM snapshot; before nr-5q9j
+        // the trait default read the empty `BaseMapper` RAM, so no battery save was written.
+        let mut mapper = make_mapper(176);
+        mapper.write_prg(0x6000, 0x42);
+        let save = mapper.wram_snapshot();
+        assert_eq!(save.first(), Some(&0x42));
+
+        let mut reloaded = make_mapper(176);
+        reloaded.load_wram_snapshot(&save);
+        assert_eq!(reloaded.read_prg(0x6000), 0x42);
+    }
+
+    #[test]
     fn nrom_satisfies_core_and_state_traits() {
         let mut mapper = NROMMapper::new(MapperContext::new_for_test(
             0,

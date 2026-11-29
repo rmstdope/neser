@@ -1246,4 +1246,27 @@ mod tests {
             mapper.debug_audio_last_output()
         );
     }
+
+    #[test]
+    fn a_snapshot_without_the_prg_banks_still_restores() {
+        // A save made before nr-5q9j ends after the nametable RAM.
+        let new_mapper = || {
+            create_namco163_mapper(
+                banked_data(8 * 1024, 8),
+                banked_data(1024, 16),
+                NametableLayout::Vertical,
+            )
+            .expect("Namco 163 (mapper 19) should be implemented")
+        };
+        let mut mapper = new_mapper();
+        mapper.write_prg(0xC000, 0xE0);
+        mapper.write_nametable(0x2000, 0xAA);
+        let current = mapper.registers_snapshot();
+        let legacy = &current[..current.len() - 5];
+
+        let mut restored = new_mapper();
+        restored.restore_registers(legacy);
+
+        assert_eq!(&restored.registers_snapshot()[..legacy.len()], legacy);
+    }
 }

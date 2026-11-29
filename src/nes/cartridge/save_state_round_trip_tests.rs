@@ -87,11 +87,21 @@ fn scramble(mapper: &mut dyn Mapper, rng: &mut XorShift) {
     }
 }
 
-fn save_and_load(original: &dyn Mapper, id: u16, submapper: u8, chr: Chr) -> Box<dyn Mapper> {
+/// Save `original` and load it into a mapper of the same board that has run with other
+/// writes first, as `Bus::restore_mapper_state` loads into the running mapper: a field the
+/// snapshot misses, or a restore that does not overwrite it, keeps the other run's value.
+fn save_and_load(
+    original: &dyn Mapper,
+    id: u16,
+    submapper: u8,
+    chr: Chr,
+    other_run: &mut XorShift,
+) -> Box<dyn Mapper> {
     let prg_ram = original.prg_ram_snapshot();
     let chr_ram = original.chr_ram_snapshot();
     let registers = original.registers_snapshot();
     let mut restored = build(id, submapper, chr);
+    scramble(restored.as_mut(), other_run);
     restored.restore_prg_ram(&prg_ram);
     restored.restore_chr_ram(&chr_ram);
     restored.restore_registers(&registers);
@@ -140,10 +150,12 @@ fn round_trip_failures(chr: Chr, submapper: u8) -> Vec<String> {
         let seed = u64::from(id) << 8 | u64::from(submapper);
         let outcome = std::panic::catch_unwind(|| {
             let mut rng = XorShift::new(seed);
+            let mut other_run = XorShift::new(!seed);
             let mut original = build(id, submapper, chr);
             for round in 0..ROUNDS {
                 scramble(original.as_mut(), &mut rng);
-                let mut restored = save_and_load(original.as_ref(), id, submapper, chr);
+                let mut restored =
+                    save_and_load(original.as_ref(), id, submapper, chr, &mut other_run);
                 if let Some(diff) = first_difference(original.as_mut(), restored.as_mut()) {
                     return Some(format!("round {round}: {diff}"));
                 }

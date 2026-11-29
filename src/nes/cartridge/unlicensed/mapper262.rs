@@ -582,4 +582,27 @@ mod tests {
             "initialize_ram(Zero) must clear CHR-RAM"
         );
     }
+
+    #[test]
+    fn a_chr_snapshot_of_only_the_own_chr_ram_still_restores_on_a_chr_ram_cart() {
+        // Before nr-5q9j the CHR snapshot held only the board's own 8 KiB.
+        let new_mapper = || {
+            Mapper262::new(MapperContext::new_for_test(
+                262,
+                banked_data(8 * 1024, 8),
+                vec![],
+                NametableLayout::Vertical,
+            ))
+        };
+        let mut mapper = new_mapper();
+        mapper.ex_reg = 0x40;
+        mapper.write_chr(0x0100, 0x77);
+        let legacy = mapper.chr_ram.to_vec();
+
+        let mut restored = new_mapper();
+        restored.ex_reg = 0x40;
+        restored.restore_chr_ram(&legacy);
+
+        assert_eq!(restored.read_chr(0x0100), 0x77);
+    }
 }

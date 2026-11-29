@@ -657,4 +657,20 @@ mod tests {
         let mmc3_snap = mapper.registers_snapshot()[..16].to_vec();
         mapper.restore_registers(&mmc3_snap); // should not panic
     }
+
+    #[test]
+    fn a_snapshot_without_the_mirroring_byte_still_restores() {
+        // A save made before the 4-way mirroring byte was appended.
+        let mut mapper = make_mapper(128, 128);
+        for addr in (0x8000..=0xFFFFu16).step_by(0x0FFF) {
+            mapper.write_prg(addr, (addr >> 8) as u8 | 0x01);
+        }
+        let current = mapper.registers_snapshot();
+        let legacy = &current[..current.len() - 1];
+
+        let mut restored = make_mapper(128, 128);
+        restored.restore_registers(legacy);
+
+        assert_eq!(&restored.registers_snapshot()[..legacy.len()], legacy);
+    }
 }
