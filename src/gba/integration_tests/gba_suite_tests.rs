@@ -80,12 +80,6 @@ fn approved_crc_for_suite_key(key: &str) -> u32 {
     })
 }
 
-fn cached_mgba_timing_diagnostics() -> &'static super::gba_suite_runner::MgbaMemoryDiagnosticResult
-{
-    static RESULT: OnceLock<super::gba_suite_runner::MgbaMemoryDiagnosticResult> = OnceLock::new();
-    RESULT.get_or_init(run_mgba_timing_diagnostics)
-}
-
 fn assert_suite_passes_with_crc(suite: Suite) {
     let suite_label = suite.label();
     let expected_crc32 = approved_crc_for_suite(suite);
@@ -338,7 +332,7 @@ fn gba_mgba_io_read_diagnostics_passes_after_bios_intro() {
 
 #[test]
 fn gba_mgba_timing_diagnostics_passes_every_timing_case() {
-    let result = cached_mgba_timing_diagnostics();
+    let result = run_mgba_timing_diagnostics();
 
     assert_eq!(
         result.total_count,
@@ -359,126 +353,6 @@ fn gba_mgba_timing_diagnostics_passes_every_timing_case() {
         result.failures.is_empty(),
         "mGBA Timing diagnostics reported failures with the embedded BIOS: {:?}\nraw log:\n{}",
         result.failures,
-        result.raw_log
-    );
-}
-
-#[test]
-fn gba_mgba_timing_diagnostics_passes_c_loop_prefetch_cases() {
-    let result = cached_mgba_timing_diagnostics();
-    let c_loop_start = result
-        .raw_log
-        .find("Timing test: C loop")
-        .expect("mGBA Timing log should include the C-loop test section");
-    let c_loop_suffix = &result.raw_log[c_loop_start..];
-    let c_loop_end = c_loop_suffix
-        .find("Timing test: BIOS Division")
-        .unwrap_or(c_loop_suffix.len());
-    let c_loop_log = &c_loop_suffix[..c_loop_end];
-
-    assert!(
-        !c_loop_log.contains("FAIL:"),
-        "mGBA Timing C-loop prefetch cases should pass.\nC-loop log:\n{}",
-        c_loop_log
-    );
-}
-
-#[test]
-fn gba_mgba_timing_diagnostics_passes_trivial_internal_dma_start_cases() {
-    let result = cached_mgba_timing_diagnostics();
-    let failing_cases = [
-        "FAIL: Trivial DMA (16) ARM/IWRAM",
-        "FAIL: Trivial DMA (16) Thumb/IWRAM",
-        "FAIL: Trivial DMA (32) ARM/IWRAM",
-        "FAIL: Trivial DMA (32) Thumb/IWRAM",
-    ];
-
-    for failing_case in failing_cases {
-        assert!(
-            !result.raw_log.contains(failing_case),
-            "mGBA Timing internal DMA start case should pass: {failing_case}\nraw log:\n{}",
-            result.raw_log
-        );
-    }
-}
-
-#[test]
-fn gba_mgba_timing_diagnostics_passes_rom_dma_prefetch_cases() {
-    let result = cached_mgba_timing_diagnostics();
-    let failing_prefixes = [
-        "FAIL: Trivial DMA (16/ROM)",
-        "FAIL: Trivial DMA (16/to ROM)",
-        "FAIL: Trivial DMA (16/ROM to ROM)",
-        "FAIL: Trivial DMA (32/from ROM)",
-        "FAIL: Trivial DMA (32/to ROM)",
-        "FAIL: Trivial DMA (32/ROM to ROM)",
-        "FAIL: Short DMA (16/from ROM)",
-        "FAIL: Short DMA (16/to ROM)",
-        "FAIL: Short DMA (16/ROM to ROM)",
-        "FAIL: Short DMA (32/from ROM)",
-        "FAIL: Short DMA (32/to ROM)",
-        "FAIL: Short DMA (32/ROM to ROM)",
-    ];
-
-    for failing_prefix in failing_prefixes {
-        assert!(
-            !result.raw_log.contains(failing_prefix),
-            "mGBA Timing ROM-DMA prefetch case should pass: {failing_prefix}\nraw log:\n{}",
-            result.raw_log
-        );
-    }
-}
-
-#[test]
-fn gba_mgba_timing_diagnostics_passes_bios_division_cases() {
-    let result = cached_mgba_timing_diagnostics();
-    let failing_prefixes = ["FAIL: BIOS Division ", "FAIL: BIOS Division 2 "];
-
-    for failing_prefix in failing_prefixes {
-        assert!(
-            !result.raw_log.contains(failing_prefix),
-            "mGBA Timing BIOS division case should pass: {failing_prefix}\nraw log:\n{}",
-            result.raw_log
-        );
-    }
-}
-
-#[test]
-fn gba_mgba_timing_diagnostics_passes_bios_sqrt_cases() {
-    let result = cached_mgba_timing_diagnostics();
-    let failing_prefixes = [
-        "FAIL: BIOS Sqrt ",
-        "FAIL: BIOS Sqrt 2 ",
-        "FAIL: BIOS Sqrt 3 ",
-    ];
-
-    for failing_prefix in failing_prefixes {
-        assert!(
-            !result.raw_log.contains(failing_prefix),
-            "mGBA Timing BIOS sqrt case should pass: {failing_prefix}\nraw log:\n{}",
-            result.raw_log
-        );
-    }
-}
-
-#[test]
-fn gba_mgba_timing_diagnostics_passes_bios_arctan_cases() {
-    let result = cached_mgba_timing_diagnostics();
-
-    assert!(
-        !result.raw_log.contains("FAIL: BIOS ArcTan "),
-        "mGBA Timing BIOS ArcTan case should pass.\nraw log:\n{}",
-        result.raw_log
-    );
-}
-
-#[test]
-fn gba_mgba_timing_diagnostics_passes_bios_cpuset_cases() {
-    let result = cached_mgba_timing_diagnostics();
-
-    assert!(
-        !result.raw_log.contains("FAIL: CpuSet "),
-        "mGBA Timing BIOS CpuSet/CpuFastSet case should pass.\nraw log:\n{}",
         result.raw_log
     );
 }
