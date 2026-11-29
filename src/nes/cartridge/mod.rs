@@ -24,6 +24,8 @@ mod mapper;
 mod mapper_templates;
 mod rom_db;
 #[cfg(test)]
+mod save_state_round_trip_tests;
+#[cfg(test)]
 pub mod test_helpers;
 
 // Re-export sub-module internals used by cross-module references
