@@ -1328,6 +1328,23 @@ mod tests {
             (dir, rom)
         }
 
+        /// One scripted recording, made once and shared: the bytes of its `.autorun` file.
+        fn shared_recording() -> &'static [u8] {
+            static RECORDING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+            RECORDING.get_or_init(|| {
+                let (_dir, rom) = rom_in_tempdir();
+                record(&rom);
+                std::fs::read(autorun_path_for_rom(&rom)).expect("read recording")
+            })
+        }
+
+        /// A fresh directory holding the ROM and a copy of the shared recording beside it.
+        fn recorded_rom_in_tempdir() -> (tempfile::TempDir, PathBuf) {
+            let (dir, rom) = rom_in_tempdir();
+            std::fs::write(autorun_path_for_rom(&rom), shared_recording()).expect("copy recording");
+            (dir, rom)
+        }
+
         fn event_loop_for(rom: &Path, headless: bool) -> NativeEventLoop {
             let mut config = Config::default();
             config.gba.bios_path = Some("embedded".to_string());
@@ -1393,8 +1410,7 @@ mod tests {
 
         #[test]
         fn gba_recording_keeps_l_and_r() {
-            let (_dir, rom) = rom_in_tempdir();
-            record(&rom);
+            let (_dir, rom) = recorded_rom_in_tempdir();
             let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
             assert_eq!(file.frames.len(), FRAMES as usize);
             assert_eq!(file.frames[120].player2, 0b01, "L held on frame 120");
@@ -1410,9 +1426,32 @@ mod tests {
         }
 
         #[test]
+        fn gba_playback_presses_l_and_r_again() {
+            let (_dir, rom) = recorded_rom_in_tempdir();
+            let mut lp = event_loop_for(&rom, false);
+            lp.init_autorun(
+                AutorunMode::Playback,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("init playback");
+            // Frames 0..=120 played: the input on the pad is frame 120's, where L is held.
+            for _ in 0..=120 {
+                lp.run_frame();
+            }
+            assert_eq!(lp.console.get_joypad_button_states(2), 0b01, "L held again");
+            for _ in 121..=220 {
+                lp.run_frame();
+            }
+            assert_eq!(lp.console.get_joypad_button_states(2), 0b10, "R held again");
+        }
+
+        #[test]
         fn gba_recording_replays_headless_with_checkpoints() {
-            let (_dir, rom) = rom_in_tempdir();
-            record(&rom);
+            let (_dir, rom) = recorded_rom_in_tempdir();
             assert_eq!(
                 play_headless(&rom, None),
                 Err("AUTORUN_EXIT:0".to_string()),
@@ -1422,8 +1461,7 @@ mod tests {
 
         #[test]
         fn gba_recording_replays_headless_from_checkpoint() {
-            let (_dir, rom) = rom_in_tempdir();
-            record(&rom);
+            let (_dir, rom) = recorded_rom_in_tempdir();
             assert_eq!(
                 play_headless(&rom, Some(1)),
                 Err("AUTORUN_EXIT:0".to_string()),
@@ -1433,8 +1471,7 @@ mod tests {
 
         #[test]
         fn gba_recording_extends_from_its_checkpoints() {
-            let (_dir, rom) = rom_in_tempdir();
-            record(&rom);
+            let (_dir, rom) = recorded_rom_in_tempdir();
             let mut lp = event_loop_for(&rom, false);
             lp.init_autorun(
                 AutorunMode::Record,
