@@ -222,10 +222,10 @@ impl<E: Emulator> WebConsole<E> {
     }
 
     /// A run's checkpoint state as it is stored: the core's save state, deflated when this
-    /// console packs its states.
+    /// console packs its states. An empty state (no game) stays empty, so it names no console.
     fn checkpoint_state(&self) -> Vec<u8> {
         let state = self.core.save_state_bytes().unwrap_or_default();
-        if self.pack_states {
+        if self.pack_states && !state.is_empty() {
             pack_state(&state)
         } else {
             state
@@ -318,15 +318,20 @@ impl<E: Emulator> WebConsole<E> {
         // An empty state (a recording stopped with no game) names no console.
         // Any console replays a packed state: a plain one passes through unchanged.
         let restore = restore.map(|saved| unpack_state(&saved)).transpose()?;
-        if let Some(saved) = restore
-            .clone()
-            .or(state
+        // The run's last state is read only when no checkpoint is restored.
+        let last = match restore {
+            Some(_) => None,
+            None => state
                 .last_checkpoint_state()
                 .map(unpack_state)
-                .transpose()?)
+                .transpose()?,
+        };
+        if let Some(saved) = restore
+            .as_deref()
+            .or(last.as_deref())
             .filter(|saved| !saved.is_empty())
         {
-            self.core.power_on_as_saved_in(&saved)?;
+            self.core.power_on_as_saved_in(saved)?;
         }
         if let Some(state_bytes) = restore {
             // A restored state holds the run's pads, not the player's: keep the player's.
@@ -1385,7 +1390,8 @@ mod tests {
     const GBA_A: u8 = 0;
     const GBA_L: u8 = 8;
     const GBA_R: u8 = 9;
-    const GBA_FRAMES: usize = 650;
+    /// Just over two checkpoint intervals: two interval checkpoints and a final one.
+    const GBA_FRAMES: usize = 610;
 
     fn web_gba() -> WebConsole<crate::gba::Gba> {
         let app_context = Rc::new(RefCell::new(
@@ -1508,5 +1514,34 @@ mod tests {
         let (mismatches, verified) = replay_gba_to_the_end(&mut web);
         assert_eq!(mismatches, 0);
         assert!(verified >= 2, "{verified} checkpoints compared");
+    }
+
+    /// A run of one interval checkpoint and a final one, with checkpoint 0's state packed and
+    /// the final one's `last` (a damaged packed state, say).
+    fn run_with_packed_first_checkpoint(last: &[u8]) -> Vec<u8> {
+        let mut run: serde_json::Value =
+            serde_json::from_slice(&record(CHECKPOINT_INTERVAL_FRAMES as usize + 7)).expect("json");
+        let first = checkpoint_state(&serde_json::to_vec(&run).unwrap(), 0);
+        run["checkpoints"][0]["state_bytes"] = serde_json::json!(pack_state(&first));
+        run["checkpoints"][1]["state_bytes"] = serde_json::json!(last);
+        serde_json::to_vec(&run).expect("json")
+    }
+
+    #[test]
+    fn a_replay_from_a_packed_checkpoint_does_not_read_a_damaged_last_one() {
+        let run = run_with_packed_first_checkpoint(b"NSZ1\x00");
+        let mut web = loaded_fake();
+        web.load_autorun_playback(&run, Some(0), false)
+            .expect("checkpoint 0 is intact");
+        let first = unpack_state(&checkpoint_state(&run, 0)).expect("unpacks");
+        assert_eq!(web.core().save_state_bytes().expect("saves"), first);
+    }
+
+    #[test]
+    fn a_replay_from_a_damaged_packed_checkpoint_is_refused_and_arms_nothing() {
+        let run = run_with_packed_first_checkpoint(b"NSZ1\x00");
+        let mut web = loaded_fake();
+        assert!(web.load_autorun_playback(&run, Some(1), false).is_err());
+        assert!(!web.is_autorun_active());
     }
 }
