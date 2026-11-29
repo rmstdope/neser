@@ -8,7 +8,7 @@
 
 **Cost.** A second build round and a navigator question after review. Two follow-up beads were filed: nr-qyim (the desktop reads packed states) and nr-thfz.
 
-**Prevent by.** `produce-bead`, *The plan*, *Validation*: when a bead carries an existing per-frame or per-checkpoint format to a new system, the plan names one measured unit size (one checkpoint, one frame) for that system, and a test pins a bound on it. This bead's version is `a_gba_run_keeps_its_checkpoint_states_small` in `src/frontends/web/wasm_gba.rs`.
+**Prevent by.** `produce-bead`, *The plan*, *Validation*: when a bead carries an existing per-frame or per-checkpoint format to a new system, the plan names one measured unit size (one checkpoint, one frame) for that system, and a test pins a bound on it. This bead's version is `a_gba_run_keeps_its_checkpoint_states_small` in `src/frontends/web/web_console.rs`.
 
 **Seen before.** Not in `docs/retrospectives/`. nr-zdy.4 hit a different cost of GB state size (a wasm stack overflow when parsing).
 
