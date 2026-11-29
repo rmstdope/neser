@@ -351,7 +351,7 @@ test.describe("Play together", () => {
         await waitForRunningState(host);
     });
 
-    test("Given two players playing together, then the controls that would make the games differ are greyed with their reason, and the Keys and controls panel says which player each is", async ({
+    test("Given two players playing together, then the controls that would make the games differ are greyed with their reason, the Keys and controls panel says which player each is, and when the joiner closes their page the host's game stops and says they left", async ({
         page: host,
         browser
     }) => {
@@ -374,6 +374,10 @@ test.describe("Play together", () => {
         await expect(host.locator(".netplay-screen")).toContainText("The other player is in Keys and controls.", { timeout: CONNECT_TIMEOUT_MS });
         await joiner.keyboard.press("Escape");
         await bothCount(host, joiner, "Resuming", "Resuming");
+
+        await joiner.close();
+        await expect(endedScreen(host)).toContainText("The other player left.", { timeout: CONNECT_TIMEOUT_MS });
+        await expect(host.locator("#netplay-open")).toHaveText("Disconnected");
     });
 
     test("Given two players playing together, when either pauses, resets, opens Settings or ends it, then both games do so and each is told who did", async ({
@@ -425,18 +429,6 @@ test.describe("Play together", () => {
         await host.keyboard.press("Space");
         await waitForRunningState(host);
         await expect(host.locator(".netplay-screen")).toHaveCount(0);
-    });
-
-    test("Given two players playing together, when one closes their page, then the other's game stops and says they left", async ({
-        page: host,
-        browser
-    }) => {
-        // Two browsers connect, count down and play through several shared steps.
-        test.slow();
-        const joiner = await startPlaying(host, browser);
-        await joiner.close();
-        await expect(endedScreen(host)).toContainText("The other player left.", { timeout: CONNECT_TIMEOUT_MS });
-        await expect(host.locator("#netplay-open")).toHaveText("Disconnected");
     });
 
     test("Given two players playing together, when their games stop matching, then both stop under the resync screen, count Resynced and play on", async ({
