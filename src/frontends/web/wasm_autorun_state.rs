@@ -43,7 +43,7 @@ impl WasmAutorunState {
     /// Create a playback state from serialized [`AutorunFile`] bytes.
     ///
     /// Returns `(state, pending_restore)` where `pending_restore` is `Some(state_bytes)` when
-    /// the caller must restore the NES state before starting emulation (checkpoint seek or
+    /// the caller must restore the core's state before starting emulation (checkpoint seek or
     /// extend mode).
     ///
     /// # Parameters

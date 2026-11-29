@@ -9,10 +9,8 @@ use crate::nes::frontend_toasts::{
 };
 use crate::nes::input::{Button, ControllerType, SnesButton};
 use crate::platform::app_context::{AppContext, SharedAppContext};
-use crate::platform::autorun::crc32;
 use crate::platform::frontend_toasts::gamepad_init_toast_message as shared_gamepad_init_toast_message;
 use crate::platform::rom_extensions::{ROM_EXTENSIONS, console_key};
-use crate::wasm_autorun::WasmAutorunState;
 use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,12 +25,6 @@ pub struct WasmNes {
     debugger_paused: bool,
     /// Stateful debugger view state for disassembly window persistence.
     debugger_view_state: DebuggerViewState,
-    /// Current autorun recording or playback state.
-    autorun_state: Option<WasmAutorunState>,
-    /// Bitmask of currently pressed buttons on controller 1 (for autorun recording).
-    controller1_buttons: u8,
-    /// Bitmask of currently pressed buttons on controller 2 (for autorun recording).
-    controller2_buttons: u8,
     /// Pre-allocated RGBA frame buffer; reused every frame to avoid per-frame heap allocation.
     frame_rgba_buffer: Vec<u8>,
 }
@@ -47,11 +39,13 @@ impl Default for WasmNes {
 
 #[wasm_bindgen]
 impl WasmNes {
+    /// Runs one frame, unless the debugger holds the game: a held frame is neither run nor
+    /// replayed nor recorded.
     fn run_until_frame_ready(&mut self) {
         if self.debugger_paused {
             return;
         }
-        self.web.core_mut().run_one_frame();
+        self.web.run_frame_with(|nes| nes.run_one_frame());
     }
 
     fn overscan(&self) -> (u32, u32) {
@@ -72,9 +66,6 @@ impl WasmNes {
             app_context,
             debugger_paused: false,
             debugger_view_state: DebuggerViewState::default(),
-            autorun_state: None,
-            controller1_buttons: 0,
-            controller2_buttons: 0,
             frame_rgba_buffer: Vec::new(),
         }
     }
@@ -192,248 +183,15 @@ impl WasmNes {
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
 
-        // ── Autorun pre-frame: extract pre-recorded input (borrow dropped before injection) ──
-        if let Some(ref mut state) = self.autorun_state {
-            state.begin_frame();
-        }
-        let prerecorded = if let Some(ref mut state) = self.autorun_state {
-            if state.is_replaying() {
-                state.next_playback_frame()
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        if let Some(frame) = prerecorded {
-            // Borrow is released now; we can call self methods freely.
-            self.inject_autorun_buttons(frame.player1, frame.player2);
-        }
-
         self.run_until_frame_ready();
-
-        if self.autorun_state.is_some() {
-            // Autorun path: compute CRC from RGB for compatibility with existing recordings.
-            let rgb = self.web.core().get_screen_buffer().cropped_snapshot(h, v);
-            let screen_crc = crc32(&rgb);
-
-            // ── Autorun post-frame: record or verify ─────────────────────────────────────────
-            // Phase 1: record the frame or check the CRC; capture whether a checkpoint is needed.
-            let needs_checkpoint = if let Some(ref mut state) = self.autorun_state {
-                if state.should_record_frame() {
-                    let p1 = self.controller1_buttons;
-                    let p2 = self.controller2_buttons;
-                    state.record_frame(p1, p2)
-                } else {
-                    state.check_playback_checkpoint(screen_crc);
-                    false
-                }
-            } else {
-                false
-            };
-
-            // Phase 2: if a checkpoint is needed, gather NES state and store it.
-            if needs_checkpoint {
-                let state_bytes = self.web.core().save_state().to_bytes().unwrap_or_default();
-                if let Some(ref mut state) = self.autorun_state {
-                    state.record_checkpoint(screen_crc, state_bytes);
-                }
-            }
-
-            // Fill pre-alloc buffer from the already-computed RGB snapshot.
-            Self::fill_rgba_buffer_from_rgb(&rgb, &mut self.frame_rgba_buffer);
-        } else {
-            // Fast path: write crop + RGB→RGBA directly into the pre-alloc buffer.
-            // No intermediate Vec is allocated.
-            self.web.core().get_screen_buffer().write_cropped_rgba_into(
-                h,
-                v,
-                &mut self.frame_rgba_buffer,
-            );
-        }
+        self.web.core().get_screen_buffer().write_cropped_rgba_into(
+            h,
+            v,
+            &mut self.frame_rgba_buffer,
+        );
 
         // SAFETY: see doc comment on this function.
         unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) }
-    }
-
-    /// Fill `out` with RGBA8888 data derived from a packed RGB888 slice.
-    /// `out` is resized to `rgb.len() / 3 * 4` bytes.  Alpha is always `0xFF`.
-    fn fill_rgba_buffer_from_rgb(rgb: &[u8], out: &mut Vec<u8>) {
-        let pixel_count = rgb.len() / 3;
-        let required = pixel_count * 4;
-        if out.len() != required {
-            out.resize(required, 0xFF);
-        }
-        for i in 0..pixel_count {
-            let src = i * 3;
-            let dst = i * 4;
-            out[dst] = rgb[src];
-            out[dst + 1] = rgb[src + 1];
-            out[dst + 2] = rgb[src + 2];
-            out[dst + 3] = 0xFF;
-        }
-    }
-
-    /// Inject controller buttons directly into the NES without affecting tracking bitmasks.
-    fn inject_autorun_buttons(&mut self, controller1: u8, controller2: u8) {
-        for bit in 0..8u8 {
-            let btn = match bit {
-                0 => Button::A,
-                1 => Button::B,
-                2 => Button::Select,
-                3 => Button::Start,
-                4 => Button::Up,
-                5 => Button::Down,
-                6 => Button::Left,
-                _ => Button::Right,
-            };
-            self.web
-                .core_mut()
-                .set_button(1, btn, controller1 & (1 << bit) != 0);
-            self.web
-                .core_mut()
-                .set_button(2, btn, controller2 & (1 << bit) != 0);
-        }
-    }
-
-    /// Start autorun recording mode.
-    ///
-    /// Call before `load_rom`.  Every subsequent frame rendered by `render_frame_rgba`
-    /// will be recorded.  Retrieve the recording with `stop_autorun`.
-    #[wasm_bindgen]
-    pub fn start_autorun_recording(&mut self) {
-        self.autorun_state = Some(WasmAutorunState::new_recording());
-    }
-
-    /// Load an autorun file for playback (or extend-recording).
-    ///
-    /// # Arguments
-    /// * `bytes`          – JSON-serialized AutorunFile bytes.
-    /// * `checkpoint_idx` – 0-based checkpoint to seek to, or -1 for "from beginning".
-    /// * `extend`         – `true` to play back and then continue recording.
-    ///
-    /// Returns the save-state bytes that the caller must restore before running the
-    /// first frame.  Returns an empty slice when no restore is needed.
-    #[wasm_bindgen]
-    pub fn load_autorun_playback(
-        &mut self,
-        bytes: &[u8],
-        checkpoint_idx: i32,
-        extend: bool,
-    ) -> Result<Vec<u8>, JsValue> {
-        let cp_idx = if checkpoint_idx < 0 {
-            None
-        } else {
-            Some(checkpoint_idx as u32)
-        };
-        let (state, pending) = WasmAutorunState::new_playback(bytes, cp_idx, extend)
-            .map_err(|e| JsValue::from_str(&e))?;
-        self.autorun_state = Some(state);
-        Ok(pending.unwrap_or_default())
-    }
-
-    /// Finalize autorun recording and return the serialized file bytes.
-    ///
-    /// Appends a final checkpoint with the current screen CRC and emulator state,
-    /// then clears the autorun state.  The returned bytes can be offered to the user
-    /// as a browser download.
-    ///
-    /// Returns an empty `Vec` if no recording is active.
-    #[wasm_bindgen]
-    pub fn stop_autorun(&mut self) -> Vec<u8> {
-        if self
-            .autorun_state
-            .as_ref()
-            .map(|s| !s.is_recording())
-            .unwrap_or(true)
-        {
-            self.autorun_state = None;
-            return Vec::new();
-        }
-        // Compute screen CRC and save state before borrowing autorun_state mutably.
-        let screen_crc = {
-            let (h, v) = self.overscan();
-            let rgb = self.web.core().get_screen_buffer().cropped_snapshot(h, v);
-            crc32(&rgb)
-        };
-        let save_state_bytes = self.web.core().save_state().to_bytes().unwrap_or_default();
-        let bytes = if let Some(ref mut state) = self.autorun_state {
-            state.finalize_recording(screen_crc, save_state_bytes)
-        } else {
-            Vec::new()
-        };
-        self.autorun_state = None;
-        bytes
-    }
-
-    /// Clear any active autorun state without finalizing a recording.
-    #[wasm_bindgen]
-    pub fn clear_autorun(&mut self) {
-        self.autorun_state = None;
-    }
-
-    /// Returns `true` if an autorun (recording or playback) is currently active.
-    #[wasm_bindgen]
-    pub fn is_autorun_active(&self) -> bool {
-        self.autorun_state.is_some()
-    }
-
-    /// Returns `true` if the emulator is currently recording an autorun.
-    #[wasm_bindgen]
-    pub fn autorun_is_recording(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_recording())
-            .unwrap_or(false)
-    }
-
-    /// Returns `true` if the emulator is currently playing back an autorun.
-    #[wasm_bindgen]
-    pub fn autorun_is_playback(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_playback())
-            .unwrap_or(false)
-    }
-
-    /// Returns `true` when pure playback has exhausted all recorded frames.
-    ///
-    /// The JavaScript layer should call this after each `render_frame_rgba` and
-    /// stop emulation when it returns `true`.
-    #[wasm_bindgen]
-    pub fn autorun_playback_finished(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_playback_finished())
-            .unwrap_or(false)
-    }
-
-    /// Returns `true` while the run's own input is being played: pure playback, or an
-    /// extend still inside the recorded part. The web Record chip says Replaying exactly then.
-    #[wasm_bindgen]
-    pub fn autorun_is_replaying(&self) -> bool {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.is_replaying())
-            .unwrap_or(false)
-    }
-
-    /// Frames of the run played or recorded so far, in any mode (0 with no run).
-    #[wasm_bindgen]
-    pub fn autorun_frame_index(&self) -> u32 {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.current_frame_index() as u32)
-            .unwrap_or(0)
-    }
-
-    /// The run's length in frames: what was recorded so far, or the loaded run's length.
-    #[wasm_bindgen]
-    pub fn autorun_total_frames(&self) -> u32 {
-        self.autorun_state
-            .as_ref()
-            .map(|s| s.total_frames() as u32)
-            .unwrap_or(0)
     }
 
     /// Returns the display width in pixels after overscan removal.
@@ -472,18 +230,6 @@ impl WasmNes {
         self.web
             .core_mut()
             .set_button(controller, nes_button, pressed);
-
-        // Track button state bitmask for autorun recording
-        let bitmask = match controller {
-            1 => &mut self.controller1_buttons,
-            2 => &mut self.controller2_buttons,
-            _ => return,
-        };
-        if pressed {
-            *bitmask |= 1 << button;
-        } else {
-            *bitmask &= !(1 << button);
-        }
     }
 
     /// Insert a coin into VS System coin slot 0 or 1: the coin line pulses for four
