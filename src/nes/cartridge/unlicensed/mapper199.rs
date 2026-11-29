@@ -208,15 +208,27 @@ impl Mapper for Mapper199 {
         let mut snap = self.inner.registers_snapshot();
         snap.extend_from_slice(&self.ex_regs);
         snap.extend_from_slice(&self.chr_ram);
+        // The 4-way mirroring set by $A000, which the MMC3's own H/V bit cannot hold.
+        snap.push(self.inner.base.mirroring().to_snapshot_byte());
         snap
     }
 
     fn restore_registers(&mut self, data: &[u8]) {
         const EX_REGS_LEN: usize = 4;
         const EXTRA_LEN: usize = EX_REGS_LEN + CHR_RAM_SIZE;
-        let min_expected_len = self.inner.registers_snapshot().len() + EXTRA_LEN;
+        let mmc3_len = self.inner.registers_snapshot().len();
+        let min_expected_len = mmc3_len + EXTRA_LEN;
 
-        if data.len() >= min_expected_len {
+        if data.len() == min_expected_len + 1 {
+            let (mmc3_data, rest) = data.split_at(mmc3_len);
+            self.inner.restore_registers(mmc3_data);
+            self.ex_regs.copy_from_slice(&rest[..EX_REGS_LEN]);
+            self.chr_ram.copy_from_slice(&rest[EX_REGS_LEN..EXTRA_LEN]);
+            self.inner
+                .base
+                .set_mirroring(NametableLayout::from_snapshot_byte(rest[EXTRA_LEN]));
+        } else if data.len() >= min_expected_len {
+            // A snapshot made before the 4-way mirroring byte was appended.
             let (mmc3_data, rest) = data.split_at(data.len() - EXTRA_LEN);
             self.inner.restore_registers(mmc3_data);
             self.ex_regs.copy_from_slice(&rest[..EX_REGS_LEN]);

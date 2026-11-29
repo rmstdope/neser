@@ -233,8 +233,11 @@ impl Mapper for Mapper35 {
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {
+        // 0=Vertical, 1=Horizontal (the original encoding), 2/3=single-screen lower/upper.
         let mirror_byte = match self.base.mirroring() {
             NametableLayout::Horizontal => 1u8,
+            NametableLayout::SingleScreen | NametableLayout::SingleScreenLower => 2,
+            NametableLayout::SingleScreenUpper => 3,
             _ => 0u8,
         };
         let flags = (self.irq_enabled as u8) | ((self.irq_pending as u8) << 1);
@@ -254,7 +257,12 @@ impl Mapper for Mapper35 {
         if data.len() < 17 {
             return;
         }
-        self.base.set_mirroring_hv(data[0] != 0);
+        self.base.set_mirroring(match data[0] {
+            1 => NametableLayout::Horizontal,
+            2 => NametableLayout::SingleScreenLower,
+            3 => NametableLayout::SingleScreenUpper,
+            _ => NametableLayout::Vertical,
+        });
         let flags = data[1];
         self.irq_enabled = (flags & 1) != 0;
         self.irq_pending = (flags & 2) != 0;

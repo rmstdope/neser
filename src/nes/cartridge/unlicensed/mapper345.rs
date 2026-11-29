@@ -93,8 +93,10 @@ impl Mapper345 {
         self.mmc3.mapped_chr_1k_bank(addr) & 0x07
     }
 
+    /// The MMC3-compatible registers decode with mask $E001 (NESdev, NES 2.0 Mapper 345), so
+    /// every even address in $A000-$BFFF sets the MMC3 mirroring this board remembers.
     fn is_mmc3_mirroring_write(addr: u16) -> bool {
-        (addr & 0xF001) == 0xA000
+        (addr & 0xE001) == 0xA000
     }
 }
 
@@ -316,7 +318,8 @@ mod tests {
     }
 
     #[test]
-    fn non_a000_writes_do_not_change_cached_mmc3_mirroring_state() {
+    fn even_b000_write_sets_the_mmc3_mirroring_like_a000() {
+        // NESdev: the MMC3-compatible registers decode with mask $E001.
         let mut mapper = make_mapper();
 
         assert_eq!(mapper.get_mirroring(), NametableLayout::Vertical);
@@ -325,6 +328,14 @@ mod tests {
         mapper.write_prg(0x6000, 0x20);
         assert_eq!(mapper.get_mirroring(), NametableLayout::SingleScreenLower);
 
+        mapper.write_prg(0x6000, 0x00);
+        assert_eq!(mapper.get_mirroring(), NametableLayout::Horizontal);
+    }
+
+    #[test]
+    fn odd_b001_write_does_not_change_the_mmc3_mirroring() {
+        let mut mapper = make_mapper();
+        mapper.write_prg(0xB001, 0x01);
         mapper.write_prg(0x6000, 0x00);
         assert_eq!(mapper.get_mirroring(), NametableLayout::Vertical);
     }

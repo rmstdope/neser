@@ -240,6 +240,7 @@ impl Mapper for Mapper284 {
         for nt in 0..2 {
             v.extend_from_slice(&self.ext_attr[nt]);
         }
+        v.push(self.base.mirroring().to_snapshot_byte());
         v
     }
 
@@ -263,6 +264,10 @@ impl Mapper for Mapper284 {
             self.ext_attr[0].copy_from_slice(&data[HEADER..HEADER + EXT_ATTR_LEN]);
             self.ext_attr[1]
                 .copy_from_slice(&data[HEADER + EXT_ATTR_LEN..HEADER + EXT_ATTR_LEN * 2]);
+        }
+        if let Some(&mirroring) = data.get(HEADER + EXT_ATTR_LEN * 2) {
+            self.base
+                .set_mirroring(NametableLayout::from_snapshot_byte(mirroring));
         }
         self.apply_banking();
     }

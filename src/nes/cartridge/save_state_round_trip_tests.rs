@@ -101,7 +101,9 @@ fn save_and_load(original: &dyn Mapper, id: u16, submapper: u8, chr: Chr) -> Box
 /// The first observable difference between the two mappers, read in lockstep so a read
 /// with side effects (a CHR latch, a status clear) happens identically to both.
 fn first_difference(a: &mut dyn Mapper, b: &mut dyn Mapper) -> Option<String> {
-    if a.get_mirroring() != b.get_mirroring() {
+    // The PPU lays `SingleScreen` and `SingleScreenLower` out identically, and the snapshot
+    // byte encodes them the same, so compare mirroring as that byte.
+    if a.get_mirroring().to_snapshot_byte() != b.get_mirroring().to_snapshot_byte() {
         return Some(format!(
             "mirroring {:?} != {:?}",
             a.get_mirroring(),
