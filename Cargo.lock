@@ -2943,6 +2943,7 @@ dependencies = [
  "image",
  "js-sys",
  "librashader",
+ "miniz_oxide",
  "nosleep",
  "num_enum",
  "png 0.17.16",

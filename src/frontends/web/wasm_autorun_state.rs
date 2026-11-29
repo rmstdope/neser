@@ -1,4 +1,5 @@
 use crate::platform::autorun::AutorunMode;
+use crate::platform::autorun::unpack_state;
 use crate::platform::autorun::{
     AUTORUN_VERSION, AutorunCheckpoint, AutorunFile, AutorunFileV2, AutorunFileV3OnDisk,
     AutorunFileV3Ser, AutorunFrame, CHECKPOINT_INTERVAL_FRAMES, decode_rle_frames,
@@ -126,7 +127,7 @@ impl WasmAutorunState {
         Ok((
             cp.frame_index as usize + 1,
             cp_idx + 1,
-            Some(cp.state_bytes.clone()),
+            Some(unpack_state(&cp.state_bytes)?),
         ))
     }
 
@@ -274,9 +275,10 @@ pub fn recorded_system(bytes: &[u8]) -> Option<SystemType> {
         .iter()
         .map(|cp| cp.state_bytes.as_slice())
         .find(|state| !state.is_empty())?;
-    if crate::nes::console::SaveState::from_bytes(state).is_ok() {
+    let state = unpack_state(state).ok()?;
+    if crate::nes::console::SaveState::from_bytes(&state).is_ok() {
         Some(SystemType::Nes)
-    } else if crate::gba::console::save_state::GbaSaveState::from_bytes(state).is_ok() {
+    } else if crate::gba::console::save_state::GbaSaveState::from_bytes(&state).is_ok() {
         Some(SystemType::Gba)
     } else {
         None

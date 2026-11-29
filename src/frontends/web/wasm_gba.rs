@@ -1,5 +1,6 @@
 use crate::gba::Gba;
 use crate::platform::app_context::{AppContext, SharedAppContext};
+use crate::platform::autorun::pack_state;
 use crate::platform::emulator::Emulator;
 use crate::wasm_autorun::{
     WasmAutorunState, gba_buttons_from_frame, gba_frame_from_buttons, wasm_autorun_status_bindings,
@@ -47,6 +48,13 @@ impl WasmGba {
         }
     }
 
+    /// A checkpoint's state, packed: a GBA state is megabytes of JSON (nr-gghl.2).
+    fn checkpoint_state(core: &Gba) -> Vec<u8> {
+        core.save_state_bytes()
+            .map(|state| pack_state(&state))
+            .unwrap_or_default()
+    }
+
     /// Runs one frame with the run around it: a replayed frame's buttons go on the pad first,
     /// and afterwards the frame is recorded, or its checkpoint checked, as the NES does.
     fn step_frame(&mut self) {
@@ -82,7 +90,7 @@ impl WasmGba {
         if state.should_record_frame() {
             let (player1, player2) = gba_frame_from_buttons(self.buttons);
             if state.record_frame(player1, player2) {
-                state.record_checkpoint(screen_crc, core.save_state_bytes().unwrap_or_default());
+                state.record_checkpoint(screen_crc, Self::checkpoint_state(core));
             }
         } else {
             state.check_playback_checkpoint(screen_crc);
@@ -293,10 +301,7 @@ impl WasmGba {
             return Vec::new();
         }
         let core = self.web.core();
-        state.finalize_recording(
-            core.screen_crc32(),
-            core.save_state_bytes().unwrap_or_default(),
-        )
+        state.finalize_recording(core.screen_crc32(), Self::checkpoint_state(core))
     }
 
     /// Restore a save state, such as a run's checkpoint.
@@ -424,6 +429,12 @@ mod tests {
             recorded_system(recording()),
             Some(crate::platform::emulator::SystemType::Gba)
         );
+    }
+
+    #[test]
+    fn a_gba_run_keeps_its_checkpoint_states_small() {
+        // Unpacked, each GBA checkpoint was about 17.7 MB of JSON (review of PR #3418).
+        assert!(recording().len() < 3_000_000, "{} bytes", recording().len());
     }
 
     #[test]

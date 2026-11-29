@@ -167,6 +167,34 @@ pub fn trim_recording(file: &mut AutorunFile, n: usize) {
     file.frames.truncate(frame_limit);
 }
 
+/// Prefix of a checkpoint state stored deflated. A plain state is JSON and starts with `{`, so the
+/// two never collide, and a run may hold either.
+pub const PACKED_STATE_MAGIC: &[u8; 4] = b"NSZ1";
+
+/// The largest state [`unpack_state`] will inflate, so a damaged or hostile run cannot exhaust
+/// memory; a GBA state is about 5 MB of JSON.
+const MAX_UNPACKED_STATE: usize = 64 * 1024 * 1024;
+
+/// A checkpoint state deflated behind [`PACKED_STATE_MAGIC`]: a GBA state is megabytes of JSON,
+/// mostly zeros, and a run keeps one every five seconds (nr-gghl.2). The fast level keeps the
+/// pause at each checkpoint short.
+pub fn pack_state(state: &[u8]) -> Vec<u8> {
+    let mut packed = PACKED_STATE_MAGIC.to_vec();
+    packed.extend(miniz_oxide::deflate::compress_to_vec(state, 1));
+    packed
+}
+
+/// The state a checkpoint holds, inflated if it was packed by [`pack_state`], else as it is.
+pub fn unpack_state(state: &[u8]) -> Result<Vec<u8>, String> {
+    match state.strip_prefix(PACKED_STATE_MAGIC.as_slice()) {
+        Some(packed) => {
+            miniz_oxide::inflate::decompress_to_vec_with_limit(packed, MAX_UNPACKED_STATE)
+                .map_err(|e| format!("Failed to unpack checkpoint state: {e:?}"))
+        }
+        None => Ok(state.to_vec()),
+    }
+}
+
 /// Magic header bytes that identify a binary autorun file.
 pub const BINARY_MAGIC: &[u8; 6] = b"NESRA3";
 
@@ -828,5 +856,39 @@ mod tests {
             "converted file should no longer have binary magic"
         );
         assert_eq!(raw[0], b'{', "converted file should start with JSON object");
+    }
+
+    // ── packed checkpoint states (nr-gghl.2) ────────────────────────────────
+
+    #[test]
+    fn a_packed_state_unpacks_to_the_same_bytes_and_is_much_smaller() {
+        let mut state = br#"{"ewram":["#.to_vec();
+        state.extend(std::iter::repeat_n(b"0,".as_slice(), 100_000).flatten());
+        state.extend_from_slice(b"0]}");
+        let packed = pack_state(&state);
+        assert!(packed.starts_with(PACKED_STATE_MAGIC));
+        assert!(
+            packed.len() * 20 < state.len(),
+            "{} of {}",
+            packed.len(),
+            state.len()
+        );
+        assert_eq!(unpack_state(&packed).unwrap(), state);
+    }
+
+    #[test]
+    fn a_plain_state_unpacks_as_itself() {
+        assert_eq!(
+            unpack_state(br#"{"version":1}"#).unwrap(),
+            br#"{"version":1}"#
+        );
+        assert!(unpack_state(b"").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_packed_state_is_an_error() {
+        let mut packed = pack_state(b"{\"a\":1}");
+        packed.truncate(PACKED_STATE_MAGIC.len() + 1);
+        assert!(unpack_state(&packed).is_err());
     }
 }
