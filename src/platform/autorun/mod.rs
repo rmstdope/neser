@@ -1,4 +1,6 @@
-pub use recalculate::recalculate_console_checkpoint_crcs;
+pub use replay::{
+    recalculate_console_checkpoint_crcs, recalculate_rom_checkpoint_crcs, replay_checkpoint_crcs,
+};
 #[allow(unused_imports)] // Used by autorun features
 pub use types::{
     AUTORUN_VERSION, AutorunCheckpoint, AutorunFile, AutorunFormat, AutorunFrame, AutorunMode,
@@ -14,7 +16,7 @@ pub use utils::{
     BINARY_MAGIC, autorun_path_for_rom, backup_autorun_file, convert_autorun_file, crc32,
     load_autorun_file, save_autorun_file, trim_recording,
 };
-mod recalculate;
+mod replay;
 #[cfg(feature = "native")]
 pub mod state;
 

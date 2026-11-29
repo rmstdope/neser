@@ -1,5 +1,5 @@
 use neser::nes::console::{
-    CartridgeCatalogOptions, Config, Nes, ParseResult, default_catalog_csv_path,
+    CartridgeCatalogOptions, Config, ParseResult, default_catalog_csv_path,
     refresh_cartridge_catalog,
 };
 use neser::platform::app_context::AppContext;
@@ -8,7 +8,6 @@ use neser::platform::debugging::log_info;
 #[cfg(feature = "native")]
 use neser::platform::rom_loader::LaunchError;
 use std::cell::RefCell;
-use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -101,8 +100,6 @@ fn recalculate_autorun_for_rom(
     format: AutorunFormat,
 ) -> Result<String, String> {
     use neser::platform::autorun::{autorun_path_for_rom, load_autorun_file, save_autorun_file};
-    use neser::platform::emulator::SystemType;
-    use neser::platform::rom_loader::{detect_system_type, load_console};
     use std::io::{self, Write};
 
     let path = autorun_path_for_rom(&PathBuf::from(rom_path));
@@ -122,19 +119,14 @@ fn recalculate_autorun_for_rom(
         print!("\rRecalculating checkpoint CRC(s): {done}/{total}");
         let _ = io::stdout().flush();
     };
-    let updated = match detect_system_type(rom_path) {
-        // The console the desktop plays the recording back on: the player's own
-        // configuration (`--gb-hardware`, zero RAM forced by this flag).
-        SystemType::GameBoy => {
-            let mut console = load_console(app_context, rom_path)?;
-            neser::platform::autorun::recalculate_console_checkpoint_crcs(
-                &mut console,
-                &mut file,
-                print_progress,
-            )?
-        }
-        _ => recalculate_nes_checkpoint_crcs(rom_path, &mut file, print_progress)?,
-    };
+    // Every console is replayed as the desktop plays it back: `load_console`, the
+    // player's configuration, and the zero RAM this flag forces.
+    let updated = neser::platform::autorun::recalculate_rom_checkpoint_crcs(
+        app_context,
+        rom_path,
+        &mut file,
+        print_progress,
+    )?;
 
     if progress_printed {
         println!("\n");
@@ -146,37 +138,6 @@ fn recalculate_autorun_for_rom(
         updated,
         path.display()
     ))
-}
-
-/// Replay `file` on the NES cartridge `rom_path` and rewrite its checkpoint CRCs.
-fn recalculate_nes_checkpoint_crcs(
-    rom_path: &str,
-    file: &mut neser::platform::autorun::AutorunFile,
-    on_progress: impl FnMut(usize, usize),
-) -> Result<usize, String> {
-    use neser::nes::autorun::headless_playback::recalculate_checkpoint_crcs_with_progress;
-    use neser::nes::cartridge::Cartridge;
-    use neser::nes::console::RamInitMode;
-    use neser::platform::config::FrontendConfig;
-
-    let rom_bytes =
-        fs::read(rom_path).map_err(|e| format!("Failed to read ROM {}: {e}", rom_path))?;
-
-    let config = Config {
-        frontend: FrontendConfig {
-            ram_init_mode: RamInitMode::Zero,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let app_context = AppContext::new_with_config(config);
-
-    let mut nes = Nes::new(app_context);
-    let cart = Cartridge::load_from_file(&rom_bytes, rom_path, Some(nes.rom_db()))
-        .map_err(|e| format!("Failed to load cartridge {}: {e}", rom_path))?;
-    nes.load_cartridge(cart);
-
-    recalculate_checkpoint_crcs_with_progress(&mut nes, file, None, on_progress)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

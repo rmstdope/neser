@@ -1839,8 +1839,7 @@ mod tests {
         let updated =
             recalculate_console_checkpoint_crcs(&mut console, &mut file, |done, total| {
                 progress.push((done, total))
-            })
-            .expect("recalculate");
+            });
         assert_eq!(updated, 3);
         assert_eq!(progress, vec![(1, 3), (2, 3), (3, 3)]);
         assert_eq!(
