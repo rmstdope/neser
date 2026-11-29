@@ -56,15 +56,13 @@ use crate::nes::cartridge::{NametableLayout, mapper::Mapper};
 pub struct Board281;
 
 impl JyBoard for Board281 {
-    const EXTENDED_MIRRORING: bool = true;
-
-    fn outer_windows(d003: u8) -> Option<OuterWindows> {
-        Some(OuterWindows {
+    fn outer_windows(d003: u8) -> OuterWindows {
+        OuterWindows {
             prg_mask: 0x1F,
             prg_base: (d003 & 0x03) << 5,
             chr_mask: 0x00FF,
             chr_base: (d003 as u16 & 0x03) << 8,
-        })
+        }
     }
 }
 
@@ -150,8 +148,8 @@ mod tests {
         // With outer_bank=0: last bank in 32-bank window = banks 28-31, window 3 = bank 31
         assert_eq!(
             mapper.read_prg(0xE000),
-            (PRG_8K_BANKS - 1) as u8,
-            "Window 3 ($E000) must be fixed to last bank at power-on"
+            31,
+            "Window 3 ($E000) must be fixed to the last bank of outer bank 0 at power-on"
         );
     }
 
@@ -426,7 +424,7 @@ mod tests {
     fn restore_with_short_data_is_noop() {
         let mut mapper = make_mapper();
         mapper.write_prg(0x8000, 5); // prg_regs[0] = 5
-        mapper.restore_registers(&[0u8; 34]); // 34 bytes → must be ignored (need ≥35)
+        mapper.restore_registers(&[0u8; 29]); // shorter than any layout → ignored
         assert_eq!(
             mapper.prg_regs[0], 5,
             "state must be unchanged after short restore"
@@ -476,9 +474,10 @@ mod tests {
     }
 
     #[test]
-    fn prg_32k_fixed_bank_is_last_of_whole_rom() {
+    fn prg_32k_fixed_bank_is_last_of_outer_window() {
         let mut mapper = make_mapper();
-        mapper.write_prg(0xD003, 1); // power-on 32KB mode, last bank fixed
-        assert_eq!(mapper.read_prg(0xE000), (PRG_8K_BANKS - 1) as u8);
+        mapper.write_prg(0xD003, 1); // power-on 32KB mode, last bank fixed; outer bank 1
+        assert_eq!(mapper.read_prg(0x8000), 60);
+        assert_eq!(mapper.read_prg(0xE000), 63);
     }
 }

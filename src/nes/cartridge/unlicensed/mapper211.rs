@@ -8,7 +8,7 @@
 //! Mapper 211 is a variant of the J.Y. Company ASIC (mappers 90/209/211).
 //! Unlike mapper 90, the ROM-nametable jumper is NOT present, so extended
 //! (per-nametable CIRAM) mirroring is available via $D001 bit 3.  The outer
-//! PRG/CHR bank size is 512 KiB, identical to mappers 90 and 209.
+//! PRG bank size is 512 KiB and $D003 has the layout of mappers 90 and 209.
 //!
 //! Per NesDev, mapper 211 is a functional duplicate of mapper 209 with correct
 //! emulation (the distinction between 209 and 211 was a historical artefact).
@@ -40,23 +40,23 @@
 //! | $C006        | $F007  | IRQ XOR register                                    |
 //! | $D000        | $F803  | Mode select (PRG/CHR modes, PRG at $6000)           |
 //! | $D001        | $F803  | Mirroring / extended-mirroring enable ($D001 bit 3) |
-//! | $D003        | $F803  | (unused for 211; no outer bank)                     |
+//! | $D003        | $F803  | Outer bank (the mapper 209 layout, [`Board209`])    |
 //!
 //! The ASIC is [`JyCompanyAsic`] in `jy_company.rs`; this file is the board wiring.
 
-use super::jy_company::{JyBoard, JyCompanyAsic};
+use super::jy_company::{Board209, JyBoard, JyCompanyAsic, OuterWindows};
 use crate::nes::cartridge::mapper::MapperContext;
 // The tests below take these through `use super::*`.
 #[cfg(test)]
 use crate::nes::cartridge::{NametableLayout, mapper::Mapper};
 
-/// Mapper 211 board: Extended Mirroring ($D001 bit 3, $B000–$B003) and PRG at $6000 are
-/// wired; no outer bank.
+/// Mapper 211 board: a duplicate of mapper 209's.
 pub struct Board211;
 
 impl JyBoard for Board211 {
-    const EXTENDED_MIRRORING: bool = true;
-    const PRG_AT_6000: bool = true;
+    fn outer_windows(d003: u8) -> OuterWindows {
+        Board209::outer_windows(d003)
+    }
 }
 
 /// Mapper 211 – J.Y. Company ASIC (extended-mirroring variant)
@@ -74,7 +74,7 @@ mod tests {
     use crate::nes::cartridge::mapper::{MapperContext, create_mapper};
     use crate::nes::cartridge::test_helpers::banked_data;
 
-    const PRG_8K_BANKS: usize = 11;
+    const PRG_8K_BANKS: usize = 64; // one 512 KiB outer bank
     const CHR_1K_BANKS: usize = 13;
 
     /// nr-55b: IRQ source 1 counts every PPU A12 rise, unfiltered. With sprites at $1000,
@@ -499,7 +499,7 @@ mod tests {
     fn prg_at_6000_enables_6000_window() {
         let mut mapper = make_mapper();
         mapper.write_prg(0xD000, 0x82); // 8KB mode + prg_at_6000 (bit 7)
-        mapper.write_prg(0x8000, 3); // select bank 3 for reg 0
+        mapper.write_prg(0x8003, 3); // $8003 selects the $6000 bank
         // $6000 must now read bank 3
         assert_eq!(mapper.read_prg(0x6000), 3);
         assert!(mapper.base.has_prg_6000_banking());
@@ -523,10 +523,9 @@ mod tests {
         a.write_prg(0x8000, 2);
         a.write_prg(0xD001, 0x01); // horizontal
 
-        // Build a 30-byte snapshot (mapper 90/209 format, no nt_low)
-        let snap_34 = a.registers_snapshot();
-        assert_eq!(snap_34.len(), 34);
-        let snap_30 = snap_34[..30].to_vec();
+        // Build a 30-byte snapshot (mapper 90/209 format before nr-mxjk: no outer bank,
+        // no nt_low)
+        let snap_30 = legacy_snapshot(&a)[..30].to_vec();
 
         let mut b = make_mapper();
         b.restore_registers(&snap_30);
@@ -536,6 +535,13 @@ mod tests {
         // extended_mirroring and nt_low default to initial values
         assert!(!b.extended_mirroring);
         assert_eq!(b.nt_low, [0u8; 4]);
+    }
+
+    /// The 34-byte layout mapper 211 wrote before nr-mxjk: today's without the outer bank.
+    fn legacy_snapshot(m: &Mapper211) -> Vec<u8> {
+        let mut snap = m.registers_snapshot();
+        snap.remove(3);
+        snap
     }
 
     #[test]
@@ -568,30 +574,13 @@ mod tests {
 
     // ── nr-u0c7: characterization of behaviour the shared core must keep ──
 
-    #[test]
-    fn prg_32k_switchable_uses_8003_as_8k_page_base() {
-        let mut mapper = make_mapper();
-        mapper.write_prg(0xD000, 0x04); // 32KB mode, $8003 switchable
-        mapper.write_prg(0x8003, 4);
-        assert_eq!(mapper.read_prg(0x8000), 4);
-        assert_eq!(mapper.read_prg(0xE000), 7);
-    }
-
-    #[test]
-    fn prg_at_6000_follows_reg0_in_32k_mode() {
-        let mut mapper = make_mapper();
-        mapper.write_prg(0xD000, 0x80); // 32KB mode, last bank fixed, PRG at $6000
-        mapper.write_prg(0x8000, 3);
-        assert_eq!(mapper.read_prg(0x6000), 3);
-    }
-
     /// nr-u0c7 review: a 30-byte snapshot whose $D001 byte has bit 3 set restores with
     /// Extended Mirroring off, and must stay off through another snapshot round trip.
     #[test]
     fn restore_of_30_byte_snapshot_keeps_extended_mirroring_off_across_round_trip() {
         let mut a = make_mapper();
         a.write_prg(0xD001, 0x09); // horizontal + extended mirroring bit
-        let snap_30 = a.registers_snapshot()[..30].to_vec();
+        let snap_30 = legacy_snapshot(&a)[..30].to_vec();
 
         let mut b = make_mapper();
         b.restore_registers(&snap_30);
