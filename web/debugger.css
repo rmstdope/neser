@@ -411,8 +411,10 @@
   min-height: 0;
 }
 
+/* Opaque: the code and registers under it would otherwise show through the pictures. */
 .gb-ppu-overlay {
   white-space: normal;
+  background: #090f19;
 }
 
 .gb-ppu-body {
