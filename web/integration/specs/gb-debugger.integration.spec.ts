@@ -102,6 +102,25 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(panel.locator("#dbg-gb-watch-addr-0")).toHaveValue("FF40");
     });
 
+    test("Given a Run to Timer that never lands, when F5 is pressed, then the panel closes and the game runs on without reopening it", async ({ page }) => {
+        // dmg-acid2 never enables the timer interrupt, so the run-to is still on its way.
+        const panel = await openGbDebugger(page);
+        await panel.locator("#dbg-gb-run-to-timer").click();
+        await expect(panel).toBeVisible();
+        await page.locator("#screen").focus();
+        await page.keyboard.press("F5");
+        await expect(panel).toBeHidden();
+        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "false");
+        await page.waitForTimeout(1000);
+        await expect(panel).toBeHidden();
+        await waitForRunningState(page);
+        // Opening again shows no breakpoint the run-to left behind.
+        await page.locator("#screen").focus();
+        await page.keyboard.press("F5");
+        await expect(panel).toBeVisible();
+        await expect(panel.locator(".gb-dbg-bp-row")).toHaveCount(0);
+    });
+
     test("Given the Memory fold closed, when the page is reloaded, then it stays closed; picking a region jumps to its start", async ({ page }) => {
         const panel = await openGbDebugger(page, "cgb-acid2.gbc");
         await expect(panel.locator("#dbg-gb-mem-addr")).toHaveValue("C000");
