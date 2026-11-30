@@ -1,0 +1,107 @@
+<!doctype html>
+<!--
+  A starter sheet for one round of concept sketches (skills/agree-experience, "Sketching the idea
+  first"; the agreed look is docs/ui/cb-icwi-concept-sketches.html). Copy it to the scratchpad as
+  <id>-sketches-<round>.html, set TITLE and IDEAS, and replace each idea's draw function. Two to
+  four ideas, never one and never more. Set AGREED to the agreed idea's letter only for the copy
+  kept in docs/ui/: it circles that idea in red and writes "agreed" beside it.
+
+  The look is marker on a whiteboard: wobbly doubled strokes, a handwriting typeface, real words on
+  the screen, one blue accent plus hatched fill for what the idea is about, red notes and arrows in
+  the margin. Rectangles and words only; no styling, no exact sizes.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sketches, round 1 · GBA video viewers in the browser debugger</title>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  body{margin:0;background:#fdfcf8;font-family:system-ui,sans-serif;color:#222}
+  header{padding:14px 20px;border-bottom:1px solid #ddd;background:#fff}
+  h1{margin:0;font-size:18px} p{margin:4px 0 0;font-size:13px;color:#555}
+  /* One idea above the other, each at full width, so a sheet reads on a narrow screen (cb-395b). */
+  main{padding:20px;max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+  svg{display:block;width:100%;height:auto;background:#fffef9;border:1px solid #e6e2d6;border-radius:4px}
+</style>
+<script>
+// The hand-drawn helper. Every stroke is drawn twice with a little jitter; the seed is fixed so a
+// sheet looks the same each time it is opened.
+const BLUE = '#1971c2', RED = '#c92a2a', INK = '#1e1e1e';
+function Sketch(svg, o){ this.svg = svg; this.o = Object.assign({stroke: INK, w: 2.4, jit: 1.4, double: true, font: "'Caveat', cursive"}, o || {}); this.seed = 7; }
+Sketch.prototype.r = function(){ this.seed = (this.seed * 9301 + 49297) % 233280; return this.seed / 233280 - 0.5; };
+Sketch.prototype.add = function(tag, attrs, text){ const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; this.svg.appendChild(e); return e; };
+Sketch.prototype.line = function(x1, y1, x2, y2, o){ o = Object.assign({}, this.o, o || {}); for (let p = 0; p < (o.double ? 2 : 1); p++){ const j = o.jit, mx = (x1 + x2) / 2 + this.r() * j * 2, my = (y1 + y2) / 2 + this.r() * j * 2; this.add('path', {d: `M${x1 + this.r() * j},${y1 + this.r() * j} Q${mx},${my} ${x2 + this.r() * j},${y2 + this.r() * j}`, fill: 'none', stroke: o.stroke, 'stroke-width': o.w * (p ? 0.7 : 1), 'stroke-linecap': 'round', opacity: p ? 0.6 : 1}); } };
+Sketch.prototype.rect = function(x, y, w, h, o){ this.line(x, y, x + w, y, o); this.line(x + w, y, x + w, y + h, o); this.line(x + w, y + h, x, y + h, o); this.line(x, y + h, x, y, o); };
+Sketch.prototype.hachure = function(x, y, w, h, color, gap){ gap = gap || 8; for (let i = -h; i < w; i += gap){ const ax = Math.max(x, x + i), ay = y + Math.max(0, -i), bx = Math.min(x + w, x + i + h), by = y + Math.min(h, w - i); this.line(ax, ay, bx, by, {stroke: color || BLUE, w: 1.3, double: false, jit: 0.8}); } };
+Sketch.prototype.text = function(x, y, s, o){ o = Object.assign({size: 22, fill: this.o.stroke, anchor: 'start'}, o || {}); this.add('text', {x, y, 'font-family': this.o.font, 'font-size': o.size, fill: o.fill, 'text-anchor': o.anchor}, s); };
+Sketch.prototype.arrow = function(x1, y1, x2, y2, o){ this.line(x1, y1, x2, y2, o); const a = Math.atan2(y2 - y1, x2 - x1); this.line(x2, y2, x2 - 12 * Math.cos(a - 0.5), y2 - 12 * Math.sin(a - 0.5), o); this.line(x2, y2, x2 - 12 * Math.cos(a + 0.5), y2 - 12 * Math.sin(a + 0.5), o); };
+Sketch.prototype.note = function(x, y, s){ this.text(x, y, s, {fill: RED}); };
+// A loose hand-drawn loop, squarish so it takes in a box's corners: the kept sheet's mark on the agreed idea.
+Sketch.prototype.ring = function(cx, cy, rx, ry){ const f = t => Math.sign(t) * Math.pow(Math.abs(t), 0.3); let d = ''; for (let a = 0; a <= 6.75; a += 0.12){ const k = 1 + this.r() * 0.025 + (a > 6.3 ? 0.04 : 0); d += (a ? ' L' : 'M') + (cx + rx * k * f(Math.cos(a))) + ',' + (cy + ry * k * f(Math.sin(a))); } this.add('path', {d, fill: 'none', stroke: RED, 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}); };
+</script></head><body>
+<header><h1 id="title"></h1><p>Rough sketches of the idea. Which idea do we build on?</p></header>
+<main id="sheet"></main>
+<script>
+// ---- Edit from here --------------------------------------------------------------------------
+const TITLE = 'Sketches, round 1 · GBA video viewers in the browser debugger';
+const AGREED = 'A';
+function chrome(s){
+  s.rect(10, 10, 520, 340); s.text(24, 34, 'Game picture', {size: 18, fill: '#666'});
+}
+function tabs(s, x, y, w){
+  const names = ['Tiles', 'Backgrounds', 'Sprites', 'Palettes']; let cx = x;
+  names.forEach((n, i) => { const tw = n.length * 7 + 10; s.rect(cx, y, tw, 24, {stroke: BLUE}); if (i === 1) s.hachure(cx, y + 18, tw, 6, BLUE, 5); s.text(cx + 5, y + 17, n, {size: 15, fill: BLUE}); cx += tw + 4; });
+}
+function buttons(s, x, y){
+  s.rect(x, y, 230, 22); s.text(x + 6, y + 16, 'Continue  Step over  Step into', {size: 15});
+  s.rect(x + 236, y, 74, 22, {stroke: BLUE}); s.hachure(x + 236, y, 74, 22, BLUE, 6); s.text(x + 240, y + 16, 'PPU Viewer', {size: 15, fill: BLUE});
+}
+const IDEAS = [
+  {letter: 'A', name: 'covers the code and registers, like the NES', cost: 'code and registers are hidden while it is open; the buttons stay', draw(s){
+    s.rect(10, 10, 160, 340); s.text(22, 34, 'Game', {size: 18, fill: '#666'}); s.text(22, 56, 'picture', {size: 18, fill: '#666'});
+    s.rect(180, 10, 350, 340); s.text(190, 32, 'Debugger', {size: 18});
+    buttons(s, 190, 40); s.rect(190, 66, 330, 18); s.text(196, 80, 'Run to next frame  …', {size: 14});
+    s.rect(190, 92, 330, 250, {stroke: BLUE}); tabs(s, 198, 100);
+    s.rect(200, 132, 310, 200); s.text(214, 160, 'BG2 map', {size: 20});
+    s.rect(260, 190, 120, 80, {stroke: '#d4a400'});
+    s.note(16, 300, 'code + registers'); s.note(16, 322, 'are under it');
+  }},
+  {letter: 'B', name: 'its own column beside the debugger', cost: 'needs a wide window; the game picture gets smaller', draw(s){
+    s.rect(10, 10, 120, 340); s.text(20, 34, 'Game', {size: 18, fill: '#666'});
+    s.rect(138, 10, 200, 340); s.text(146, 32, 'Debugger', {size: 18});
+    s.rect(146, 42, 184, 22); s.text(150, 58, 'Continue  Step …', {size: 14});
+    s.rect(146, 72, 88, 270); s.text(150, 92, 'Code', {size: 15}); s.rect(240, 72, 90, 270); s.text(244, 92, 'Registers', {size: 15});
+    s.rect(346, 10, 184, 340, {stroke: BLUE}); s.text(354, 32, 'PPU Viewer', {size: 18, fill: BLUE});
+    s.text(354, 58, 'Tiles Bgs Spr Pal', {size: 15, fill: BLUE}); s.hachure(352, 66, 170, 4, BLUE, 3);
+    s.rect(356, 80, 164, 160); s.text(366, 104, 'BG2 map', {size: 18});
+    s.note(360, 290, 'code + viewer'); s.note(360, 312, 'side by side');
+  }},
+  {letter: 'C', name: 'a floating window you can move', cost: 'it can sit on top of the game; one more thing to place', draw(s){
+    s.rect(10, 10, 260, 340); s.text(22, 34, 'Game picture', {size: 18, fill: '#666'});
+    s.rect(280, 10, 250, 340); s.text(290, 32, 'Debugger', {size: 18});
+    s.rect(290, 42, 230, 22); s.text(294, 58, 'Continue  …  PPU Viewer', {size: 14});
+    s.rect(290, 72, 110, 270); s.text(296, 92, 'Code', {size: 15}); s.rect(406, 72, 114, 270); s.text(410, 92, 'Registers', {size: 15});
+    s.rect(120, 120, 300, 200, {stroke: BLUE}); s.hachure(120, 138, 300, 4, BLUE, 4); s.text(128, 137, 'GBA PPU Viewer      ✕', {size: 17, fill: BLUE});
+    tabs(s, 128, 150); s.rect(130, 182, 280, 128); s.text(144, 210, 'BG2 map', {size: 18});
+    s.note(40, 360 - 20, '← drag it by the title bar');
+  }},
+];
+// ---- to here ---------------------------------------------------------------------------------
+document.title = TITLE;
+document.getElementById('title').textContent = TITLE;
+(function(){
+  // Each idea gets its own SVG, stacked down the page.
+  const sheet = document.getElementById('sheet'), x = 30, scale = 0.7, w = 460, h = 390;
+  IDEAS.forEach(idea => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    sheet.appendChild(svg);
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.setAttribute('transform', `translate(${x},28) scale(${scale})`);
+    svg.appendChild(g);
+    idea.draw(new Sketch(g));
+    const s = new Sketch(svg);
+    s.text(x + 5, 308, `${idea.letter} — ${idea.name}`, {size: 24});
+    s.text(x + 5, 333, idea.cost, {size: 20, fill: '#666'});
+    if (AGREED === idea.letter){ s.ring(x + 190, 184, 214, 176); s.text(x + 330, 378, 'agreed', {size: 26, fill: RED}); }
+  });
+})();
+</script></body></html>
