@@ -1584,6 +1584,26 @@ mod tests {
         assert_eq!(ppu.registers.v(), 0x3F10);
     }
 
+    // The prefetch's coarse X increments fall on dots 328 and 336, before the shifter reloads
+    // at 329 and 337 ("Inc. hori(v)" on the NESdev PPU frame timing diagram; Mesen2 NesPpu.cpp
+    // increments at `_cycle == 328 || _cycle == 336`). Top Gun: The Second Mission splits the
+    // screen on scanline 128 with $2006=$2E,$40; in frame 3000 the second write comes at dot
+    // 325, so v=t lands at the end of dot 328 and replaces that dot's increment. Only the
+    // increment at 336 is left, and the next line starts one tile right of t. NESER incremented
+    // at 329 and 337, after the copy, and drew the cockpit bar a tile left (nr-h7w3).
+    #[test]
+    fn test_2006_copy_landing_on_dot_328_replaces_that_dots_coarse_x_increment() {
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        ppu.write_mask(0x08);
+        run_to_dot(&mut ppu, 128, 325);
+
+        ppu.write_address(0x2E, false);
+        ppu.write_address(0x40, false);
+        run_to_dot(&mut ppu, 128, 340);
+
+        assert_eq!(ppu.registers.v(), 0x2E41);
+    }
+
     #[test]
     fn test_rendering_disable_well_before_end_of_line_stops_coarse_x_increment() {
         let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
@@ -1598,16 +1618,16 @@ mod tests {
     }
 
     #[test]
-    fn test_rendering_enable_at_dot_327_skips_increment_at_329_but_not_at_337() {
+    fn test_rendering_enable_at_dot_327_skips_increment_at_328_but_not_at_336() {
         let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
         run_to_dot(&mut ppu, 107, 327);
         ppu.registers.set_v(0x0000);
 
         ppu.write_mask(0x08);
-        run_to_dot(&mut ppu, 107, 336);
+        run_to_dot(&mut ppu, 107, 335);
         assert_eq!(ppu.registers.v(), 0x0000);
 
-        run_to_dot(&mut ppu, 107, 337);
+        run_to_dot(&mut ppu, 107, 336);
         assert_eq!(ppu.registers.v(), 0x0001);
     }
 
@@ -1621,7 +1641,8 @@ mod tests {
         ppu.write_mask(0x00);
         run_to_dot(&mut ppu, 107, 256);
 
-        assert_eq!(ppu.registers.v(), 0x1000);
+        // Dot 256 increments coarse X and fine Y (Mesen2 NesPpu.cpp, in that order).
+        assert_eq!(ppu.registers.v(), 0x1001);
     }
 
     #[test]
@@ -3089,9 +3110,9 @@ mod tests {
     #[test]
     fn test_ppudata_read_right_after_a_state_restore_is_honoured_and_reads_from_v() {
         let mut ppu = ppu_reading_ppudata_at_dot(0x10, 10 * 341 + 40);
-        // Two dots on, the bus carries the nametable fetch of dot 41, and v has moved one
-        // tile to $1331, where the spy CHR answers $31.
-        ppu.run_ppu_cycles(2);
+        // Eight dots on, the bus carries the pattern fetch of dot 47, and the increment at dot
+        // 48 has moved v one tile to $1331, where the spy CHR answers $31.
+        ppu.run_ppu_cycles(8);
         let state = ppu.capture_state();
         assert_eq!(state.registers.v, 0x1331);
         ppu.read_data(); // opens the ignore window
