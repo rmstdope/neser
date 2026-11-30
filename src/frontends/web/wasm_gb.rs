@@ -259,7 +259,8 @@ impl WasmGb {
         self.debugger.run_to_next_frame(self.web.core_mut());
     }
 
-    /// Run until the named interrupt ("vblank", "stat", "timer", …) is about to be taken; an
+    /// Run until the hardware next requests the named interrupt ("vblank", "stat", "timer", …),
+    /// whatever IE and IME say; an
     /// unknown name does nothing.
     #[wasm_bindgen]
     pub fn debugger_run_to_interrupt(&mut self, name: &str) {

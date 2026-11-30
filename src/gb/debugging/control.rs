@@ -40,7 +40,7 @@ pub enum GbDebuggerCommand {
     StepOver,
     /// Run until the next frame starts.
     RunToNextFrame,
-    /// Run until the interrupt is about to be taken.
+    /// Run until the hardware next requests the interrupt, whatever IE and IME say.
     RunToInterrupt(GbInterruptKind),
 }
 

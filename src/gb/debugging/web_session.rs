@@ -74,7 +74,7 @@ impl GbWebDebugger {
         gb.with_debugger(&mut self.controller, GbDebuggerCommand::RunToNextFrame);
     }
 
-    /// Run until `kind` is about to be taken.
+    /// Run until the hardware next requests `kind`, whatever IE and IME say.
     pub fn run_to_interrupt(&mut self, gb: &mut GameBoy, kind: GbInterruptKind) {
         gb.with_debugger(
             &mut self.controller,

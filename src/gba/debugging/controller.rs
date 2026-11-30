@@ -48,7 +48,8 @@ enum RunTo {
     Frame(u64),
     /// Stop once VCOUNT differs from this value.
     Scanline(u16),
-    /// Stop where an IRQ among these IF bits is about to be taken.
+    /// Stop once the condition behind one of these IF bits occurs (enabled or not), or where
+    /// an already-pending IRQ among them is about to be taken.
     Interrupt(u16),
 }
 
