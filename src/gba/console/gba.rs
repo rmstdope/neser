@@ -15,7 +15,6 @@ use crate::gba::cartridge::load_cartridge;
 use crate::gba::console::config::GBA_FILTER_NAMES;
 use crate::gba::cpu::bus::Bus;
 use crate::gba::cpu::{Arm7tdmi, Arm7tdmiState};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::gba::debugging::{disasm_arm, disasm_thumb};
 use crate::platform::app_context::{IntoSharedAppContext, SharedAppContext};
 use crate::platform::emulator::{Emulator, SystemType};
@@ -243,12 +242,11 @@ impl Gba {
     }
 
     /// The ARM7TDMI, for the debugger's register and state reads.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn cpu(&self) -> &Arm7tdmi {
         &self.cpu
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     pub(crate) fn cpu_mut(&mut self) -> &mut Arm7tdmi {
         &mut self.cpu
     }
@@ -339,26 +337,12 @@ impl Gba {
         let pc = self.cpu.regs.r[15];
         if self.cpu.thumb() {
             let raw = self.bus.peek16(pc);
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let asm = disasm_thumb(raw, pc);
-                Some(format!("GBA THUMB PC={pc:08X} RAW={raw:04X} ASM={asm}"))
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Some(format!("GBA THUMB PC={pc:08X} RAW={raw:04X}"))
-            }
+            let asm = disasm_thumb(raw, pc);
+            Some(format!("GBA THUMB PC={pc:08X} RAW={raw:04X} ASM={asm}"))
         } else {
             let raw = self.bus.peek32(pc);
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let asm = disasm_arm(raw, pc);
-                Some(format!("GBA ARM   PC={pc:08X} RAW={raw:08X} ASM={asm}"))
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                Some(format!("GBA ARM   PC={pc:08X} RAW={raw:08X}"))
-            }
+            let asm = disasm_arm(raw, pc);
+            Some(format!("GBA ARM   PC={pc:08X} RAW={raw:08X} ASM={asm}"))
         }
     }
 
@@ -895,7 +879,6 @@ mod tests {
         let line = line.unwrap_or_default();
         assert!(line.contains("PC=00000000"));
         assert!(line.contains("RAW="));
-        #[cfg(not(target_arch = "wasm32"))]
         assert!(line.contains("ASM="));
     }
 

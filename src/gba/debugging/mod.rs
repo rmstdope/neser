@@ -1,16 +1,14 @@
 //! Game Boy Advance debugging support.
 //!
 //! Provides ARM7TDMI disassembly, breakpoint management, and CPU execution
-//! tracing for the native desktop frontend. The whole module is gated with
-//! `#[cfg(not(target_arch = "wasm32"))]` in `src/gba/mod.rs` so WASM builds
-//! do not reference any of these symbols (satisfying the WASM-build
-//! acceptance criterion of issue #2218).
+//! tracing for the desktop debugger window and the browser's debugger panel
+//! (`wasm_gba_debugger`); only the egui window (`ui`) is desktop-only.
 //!
 //! See [`disasm`] for instruction formatting and [`trace`] for the execution
 //! ring buffer. Address breakpoints use the shared
 //! [`crate::platform::debugging::breakpoints::BreakpointList`] (parameterized
 //! over the 32-bit ARM address space). [`controller::GbaDebuggerController`]
-//! glues them together for the upcoming debugger UI.
+//! glues them together for both.
 
 pub mod controller;
 pub mod disasm;

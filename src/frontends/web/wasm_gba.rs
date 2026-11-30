@@ -1,6 +1,7 @@
 use crate::gba::Gba;
 use crate::platform::app_context::{AppContext, SharedAppContext};
 use crate::platform::emulator::Emulator;
+use crate::wasm_gba_debugger::{GbaWebDebugger, RunToButton};
 use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,6 +11,8 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub struct WasmGba {
     web: WebConsole<Gba>,
+    /// The debugger of the game loaded; a new game starts with a closed one.
+    debugger: GbaWebDebugger,
     frame_rgba_buffer: Vec<u8>,
     frame_rgb_buffer: Vec<u8>,
 }
@@ -33,9 +36,20 @@ impl WasmGba {
         WasmGba {
             // A GBA save state is megabytes of JSON, so its runs keep it deflated (nr-gghl.2).
             web: WebConsole::new(Gba::new(app_context)).pack_checkpoint_states(),
+            debugger: GbaWebDebugger::default(),
             frame_rgba_buffer: Vec::new(),
             frame_rgb_buffer: Vec::new(),
         }
+    }
+
+    /// Runs one frame through the debugger, which stops it at a breakpoint;
+    /// a paused game is neither run nor replayed nor recorded.
+    fn run_until_frame_ready(&mut self) {
+        if self.debugger.is_paused() {
+            return;
+        }
+        let debugger = &mut self.debugger;
+        self.web.run_frame_with(|gba| debugger.run_frame(gba));
     }
 
     fn required_rgba_len() -> usize {
@@ -93,6 +107,7 @@ impl WasmGba {
         self.web
             .load_rom(rom, rom_name)
             .map_err(|err| JsValue::from_str(&err))?;
+        self.debugger = GbaWebDebugger::default();
         web_sys::console::log_1(&JsValue::from_str("GBA ROM loaded successfully"));
         Ok(())
     }
@@ -134,7 +149,7 @@ impl WasmGba {
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
 
-        self.web.run_until_frame_ready();
+        self.run_until_frame_ready();
         self.ensure_rgba_buffer();
         let rgb = self.web.core().framebuffer_rgb();
         for (rgba, rgb) in self
@@ -168,7 +183,7 @@ impl WasmGba {
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgb_buffer) };
         }
 
-        self.web.run_until_frame_ready();
+        self.run_until_frame_ready();
         unsafe { js_sys::Uint8Array::view(self.web.core().framebuffer_rgb()) }
     }
 
@@ -204,5 +219,120 @@ impl WasmGba {
     #[wasm_bindgen]
     pub fn reset(&mut self, soft_reset: bool) {
         self.web.reset(soft_reset);
+    }
+
+    // ── The debugger panel (nr-f5at.3) ─────────────────────────────────
+
+    #[wasm_bindgen]
+    pub fn is_debugger_open(&self) -> bool {
+        self.debugger.is_open()
+    }
+
+    /// F5 or the bug button: pause and open the debugger.
+    #[wasm_bindgen]
+    pub fn debugger_open(&mut self) {
+        self.debugger.open(self.web.core());
+    }
+
+    /// Continue: close the debugger and run on.
+    #[wasm_bindgen]
+    pub fn debugger_continue(&mut self) {
+        self.debugger.continue_run(self.web.core());
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_step_into(&mut self) {
+        self.debugger.step_into(self.web.core_mut());
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_step_over(&mut self) {
+        self.debugger.step_over(self.web.core_mut());
+    }
+
+    /// A run-to button by its place in the lower row: 0 next frame, 1 next
+    /// scanline, 2 VBlank, 3 HBlank, 4 Timer.
+    #[wasm_bindgen]
+    pub fn debugger_run_to(&mut self, button: u8) {
+        if let Some(button) = RunToButton::from_index(button) {
+            self.debugger.run_to(self.web.core_mut(), button);
+        }
+    }
+
+    /// Whether the game stopped since the last call (a breakpoint, or the end
+    /// of a step over or run-to): the page opens or redraws the panel.
+    #[wasm_bindgen]
+    pub fn debugger_take_stop(&mut self) -> bool {
+        self.debugger.take_stop()
+    }
+
+    /// Everything the panel shows, as JSON in the desktop's words.
+    #[wasm_bindgen]
+    pub fn debugger_snapshot_json(&mut self) -> String {
+        self.debugger.snapshot_json(self.web.core_mut())
+    }
+
+    /// Add a breakpoint of the picker's kind (0 PC, 1 Cycle, 2 Write,
+    /// 3 Frame); false when the value is not one.
+    #[wasm_bindgen]
+    pub fn debugger_add_breakpoint(&mut self, kind: usize, value: &str) -> bool {
+        self.debugger.add_breakpoint(kind, value)
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_remove_breakpoint(&mut self, index: usize) {
+        self.debugger.remove_breakpoint(index);
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_set_breakpoint_enabled(&mut self, index: usize, enabled: bool) {
+        self.debugger.set_breakpoint_enabled(index, enabled);
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_memory_go(&mut self, address: &str) -> bool {
+        self.debugger.memory_go(address)
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_memory_nudge(&mut self, delta: i32) {
+        self.debugger.memory_nudge(delta);
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_memory_pick_region(&mut self, index: usize) {
+        self.debugger.memory_pick_region(index);
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_watch_add(&mut self, address: &str, bits: u8) -> bool {
+        self.debugger.watch_add(address, bits)
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_watch_update(&mut self, index: usize, address: &str) -> bool {
+        self.debugger.watch_update(index, address)
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_watch_set_size(&mut self, index: usize, bits: u8) {
+        self.debugger.watch_set_size(index, bits);
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_watch_remove(&mut self, index: usize) {
+        self.debugger.watch_remove(index);
+    }
+
+    /// The breakpoints and watches to keep for this game; empty when none.
+    #[wasm_bindgen]
+    pub fn debugger_saved_text(&self) -> String {
+        self.debugger.saved_text()
+    }
+
+    /// Bring back the breakpoints and watches kept for this game.
+    #[wasm_bindgen]
+    pub fn debugger_restore_text(&mut self, text: &str) {
+        self.debugger.restore_text(text);
     }
 }

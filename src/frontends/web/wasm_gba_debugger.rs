@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(s["memory"]["base"], "00004000");
         assert_eq!(
             s["memory"]["lines"][0],
-            format!("00004000: {}", vec!["--"; 16].join(" ")).as_str()
+            format!("00004000: {}", ["--"; 16].join(" ")).as_str()
         );
         dbg.memory_nudge(16);
         assert_eq!(snap(&dbg, &mut gba)["memory"]["base"], "00004010");
