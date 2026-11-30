@@ -27,6 +27,23 @@ const RST_30_OPCODE: u8 = 0xF7;
 const RST_38_OPCODE: u8 = 0xFF;
 const DEFAULT_FRAME_BUDGET_M_CYCLES: u64 = 35_112;
 
+/// One thing a debugger front end asks of the controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GbDebuggerCommand {
+    /// Pause the game and open the debugger.
+    Open,
+    /// Close the debugger and let the game run on.
+    Continue,
+    /// Run one instruction.
+    StepInto,
+    /// Run one instruction, or a whole CALL/RST until it returns.
+    StepOver,
+    /// Run until the next frame starts.
+    RunToNextFrame,
+    /// Run until the interrupt is about to be taken.
+    RunToInterrupt(GbInterruptKind),
+}
+
 /// Central debugger state for Game Boy.
 pub struct GbDebuggerController {
     /// Shared core debugger state (paused, breakpoints, temporary breakpoint, etc.)
@@ -68,6 +85,15 @@ impl GbDebuggerController {
         &mut self.view_state
     }
 
+    /// Whether anything can stop a running game: a switched-on breakpoint, or the hidden one a
+    /// step over or run-to left. Without one, the game may run unchecked. A breakpoint is switched
+    /// on only while the game is held, and Continue then sets where cycle and frame breakpoints
+    /// count from, so the unchecked frames before it lose nothing.
+    pub fn has_armed_breakpoints(&self) -> bool {
+        self.core.breakpoints().iter().any(|bp| bp.enabled)
+            || self.core.temporary_breakpoint.is_some()
+    }
+
     // ── Debugger open/close ────────────────────────────────────────────
 
     /// Open the debugger and pause emulation.
@@ -83,8 +109,25 @@ impl GbDebuggerController {
         self.core.debugger_open = true;
     }
 
+    /// Forget the stop a step over or run-to still on its way has left, so the game runs freely.
+    fn drop_pending_stops(&mut self) {
+        self.clear_temporary_breakpoint();
+        if let Some(kind) = self.run_to_breakpoint.take() {
+            self.core.breakpoints_mut().remove_first_matching(&kind);
+        }
+    }
+
     /// Close the debugger and resume emulation.
     pub fn continue_from_debugger<B: GbBus>(&mut self, gb: &mut Gb<B>) {
+        self.prepare_to_run_on(gb);
+        gb.set_cpu_trace_enabled(false);
+        self.core.paused = false;
+        self.core.debugger_open = false;
+    }
+
+    /// Lets the game leave where it stopped: a breakpoint on this very instruction does not stop
+    /// it again, and cycle and frame breakpoints count from here.
+    fn prepare_to_run_on<B: GbBus>(&mut self, gb: &Gb<B>) {
         if self
             .core
             .breakpoints()
@@ -92,13 +135,8 @@ impl GbDebuggerController {
         {
             self.core.breakpoint_ignore_once_at_pc = Some(gb.cpu.regs.pc);
         }
-
         self.core.last_post_instruction_cycles = gb.cpu.cycles();
         self.core.last_post_instruction_frame = gb.cpu.bus.ppu().frame_count();
-
-        gb.set_cpu_trace_enabled(false);
-        self.core.paused = false;
-        self.core.debugger_open = false;
     }
 
     /// Toggle the debugger: open+pause if closed, continue if open.
@@ -107,6 +145,32 @@ impl GbDebuggerController {
             self.continue_from_debugger(gb);
         } else {
             self.enter_debugger(gb);
+        }
+    }
+
+    /// Carry out `command`. A run-to lets the game run on until it stops there; Continue lets it
+    /// run on freely, dropping a step over's or run-to's stop still on its way.
+    pub fn apply_command<B: GbBus>(&mut self, gb: &mut Gb<B>, command: GbDebuggerCommand) {
+        match command {
+            GbDebuggerCommand::Open => self.enter_debugger(gb),
+            GbDebuggerCommand::Continue => {
+                self.drop_pending_stops();
+                self.continue_from_debugger(gb);
+            }
+            GbDebuggerCommand::StepInto => self.step_into(gb),
+            GbDebuggerCommand::StepOver => self.step_over(gb),
+            GbDebuggerCommand::RunToNextFrame => {
+                if self.core.paused {
+                    self.run_to_next_frame(gb);
+                    self.continue_from_debugger(gb);
+                }
+            }
+            GbDebuggerCommand::RunToInterrupt(kind) => {
+                if self.core.paused {
+                    self.run_to_interrupt(gb, kind);
+                    self.continue_from_debugger(gb);
+                }
+            }
         }
     }
 
@@ -162,6 +226,7 @@ impl GbDebuggerController {
             };
 
             self.set_temporary_breakpoint(return_addr);
+            self.prepare_to_run_on(gb);
             self.core.paused = false;
             self.core.debugger_open = false;
         } else {
@@ -208,6 +273,7 @@ impl GbDebuggerController {
     }
 
     /// Apply UI actions from the debugger interface.
+    #[cfg(feature = "native")]
     ///
     /// Handles step over, step into, continue, run-to commands, and breakpoint management.
     pub fn apply_ui_action<B: GbBus>(
@@ -837,6 +903,7 @@ mod tests {
 
     // ── UI Action tests ────────────────────────────────────────────────
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_run_to_next_scanline() {
         let mut ctrl = default_controller();
@@ -855,6 +922,7 @@ mod tests {
         assert!(ctrl.is_paused());
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_run_to_next_frame() {
         let mut ctrl = default_controller();
@@ -880,6 +948,7 @@ mod tests {
         assert!(!ctrl.is_debugger_open(), "debugger should be closed");
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_run_to_vblank() {
         let mut ctrl = default_controller();
@@ -906,6 +975,7 @@ mod tests {
         assert!(!ctrl.is_debugger_open(), "debugger should be closed");
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_add_breakpoint() {
         let mut ctrl = default_controller();
@@ -929,6 +999,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_remove_breakpoint() {
         let mut ctrl = default_controller();
@@ -956,6 +1027,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_enable_disable_breakpoint() {
         let mut ctrl = default_controller();

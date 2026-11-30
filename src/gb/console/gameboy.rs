@@ -758,7 +758,6 @@ impl GameBoy {
 
     // ── Debugger support ───────────────────────────────────────────────
 
-    #[cfg(feature = "native")]
     /// Create a GB debugger snapshot from the current state.
     pub fn create_debugger_snapshot(
         &self,
@@ -853,7 +852,6 @@ impl GameBoy {
         }
     }
 
-    #[cfg(feature = "native")]
     /// Toggle the debugger open/closed.
     pub fn toggle_debugger_with_controller(
         &mut self,
@@ -867,7 +865,6 @@ impl GameBoy {
         }
     }
 
-    #[cfg(feature = "native")]
     /// Step over the current instruction.
     pub fn step_over_with_controller(
         &mut self,
@@ -881,7 +878,6 @@ impl GameBoy {
         }
     }
 
-    #[cfg(feature = "native")]
     /// Step into the current instruction.
     pub fn step_into_with_controller(
         &mut self,
@@ -892,6 +888,49 @@ impl GameBoy {
                 GbConsole::Dmg(gb) => controller.step_into(gb.as_mut()),
                 GbConsole::Cgb(gb) => controller.step_into(gb.as_mut()),
             }
+        }
+    }
+
+    /// Carry out one debugger command on the running game; nothing without a game.
+    pub fn with_debugger(
+        &mut self,
+        controller: &mut crate::gb::debugging::control::GbDebuggerController,
+        command: crate::gb::debugging::control::GbDebuggerCommand,
+    ) {
+        if let Some(gb_console) = self.gb.as_mut() {
+            match gb_console {
+                GbConsole::Dmg(gb) => controller.apply_command(gb.as_mut(), command),
+                GbConsole::Cgb(gb) => controller.apply_command(gb.as_mut(), command),
+            }
+        }
+    }
+
+    /// Run the game under the debugger's breakpoints until a frame is ready, a breakpoint
+    /// stops it, or the controller's cycle budget runs out. The sound made stays queued for
+    /// `get_sample`, as on a plain frame.
+    pub fn run_frame_with_controller(
+        &mut self,
+        controller: &mut crate::gb::debugging::control::GbDebuggerController,
+    ) {
+        if let Some(gb_console) = self.gb.as_mut() {
+            match gb_console {
+                GbConsole::Dmg(gb) => controller.run_frame(gb.as_mut(), &mut |_| {}),
+                GbConsole::Cgb(gb) => controller.run_frame(gb.as_mut(), &mut |_| {}),
+            }
+        }
+    }
+
+    /// Whether a game is loaded.
+    pub fn has_game(&self) -> bool {
+        self.gb.is_some()
+    }
+
+    /// The byte the game would read at `addr`, read without side effects; FF without a game.
+    pub fn read_for_debugger(&self, addr: u16) -> u8 {
+        match self.gb.as_ref() {
+            Some(GbConsole::Dmg(gb)) => gb.read_for_debugger(addr),
+            Some(GbConsole::Cgb(gb)) => gb.read_for_debugger(addr),
+            None => 0xFF,
         }
     }
 

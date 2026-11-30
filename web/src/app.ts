@@ -136,6 +136,21 @@ import {
     computeScrollViewportRects,
 } from "./debugger/ppu_viewer_layout";
 import { clampScrollTop, sanitizeScrollTop } from "./debugger/ppu_viewer_scroll";
+import {
+    GB_MEMORY_ROWS,
+    type GbBreakpointKind,
+    type GbDebuggerSnapshot,
+    buildGbDebuggerPanelHtml,
+    gbRegionStart,
+    newGbPanelUi,
+    stepGbMemoryBase,
+} from "./debugger/gb_debugger_panel";
+import {
+    readGbDebuggerFolds,
+    readGbDebuggerGame,
+    writeGbDebuggerFolds,
+    writeGbDebuggerGame,
+} from "./debugger/gb_debugger_storage";
 import { computeMouseCursorStyle } from "./display/cursor_visibility";
 import {
     shouldForwardArkanoidMouseInput,
@@ -1520,10 +1535,9 @@ function createEmulatorInstance(kind: ConsoleKind): void {
  * Called whenever the emulator kind changes.
  */
 function updateEmulatorKindUI() {
-    const isNes = emulator?.kind === "nes";
-    // Debugger panel is NES-only
+    // The debugger panel is there for NES and Game Boy games.
     if (debuggerPanel) {
-        debuggerPanel.style.display = isNes ? "" : "none";
+        debuggerPanel.style.display = emulator?.kind === "nes" || emulator?.kind === "gb" ? "" : "none";
     }
     // Save and Load stay in the bar; where save states are not supported they say why, disabled.
     const saveStateNote = emulator?.kind === "gba" && !supportsWebSaveState("gba")
@@ -1979,6 +1993,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
 
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
         emulator!.inst.load_rom(romBytes, romName);
+        restoreGbDebugger(romName);
         gbaPipeline.restartHistory();
         filterUntouched = false;
         superScopeSession = createSuperScopeSession();
@@ -2379,6 +2394,11 @@ function syncPpuViewerScrollState() {
 }
 
 function updateDebuggerPanel() {
+    const gb = gbCore();
+    if (gb) {
+        updateGbDebuggerPanel(gb);
+        return;
+    }
     if (!nes || !debuggerPanel) return;
     let snap;
     try {
@@ -2556,15 +2576,33 @@ function hideDebuggerPanel() {
     updateDebuggerButton();
 }
 
+/** The running game's core when its console has a debugger (NES and Game Boy). */
+function debuggerCore(): WasmNes | WasmGb | null {
+    return nes ?? gbCore();
+}
+
+/** The running core when it is a Game Boy's. */
+function gbCore(): WasmGb | null {
+    return emulator?.kind === "gb" ? emulator.inst : null;
+}
+
+/** Whether the docked panel is showing. */
+function debuggerPanelShown(): boolean {
+    return debuggerPanel !== null && !debuggerPanel.classList.contains("hidden");
+}
+
 function debuggerOpen() {
-    if (!nes) return;
-    nes.debugger_open();
+    const core = debuggerCore();
+    if (!core) return;
+    core.debugger_open();
     showDebuggerPanel();
 }
 
+/** Continue, F5 or the bug button: the panel closes and the game runs on. */
 function debuggerClose() {
-    if (!nes) return;
-    nes.debugger_continue();
+    const core = debuggerCore();
+    if (!core) return;
+    core.debugger_continue();
     hideDebuggerPanel();
     if (!paused) {
         resumeFrameLoop();
@@ -2573,8 +2611,11 @@ function debuggerClose() {
 
 function debuggerToggle() {
     if (refusedWhilePlaying()) return;
-    if (!nes || !running) return;
-    if (nes.is_debugger_open()) {
+    const core = debuggerCore();
+    if (!core || !running) return;
+    // A Game Boy panel left open over a step over or run-to still on its way closes too, and the
+    // game runs on freely: Continue drops the stop it was heading for.
+    if (core.is_debugger_open() || debuggerPanelShown()) {
         debuggerClose();
     } else {
         debuggerOpen();
@@ -2582,14 +2623,19 @@ function debuggerToggle() {
 }
 
 function debuggerStepOver() {
-    if (!nes || !running) return;
-    nes.debugger_step_over();
+    const core = debuggerCore();
+    if (!core || !running) return;
+    // A Game Boy game steps only while the panel holds it.
+    if (core instanceof WasmGb && !core.is_debugger_open()) return;
+    core.debugger_step_over();
     showDebuggerPanel();
 }
 
 function debuggerStepInto() {
-    if (!nes || !running) return;
-    nes.debugger_step_into();
+    const core = debuggerCore();
+    if (!core || !running) return;
+    if (core instanceof WasmGb && !core.is_debugger_open()) return;
+    core.debugger_step_into();
     showDebuggerPanel();
 }
 
@@ -2611,8 +2657,9 @@ function cyclePaletteAction() {
 }
 
 function debuggerRunToNextFrame() {
-    if (!nes || !running) return;
-    nes.debugger_run_to_next_frame();
+    const core = debuggerCore();
+    if (!core || !running) return;
+    core.debugger_run_to_next_frame();
     showDebuggerPanel();
 }
 
@@ -2683,6 +2730,214 @@ function debuggerHexdumpGoToAddress() {
     showDebuggerPanel();
 }
 
+// ── The Game Boy debugger panel ───────────────────────────────────────────────
+
+/** The Game Boy panel's typing, refusals, folds and Memory view; a new game starts it afresh. */
+let gbPanelUi = newGbPanelUi(readGbDebuggerFolds(browserStorage()));
+/** Whether the panel last drew the Game Boy stopped, so a stop the game reaches by itself is seen. */
+let gbDebuggerDrawnStopped = false;
+
+/** A Game Boy game that has just loaded: a fresh panel, and the breakpoints and watches kept for it. */
+function restoreGbDebugger(game: string) {
+    const gb = gbCore();
+    if (!gb) return;
+    gbPanelUi = newGbPanelUi(readGbDebuggerFolds(browserStorage()));
+    gbDebuggerDrawnStopped = false;
+    const saved = readGbDebuggerGame(browserStorage(), game);
+    if (saved) gb.debugger_restore(saved.breakpoints, saved.watches);
+}
+
+/** Keeps this game's breakpoints and watches in this browser. */
+function saveGbDebugger(gb: WasmGb) {
+    if (!romMetadata) return;
+    writeGbDebuggerGame(browserStorage(), romMetadata.name, {
+        breakpoints: gb.debugger_saved_breakpoints(),
+        watches: gb.debugger_saved_watches(),
+    });
+}
+
+/**
+ * Called after every frame: a Game Boy game the debugger has stopped by itself (a breakpoint, or a
+ * step over or run-to landing) shows the panel at that point.
+ */
+function noticeGbDebuggerStop() {
+    const gb = gbCore();
+    if (!gb) return;
+    const stopped = gb.is_debugger_open();
+    if (stopped && !gbDebuggerDrawnStopped) showDebuggerPanel();
+    gbDebuggerDrawnStopped = stopped;
+}
+
+function updateGbDebuggerPanel(gb: WasmGb) {
+    if (!debuggerPanel) return;
+    let snap: GbDebuggerSnapshot;
+    try {
+        snap = JSON.parse(gb.debugger_snapshot_json());
+    } catch {
+        return;
+    }
+    const memory = Array.from(gb.debugger_memory(gbPanelUi.memoryBase, GB_MEMORY_ROWS * 16));
+    const rightColumn = debuggerPanel.querySelector(".debugger-regs-scroll");
+    const rightScroll = rightColumn?.scrollTop ?? 0;
+    debuggerPanel.innerHTML = buildGbDebuggerPanelHtml(snap, memory, gbPanelUi);
+    const newRightColumn = debuggerPanel.querySelector(".debugger-regs-scroll");
+    if (newRightColumn) newRightColumn.scrollTop = rightScroll;
+    // The current instruction is scrolled into view inside the Disassembly, never the page.
+    const code = debuggerPanel.querySelector<HTMLElement>("#dbg-gb-disasm");
+    const current = debuggerPanel.querySelector<HTMLElement>("#dbg-gb-disasm .disasm-current");
+    if (code && current) {
+        code.scrollTop = Math.max(0, current.offsetTop - code.offsetTop - (code.clientHeight - current.offsetHeight) / 2);
+    }
+    gbDebuggerDrawnStopped = gb.is_debugger_open();
+    wireGbDebuggerPanel(gb);
+}
+
+function wireGbDebuggerPanel(gb: WasmGb) {
+    const panel = debuggerPanel!;
+    const el = <T extends HTMLElement>(id: string) => panel.querySelector<T>(`#${id}`);
+    const onClick = (id: string, handler: () => void) => el(id)?.addEventListener("click", handler);
+    const onEnter = (id: string, handler: () => void) =>
+        el(id)?.addEventListener("keydown", (event) => {
+            if ((event as KeyboardEvent).key === "Enter") {
+                event.preventDefault();
+                handler();
+            }
+        });
+    const onTyping = (id: string, keep: (text: string) => void) =>
+        el<HTMLInputElement>(id)?.addEventListener("input", (event) => keep((event.target as HTMLInputElement).value));
+    // Breakpoints and watches change only while the game is held, so their rows match the core's.
+    const held = (handler: () => void) => () => {
+        if (gb.is_debugger_open()) handler();
+    };
+    const redraw = () => updateGbDebuggerPanel(gb);
+    const runTo = (start: () => void) => () => {
+        if (!running || !gb.is_debugger_open()) return;
+        start();
+        gbDebuggerDrawnStopped = false;
+        if (!paused) resumeFrameLoop();
+    };
+
+    onClick("dbg-continue", debuggerClose);
+    onClick("dbg-step-over", debuggerStepOver);
+    onClick("dbg-step-into", debuggerStepInto);
+    onClick("dbg-run-next-frame", runTo(() => gb.debugger_run_to_next_frame()));
+    onClick("dbg-gb-run-to-vblank", runTo(() => gb.debugger_run_to_interrupt("vblank")));
+    onClick("dbg-gb-run-to-stat", runTo(() => gb.debugger_run_to_interrupt("stat")));
+    onClick("dbg-gb-run-to-timer", runTo(() => gb.debugger_run_to_interrupt("timer")));
+
+    // ── Breakpoints ──
+    panel.querySelectorAll<HTMLInputElement>("input[id^='dbg-gb-bp-on-']").forEach((box) => {
+        const index = Number(box.id.slice("dbg-gb-bp-on-".length));
+        box.addEventListener("change", held(() => {
+            gb.debugger_breakpoint_set_enabled(index, box.checked);
+            saveGbDebugger(gb);
+            redraw();
+        }));
+    });
+    panel.querySelectorAll<HTMLButtonElement>("button[id^='dbg-gb-bp-rm-']").forEach((x) => {
+        const index = Number(x.id.slice("dbg-gb-bp-rm-".length));
+        x.addEventListener("click", held(() => {
+            gb.debugger_breakpoint_remove(index);
+            saveGbDebugger(gb);
+            redraw();
+        }));
+    });
+    el<HTMLSelectElement>("dbg-gb-bp-kind")?.addEventListener("change", (event) => {
+        gbPanelUi.breakpointKind = (event.target as HTMLSelectElement).value as GbBreakpointKind;
+    });
+    onTyping("dbg-gb-bp-value", (text) => { gbPanelUi.breakpointDraft = text; });
+    const addBreakpoint = held(() => {
+        if (gb.debugger_breakpoint_add(gbPanelUi.breakpointKind, gbPanelUi.breakpointDraft)) {
+            gbPanelUi.breakpointDraft = "";
+            gbPanelUi.breakpointError = false;
+            saveGbDebugger(gb);
+        } else {
+            gbPanelUi.breakpointError = true;
+        }
+        redraw();
+    });
+    onClick("dbg-gb-bp-add", addBreakpoint);
+    onEnter("dbg-gb-bp-value", addBreakpoint);
+
+    // ── Memory Watch ──
+    panel.querySelectorAll<HTMLInputElement>("input[id^='dbg-gb-watch-addr-']").forEach((box) => {
+        const index = Number(box.id.slice("dbg-gb-watch-addr-".length));
+        box.addEventListener("input", () => gbPanelUi.watchRowDrafts.set(index, box.value));
+        onEnter(box.id, held(() => {
+            const address = parseWatchAddressInput(box.value);
+            if (address === null) {
+                gbPanelUi.watchRowErrors.add(index);
+            } else {
+                gbPanelUi.watchRowErrors.delete(index);
+                gbPanelUi.watchRowDrafts.delete(index);
+                gb.debugger_watch_update(index, address);
+                saveGbDebugger(gb);
+            }
+            redraw();
+        }));
+    });
+    panel.querySelectorAll<HTMLButtonElement>("button[id^='dbg-gb-watch-rm-']").forEach((x) => {
+        const index = Number(x.id.slice("dbg-gb-watch-rm-".length));
+        x.addEventListener("click", held(() => {
+            // The rows below move up, so what was typed in them no longer belongs to their place.
+            gbPanelUi.watchRowDrafts.clear();
+            gbPanelUi.watchRowErrors.clear();
+            gb.debugger_watch_remove(index);
+            saveGbDebugger(gb);
+            redraw();
+        }));
+    });
+    onTyping("dbg-gb-watch-add-input", (text) => { gbPanelUi.watchAddDraft = text; });
+    const addWatch = held(() => {
+        const address = parseWatchAddressInput(gbPanelUi.watchAddDraft);
+        if (address === null) {
+            gbPanelUi.watchAddError = true;
+        } else {
+            gb.debugger_watch_add(address);
+            gbPanelUi.watchAddDraft = "";
+            gbPanelUi.watchAddError = false;
+            saveGbDebugger(gb);
+        }
+        redraw();
+    });
+    onClick("dbg-gb-watch-add", addWatch);
+    onEnter("dbg-gb-watch-add-input", addWatch);
+
+    // ── Memory ──
+    const showMemoryAt = (base: number) => {
+        gbPanelUi.memoryBase = base;
+        gbPanelUi.memoryDraft = null;
+        gbPanelUi.memoryError = false;
+        redraw();
+    };
+    el<HTMLSelectElement>("dbg-gb-mem-region")?.addEventListener("change", (event) =>
+        showMemoryAt(gbRegionStart((event.target as HTMLSelectElement).value)));
+    onTyping("dbg-gb-mem-addr", (text) => { gbPanelUi.memoryDraft = text; });
+    const goToAddress = () => {
+        const address = parseWatchAddressInput(gbPanelUi.memoryDraft ?? "");
+        if (gbPanelUi.memoryDraft === null) return;
+        if (address === null) {
+            gbPanelUi.memoryError = true;
+            redraw();
+        } else {
+            showMemoryAt(address & 0xfff0);
+        }
+    };
+    onClick("dbg-gb-mem-go", goToAddress);
+    onEnter("dbg-gb-mem-addr", goToAddress);
+    onClick("dbg-gb-mem-prev", () => showMemoryAt(stepGbMemoryBase(gbPanelUi.memoryBase, -16)));
+    onClick("dbg-gb-mem-next", () => showMemoryAt(stepGbMemoryBase(gbPanelUi.memoryBase, 16)));
+
+    // ── Folds, remembered in this browser ──
+    const onFold = (id: string, keep: (open: boolean) => void) =>
+        el<HTMLDetailsElement>(id)?.addEventListener("toggle", (event) => {
+            keep((event.target as HTMLDetailsElement).open);
+            writeGbDebuggerFolds(browserStorage(), gbPanelUi.folds);
+        });
+    onFold("dbg-gb-breakpoints", (open) => { gbPanelUi.folds.breakpoints = open; });
+    onFold("dbg-gb-memory", (open) => { gbPanelUi.folds.memory = open; });
+}
+
 function stop() {
     // A host that ejects after playing together has ended leaves it behind with the game.
     if (play?.view().phase === "ended") leavePlay();
@@ -2691,7 +2946,7 @@ function stop() {
     lastFrame = null;
     // The docked debugger belongs to the game being left: the core lets go of it too, since the
     // same NES core may run the next game.
-    if (nes?.is_debugger_open()) nes.debugger_continue();
+    if (debuggerCore()?.is_debugger_open()) debuggerCore()!.debugger_continue();
     hideDebuggerPanel();
     // ── NES and Game Boy: Eject saves a recording and stops a replay ──────
     endRun();
@@ -3007,6 +3262,7 @@ function step(timestamp: number) {
             frame = playFrame;
         } else {
             frame = emulator!.kind === "gba" ? emulator!.inst.render_frame_rgb() : emulator!.inst.render_frame_rgba();
+            noticeGbDebuggerStop();
         }
         const sourceFormat = frameTextureFormat();
         const wasmElapsedMs = performance.now() - wasmT0;
@@ -3201,13 +3457,13 @@ debuggerButtonSwitch.addEventListener("change", () => {
 });
 document.getElementById("debugger-open")!.addEventListener("click", () => debuggerToggle());
 
-/** The bug button shows while switched on and an NES game runs, pressed while the debugger is open. */
+/** The bug button shows while switched on and an NES or Game Boy game runs, pressed while the panel is open. */
 function updateDebuggerButton() {
     const button = document.getElementById("debugger-open");
     const toggle = document.getElementById("settings-debugger-button") as HTMLInputElement | null;
     if (!button || !toggle) return;
-    button.classList.toggle("hidden", !(toggle.checked && nes && running));
-    button.setAttribute("aria-pressed", nes?.is_debugger_open() ? "true" : "false");
+    button.classList.toggle("hidden", !(toggle.checked && debuggerCore() && running));
+    button.setAttribute("aria-pressed", debuggerCore() && debuggerPanelShown() ? "true" : "false");
 }
 
 const emulationControls = document.getElementById("emulation-controls");
@@ -3516,7 +3772,7 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
     heldForSending = false;
     playTogether.close();
     // The debugger belongs to one game; this one is shared.
-    if (nes?.is_debugger_open()) nes.debugger_continue();
+    if (debuggerCore()?.is_debugger_open()) debuggerCore()!.debugger_continue();
     hideDebuggerPanel();
     if (role === "join") {
         if (running) stop();
@@ -4102,8 +4358,8 @@ async function handleKeyDown(event: KeyboardEvent) {
         return;
     }
 
-    // NES-only: block keyboard input while debugger is open.
-    if (nes?.is_debugger_open()) {
+    // The game's keys wait while the debugger holds it or its panel is open.
+    if (debuggerCore()?.is_debugger_open() || (gbCore() && debuggerPanelShown())) {
         return;
     }
 
@@ -4119,8 +4375,8 @@ function handleKeyUp(event: KeyboardEvent) {
         return;
     }
 
-    // NES-only: block keyboard input while debugger is open.
-    if (nes?.is_debugger_open()) {
+    // The game's keys wait while the debugger holds it or its panel is open.
+    if (debuggerCore()?.is_debugger_open() || (gbCore() && debuggerPanelShown())) {
         return;
     }
 

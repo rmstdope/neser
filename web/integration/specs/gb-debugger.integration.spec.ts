@@ -1,0 +1,170 @@
+import { test, expect, Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { collectBrowserErrors } from "../helpers/browser-errors.helpers";
+import { closeSettings, openApp, openSettings, waitForRunningState } from "../helpers/lifecycle.helpers";
+
+const ACID_DIR = path.join("roms", "gb", "automated_tests", "acid");
+
+async function loadGbRom(page: Page, fileName: string) {
+    await page.locator("#rom").setInputFiles({
+        name: fileName,
+        mimeType: "application/octet-stream",
+        buffer: readFileSync(path.join(process.cwd(), ACID_DIR, fileName)),
+    });
+    await waitForRunningState(page);
+}
+
+/** Opens the app with the bug button on, runs `fileName` and opens the debugger with F5. */
+async function openGbDebugger(page: Page, fileName = "dmg-acid2.gb") {
+    await openApp(page);
+    await openSettings(page, "Developer");
+    await page.getByLabel("Show debugger button").check();
+    await closeSettings(page);
+    await loadGbRom(page, fileName);
+    await page.locator("#screen").focus();
+    await page.keyboard.press("F5");
+    const panel = page.locator("#debugger-panel");
+    await expect(panel.locator("#dbg-continue")).toBeVisible();
+    return panel;
+}
+
+async function frameNumber(panel: ReturnType<Page["locator"]>) {
+    const text = await panel.locator(".debugger-regs-block").textContent();
+    return Number(/Frame: (\d+)/.exec(text ?? "")![1]);
+}
+
+test.describe("The debugger with a Game Boy game", () => {
+    test("Given a Game Boy game, when F5 is pressed, then the panel opens paused with only the buttons that work, and steps and closes", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        const panel = await openGbDebugger(page);
+        await expect(page.locator("#debugger-open")).toBeVisible();
+        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "true");
+
+        await expect(panel.locator(".debugger-controls-upper button")).toHaveText(["Continue (F5)", "Step over (F10)", "Step into (F11)"]);
+        await expect(panel.locator(".debugger-controls-lower button")).toHaveText(["Run to next frame", "Run to VBlank", "Run to STAT", "Run to Timer"]);
+        await expect(panel.locator(".gb-dbg-section-title")).toHaveText(["Breakpoints", "Disassembly", "CPU Trace", "Registers", "Memory Watch", "Memory"]);
+        await expect(panel.locator(".debugger-regs-block")).toContainText("AF: ");
+        await expect(panel.locator(".debugger-regs-block")).toContainText(/IME: (ON|OFF) {2}State: (RUN|HALT)/);
+        await expect(panel.locator(".disasm-current")).toHaveCount(1);
+        await expect(panel.locator(".debugger-trace-block")).toHaveText("No instructions traced yet");
+
+        // The picture holds still while the panel is open.
+        const frame = await frameNumber(panel);
+        await page.waitForTimeout(300);
+        expect(await frameNumber(panel)).toBe(frame);
+
+        await page.keyboard.press("F11");
+        await expect(panel.locator(".debugger-trace-row")).toHaveCount(1);
+        await page.keyboard.press("F10");
+        await expect.poll(() => panel.locator(".debugger-trace-row").count()).toBeGreaterThanOrEqual(2);
+
+        await page.keyboard.press("F5");
+        await expect(panel).toBeHidden();
+        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "false");
+        await waitForRunningState(page);
+        expect(consoleErrors).toHaveLength(0);
+        expect(pageErrors).toHaveLength(0);
+    });
+
+    test("Given a frame breakpoint and a watch, when the game runs on, then it stops there, and both come back after a reload", async ({ page }) => {
+        const panel = await openGbDebugger(page);
+
+        // A bad value is refused under its box and stays to be fixed.
+        await panel.locator("#dbg-gb-bp-value").fill("zz");
+        await panel.locator("#dbg-gb-bp-value").press("Enter");
+        await expect(panel.locator(".gb-dbg-breakpoints .debugger-error")).toHaveText("Invalid value");
+        await expect(panel.locator("#dbg-gb-bp-value")).toHaveValue("zz");
+
+        const target = (await frameNumber(panel)) + 20;
+        await panel.locator("#dbg-gb-bp-kind").selectOption("frame");
+        await panel.locator("#dbg-gb-bp-value").fill(String(target));
+        await panel.locator("#dbg-gb-bp-value").press("Enter");
+        await expect(panel.locator(".gb-dbg-bp-text")).toHaveText([`FRM=${target}`]);
+        await expect(panel.locator(".gb-dbg-breakpoints .debugger-error")).toHaveCount(0);
+
+        await panel.locator("#dbg-gb-watch-add-input").fill("ZZ");
+        await panel.locator("#dbg-gb-watch-add").click();
+        await expect(panel.locator(".debugger-error")).toHaveText(["Invalid"]);
+        await panel.locator("#dbg-gb-watch-add-input").fill("FF40");
+        await panel.locator("#dbg-gb-watch-add-input").press("Enter");
+        await expect(panel.locator(".debugger-watch-value")).toHaveText([/^= [0-9A-F]{2}$/]);
+
+        await panel.locator("#dbg-continue").click();
+        await expect(panel).toBeHidden();
+        await expect(panel).toBeVisible();
+        expect(await frameNumber(panel)).toBe(target);
+        await expect(panel.locator(".disasm-current")).toHaveCount(1);
+
+        await page.reload();
+        await openGbDebuggerAgain(page);
+        await expect(panel.locator(".gb-dbg-bp-text")).toHaveText([`FRM=${target}`]);
+        await expect(panel.locator("#dbg-gb-watch-addr-0")).toHaveValue("FF40");
+    });
+
+    test("Given a Run to Timer that never lands, when F5 is pressed, then the panel closes and the game runs on without reopening it", async ({ page }) => {
+        // dmg-acid2 never enables the timer interrupt, so the run-to is still on its way.
+        const panel = await openGbDebugger(page);
+        await panel.locator("#dbg-gb-run-to-timer").click();
+        await expect(panel).toBeVisible();
+        await page.locator("#screen").focus();
+        await page.keyboard.press("F5");
+        await expect(panel).toBeHidden();
+        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "false");
+        await page.waitForTimeout(1000);
+        await expect(panel).toBeHidden();
+        await waitForRunningState(page);
+        // Opening again shows no breakpoint the run-to left behind.
+        await page.locator("#screen").focus();
+        await page.keyboard.press("F5");
+        await expect(panel).toBeVisible();
+        await expect(panel.locator(".gb-dbg-bp-row")).toHaveCount(0);
+    });
+
+    test("Given the Memory fold closed, when the page is reloaded, then it stays closed; picking a region jumps to its start", async ({ page }) => {
+        const panel = await openGbDebugger(page, "cgb-acid2.gbc");
+        await expect(panel.locator("#dbg-gb-mem-addr")).toHaveValue("C000");
+        await panel.locator("#dbg-gb-mem-region").selectOption("VRAM");
+        await expect(panel.locator("#dbg-gb-mem-addr")).toHaveValue("8000");
+        await expect(panel.locator(".gb-dbg-hex-row").first()).toHaveText(/^8000: /);
+        await panel.locator("#dbg-gb-mem-next").click();
+        await expect(panel.locator("#dbg-gb-mem-addr")).toHaveValue("8010");
+        await panel.locator("#dbg-gb-mem-addr").fill("ff4");
+        await panel.locator("#dbg-gb-mem-addr").press("Enter");
+        await expect(panel.locator(".gb-dbg-hex-row").first()).toHaveText(/^0FF0: /);
+        await expect(panel.locator("#dbg-gb-mem-region")).toHaveValue("ROM");
+        await panel.locator("#dbg-gb-mem-addr").fill("12345");
+        await panel.locator("#dbg-gb-mem-go").click();
+        await expect(panel.locator("#dbg-gb-memory .debugger-error")).toHaveText("Invalid");
+        await expect(panel.locator("#dbg-gb-mem-addr")).toHaveValue("12345");
+
+        await panel.locator("#dbg-gb-memory > summary").click();
+        await expect(panel.locator("#dbg-gb-memory")).not.toHaveAttribute("open", "");
+        // The browser tells the page a fold changed a moment after the click.
+        await expect.poll(() => page.evaluate(() => localStorage.getItem("neser.gbDebugger.folds"))).toContain('"memory":false');
+        await page.reload();
+        await openGbDebuggerAgain(page, "cgb-acid2.gbc");
+        await expect(panel.locator("#dbg-gb-memory")).not.toHaveAttribute("open", "");
+        await expect(panel.locator("#dbg-gb-breakpoints")).toHaveAttribute("open", "");
+    });
+
+    test("Given a phone-wide window, when the debugger opens, then it docks under the picture and Registers sit under the code", async ({ page }) => {
+        await page.setViewportSize({ width: 420, height: 900 });
+        const panel = await openGbDebugger(page);
+        const picture = (await page.locator("#screen").boundingBox())!;
+        const dock = (await panel.boundingBox())!;
+        expect(dock.y).toBeGreaterThanOrEqual(picture.y + picture.height);
+        const code = (await panel.locator(".debugger-disasm").boundingBox())!;
+        const regs = (await panel.locator(".debugger-regs").boundingBox())!;
+        expect(regs.y).toBeGreaterThanOrEqual(code.y + code.height - 1);
+    });
+});
+
+/** After a reload: the bug button is still on; opens the same game and its debugger. */
+async function openGbDebuggerAgain(page: Page, fileName = "dmg-acid2.gb") {
+    await openApp(page);
+    await loadGbRom(page, fileName);
+    await page.locator("#screen").focus();
+    await page.keyboard.press("F5");
+    await expect(page.locator("#debugger-panel #dbg-continue")).toBeVisible();
+}

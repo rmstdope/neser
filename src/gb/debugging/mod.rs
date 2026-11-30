@@ -1,33 +1,27 @@
 //! Game Boy debugger module.
 //!
-//! Provides disassembly, CPU tracing, and (under the `native` feature) interactive debugging
-//! with breakpoints, stepping, and PPU visualization.
+//! Provides disassembly, CPU tracing and interactive debugging with breakpoints and stepping for
+//! the desktop and the web; the egui windows and the PPU viewer are desktop-only (`native`).
 
 #![allow(unused_imports)] // Debugger types exported for future UI integration
 
-pub mod disasm;
-
-#[cfg(feature = "native")]
+pub mod breakpoint_input;
 pub mod control;
+pub mod disasm;
 #[cfg(feature = "native")]
 pub mod ppu_viewer;
-#[cfg(feature = "native")]
 pub mod snapshot;
-#[cfg(feature = "native")]
 pub mod types;
 #[cfg(feature = "native")]
 pub mod ui;
+pub mod web_session;
 
-#[cfg(feature = "native")]
 pub use control::GbDebuggerController;
-#[cfg(feature = "native")]
 pub use snapshot::{GbDebuggerViewState, snapshot, snapshot_with_disasm_state};
 
 // Export disasm types (available without native feature)
 pub use disasm::{GbCpuDisasmLineSnapshot, GbCpuDisasmWindowState};
 
-// Export other debugger types (native-only)
-#[cfg(feature = "native")]
 pub use types::{
     GbCpuRegsSnapshot, GbCpuTraceLineSnapshot, GbDebuggerSnapshot, GbMemoryWatchEntrySnapshot,
 };
