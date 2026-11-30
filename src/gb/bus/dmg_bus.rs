@@ -49,6 +49,8 @@ pub struct DmgBus {
     apu: Apu,
     /// IF register ($FF0F): interrupt flag.
     if_reg: u8,
+    /// The interrupt sources the hardware requested since the debugger last looked.
+    irq_requests: u8,
     /// IE register ($FFFF): interrupt enable.
     ie_reg: u8,
     /// Boot ROM contents (256 bytes).
@@ -94,6 +96,7 @@ impl DmgBus {
             joypad: Joypad::new(),
             apu,
             if_reg: 1, // VBlank flag set at power-on (real DMG hardware)
+            irq_requests: 0,
             ie_reg: 0,
             boot_rom,
             boot_rom_active: true,
@@ -137,6 +140,12 @@ impl DmgBus {
         self.model
     }
 
+    /// The hardware requests the interrupt sources in `bits`.
+    fn request_irq(&mut self, bits: u8) {
+        self.if_reg |= bits;
+        self.irq_requests |= bits;
+    }
+
     /// Set a button state on the joypad and propagate any resulting interrupt.
     ///
     /// Sets IF bit 4 (joypad interrupt) when pressing a button in the
@@ -144,7 +153,7 @@ impl DmgBus {
     /// from all-ones to any-zero.
     pub fn set_joypad_button(&mut self, id: u8, pressed: bool) {
         if self.joypad.set_button(id, pressed) {
-            self.if_reg |= 0x10;
+            self.request_irq(0x10);
         }
     }
 
@@ -277,6 +286,7 @@ impl MemoryMap for DmgBus {
             apu: &mut self.apu,
             joypad: &mut self.joypad,
             if_reg: &mut self.if_reg,
+            irq_requests: &mut self.irq_requests,
             ie_reg: &mut self.ie_reg,
             serial: &mut self.serial,
             dma_oam_blocked: self.oam_dma.blocks_oam(),
@@ -415,6 +425,7 @@ impl TickSequence for DmgBus {
             timer: &mut self.timer,
             apu: &mut self.apu,
             if_reg: &mut self.if_reg,
+            irq_requests: &mut self.irq_requests,
             serial: &mut self.serial,
             oam_dma: &mut self.oam_dma,
         }
@@ -518,6 +529,10 @@ impl GbBus for DmgBus {
 
     fn ppu(&self) -> &Ppu {
         &self.ppu
+    }
+
+    fn take_irq_requests(&mut self) -> u8 {
+        std::mem::take(&mut self.irq_requests)
     }
 
     fn ppu_mut(&mut self) -> &mut Ppu {

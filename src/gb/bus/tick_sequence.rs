@@ -29,8 +29,18 @@ pub(super) struct TickParts<'a> {
     pub timer: &'a mut Timer,
     pub apu: &'a mut Apu,
     pub if_reg: &'a mut u8,
+    /// The sources the hardware requested since the debugger last looked.
+    pub irq_requests: &'a mut u8,
     pub serial: &'a mut Serial,
     pub oam_dma: &'a mut OamDma,
+}
+
+impl TickParts<'_> {
+    /// The hardware requests the interrupt sources in `bits`.
+    pub fn request_irq(&mut self, bits: u8) {
+        *self.if_reg |= bits;
+        *self.irq_requests |= bits;
+    }
 }
 
 /// The shared tick sequence, with a model's own timing layered on.
@@ -62,16 +72,17 @@ pub(super) trait TickSequence: MemoryMap {
 
     /// Steps 1 and 2 of the sequence.
     fn tick_before_ppu(&mut self, m_cycles: u8) {
-        let parts = self.tick_parts();
-        *parts.if_reg |= parts.ppu.take_pending_interrupts();
+        let mut parts = self.tick_parts();
+        let bits = parts.ppu.take_pending_interrupts();
+        parts.request_irq(bits);
 
         for _ in 0..m_cycles {
             let serial_cgb_mode = self.serial_cgb_mode();
-            let parts = self.tick_parts();
+            let mut parts = self.tick_parts();
             let counter_before = parts.timer.raw_counter();
             let (div_apu_falling, div_apu_rising) = parts.timer.tick(1);
             if parts.timer.interrupt_pending {
-                *parts.if_reg |= 0x04;
+                parts.request_irq(0x04);
                 parts.timer.interrupt_pending = false;
             }
             // A rising edge fires the APU secondary event (envelope phantom ticks).
@@ -86,7 +97,7 @@ pub(super) trait TickSequence: MemoryMap {
                 .serial
                 .clock(counter_before, parts.timer.raw_counter(), serial_cgb_mode)
             {
-                *parts.if_reg |= 0x08;
+                parts.request_irq(0x08);
             }
 
             if let Some((index, src)) = self.tick_parts().oam_dma.step() {
@@ -207,6 +218,7 @@ mod tests {
                 timer: &mut self.map.timer,
                 apu: &mut self.map.apu,
                 if_reg: &mut self.map.if_reg,
+                irq_requests: &mut self.map.irq_requests,
                 serial: &mut self.map.serial,
                 oam_dma: &mut self.oam_dma,
             }

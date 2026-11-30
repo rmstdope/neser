@@ -216,8 +216,10 @@ impl GbaDebuggerController {
         }
     }
 
-    fn run_to(&mut self, gba: &Gba, target: RunTo) {
+    fn run_to(&mut self, gba: &mut Gba, target: RunTo) {
         self.continue_from_debugger(gba);
+        // Only an interrupt condition met from here on stops a run to it.
+        gba.bus_mut().ic.take_events();
         self.run_to = Some(target);
     }
 
@@ -340,7 +342,7 @@ impl GbaDebuggerController {
         (hit.is_some() || step_over_done || run_to_done).then_some(Stop { hit })
     }
 
-    fn stops_after_instruction(&mut self, gba: &Gba) -> Option<Stop> {
+    fn stops_after_instruction(&mut self, gba: &mut Gba) -> Option<Stop> {
         let cycles = gba.cpu().cycles;
         let frame = gba.bus().ppu.frame_count();
         let ctx = EvalContext::<u32> {
@@ -372,7 +374,10 @@ impl GbaDebuggerController {
         let run_to_hit = match self.run_to {
             Some(RunTo::Frame(target)) => frame >= target,
             Some(RunTo::Scanline(from)) => gba.bus().ppu.read_vcount() != from,
-            _ => false,
+            // GBATek (DISPSTAT, IF): a VBlank, HBlank or timer overflow reaches IF only when
+            // its own IRQ enable is set, so the run-to stops on the condition itself.
+            Some(RunTo::Interrupt(mask)) => gba.bus_mut().ic.take_events() & mask != 0,
+            None => false,
         };
         (hit.is_some() || run_to_hit).then_some(Stop { hit })
     }
@@ -870,6 +875,66 @@ mod tests {
                 gba.bus_mut().write16(0x0400_0106, 0x00C0); // timer 1: enable + IRQ
             },
             1 << 4,
+        );
+    }
+
+    /// Ask for `action` on a game that enables no interrupt (IE=0, DISPSTAT and timer IRQ bits
+    /// off) and run on until it stops.
+    fn run_to_with_nothing_enabled(action: GbaDebuggerUiAction, setup: fn(&mut Gba)) -> Gba {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        setup(&mut gba);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        dbg.apply_ui_action(&mut gba, action);
+        run_until_paused(&mut dbg, &mut gba, 3);
+        assert!(dbg.is_paused(), "the run-to stopped");
+        assert_eq!(gba.bus().ic.ie, 0);
+        assert_eq!(gba.bus().ic.if_flags, 0, "nothing was requested of the CPU");
+        gba
+    }
+
+    #[test]
+    fn run_to_vblank_stops_at_the_next_vblank_when_the_game_has_not_enabled_it() {
+        let gba = run_to_with_nothing_enabled(
+            GbaDebuggerUiAction {
+                run_to_vblank: true,
+                ..Default::default()
+            },
+            |_| {},
+        );
+        assert_eq!(gba.bus().ppu.read_vcount(), 160, "stopped as VBlank began");
+    }
+
+    #[test]
+    fn run_to_hblank_stops_at_the_next_hblank_when_the_game_has_not_enabled_it() {
+        use crate::gba::cpu::Bus;
+        let mut gba = run_to_with_nothing_enabled(
+            GbaDebuggerUiAction {
+                run_to_hblank: true,
+                ..Default::default()
+            },
+            |_| {},
+        );
+        assert_ne!(gba.bus_mut().read16(0x0400_0004) & 0x02, 0, "in HBlank");
+    }
+
+    #[test]
+    fn run_to_timer_stops_at_the_next_overflow_when_the_game_has_not_enabled_it() {
+        use crate::gba::cpu::Bus;
+        let mut gba = run_to_with_nothing_enabled(
+            GbaDebuggerUiAction {
+                run_to_timer: true,
+                ..Default::default()
+            },
+            |gba| {
+                gba.bus_mut().write16(0x0400_0104, 0xF000);
+                gba.bus_mut().write16(0x0400_0106, 0x0080); // timer 1: enable, no IRQ
+            },
+        );
+        let counter = gba.bus_mut().read16(0x0400_0104);
+        assert!(
+            (0xF000..0xF080).contains(&counter),
+            "stopped just after the reload, counter {counter:04X}"
         );
     }
 

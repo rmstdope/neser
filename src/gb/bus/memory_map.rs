@@ -55,9 +55,20 @@ pub(super) struct MapViewMut<'a> {
     pub apu: &'a mut Apu,
     pub joypad: &'a mut Joypad,
     pub if_reg: &'a mut u8,
+    /// The sources the hardware requested since the debugger last looked (see
+    /// `GbBus::take_irq_requests`).
+    pub irq_requests: &'a mut u8,
     pub ie_reg: &'a mut u8,
     pub serial: &'a mut Serial,
     pub dma_oam_blocked: bool,
+}
+
+impl MapViewMut<'_> {
+    /// The hardware requests the interrupt sources in `bits`.
+    pub fn request_irq(&mut self, bits: u8) {
+        *self.if_reg |= bits;
+        *self.irq_requests |= bits;
+    }
 }
 
 /// The shared Game Boy memory map, with a model's own addresses layered on.
@@ -142,7 +153,7 @@ pub(super) trait MemoryMap {
             self.start_oam_dma(val);
             return;
         }
-        let v = self.view_mut();
+        let mut v = self.view_mut();
         match addr {
             0x0000..=0x7FFF | 0xA000..=0xBFFF => v.cart.write(addr, val),
             0x8000..=0x9FFF => v.ppu.write_vram(addr, val),
@@ -162,7 +173,7 @@ pub(super) trait MemoryMap {
                 // Raise a write-triggered TIMA overflow now, so service_interrupts()
                 // sees it at the start of the next instruction.
                 if v.timer.fire_write_overflow_if_pending() {
-                    *v.if_reg |= 0x04;
+                    v.request_irq(0x04);
                     v.timer.take_interrupt();
                 }
             }
@@ -177,7 +188,8 @@ pub(super) trait MemoryMap {
                 v.ppu.write_register(addr, val);
                 // Flush an interrupt the write raised (e.g. LYC=LY on LCD re-enable)
                 // so it is visible at the start of the next instruction.
-                *v.if_reg |= v.ppu.take_pending_interrupts();
+                let bits = v.ppu.take_pending_interrupts();
+                v.request_irq(bits);
             }
             0xFF80..=0xFFFE => v.hram[(addr - 0xFF80) as usize] = val,
             0xFFFF => *v.ie_reg = val,
@@ -222,6 +234,7 @@ pub(super) mod tests {
         pub(in crate::gb::bus) apu: Apu,
         pub(in crate::gb::bus) joypad: Joypad,
         pub(in crate::gb::bus) if_reg: u8,
+        pub(in crate::gb::bus) irq_requests: u8,
         pub(in crate::gb::bus) ie_reg: u8,
         pub(in crate::gb::bus) serial: Serial,
         pub(in crate::gb::bus) cgb_mode: bool,
@@ -252,6 +265,7 @@ pub(super) mod tests {
                 apu: Apu::new(false),
                 joypad: Joypad::new(),
                 if_reg: 0,
+                irq_requests: 0,
                 ie_reg: 0,
                 serial: Serial::new(),
                 cgb_mode: false,
@@ -293,6 +307,7 @@ pub(super) mod tests {
                 apu: &mut self.apu,
                 joypad: &mut self.joypad,
                 if_reg: &mut self.if_reg,
+                irq_requests: &mut self.irq_requests,
                 ie_reg: &mut self.ie_reg,
                 serial: &mut self.serial,
                 dma_oam_blocked: self.dma_oam_blocked,

@@ -261,11 +261,16 @@ impl GbDebuggerController {
         // debugger users expecting single-scanline behavior.
     }
 
-    /// Run until specific interrupt is about to fire.
-    pub fn run_to_interrupt<B: GbBus>(&mut self, _gb: &mut Gb<B>, kind: GbInterruptKind) {
+    /// Run until the hardware next requests `kind`, or until it is about to be taken if it is
+    /// already pending. The request counts whatever IE and IME say: Pan Docs (Interrupts) has
+    /// IF set when the condition occurs, so a game that never enables VBlank still has one.
+    pub fn run_to_interrupt<B: GbBus>(&mut self, gb: &mut Gb<B>, kind: GbInterruptKind) {
         if !self.core.paused {
             return;
         }
+
+        // Only a request made from here on stops the run.
+        gb.cpu.bus.take_irq_requests();
 
         let bp_kind = BreakpointKind::GbInterrupt(kind);
         self.core.breakpoints_mut().add(bp_kind);
@@ -541,7 +546,18 @@ impl GbDebuggerController {
         // this extra clear ensures the debugger doesn't hold stale write info.
         gb.cpu.clear_last_write_addr();
 
-        hit
+        hit || self.run_to_interrupt_requested(gb)
+    }
+
+    /// Whether the hardware requested the interrupt a run-to waits for during the instruction
+    /// just run.
+    fn run_to_interrupt_requested<B: GbBus>(&self, gb: &mut Gb<B>) -> bool {
+        match self.run_to_breakpoint {
+            Some(BreakpointKind::GbInterrupt(kind)) => {
+                gb.cpu.bus.take_irq_requests() & kind.bit_mask() != 0
+            }
+            _ => false,
+        }
     }
 
     // ── Temporary breakpoint management ────────────────────────────────

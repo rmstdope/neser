@@ -1210,6 +1210,7 @@ impl Ppu {
             // H-Blank flag rising edge.
             if self.line_cycle < HBLANK_START_CYCLE && next_cycle >= HBLANK_START_CYCLE {
                 self.dispstat |= dispstat::HBLANK_FLAG;
+                ic.note_events(irq_bits::HBLANK);
                 if (self.vcount as u32) < VISIBLE_SCANLINES {
                     // Render the just-completed visible scanline before
                     // signalling H-Blank so DMA HBlank transfers see the
@@ -1287,6 +1288,7 @@ impl Ppu {
         // V-Blank flag tracks scanlines 160..=226. (Cleared on 227.)
         if next == VISIBLE_SCANLINES {
             self.dispstat |= dispstat::VBLANK_FLAG;
+            ic.note_events(irq_bits::VBLANK);
             events.vblank_starts = events.vblank_starts.saturating_add(1);
             events.frames_completed = events.frames_completed.saturating_add(1);
             self.frame_count = self.frame_count.wrapping_add(1);

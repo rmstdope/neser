@@ -524,6 +524,95 @@ mod tests {
         );
     }
 
+    /// Stop at the spin loop `program` ends in (at `spin`), ask for a run to `kind`, and run on
+    /// until it stops; returns the registers it stopped with.
+    fn run_to_from_spin_loop(program: &[u8], spin: u16, kind: GbInterruptKind) -> Value {
+        let mut gb = game(&loop_rom(0x00, program));
+        let mut debugger = GbWebDebugger::new();
+        stop_at(&mut debugger, &mut gb, spin);
+        debugger.run_to_interrupt(&mut gb, kind);
+        assert!(!debugger.is_open());
+        run_until_stopped(&mut debugger, &mut gb);
+        assert_eq!(debugger.saved_breakpoints(), "", "no breakpoint left");
+        snapshot(&mut debugger, &gb)["regs"].clone()
+    }
+
+    #[test]
+    fn run_to_vblank_stops_at_the_next_vblank_when_the_game_has_not_enabled_it() {
+        // Pan Docs, Interrupts: IF bit 0 is requested at LY=144 whatever IE says.
+        // 0150: DI; XOR A; LDH ($FF),A; JR self
+        let regs = run_to_from_spin_loop(
+            &[0xF3, 0xAF, 0xE0, 0xFF, 0x18, 0xFE],
+            0x0154,
+            GbInterruptKind::VBlank,
+        );
+        assert_eq!(regs["ie"], 0);
+        assert_eq!(regs["scanline"], 144, "stopped as VBlank began");
+    }
+
+    /// Run cgb-acid2 (IE=02, IF=E1, waiting in HALT with IME on) for a second, ask for a run
+    /// to `kind`, and return the registers it stopped with.
+    fn cgb_acid2_run_to(kind: GbInterruptKind) -> Value {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/roms/gb/automated_tests/acid/cgb-acid2.gbc"
+        );
+        let mut gb = game(&std::fs::read(path).expect("cgb-acid2 is in roms/"));
+        let mut debugger = GbWebDebugger::new();
+        for _ in 0..60 {
+            debugger.run_frame(&mut gb);
+        }
+        debugger.open(&mut gb);
+        assert_eq!(snapshot(&mut debugger, &gb)["regs"]["ie"], 0x02);
+        debugger.run_to_interrupt(&mut gb, kind);
+        run_until_stopped(&mut debugger, &mut gb);
+        snapshot(&mut debugger, &gb)["regs"].clone()
+    }
+
+    #[test]
+    fn run_to_vblank_stops_on_cgb_acid2_which_enables_only_stat() {
+        assert_eq!(cgb_acid2_run_to(GbInterruptKind::VBlank)["scanline"], 144);
+    }
+
+    #[test]
+    fn run_to_stat_stops_on_cgb_acid2_which_waits_in_halt() {
+        // HALT wakes and enters the handler in one step, so STAT is never seen pending before
+        // an instruction; its request is, and the run stops on entering the handler.
+        assert_eq!(
+            cgb_acid2_run_to(GbInterruptKind::Stat)["pc"],
+            0x0048,
+            "at the STAT vector"
+        );
+    }
+
+    #[test]
+    fn run_to_stat_stops_when_the_game_has_enabled_it_but_keeps_ime_off() {
+        // 0150: DI; LD A,$40; LDH ($41),A (LYC source); LD A,$02; LDH ($FF),A; LD A,$40;
+        //       LDH ($45),A (LYC=64); JR self
+        let regs = run_to_from_spin_loop(
+            &[
+                0xF3, 0x3E, 0x40, 0xE0, 0x41, 0x3E, 0x02, 0xE0, 0xFF, 0x3E, 0x40, 0xE0, 0x45, 0x18,
+                0xFE,
+            ],
+            0x015D,
+            GbInterruptKind::Stat,
+        );
+        assert_eq!(regs["ime"], false);
+        assert_eq!(regs["scanline"], 64, "stopped as LY matched LYC");
+    }
+
+    #[test]
+    fn run_to_timer_stops_at_the_next_overflow_when_the_game_has_not_enabled_it() {
+        // 0150: DI; XOR A; LDH ($FF),A; LD A,$05; LDH ($07),A (on, 16 cycles); JR self
+        let regs = run_to_from_spin_loop(
+            &[0xF3, 0xAF, 0xE0, 0xFF, 0x3E, 0x05, 0xE0, 0x07, 0x18, 0xFE],
+            0x0158,
+            GbInterruptKind::Timer,
+        );
+        assert_eq!(regs["ie"], 0);
+        assert_eq!(regs["if"].as_u64().unwrap() & 0x04, 0x04, "TIMA overflowed");
+    }
+
     #[test]
     fn only_switched_on_breakpoints_slow_the_game_down() {
         let mut debugger = GbWebDebugger::new();

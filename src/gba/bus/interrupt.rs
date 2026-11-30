@@ -58,6 +58,10 @@ pub struct InterruptController {
     /// the current peripheral step.
     #[serde(default)]
     irq_cycles_late: u32,
+    /// The interrupt conditions the hardware has met since the debugger last looked, as IF
+    /// bits, whether or not their own IRQ enable (DISPSTAT, TMxCNT) let them reach `IF`.
+    #[serde(skip)]
+    events: u16,
 }
 
 impl InterruptController {
@@ -105,6 +109,18 @@ impl InterruptController {
     /// line actually asserts depends on `IE`/`IME`.
     pub fn raise(&mut self, sources: u16) {
         self.if_flags |= sources & IRQ_MASK;
+        self.note_events(sources);
+    }
+
+    /// The condition behind the sources in `sources` occurred (a VBlank or HBlank began, a
+    /// timer overflowed), whether or not it requests an interrupt. Only the debugger reads it.
+    pub fn note_events(&mut self, sources: u16) {
+        self.events |= sources & IRQ_MASK;
+    }
+
+    /// The conditions noted since the last call; the debugger's run-to stops on them.
+    pub fn take_events(&mut self) -> u16 {
+        std::mem::take(&mut self.events)
     }
 
     /// Raise an interrupt source that occurred before the end of the current
