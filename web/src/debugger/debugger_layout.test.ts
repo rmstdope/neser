@@ -12,24 +12,58 @@ function extractRule(css: string, selector: string) {
     return match ? match[1] : null;
 }
 
-it("debugger left panel (.debugger-disasm) uses flex: 35 for 35% proportional width", () => {
+const mainCss = readFileSync(join(__dirname, "..", "..", "main.css"), "utf8");
+
+it("the code column grows only to its longest line and gives way first (nr-k631, Disassembly first)", () => {
     const rule = extractRule(css, ".debugger-disasm");
-    expect(rule).toBeTruthy();
-    // Should use flex: 35 (not flex: 1) so the left panel occupies 35% of space
-    expect(/\bflex\s*:\s*35\b\s*;?/.test(rule!)).toBeTruthy();
+    expect(rule).toMatch(/\bflex\s*:\s*0 1 auto\s*;/);
 });
 
-it("debugger right panel (.debugger-regs) uses flex: 65 for 65% proportional width", () => {
+it("Registers and Memory take every width the code column leaves, but never less than the Registers lines need (nr-k631)", () => {
     const rule = extractRule(css, ".debugger-regs");
-    expect(rule).toBeTruthy();
-    // Should use flex: 65 (not width: 300px) so the right panel occupies 65% of space
-    expect(/\bflex\s*:\s*65\b\s*;?/.test(rule!)).toBeTruthy();
-    // Should not have a fixed width that overrides the proportional split
-    expect(rule!.includes("width: 300px")).toBe(false);
+    expect(rule).toMatch(/\bflex\s*:\s*1 1 0\s*;/);
+    expect(rule).toContain("min-width: min(100%, var(--dbg-regs-min))");
+});
+
+it("docked beside the picture, the panel fills the row and is never narrower than before (nr-k631)", () => {
+    const rule = extractRule(css, ".debugger-panel");
+    expect(rule).toMatch(/\bflex\s*:\s*1 1 0\s*;/);
+    expect(rule).toContain("min-width: min(600px, 48vw)");
+    expect(rule).not.toMatch(/(^|[^-])width\s*:/);
+});
+
+it("docked beside the picture, the picture's stage is as wide as the picture and sits at the left (nr-k631)", () => {
+    const wide = mainCss.slice(0, mainCss.indexOf("@media (max-width: 900px)"));
+    const rule = extractRule(wide, ".game-view:has(#debugger-panel:not(.hidden)) .game-stage");
+    expect(rule).toMatch(/\bflex\s*:\s*0 1 auto\s*;/);
+});
+
+it("docked beside the picture, the control bar takes the picture's width instead of widening its column (nr-k631)", () => {
+    const wide = mainCss.slice(mainCss.indexOf("@media (min-width: 901px)"));
+    const rule = extractRule(wide, ".game-view:has(#debugger-panel:not(.hidden)) .control-bar");
+    expect(rule).toContain("width: 0;");
+    expect(rule).toContain("min-width: 100%;");
+});
+
+it("docked beside the picture, Pause, Reset, Save, Load and Eject show only their icons, as in a narrow window (nr-k631)", () => {
+    const wide = mainCss.slice(mainCss.indexOf("@media (min-width: 901px)"));
+    const docked = ".game-view:has(#debugger-panel:not(.hidden)) .control-bar";
+    const selector = ["#pause", "#reset", "#save-state", "#load-state", "#stop"].map((id) => `${docked} ${id}`).join(",\n  ");
+    const rule = extractRule(wide, selector);
+    expect(rule).not.toBeNull();
+    expect(rule).toContain("font-size: 0;");
+    expect(rule).toContain("width: 2.25rem;");
+    expect(rule).toContain("min-width: 0;");
+    expect(extractRule(wide, `${docked}-sep`)).toMatch(/display:\s*none;/);
+});
+
+it("docked under the picture on a narrow window, neither the panel nor the stage flexes (nr-k631)", () => {
+    const narrow = mainCss.slice(mainCss.indexOf("@media (max-width: 900px)"));
+    expect(extractRule(narrow, ".game-view:has(#debugger-panel:not(.hidden)) .debugger-panel")).toMatch(/\bflex\s*:\s*none\s*;/);
+    expect(extractRule(narrow, ".game-view:has(#debugger-panel:not(.hidden)) .game-stage")).toMatch(/\bflex\s*:\s*none\s*;/);
 });
 
 it("docked under the picture on a narrow window, the picture is capped by the width app.ts measures (nr-i5pl)", () => {
-    const mainCss = readFileSync(join(__dirname, "..", "..", "main.css"), "utf8");
     const narrow = mainCss.slice(mainCss.indexOf("@media (max-width: 900px)"));
     const rule = extractRule(narrow, ".game-view:has(#debugger-panel:not(.hidden)) .screen-wrap:not(:fullscreen) canvas");
     expect(rule).toContain("max-width: min(100%, var(--docked-picture-max-width, 100%))");

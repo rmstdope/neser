@@ -972,8 +972,40 @@ body.handheld .app-topbar {
   width: 100%;
 }
 
+/* The picture at the left at the size the player chose; the debugger takes the rest (nr-k631). The
+   stage gives way only when the debugger needs its narrowest width, and the picture then stops
+   growing at what is left. */
 .game-view:has(#debugger-panel:not(.hidden)) .game-stage {
-  flex: 1;
+  flex: 0 1 auto;
+}
+
+/* The control bar takes the picture's width rather than setting the column's: where its buttons
+   need more even with icons only (a Game Boy picture in a small window), it wraps (nr-k631). */
+@media (min-width: 901px) {
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar {
+    width: 0;
+    min-width: 100%;
+  }
+
+  /* To keep that bar on one row, the transport controls show only their icons, exactly as they do
+     in a narrow window (the @container rule above); their names and tips stay. */
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #pause,
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #reset,
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #save-state,
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #load-state,
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #stop {
+    width: 2.25rem;
+    min-width: 0;
+    padding: 0;
+    font-size: 0;
+    justify-content: center;
+  }
+
+  /* The separators go too, as in a narrow window: with them the bar is ~25 px wider than a GBA
+     picture at 1700 x 780. */
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar-sep {
+    display: none;
+  }
 }
 
 /* Too narrow for a column beside the picture: the debugger docks under it, full width. */
@@ -983,7 +1015,12 @@ body.handheld .app-topbar {
     align-items: center;
   }
 
+  .game-view:has(#debugger-panel:not(.hidden)) .game-stage {
+    flex: none;
+  }
+
   .game-view:has(#debugger-panel:not(.hidden)) .debugger-panel {
+    flex: none;
     width: 100%;
     height: min(760px, 80dvh);
   }

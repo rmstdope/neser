@@ -1,10 +1,11 @@
 /* ── Debugger panel ───────────────────────────────────────── */
 
-/* Docked beside the picture: a column of its own, as tall as the picture and its bar. */
+/* Docked beside the picture: as tall as the picture and its bar, and every width the picture leaves,
+   never narrower than its old fixed column (nr-k631). */
 .debugger-panel {
   position: relative;
-  flex: none;
-  width: min(600px, 48vw);
+  flex: 1 1 0;
+  min-width: min(600px, 48vw);
   height: min(760px, calc(100dvh - 120px));
   display: flex;
   flex-direction: column;
@@ -26,7 +27,9 @@
   display: none;
 }
 
+/* The widest Registers line of each console, which the code column never takes (nr-k631). */
 .debugger-body {
+  --dbg-regs-min: 38ch;
   display: flex;
   flex-direction: row;
   gap: 10px;
@@ -75,8 +78,10 @@
   border-color: #b9dcff;
 }
 
+/* "Disassembly first" (nr-k631): the code column grows to its longest Disassembly or CPU Trace line
+   and no further, and gives way first when the panel is narrower; Registers and Memory get the rest. */
 .debugger-disasm {
-  flex: 35;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   display: flex;
@@ -90,8 +95,8 @@
 }
 
 .debugger-regs {
-  flex: 65;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: min(100%, var(--dbg-regs-min));
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -367,12 +372,8 @@
   display: block;
 }
 
-.gb-dbg-body .debugger-disasm {
-  flex: 45;
-}
-
-.gb-dbg-body .debugger-regs {
-  flex: 55;
+.gb-dbg-body {
+  --dbg-regs-min: 24ch;
 }
 
 .gb-dbg-body .debugger-regs-scroll {
@@ -672,14 +673,10 @@
   display: block;
 }
 
-/* ARM lines and 32-bit memory rows are wider than the NES's: the columns share the panel, and
-   each scrolls sideways rather than cutting a line off. */
-.gba-dbg-body .debugger-disasm {
-  flex: 45;
-}
-
-.gba-dbg-body .debugger-regs {
-  flex: 55;
+/* ARM lines and 32-bit memory rows are wider than the NES's: where the panel is too narrow for them,
+   each column scrolls sideways rather than cutting a line off. */
+.gba-dbg-body {
+  --dbg-regs-min: 43ch;
 }
 
 .gba-dbg-body .disasm-block,
