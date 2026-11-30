@@ -154,6 +154,15 @@ describe("the right column", () => {
         expect(texts(root, ".gba-dbg-banked")).toHaveLength(5);
     });
 
+    it("keeps each Banked label with its value when a line wraps in a narrow column (nr-ljut)", () => {
+        const root = render(
+            snapshot({ banked: ["SVC  sp: 03007FE0  lr: 000001C4  SPSR: 600000DF", "ABT  …", "IRQ  …", "UND  …", "FIQ  …"] }),
+            { bankedOpen: true }
+        );
+        // The space after each colon cannot break; the gaps between fields can.
+        expect(texts(root, ".gba-dbg-banked")[0]).toBe("SVC  sp:\u00a003007FE0  lr:\u00a0000001C4  SPSR:\u00a0600000DF");
+    });
+
     it("has the region picker, the address box, Go, -16 and +16, escaping the bytes", () => {
         const root = render(snapshot());
         expect(texts(root, "#gdbg-mem-region option")).toEqual([

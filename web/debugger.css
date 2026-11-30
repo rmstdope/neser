@@ -694,14 +694,34 @@
   white-space: normal;
 }
 
+/* Four registers to a row where they fit (r0–r3 across), two in a narrower column, as the
+   agreed mockup does: the cells never sit under the column's sideways scroll (nr-ljut). */
+.gba-dbg-body .debugger-regs-scroll {
+  container-type: inline-size;
+}
+
 .gba-dbg-reg-grid {
   display: grid;
-  grid-template-columns: repeat(4, max-content);
+  grid-template-columns: repeat(2, max-content);
   column-gap: 12px;
+}
+
+@container (min-width: 58ch) {
+  .gba-dbg-reg-grid {
+    grid-template-columns: repeat(4, max-content);
+  }
 }
 
 .gba-dbg-reg-line,
 .gba-dbg-banked,
 .gba-dbg-mem-line {
   display: block;
+}
+
+/* A Banked line is longer than the column (FIQ's runs past 100 characters): it wraps at its
+   spaces, its continuation indented under the mode's name, rather than being cut off. */
+.gba-dbg-banked {
+  white-space: pre-wrap;
+  padding-left: 5ch;
+  text-indent: -5ch;
 }
