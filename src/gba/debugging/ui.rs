@@ -8,9 +8,10 @@
 //! breakpoints) comes back as a [`GbaDebuggerUiAction`].
 
 use super::controller::GbaDebuggerUiAction;
+use super::input::{BREAKPOINT_KINDS, parse_breakpoint, parse_gba_address};
 use super::snapshot::{
     CodeLine, disassembly_heading, format_banked_lines, format_code_line, format_cpsr_line,
-    format_cycles_line, format_interrupt_line, format_memory_byte, format_mode_line,
+    format_cycles_line, format_interrupt_line, format_memory_line, format_mode_line,
     format_register_cells, format_scanline_line, format_spsr_line, format_watch_value,
 };
 use super::snapshot::{GbaDebuggerSnapshot, GbaDebuggerViewState, MemoryRegion, Watch, WatchSize};
@@ -18,12 +19,9 @@ use crate::gb::debugging::ui::{
     DEBUGGER_OUTER_MARGIN, DEBUGGER_UI_FONT_SCALE, apply_debugger_ui_font_scale, debugger_font_id,
     debugger_window_frame, error_text, submit_requested,
 };
-use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList};
+use crate::platform::debugging::breakpoints::BreakpointList;
 
 pub const WINDOW_TITLE: &str = "GBA CPU/PPU Data";
-/// The breakpoint kind picker, in order; the index is what
-/// [`parse_breakpoint`] takes.
-pub const BREAKPOINT_KINDS: [&str; 4] = ["PC", "Cycle", "Write", "Frame"];
 const INVALID_VALUE: &str = "Invalid value";
 const INVALID: &str = "Invalid";
 const EMPTY_TRACE: &str = "No instructions traced yet";
@@ -57,32 +55,6 @@ pub struct GbaDebuggerUiState {
     pub watch_row_errors: Vec<Option<String>>,
     /// The PC the disassembly last scrolled to.
     last_scrolled_pc: Option<u32>,
-}
-
-/// A GBA address typed in hex, with or without `0x`, at most 8 digits.
-pub fn parse_gba_address(text: &str) -> Option<u32> {
-    let text = text.trim();
-    let digits = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .unwrap_or(text);
-    if digits.is_empty() || digits.len() > 8 {
-        return None;
-    }
-    u32::from_str_radix(digits, 16).ok()
-}
-
-/// A breakpoint from the kind picker's index and the value box: addresses
-/// in hex (PC, Write), counts in decimal (Cycle, Frame).
-pub fn parse_breakpoint(kind: usize, value: &str) -> Option<BreakpointKind<u32>> {
-    let value = value.trim();
-    match kind {
-        0 => parse_gba_address(value).map(BreakpointKind::Pc),
-        1 => value.parse().ok().map(BreakpointKind::Cycle),
-        2 => parse_gba_address(value).map(BreakpointKind::WriteAddress),
-        3 => value.parse().ok().map(BreakpointKind::Frame),
-        _ => None,
-    }
 }
 
 /// Draw the window for one frame.
@@ -524,9 +496,7 @@ fn render_memory(
                 .show(ui, |ui| {
                     for (row, chunk) in snapshot.memory.chunks(16).enumerate() {
                         let addr = base.wrapping_add(row as u32 * 16);
-                        let bytes: Vec<String> =
-                            chunk.iter().map(|b| format_memory_byte(*b)).collect();
-                        mono(ui, format!("{addr:08X}: {}", bytes.join(" ")));
+                        mono(ui, format_memory_line(addr, chunk));
                     }
                 });
         });
@@ -537,42 +507,6 @@ mod tests {
     use super::*;
     use crate::gba::debugging::controller::GbaDebuggerController;
     use crate::gba::debugging::test_support::{LOOP, MOV_R0_0, gba_running_thumb};
-
-    #[test]
-    fn parse_gba_address_reads_up_to_eight_hex_digits() {
-        assert_eq!(parse_gba_address("08000124"), Some(0x0800_0124));
-        assert_eq!(parse_gba_address(" 0x3000000 "), Some(0x0300_0000));
-        assert_eq!(parse_gba_address("ffffffff"), Some(0xFFFF_FFFF));
-        assert_eq!(parse_gba_address("100000000"), None, "nine digits");
-        assert_eq!(parse_gba_address("zz"), None);
-        assert_eq!(parse_gba_address(""), None);
-        assert_eq!(parse_gba_address("0x"), None);
-    }
-
-    #[test]
-    fn parse_breakpoint_reads_each_kind() {
-        assert_eq!(
-            parse_breakpoint(0, "08000124"),
-            Some(BreakpointKind::Pc(0x0800_0124))
-        );
-        assert_eq!(
-            parse_breakpoint(1, "1823344"),
-            Some(BreakpointKind::Cycle(1_823_344))
-        );
-        assert_eq!(
-            parse_breakpoint(2, "0x03000000"),
-            Some(BreakpointKind::WriteAddress(0x0300_0000))
-        );
-        assert_eq!(parse_breakpoint(3, "61"), Some(BreakpointKind::Frame(61)));
-        assert_eq!(parse_breakpoint(0, "nope"), None);
-        assert_eq!(parse_breakpoint(1, "1F"), None, "cycles are decimal");
-        assert_eq!(parse_breakpoint(9, "1"), None);
-    }
-
-    #[test]
-    fn breakpoint_kinds_are_pc_cycle_write_frame() {
-        assert_eq!(BREAKPOINT_KINDS, ["PC", "Cycle", "Write", "Frame"]);
-    }
 
     /// Every piece of text drawn in one frame of the window.
     fn drawn_text(

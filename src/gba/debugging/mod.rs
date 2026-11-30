@@ -14,6 +14,7 @@
 
 pub mod controller;
 pub mod disasm;
+pub mod input;
 pub mod persist;
 pub mod ppu_viewer;
 #[cfg(feature = "native")]
