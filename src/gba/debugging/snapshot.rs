@@ -515,6 +515,13 @@ pub fn format_memory_line(addr: u32, bytes: &[Option<u8>]) -> String {
 mod tests {
     use super::*;
 
+    use crate::gba::cpu::CpuMode;
+    use crate::gba::cpu::registers::{BankedRegisters, ModeBank};
+    use crate::gba::debugging::controller::GbaDebuggerController;
+    use crate::gba::debugging::test_support::{
+        CODE, LOOP, MOV_R0_0, gba_running_arm, gba_running_thumb,
+    };
+
     #[test]
     fn memory_line_shows_the_address_and_dashes_where_nothing_is() {
         assert_eq!(
@@ -522,12 +529,6 @@ mod tests {
             "03000000: 00 1F --"
         );
     }
-    use crate::gba::cpu::CpuMode;
-    use crate::gba::cpu::registers::{BankedRegisters, ModeBank};
-    use crate::gba::debugging::controller::GbaDebuggerController;
-    use crate::gba::debugging::test_support::{
-        CODE, LOOP, MOV_R0_0, gba_running_arm, gba_running_thumb,
-    };
 
     #[test]
     fn cpsr_line_writes_set_flags_uppercase() {

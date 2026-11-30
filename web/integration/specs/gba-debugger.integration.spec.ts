@@ -15,10 +15,9 @@ async function loadGbaRom(page: Page) {
     await waitForRunningState(page);
 }
 
-/** Runs the game for a moment, so it sits in its main loop, then opens the debugger with F5. */
+/** Runs the game and opens the debugger with F5. */
 async function openGbaDebugger(page: Page) {
     await loadGbaRom(page);
-    await page.waitForTimeout(1000);
     await page.locator("#screen").focus();
     await page.keyboard.press("F5");
     const panel = page.locator("#debugger-panel");
