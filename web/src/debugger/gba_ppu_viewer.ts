@@ -25,6 +25,9 @@ export interface GbaPpuInfo {
     palette_name: string;
     /** Width and height of the two Tiles halves. */
     tiles_sizes: [number, number][];
+    /** The sprite grid picture: `sprite_columns` squares to a row, each `sprite_cell` pixels. */
+    sprite_cell: number;
+    sprite_columns: number;
     sprite_header: string;
     sprites_on_screen: boolean[];
     sprite_details: string[];
@@ -51,11 +54,6 @@ export const GBA_PPU_TABS: [GbaPpuTab, string][] = [
 ];
 
 export const GBA_SPRITE_COUNT = 128;
-/** The sprite grid picture: 16 × 8 squares of 64 pixels. */
-export const GBA_SPRITE_COLUMNS = 16;
-export const GBA_SPRITE_CELL = 64;
-export const GBA_SPRITE_GRID_WIDTH = GBA_SPRITE_COLUMNS * GBA_SPRITE_CELL;
-export const GBA_SPRITE_GRID_HEIGHT = (GBA_SPRITE_COUNT / GBA_SPRITE_COLUMNS) * GBA_SPRITE_CELL;
 
 export const TILE_READOUT_NONE = "Point at a tile to read its address.";
 export const COLOUR_READOUT_NONE = "Point at a colour to read its value.";
@@ -144,7 +142,8 @@ function spritesHtml(info: GbaPpuInfo, ui: GbaPpuViewerUi): string {
         `<div class="gppu-sprite-header">${esc(info.sprite_header)}</div>` +
         `<div class="gppu-sprite-wrap">` +
         `<canvas class="gppu-pic" id="gppu-sprites"></canvas>` +
-        `<div class="gppu-sprite-grid">${squares}</div>` +
+        `<div class="gppu-sprite-grid" style="grid-template-columns:repeat(${info.sprite_columns}, 1fr);` +
+        `grid-template-rows:repeat(${Math.ceil(GBA_SPRITE_COUNT / info.sprite_columns)}, 1fr)">${squares}</div>` +
         `</div>` +
         `<div class="gppu-detail">` +
         `<canvas class="gppu-detail-pic" id="gppu-sprite-detail"></canvas>` +

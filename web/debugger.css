@@ -857,8 +857,6 @@
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: repeat(16, 1fr);
-  grid-template-rows: repeat(8, 1fr);
 }
 
 .gppu-sprite {

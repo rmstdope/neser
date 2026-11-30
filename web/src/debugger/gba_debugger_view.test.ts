@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GbaDebuggerView, type GbaDebuggerCore } from "./gba_debugger_view";
 import { gbaDebugStorageKey, type GbaDebuggerSnapshot } from "./gba_debugger_panel";
 import { newGbaPpuViewerUi, type GbaPpuInfo, type GbaPpuViewerUi } from "./gba_ppu_viewer";
@@ -77,6 +77,8 @@ class FakeCore implements GbaDebuggerCore {
         outline: [],
         palette_name: "BG 0",
         tiles_sizes: [[256, 512], [256, 256]],
+        sprite_cell: 64,
+        sprite_columns: 16,
         sprite_header: "128 sprites · 0 on screen",
         sprites_on_screen: Array.from({ length: 128 }, () => false),
         sprite_details: ["Sprite 0 · hidden"],
@@ -102,7 +104,8 @@ class FakeCore implements GbaDebuggerCore {
     }
     debugger_ppu_sprites_rgba(): Uint8Array {
         this.ppuAsked.push("sprites");
-        return new Uint8Array(1024 * 512 * 4);
+        const { sprite_cell: cell, sprite_columns: columns } = this.ppu;
+        return new Uint8Array(cell * columns * cell * (128 / columns) * 4);
     }
     debugger_ppu_tile_readout(colours256: boolean, half: number, x: number, y: number): string {
         return `tile ${colours256} ${half} ${x} ${y}`;
@@ -311,8 +314,10 @@ describe("the GBA PPU viewer in the panel", () => {
 
     const readout = () => panel.querySelector("#gppu-readout")!.textContent;
 
+    afterEach(() => vi.restoreAllMocks());
+
     beforeEach(() => {
-        HTMLCanvasElement.prototype.getContext = (() => null) as never;
+        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
         viewer = newGbaPpuViewerUi();
         view = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => continued++, viewer);
         view.render();
@@ -378,6 +383,16 @@ describe("the GBA PPU viewer in the panel", () => {
         expect(panel.querySelector(".gppu-picked")!.getAttribute("data-sprite")).toBe("7");
         for (let i = 0; i < storage.length; i++) expect(storage.key(i) ?? "").not.toMatch(/ppu/i);
         expect(storage.getItem("neser.gbaPpuViewer")).toBeNull();
+    });
+
+    it("sizes the sprite grid by the squares the core draws", () => {
+        core.ppu = { ...core.ppu, sprite_cell: 32 };
+        click("#gdbg-ppu");
+        click("#gppu-tab-sprites");
+        const grid = panel.querySelector("#gppu-sprites") as HTMLCanvasElement;
+        expect([grid.width, grid.height]).toEqual([512, 256]);
+        const detail = panel.querySelector("#gppu-sprite-detail") as HTMLCanvasElement;
+        expect([detail.width, detail.height]).toEqual([32, 32]);
     });
 
     it("reads out the tile under the mouse, and forgets it when the mouse leaves", () => {

@@ -6,10 +6,7 @@
 import {
     COLOUR_READOUT_NONE,
     GBA_PPU_TABS,
-    GBA_SPRITE_CELL,
-    GBA_SPRITE_COLUMNS,
-    GBA_SPRITE_GRID_HEIGHT,
-    GBA_SPRITE_GRID_WIDTH,
+    GBA_SPRITE_COUNT,
     TILE_READOUT_NONE,
     stepGbaPalette,
     type GbaPpuInfo,
@@ -113,14 +110,15 @@ export function drawGbaPpuViewer(
             drawRgba(el("#gppu-layer"), core.debugger_ppu_layer_rgba(ui.layer, ui.frame), width, height);
         }
     } else if (ui.tab === "sprites") {
+        const { sprite_cell: cell, sprite_columns: columns } = info;
         const grid = el<HTMLCanvasElement>("#gppu-sprites");
-        drawRgba(grid, core.debugger_ppu_sprites_rgba(), GBA_SPRITE_GRID_WIDTH, GBA_SPRITE_GRID_HEIGHT);
+        drawRgba(grid, core.debugger_ppu_sprites_rgba(), columns * cell, Math.ceil(GBA_SPRITE_COUNT / columns) * cell);
         const detail = el<HTMLCanvasElement>("#gppu-sprite-detail");
         if (grid && detail) {
-            detail.width = GBA_SPRITE_CELL;
-            detail.height = GBA_SPRITE_CELL;
-            const [sx, sy] = [(ui.sprite % GBA_SPRITE_COLUMNS) * GBA_SPRITE_CELL, Math.floor(ui.sprite / GBA_SPRITE_COLUMNS) * GBA_SPRITE_CELL];
-            detail.getContext("2d")?.drawImage(grid, sx, sy, GBA_SPRITE_CELL, GBA_SPRITE_CELL, 0, 0, GBA_SPRITE_CELL, GBA_SPRITE_CELL);
+            detail.width = cell;
+            detail.height = cell;
+            const [sx, sy] = [(ui.sprite % columns) * cell, Math.floor(ui.sprite / columns) * cell];
+            detail.getContext("2d")?.drawImage(grid, sx, sy, cell, cell, 0, 0, cell, cell);
         }
         panel.querySelectorAll<HTMLElement>("[data-sprite]").forEach((square) => {
             const index = Number(square.dataset.sprite);

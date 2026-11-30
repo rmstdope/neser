@@ -1616,7 +1616,12 @@ fn wasm_gba_ppu_viewer_gives_pictures_of_their_sizes_and_words() {
         }
         None => assert!(layer.is_empty()),
     }
-    assert_eq!(gba.debugger_ppu_sprites_rgba().len(), 1024 * 512 * 4);
+    let cell = info["sprite_cell"].as_u64().unwrap() as usize;
+    let columns = info["sprite_columns"].as_u64().unwrap() as usize;
+    assert_eq!(
+        gba.debugger_ppu_sprites_rgba().len(),
+        columns * cell * (128 / columns) * cell * 4
+    );
     assert_eq!(
         gba.debugger_ppu_tile_readout(false, 0, 26 * 8, 0),
         "Tile 01A · block 0 · 06000340"

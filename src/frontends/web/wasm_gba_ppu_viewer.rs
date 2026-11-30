@@ -5,12 +5,12 @@
 //! host; `WasmGba`'s `debugger_ppu_*` methods hand their calls here.
 
 use crate::gba::debugging::ppu_viewer::{
-    GbaPpuViewerSnapshot, PALETTE_CHOICES, PaletteBank, RgbaImage, SPRITE_COUNT, TileHalf,
-    format_colour_readout, format_frame_label, format_layer_info, format_layer_missing,
-    format_layer_off, format_mode, format_sprite_details, format_sprite_header,
-    format_tile_readout, has_frames, layer_kind, layer_name, layer_size, palette_colour,
-    palette_name, render_layer, render_sprite_grid, render_tiles, screen_outline, shown_layer,
-    sprite_on_screen, tile_at,
+    GbaPpuViewerSnapshot, PALETTE_CHOICES, PaletteBank, RgbaImage, SPRITE_CELL, SPRITE_COLUMNS,
+    SPRITE_COUNT, TileHalf, format_colour_readout, format_frame_label, format_layer_info,
+    format_layer_missing, format_layer_off, format_mode, format_sprite_details,
+    format_sprite_header, format_tile_readout, has_frames, layer_kind, layer_name, layer_size,
+    palette_colour, palette_name, render_layer, render_sprite_grid, render_tile_half,
+    screen_outline, shown_layer, sprite_on_screen, tile_at, tile_half_size,
 };
 use serde_json::json;
 
@@ -79,10 +79,12 @@ pub fn viewer_json(snap: &GbaPpuViewerSnapshot, choices: &PpuChoices) -> String 
         .into_iter()
         .map(|[a, b]| [a.0, a.1, b.0, b.1])
         .collect();
-    let tiles_sizes: Vec<[usize; 2]> = render_tiles(snap, c.colours_256, c.palette)
-        .iter()
-        .map(|image| [image.width, image.height])
-        .collect();
+    let tiles_sizes: Vec<[usize; 2]> = [TileHalf::Backgrounds, TileHalf::Sprites]
+        .map(|h| {
+            let (w, h) = tile_half_size(c.colours_256, h);
+            [w, h]
+        })
+        .to_vec();
     let palettes: Vec<_> = [PaletteBank::Backgrounds, PaletteBank::Sprites]
         .into_iter()
         .map(|bank| {
@@ -103,6 +105,8 @@ pub fn viewer_json(snap: &GbaPpuViewerSnapshot, choices: &PpuChoices) -> String 
         "outline": outline,
         "palette_name": palette_name(c.palette),
         "tiles_sizes": tiles_sizes,
+        "sprite_cell": SPRITE_CELL,
+        "sprite_columns": SPRITE_COLUMNS,
         "sprite_header": format_sprite_header(snap),
         "sprites_on_screen": (0..SPRITE_COUNT).map(|i| sprite_on_screen(snap, i)).collect::<Vec<_>>(),
         "sprite_details": format_sprite_details(snap, c.sprite),
@@ -118,12 +122,13 @@ pub fn tiles_rgba(
     colours_256: bool,
     palette: u8,
 ) -> Vec<u8> {
-    let [bg, obj] = render_tiles(snap, colours_256, palette % PALETTE_CHOICES);
-    if half_index == 0 {
-        bg.pixels
-    } else {
-        obj.pixels
-    }
+    render_tile_half(
+        snap,
+        colours_256,
+        palette % PALETTE_CHOICES,
+        half(half_index),
+    )
+    .pixels
 }
 
 /// The layer Backgrounds shows for the chosen one, RGBA; empty where the
@@ -164,9 +169,7 @@ pub fn colour_readout(
 mod tests {
     use super::*;
     use crate::gba::debugging::ppu_viewer::colour_rgba;
-    use crate::gba::debugging::ppu_viewer::{
-        SPRITE_CELL, SPRITE_COLUMNS, format_colour_readout, format_tile_readout,
-    };
+    use crate::gba::debugging::ppu_viewer::{format_colour_readout, format_tile_readout};
     use serde_json::Value;
 
     /// A 15-bit colour as the page's CSS.
@@ -382,6 +385,9 @@ mod tests {
         assert_eq!(layer_rgba(&snap, 0, 0).len(), 256 * 256 * 4);
         assert_eq!(layer_rgba(&mode(0x0405), 2, 1).len(), 160 * 128 * 4);
         assert!(layer_rgba(&mode(0x0006), 0, 0).is_empty());
+        let j = json(&snap, PpuChoices::default());
+        assert_eq!(j["sprite_cell"], SPRITE_CELL);
+        assert_eq!(j["sprite_columns"], SPRITE_COLUMNS);
         assert_eq!(
             sprite_grid_rgba(&snap).len(),
             SPRITE_COLUMNS * SPRITE_CELL * (SPRITE_COUNT / SPRITE_COLUMNS) * SPRITE_CELL * 4

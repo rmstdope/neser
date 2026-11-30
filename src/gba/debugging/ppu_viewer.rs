@@ -339,39 +339,54 @@ impl TileHalf {
     }
 }
 
-/// Blocks 0–3 and blocks 4–5, 32 tiles to a row. With 16 colours every tile
-/// uses `palette` (0–15 BG, 16–31 Sprites); with 256 colours the background
-/// blocks use the background palette and the sprite blocks the sprite
-/// palette. Colour 0 is the backdrop.
-pub fn render_tiles(snap: &GbaPpuViewerSnapshot, colours_256: bool, palette: u8) -> [RgbaImage; 2] {
+/// The width and height of a half's picture: 32 tiles to a row.
+pub fn tile_half_size(colours_256: bool, half: TileHalf) -> (usize, usize) {
+    let (start, end) = half.range();
+    let tiles = (end - start) / tile_bytes(colours_256);
+    (TILES_PER_ROW * 8, tiles / TILES_PER_ROW * 8)
+}
+
+/// One half of the Tiles picture, 32 tiles to a row. With 16 colours every
+/// tile uses `palette` (0–15 BG, 16–31 Sprites); with 256 colours the
+/// background blocks use the background palette and the sprite blocks the
+/// sprite palette. Colour 0 is the backdrop.
+pub fn render_tile_half(
+    snap: &GbaPpuViewerSnapshot,
+    colours_256: bool,
+    palette: u8,
+    half: TileHalf,
+) -> RgbaImage {
     let bytes = tile_bytes(colours_256);
     let backdrop = backdrop(snap);
-    [TileHalf::Backgrounds, TileHalf::Sprites].map(|half| {
-        let (start, end) = half.range();
-        let tiles = (end - start) / bytes;
-        let mut image = RgbaImage::new(TILES_PER_ROW * 8, tiles / TILES_PER_ROW * 8);
-        let base = if colours_256 {
-            if half == TileHalf::Sprites { 256 } else { 0 }
-        } else {
-            palette as usize * 16
-        };
-        for tile in 0..tiles {
-            let (tx, ty) = (tile % TILES_PER_ROW * 8, tile / TILES_PER_ROW * 8);
-            for y in 0..8 {
-                for x in 0..8 {
-                    let index =
-                        tile_pixel(snap, start + tile * bytes, colours_256, x, y).unwrap_or(0);
-                    let rgba = if index == 0 {
-                        backdrop
-                    } else {
-                        colour_rgba(snap.pram16(base + index as usize))
-                    };
-                    image.put(tx + x, ty + y, rgba);
-                }
+    let (start, _) = half.range();
+    let (width, height) = tile_half_size(colours_256, half);
+    let mut image = RgbaImage::new(width, height);
+    let base = if colours_256 {
+        if half == TileHalf::Sprites { 256 } else { 0 }
+    } else {
+        palette as usize * 16
+    };
+    for tile in 0..(width / 8) * (height / 8) {
+        let (tx, ty) = (tile % TILES_PER_ROW * 8, tile / TILES_PER_ROW * 8);
+        for y in 0..8 {
+            for x in 0..8 {
+                let index = tile_pixel(snap, start + tile * bytes, colours_256, x, y).unwrap_or(0);
+                let rgba = if index == 0 {
+                    backdrop
+                } else {
+                    colour_rgba(snap.pram16(base + index as usize))
+                };
+                image.put(tx + x, ty + y, rgba);
             }
         }
-        image
-    })
+    }
+    image
+}
+
+/// Blocks 0–3 and blocks 4–5, as [`render_tile_half`] draws each.
+pub fn render_tiles(snap: &GbaPpuViewerSnapshot, colours_256: bool, palette: u8) -> [RgbaImage; 2] {
+    [TileHalf::Backgrounds, TileHalf::Sprites]
+        .map(|half| render_tile_half(snap, colours_256, palette, half))
 }
 
 /// A tile under the mouse on the Tiles tab.
@@ -1062,6 +1077,24 @@ mod tests {
 #[cfg(test)]
 mod tiles_tests {
     use super::*;
+
+    #[test]
+    fn a_tile_half_alone_is_the_picture_render_tiles_gives_and_of_its_size() {
+        let mut snap = GbaPpuViewerSnapshot::default();
+        snap.vram[5] = 0x12;
+        snap.vram[OBJ_VRAM + 70] = 0x34;
+        snap.pram[2..4].copy_from_slice(&0x001Fu16.to_le_bytes());
+        for colours_256 in [false, true] {
+            let both = render_tiles(&snap, colours_256, 3);
+            for (image, half) in both.iter().zip([TileHalf::Backgrounds, TileHalf::Sprites]) {
+                assert_eq!(&render_tile_half(&snap, colours_256, 3, half), image);
+                assert_eq!(
+                    tile_half_size(colours_256, half),
+                    (image.width, image.height)
+                );
+            }
+        }
+    }
 
     /// A snapshot whose BG palette 2 colour 5 is red, sprite palette 1
     /// colour 5 is green, and backdrop blue.

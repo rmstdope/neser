@@ -28,6 +28,8 @@ function gbaPpuInfo(over: Partial<GbaPpuInfo> = {}): GbaPpuInfo {
         outline: [[0, 0, 240, 0], [240, 0, 240, 160], [240, 160, 0, 160], [0, 160, 0, 0]],
         palette_name: "BG 0",
         tiles_sizes: [[256, 512], [256, 256]],
+        sprite_cell: 64,
+        sprite_columns: 16,
         sprite_header: "128 sprites · 1 on screen",
         sprites_on_screen: Array.from({ length: 128 }, (_, i) => i === 3),
         sprite_details: ["Sprite 0 · hidden"],
