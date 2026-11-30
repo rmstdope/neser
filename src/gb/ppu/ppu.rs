@@ -1095,6 +1095,11 @@ impl Ppu {
         }
     }
 
+    /// The window position registers for the debugger: (wx, wy).
+    pub fn window_position_for_debugger(&self) -> (u8, u8) {
+        (self.registers.wx, self.registers.wy)
+    }
+
     /// Get current register values for debugger.
     ///
     /// Returns: (lcdc, scx, scy, bgp, obp0, obp1)
