@@ -13,6 +13,7 @@ use crate::frontends::native::mouse;
 use crate::frontends::native::sleep_inhibitor::SleepInhibitor;
 use crate::gb::debugging::control::GbDebuggerController;
 use crate::gba::debugging::GbaDebuggerController;
+use crate::gba::debugging::ppu_viewer::GbaPpuViewerSnapshot;
 use crate::nes::debugging::control::DebuggerController;
 use crate::platform::app_context::SharedAppContext;
 use crate::platform::audio::EmulatorAudio;
@@ -1072,6 +1073,9 @@ impl ApplicationHandler for NativeEventLoop {
                                 .gba_debugger_view()
                                 .snapshot(gba, self.gba_debugger_controller.trace());
                             gl.set_gba_debugger_snapshot(snapshot);
+                            if gl.is_gba_ppu_viewer_visible() {
+                                gl.set_gba_ppu_viewer_snapshot(GbaPpuViewerSnapshot::capture(gba));
+                            }
                         }
                     }
                     let crosshair =

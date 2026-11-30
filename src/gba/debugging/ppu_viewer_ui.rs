@@ -81,7 +81,7 @@ fn picture(
     let at = response.hover_pos().and_then(|p| {
         let rel = (p - rect.min) / rect.size();
         ((0.0..1.0).contains(&rel.x) && (0.0..1.0).contains(&rel.y))
-            .then(|| ((rel.x * w as f32) as usize, (rel.y * h as f32) as usize))
+            .then_some(((rel.x * w as f32) as usize, (rel.y * h as f32) as usize))
     });
     (response, at)
 }
@@ -99,6 +99,8 @@ pub fn render(
     textures.follow(snap);
     egui::Window::new(WINDOW_TITLE)
         .default_size(WINDOW_SIZE)
+        // Above the debugger, which fills the game's window.
+        .order(egui::Order::Foreground)
         .resizable(true)
         .vscroll(true)
         .show(ui.ctx(), |ui| {

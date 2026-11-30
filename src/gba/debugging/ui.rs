@@ -145,8 +145,7 @@ fn render_buttons(ui: &mut egui::Ui, action: &mut GbaDebuggerUiAction) {
         action.run_to_vblank |= ui.button("Run to VBlank").clicked();
         action.run_to_hblank |= ui.button("Run to HBlank").clicked();
         action.run_to_timer |= ui.button("Run to Timer").clicked();
-        // The GBA video viewers are separate work; the button waits for them.
-        ui.add_enabled(false, egui::Button::new("PPU Viewer"));
+        action.toggle_ppu_viewer |= ui.button("PPU Viewer").clicked();
         action.decrease_opacity |= ui.button("alpha-").clicked();
         action.increase_opacity |= ui.button("alpha+").clicked();
     });
@@ -610,6 +609,56 @@ mod tests {
                 .for_each(|c| collect(&c.shape, &mut texts));
         }
         (texts, action)
+    }
+
+    #[test]
+    fn ppu_viewer_button_asks_for_the_viewer() {
+        let mut gba = gba_running_thumb(&[MOV_R0_0, LOOP]);
+        let mut view = GbaDebuggerViewState::default();
+        let dbg = GbaDebuggerController::new(false);
+        let snapshot = view.snapshot(&mut gba, dbg.trace());
+        let mut state = GbaDebuggerUiState::default();
+        let ctx = egui::Context::default();
+        let breakpoints = BreakpointList::new();
+        let mut action = GbaDebuggerUiAction::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                action = render(ui, &snapshot, 1.0, &breakpoints, &mut view, &mut state);
+            });
+            fn find(shape: &egui::epaint::Shape, out: &mut Option<egui::Pos2>) {
+                match shape {
+                    egui::epaint::Shape::Text(t) if t.galley.text() == "PPU Viewer" => {
+                        *out = Some(t.galley.rect.translate(t.pos.to_vec2()).center());
+                    }
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| find(s, out)),
+                    _ => {}
+                }
+            }
+            let mut button = None;
+            out.shapes.iter().for_each(|c| find(&c.shape, &mut button));
+            (action, button)
+        };
+        frame(vec![]);
+        let pos = frame(vec![]).1.expect("PPU Viewer drawn");
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![press(true)]);
+        let (clicked, _) = frame(vec![press(false)]);
+        assert!(clicked.toggle_ppu_viewer, "the button is live");
+        assert!(!frame(vec![]).0.toggle_ppu_viewer, "one press, one toggle");
     }
 
     #[test]

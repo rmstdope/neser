@@ -313,7 +313,11 @@ fn tile_pixel(
         snap.vram8(offset + y * 8 + x)
     } else {
         let byte = snap.vram8(offset + y * 4 + x / 2)?;
-        Some(if x % 2 == 0 { byte & 0xF } else { byte >> 4 })
+        Some(if x.is_multiple_of(2) {
+            byte & 0xF
+        } else {
+            byte >> 4
+        })
     }
 }
 

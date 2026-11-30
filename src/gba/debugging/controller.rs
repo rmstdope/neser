@@ -18,7 +18,7 @@ use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList, Ev
 use crate::platform::emulator::Emulator;
 
 /// What the debugger asked for from its window this frame. View-only
-/// requests (memory view, watches, transparency) are the frontend's and
+/// requests (memory view, watches, transparency, the PPU viewer) are the frontend's and
 /// [`GbaDebuggerController::apply_ui_action`] ignores them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GbaDebuggerUiAction {
@@ -32,6 +32,8 @@ pub struct GbaDebuggerUiAction {
     pub run_to_timer: bool,
     pub increase_opacity: bool,
     pub decrease_opacity: bool,
+    /// The PPU Viewer button: open or close the GBA PPU Viewer.
+    pub toggle_ppu_viewer: bool,
     pub add_breakpoint: Option<BreakpointKind<u32>>,
     pub remove_breakpoint: Option<usize>,
     pub enable_breakpoint: Option<usize>,

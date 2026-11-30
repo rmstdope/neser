@@ -243,6 +243,19 @@ impl NativeGlWrapper {
         self.gl_backend.set_gba_debugger_snapshot(snapshot);
     }
 
+    /// Whether the GBA PPU Viewer is open, so the event loop copies video state for it.
+    pub fn is_gba_ppu_viewer_visible(&self) -> bool {
+        self.gl_backend.is_gba_ppu_viewer_visible()
+    }
+
+    /// The video state the GBA PPU Viewer draws on the next render.
+    pub fn set_gba_ppu_viewer_snapshot(
+        &mut self,
+        snapshot: crate::gba::debugging::ppu_viewer::GbaPpuViewerSnapshot,
+    ) {
+        self.gl_backend.set_gba_ppu_viewer_snapshot(snapshot);
+    }
+
     /// Takes the last GBA debugger window action, replacing it with default.
     pub fn take_gba_debugger_action(&mut self) -> crate::gba::debugging::GbaDebuggerUiAction {
         self.gl_backend.take_gba_debugger_action()
