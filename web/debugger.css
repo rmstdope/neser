@@ -940,3 +940,50 @@
   outline: 1.5px solid #fff;
   outline-offset: -1.5px;
 }
+
+/* ── The waiting card (nr-8q1n): a Run to still on its way, over the dimmed stop it left ── */
+
+.dbg-waiting > :not(.dbg-wait-card) {
+  opacity: 0.35;
+}
+
+.dbg-wait-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  box-sizing: border-box;
+  width: min(380px, calc(100% - 16px));
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: #14243a;
+  border: 1px solid #7fb0e3;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+  color: #c9d6e6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dbg-wait-paused {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(233, 182, 95, 0.22);
+  border: 1px solid rgba(233, 182, 95, 0.6);
+  color: #f5d49a;
+  font-size: 0.9em;
+}
+
+.dbg-wait-title {
+  margin: 0 0 6px;
+  color: #b9dcff;
+  font-weight: bold;
+  font-size: 1.15em;
+}
+
+.dbg-wait-card p {
+  margin: 4px 0;
+  line-height: 1.4;
+}

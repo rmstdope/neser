@@ -1,0 +1,113 @@
+/**
+ * The waiting card (nr-8q1n): a Run to that has not stopped within half a second says what the
+ * debugger is still waiting for, over the dimmed stop it was pressed at. The words are the desktop's
+ * too (`src/platform/debugging/run_to_wait.rs`); both are pinned to the agreed words by their tests.
+ */
+
+/** The event a Run to button waits for. */
+export type RunToEvent = "frame" | "vblank" | "stat" | "hblank" | "timer";
+
+/** How long a Run to may take before the card shows, so a quick one never flashes it. */
+export const RUN_TO_CARD_DELAY_MS = 500;
+
+export interface RunToWaitWords {
+    /** "Paused" while the game is paused. */
+    tag: string | null;
+    title: string;
+    lines: [string, string];
+}
+
+const EVENTS: Record<RunToEvent, [name: string, until: string]> = {
+    frame: ["next frame", "the next frame"],
+    vblank: ["VBlank", "the next VBlank event"],
+    stat: ["STAT", "the next STAT event"],
+    hblank: ["HBlank", "the next HBlank event"],
+    timer: ["Timer", "the next Timer event"],
+};
+
+export function runToWaitWords(event: RunToEvent, paused: boolean): RunToWaitWords {
+    const [name, until] = EVENTS[event];
+    const first = paused
+        ? `The game is paused. When it resumes, it runs on until ${until} or a breakpoint.`
+        : `The game runs on until ${until} or a breakpoint.`;
+    return {
+        tag: paused ? "Paused" : null,
+        title: `Running to ${name}…`,
+        lines: [first, "Continue (F5) lets it run freely."],
+    };
+}
+
+/** Everything below the button rows, on the GB and GBA panels alike. */
+const BELOW = ".gb-dbg-below, .gba-dbg-below";
+const WAITING = "dbg-waiting";
+const CARD = "dbg-wait-card";
+
+function cardElement(doc: Document, words: RunToWaitWords): HTMLElement {
+    const card = doc.createElement("div");
+    card.className = CARD;
+    // Announced once by a screen reader; never focused, and nothing on it to press.
+    card.setAttribute("role", "status");
+    if (words.tag !== null) {
+        const tag = doc.createElement("span");
+        tag.className = "dbg-wait-paused";
+        tag.textContent = words.tag;
+        card.append(tag);
+    }
+    const title = doc.createElement("div");
+    title.className = "dbg-wait-title";
+    title.textContent = words.title;
+    card.append(title);
+    for (const line of words.lines) {
+        const p = doc.createElement("p");
+        p.textContent = line;
+        card.append(p);
+    }
+    return card;
+}
+
+/**
+ * The page's one Run to on its way, if any. `start` begins the half second; `decorate` puts the
+ * card on the panel as it is drawn now (after every draw, and when the game pauses or resumes),
+ * or takes it off once the wait has ended.
+ */
+export class RunToWait {
+    private event: RunToEvent | null = null;
+    private due = false;
+    private timer: ReturnType<typeof setTimeout> | null = null;
+
+    constructor(
+        private readonly panel: HTMLElement,
+        private readonly isPaused: () => boolean,
+    ) {}
+
+    get waiting(): boolean {
+        return this.event !== null;
+    }
+
+    start(event: RunToEvent): void {
+        this.end();
+        this.event = event;
+        this.timer = setTimeout(() => {
+            this.timer = null;
+            this.due = true;
+            this.decorate();
+        }, RUN_TO_CARD_DELAY_MS);
+    }
+
+    end(): void {
+        if (this.timer !== null) clearTimeout(this.timer);
+        this.timer = null;
+        this.event = null;
+        this.due = false;
+        this.decorate();
+    }
+
+    decorate(): void {
+        const below = this.panel.querySelector<HTMLElement>(BELOW);
+        if (!below) return;
+        below.querySelector(`:scope > .${CARD}`)?.remove();
+        const show = this.due && this.event !== null;
+        below.classList.toggle(WAITING, show);
+        if (show) below.append(cardElement(this.panel.ownerDocument, runToWaitWords(this.event!, this.isPaused())));
+    }
+}
