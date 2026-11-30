@@ -183,7 +183,8 @@ if it misbehaves. You still reach every action, by its button:
 (`#settings-debugger-button`), and close Settings. The bug button `#debugger-open` then shows in the
 top bar while a game with a debugger runs, and clicking it opens and closes the panel
 (`aria-pressed` says which). The switch is kept in the origin's storage, so set it again after
-every clear of the private origin.
+every clear of the private origin. Play together locks both the switch and the button, so for a
+netplay look set it before the session starts.
 
 ## Read what the emulator is doing
 
