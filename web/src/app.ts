@@ -3526,6 +3526,7 @@ function step(timestamp: number) {
                 // A phone's chip is small, as drawn: the whole number only.
                 drawFpsCounter(fpsCounterEl, fps, avgWasm, avgRender, document.body.classList.contains("handheld"));
                 fpsCounterEl.style.display = "";
+                // A short or hidden chip does not resize when its text changes, so fit it on each redraw (1 Hz).
                 fitFpsCounterNow();
             }
             fpsFrames = 0;

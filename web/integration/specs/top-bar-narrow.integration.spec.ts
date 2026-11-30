@@ -324,7 +324,7 @@ test.describe("The top bar in a narrow window", () => {
         const name = await page.locator("#game-name").evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, width: el.clientWidth }));
         expect(name.cut, "the name is cut short").toBe(true);
         expect(name.width, "some of the name still shows").toBeGreaterThan(10);
-        expect(await page.locator("#fps-counter").evaluate((el) => getComputedStyle(el).visibility)).toBe("visible");
+        await expect(page.locator("#fps-counter"), "the counter is not hidden whole").not.toHaveClass(/fps-gone/);
         await expectCounterClearOfTitle(page);
         await expectCounterOneLineInBar(page);
         await expectBarFits(page);
@@ -394,11 +394,12 @@ test.describe("The top bar in a narrow window", () => {
             expect(await widthOf(page, "#game-name"), "the game's name has room").toBeGreaterThan(20);
             const counter = page.locator("#fps-counter");
             await expect(counter, "a speed counter shows").toBeVisible();
-            expect(await counter.evaluate((el) => getComputedStyle(el).visibility)).toBe("visible");
+            await expect(counter, "the counter is not hidden whole").not.toHaveClass(/fps-gone/);
             expect(await shownCounterText(page)).toMatch(/^(\d+ fps|\d+\.\d fps \| emu \d+\.\dms \| gl \d+\.\dms)$/);
             await expectCounterClearOfTitle(page);
             const bug = (await page.locator("#debugger-open").boundingBox())!;
-            expect((await counter.boundingBox())!.x + (await counter.boundingBox())!.width, "the counter ends before the first button").toBeLessThanOrEqual(bug.x);
+            const box = (await counter.boundingBox())!;
+            expect(box.x + box.width, "the counter ends before the first button").toBeLessThanOrEqual(bug.x);
             await expectBarFits(page, ["#debugger-open", ...BUTTONS]);
         });
     }

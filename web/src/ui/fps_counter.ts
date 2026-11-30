@@ -1,6 +1,7 @@
 // The speed counter in the top bar (nr-mykq): the full counter in a wide window, the short "60 fps"
 // with the full one as its hint below about 1000 px (main.css switches which shows), and the
-// phone's own small chip.
+// phone's own small chip. Above 1000 px fitFpsCounter also turns it short when the full one would
+// leave the game's name no room (nr-836u).
 
 import { phoneFpsChip } from "./handheld";
 
