@@ -158,6 +158,9 @@ impl Timers {
         }
         // Raise IRQs for timers whose overflow IRQ bit is set.
         for i in 0..4 {
+            if overflows[i] > 0 {
+                ic.note_events(TIMER_IRQ_BITS[i]);
+            }
             if overflows[i] > 0 && self.channels[i].irq_on_overflow() {
                 ic.raise(TIMER_IRQ_BITS[i]);
             }

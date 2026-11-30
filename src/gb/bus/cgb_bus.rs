@@ -75,6 +75,8 @@ pub struct CgbBus {
     pub joypad: Joypad,
     apu: Apu,
     if_reg: u8,
+    /// The interrupt sources the hardware requested since the debugger last looked.
+    irq_requests: u8,
     ie_reg: u8,
     /// OAM DMA ($FF46).
     oam_dma: OamDma,
@@ -231,6 +233,7 @@ impl CgbBus {
             // IF stores only lower 5 bits; upper bits read as 1 via read mask.
             // Store internal value $01 (VBlank set), readback produces $E1.
             if_reg: 0x01,
+            irq_requests: 0,
             ie_reg: 0,
             // DMA = $00 at CGB boot (different from DMG which has $FF).
             oam_dma: OamDma::from_parts(false, 0x00, 0, false),
@@ -510,7 +513,8 @@ impl CgbBus {
             CGB_SPEED_SWITCH_DOTS_NORMAL_TO_DOUBLE
         };
         self.ppu.tick_dots(total_dots);
-        self.if_reg |= self.ppu.take_pending_interrupts();
+        let bits = self.ppu.take_pending_interrupts();
+        self.request_irq(bits);
 
         // Reset DIV counter (writing any value to $FF04 resets it).
         // This may trigger a DIV-APU event if the DIV-APU bit was high.
@@ -710,10 +714,16 @@ impl CgbBus {
         }
     }
 
+    /// The hardware requests the interrupt sources in `bits`.
+    fn request_irq(&mut self, bits: u8) {
+        self.if_reg |= bits;
+        self.irq_requests |= bits;
+    }
+
     /// Set a button state on the joypad and propagate any resulting interrupt.
     pub fn set_joypad_button(&mut self, id: u8, pressed: bool) {
         if self.joypad.set_button(id, pressed) {
-            self.if_reg |= 0x10;
+            self.request_irq(0x10);
         }
     }
 
@@ -826,6 +836,7 @@ impl MemoryMap for CgbBus {
             apu: &mut self.apu,
             joypad: &mut self.joypad,
             if_reg: &mut self.if_reg,
+            irq_requests: &mut self.irq_requests,
             ie_reg: &mut self.ie_reg,
             serial: &mut self.serial,
             dma_oam_blocked: self.oam_dma.blocks_oam(),
@@ -1073,6 +1084,7 @@ impl TickSequence for CgbBus {
             timer: &mut self.timer,
             apu: &mut self.apu,
             if_reg: &mut self.if_reg,
+            irq_requests: &mut self.irq_requests,
             serial: &mut self.serial,
             oam_dma: &mut self.oam_dma,
         }
@@ -1208,6 +1220,10 @@ impl GbBus for CgbBus {
 
     fn ppu(&self) -> &Ppu {
         &self.ppu
+    }
+
+    fn take_irq_requests(&mut self) -> u8 {
+        std::mem::take(&mut self.irq_requests)
     }
 
     fn ppu_mut(&mut self) -> &mut Ppu {

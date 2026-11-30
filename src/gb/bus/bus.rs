@@ -107,6 +107,14 @@ pub trait GbBus {
         false
     }
 
+    /// The interrupt sources the hardware has requested since the last call, as IF bits,
+    /// whatever IE and IME say (Pan Docs, Interrupts: IF is set when the condition occurs).
+    /// The debugger's run-to reads it to stop at the next VBlank, STAT or Timer request.
+    /// The default, for buses without peripherals, reports none.
+    fn take_irq_requests(&mut self) -> u8 {
+        0
+    }
+
     /// Access the PPU for debugger purposes (timing, frame count, scanline).
     ///
     /// Returns a reference to the PPU. The default implementation panics;
