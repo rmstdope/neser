@@ -149,7 +149,8 @@ tests), so log that you skipped it and that the intro went unseen.
 `#screen`, which in the navigator's own Chrome can capture *their* mouse. Press Escape right after
 every load and every canvas click, and confirm `document.pointerLockElement === null`. Only a bead
 about the Zapper, Super Scope or SNES mouse keeps the lock, briefly, and releases it before you move
-on.
+on. The first click straight after a load can be swallowed by the lock request: if a click did
+nothing, press Escape, confirm the lock is released, and click again.
 
 **The rest of the navigator's browser.** Mute the game (`#mute`) right after the first load, so it
 does not play through their speakers, and unmute only for a sound check you hand them. Go
@@ -161,6 +162,29 @@ suggested may be a file of theirs) and delete only those paths when the look is 
 To send game input, focus the canvas with `document.getElementById("screen").focus()` and press
 keys through the Chrome integration; the bindings for each console are in the app's own *Keys and
 controls* panel (`H`), which is the source to read, not this file.
+
+**Keys the Chrome integration cannot press.** Its key action sends F5 to the browser, which reloads
+the page ("Executed F5 (reload page)"), and a `keydown` dispatched from script does not reach the
+app's handler. So **every F-key binding is a navigator check**: F4 (next filter), F5 (debugger),
+F6 and F7 (save and load state), F8 (next palette or colours), F10 and F11 (step over and into).
+Hand them over with the other human checks, and treat any key the browser binds itself the same way
+if it misbehaves. You still reach every action, by its button:
+
+| Key | Action | Click instead |
+|---|---|---|
+| F4 | next filter | `#filter-toggle` |
+| F5 | debugger | the bug button `#debugger-open` (route below) |
+| F6, F7 | save, load state | `#save-state`, `#load-state` |
+| F8 | palette, colours | `#palette-cycle` or `#cgb-color-toggle`, whichever the running game shows |
+| F10, F11 | step over, into | `#dbg-step-over`, `#dbg-step-into` in the open debugger |
+
+**The bug-button route to the debugger.** Open Settings (`#settings-open`), choose the
+**Developer** tab (`#settings-tab-btn-developer`), switch on **Show debugger button**
+(`#settings-debugger-button`), and close Settings. The bug button `#debugger-open` then shows in the
+top bar while a game with a debugger runs, and clicking it opens and closes the panel
+(`aria-pressed` says which). The switch is kept in the origin's storage, so set it again after
+every clear of the private origin. Play together locks both the switch and the button, so for a
+netplay look set it before the session starts.
 
 ## Read what the emulator is doing
 
@@ -225,6 +249,13 @@ On top of verify-bead's *Look*, check what the acceptance touches:
   another, save and load state, then reload the page and confirm what should persist came back.
 - **Desktop and phone.** Layout, dialogs and touch controls get a desktop-width look and a phone
   look (about 390×844), sized by device emulation or in your own window, never the navigator's.
+  The Chrome integration offers no device emulation, and `resize_window` on your own window may not
+  reach the tab you measure, so never trust a size you did not measure: after resizing, read
+  `({ w: innerWidth, h: innerHeight })` in the tab. If it is not near 390 wide, open a fresh tab in
+  your resized window and measure again (one pass got a 500 px tab this way when the first stayed
+  wide). If no tab measures at phone width, judge nothing about the phone layout from a wider one:
+  record the width you got, make the phone look a navigator check (a real phone, or Chrome's
+  device toolbar at 390×844), and list it under gaps until they answer.
 - **Light and dark.** Where colour or contrast changed, say which theme you saw; the other is a
   human check if you cannot reach it.
 - **The console.** After the journey, read console messages filtered by a pattern (`error|warn|panic`).
@@ -239,6 +270,9 @@ These go to the navigator, prepared so their part takes a minute:
   hear it.
 - **Feel**: input latency, a real gamepad, touch controls on a real phone, whether an animation or
   layout feels right, whether wording reads well.
+- **Key bindings**: F5 and the other F-keys (above), each pressed on the game you left running,
+  with what it should do.
+- **Phone width**, when no tab of yours measured at it (above).
 - **The desktop window**, when no computer-use tool exists.
 - **Play together** across two machines; two tabs of your own window are yours to try first.
 - **Anything you could not reach.**
