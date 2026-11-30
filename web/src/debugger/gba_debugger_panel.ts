@@ -151,11 +151,16 @@ function codeColumnHtml(snap: GbaDebuggerSnapshot): string {
     );
 }
 
+/** A Banked line wraps in a narrow column (nr-ljut): only between fields, never after a label's colon. */
+function keepLabelsWithValues(line: string): string {
+    return line.replace(/: /g, ":&nbsp;");
+}
+
 function registersHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi): string {
     const cells = snap.register_cells.map((cell) => `<span class="gba-dbg-reg-cell">${esc(cell)}</span>`).join("");
     const lines = snap.register_lines.map((line) => `<span class="gba-dbg-reg-line">${esc(line)}</span>`).join("");
     const banked = ui.bankedOpen
-        ? snap.banked.map((line) => `<span class="gba-dbg-banked">${esc(line)}</span>`).join("")
+        ? snap.banked.map((line) => `<span class="gba-dbg-banked">${keepLabelsWithValues(esc(line))}</span>`).join("")
         : "";
     return (
         `<span class="debugger-regs-title">Registers</span>` +

@@ -1,0 +1,95 @@
+<!doctype html>
+<!--
+  A starter sheet for one round of concept sketches (skills/agree-experience, "Sketching the idea
+  first"; the agreed look is docs/ui/cb-icwi-concept-sketches.html). Copy it to the scratchpad as
+  <id>-sketches-<round>.html, set TITLE and IDEAS, and replace each idea's draw function. Two to
+  four ideas, never one and never more. Set AGREED to the agreed idea's letter only for the copy
+  kept in docs/ui/: it circles that idea in red and writes "agreed" beside it.
+
+  The look is marker on a whiteboard: wobbly doubled strokes, a handwriting typeface, real words on
+  the screen, one blue accent plus hatched fill for what the idea is about, red notes and arrows in
+  the margin. Rectangles and words only; no styling, no exact sizes.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sketches, round 1 · The top bar in a narrow window</title>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  body{margin:0;background:#fdfcf8;font-family:system-ui,sans-serif;color:#222}
+  header{padding:14px 20px;border-bottom:1px solid #ddd;background:#fff}
+  h1{margin:0;font-size:18px} p{margin:4px 0 0;font-size:13px;color:#555}
+  /* One idea above the other, each at full width, so a sheet reads on a narrow screen (cb-395b). */
+  main{padding:20px;max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+  svg{display:block;width:100%;height:auto;background:#fffef9;border:1px solid #e6e2d6;border-radius:4px}
+</style>
+<script>
+// The hand-drawn helper. Every stroke is drawn twice with a little jitter; the seed is fixed so a
+// sheet looks the same each time it is opened.
+const BLUE = '#1971c2', RED = '#c92a2a', INK = '#1e1e1e';
+function Sketch(svg, o){ this.svg = svg; this.o = Object.assign({stroke: INK, w: 2.4, jit: 1.4, double: true, font: "'Caveat', cursive"}, o || {}); this.seed = 7; }
+Sketch.prototype.r = function(){ this.seed = (this.seed * 9301 + 49297) % 233280; return this.seed / 233280 - 0.5; };
+Sketch.prototype.add = function(tag, attrs, text){ const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; this.svg.appendChild(e); return e; };
+Sketch.prototype.line = function(x1, y1, x2, y2, o){ o = Object.assign({}, this.o, o || {}); for (let p = 0; p < (o.double ? 2 : 1); p++){ const j = o.jit, mx = (x1 + x2) / 2 + this.r() * j * 2, my = (y1 + y2) / 2 + this.r() * j * 2; this.add('path', {d: `M${x1 + this.r() * j},${y1 + this.r() * j} Q${mx},${my} ${x2 + this.r() * j},${y2 + this.r() * j}`, fill: 'none', stroke: o.stroke, 'stroke-width': o.w * (p ? 0.7 : 1), 'stroke-linecap': 'round', opacity: p ? 0.6 : 1}); } };
+Sketch.prototype.rect = function(x, y, w, h, o){ this.line(x, y, x + w, y, o); this.line(x + w, y, x + w, y + h, o); this.line(x + w, y + h, x, y + h, o); this.line(x, y + h, x, y, o); };
+Sketch.prototype.hachure = function(x, y, w, h, color, gap){ gap = gap || 8; for (let i = -h; i < w; i += gap){ const ax = Math.max(x, x + i), ay = y + Math.max(0, -i), bx = Math.min(x + w, x + i + h), by = y + Math.min(h, w - i); this.line(ax, ay, bx, by, {stroke: color || BLUE, w: 1.3, double: false, jit: 0.8}); } };
+Sketch.prototype.text = function(x, y, s, o){ o = Object.assign({size: 22, fill: this.o.stroke, anchor: 'start'}, o || {}); this.add('text', {x, y, 'font-family': this.o.font, 'font-size': o.size, fill: o.fill, 'text-anchor': o.anchor}, s); };
+Sketch.prototype.arrow = function(x1, y1, x2, y2, o){ this.line(x1, y1, x2, y2, o); const a = Math.atan2(y2 - y1, x2 - x1); this.line(x2, y2, x2 - 12 * Math.cos(a - 0.5), y2 - 12 * Math.sin(a - 0.5), o); this.line(x2, y2, x2 - 12 * Math.cos(a + 0.5), y2 - 12 * Math.sin(a + 0.5), o); };
+Sketch.prototype.note = function(x, y, s){ this.text(x, y, s, {fill: RED}); };
+// A loose hand-drawn loop, squarish so it takes in a box's corners: the kept sheet's mark on the agreed idea.
+Sketch.prototype.ring = function(cx, cy, rx, ry){ const f = t => Math.sign(t) * Math.pow(Math.abs(t), 0.3); let d = ''; for (let a = 0; a <= 6.75; a += 0.12){ const k = 1 + this.r() * 0.025 + (a > 6.3 ? 0.04 : 0); d += (a ? ' L' : 'M') + (cx + rx * k * f(Math.cos(a))) + ',' + (cy + ry * k * f(Math.sin(a))); } this.add('path', {d, fill: 'none', stroke: RED, 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}); };
+</script></head><body>
+<header><h1 id="title"></h1><p>Rough sketches of the idea. Which idea do we build on?</p></header>
+<main id="sheet"></main>
+<script>
+// ---- Edit from here --------------------------------------------------------------------------
+const TITLE = 'The top bar in a narrow window';
+const AGREED = 'A';
+function win(s){ s.rect(10, 10, 520, 340); s.line(10, 66, 530, 66); s.rect(110, 120, 320, 200); s.text(225, 225, 'the game', {fill:'#888'}); }
+function ic(s, x, y, label, blue){ s.rect(x, y, 34, 34, blue ? {stroke: BLUE} : undefined); if (blue) s.hachure(x, y, 34, 34, BLUE, 9); s.text(x + 17, y + 25, label, {anchor: 'middle', size: 20}); }
+const IDEAS = [
+  {letter: 'A', name: 'every button shrinks to its icon', cost: 'three buttons lose their words; game name shortens', draw(s){
+    win(s); s.rect(20, 22, 30, 30); s.text(35, 44, 'N', {anchor: 'middle'});
+    s.text(60, 44, 'GB Tetris…', {size: 20});
+    const xs = [298, 336, 374, 412, 450, 488], ls = ['🐞', '👥', '●', '▤', '⚙', '?'];
+    xs.forEach((x, i) => ic(s, x, 20, ls[i], i >= 1 && i <= 3));
+    s.note(250, 100, '↑ name shows on pointing');
+  }},
+  {letter: 'B', name: 'the rest goes into a More menu', cost: 'Play together, Record and Keys take one more press', draw(s){
+    win(s); s.rect(20, 22, 30, 30); s.text(35, 44, 'N', {anchor: 'middle'});
+    s.text(60, 44, 'GB Tetris', {size: 20});
+    s.rect(300, 20, 92, 34); s.text(346, 44, 'Library', {anchor: 'middle', size: 20});
+    ic(s, 400, 20, '⚙'); ic(s, 440, 20, '⋯', true); s.text(478, 44, 'More', {size: 18, fill: BLUE});
+    s.rect(330, 70, 190, 140, {stroke: BLUE});
+    ['Play together', 'Record', 'Debugger', 'Keys and controls'].forEach((w, i) => s.text(344, 100 + i * 30, w, {size: 20, fill: BLUE}));
+    s.note(30, 110, 'press More → a list drops down');
+  }},
+  {letter: 'C', name: 'the buttons wrap onto a second row', cost: 'the bar gets taller, so the game gets a little smaller', draw(s){
+    s.rect(10, 10, 520, 340); s.line(10, 110, 530, 110); s.rect(130, 140, 280, 180); s.text(225, 235, 'the game', {fill:'#888'});
+    s.rect(20, 20, 30, 30); s.text(35, 42, 'N', {anchor: 'middle'}); s.text(60, 42, 'NESER   GB Tetris (tetris.gb)', {size: 20});
+    s.line(10, 60, 530, 60, {stroke: '#bbb', w: 1, double: false});
+    const bs = [['Play together', 120], ['Record', 80], ['Library', 80]]; let x = 20;
+    bs.forEach(([w, bw]) => { s.rect(x, 68, bw, 32, {stroke: BLUE}); s.hachure(x, 68, bw, 32, BLUE, 10); s.text(x + bw / 2, 91, w, {anchor: 'middle', size: 19}); x += bw + 10; });
+    ic(s, x, 67, '⚙'); ic(s, x + 40, 67, '?'); ic(s, x + 80, 67, '🐞');
+    s.note(380, 135, 'words stay ↑');
+  }},
+];
+// ---- to here ---------------------------------------------------------------------------------
+document.title = 'Sketches, round 1 · The top bar in a narrow window';
+document.getElementById('title').textContent = TITLE;
+(function(){
+  // Each idea gets its own SVG, stacked down the page.
+  const sheet = document.getElementById('sheet'), x = 30, scale = 0.7, w = 460, h = 390;
+  IDEAS.forEach(idea => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    sheet.appendChild(svg);
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.setAttribute('transform', `translate(${x},28) scale(${scale})`);
+    svg.appendChild(g);
+    idea.draw(new Sketch(g));
+    const s = new Sketch(svg);
+    s.text(x + 5, 308, `${idea.letter} — ${idea.name}`, {size: 24});
+    s.text(x + 5, 333, idea.cost, {size: 20, fill: '#666'});
+    if (AGREED === idea.letter){ s.ring(x + 190, 184, 214, 176); s.text(x + 330, 378, 'agreed', {size: 26, fill: RED}); }
+  });
+})();
+</script></body></html>
