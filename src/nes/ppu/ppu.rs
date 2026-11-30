@@ -1604,6 +1604,22 @@ mod tests {
         assert_eq!(ppu.registers.v(), 0x2E41);
     }
 
+    // The same holds for the visible dots: coarse X increments at 8, 16, ..., 256, so a copy
+    // landing at the end of dot 128 replaces that increment and v is still t after the
+    // reload at 129. NESER incremented at 129, a tile past t, until nr-h7w3.
+    #[test]
+    fn test_2006_copy_landing_on_visible_dot_128_replaces_that_dots_coarse_x_increment() {
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        ppu.write_mask(0x08);
+        run_to_dot(&mut ppu, 100, 125);
+
+        ppu.write_address(0x2E, false);
+        ppu.write_address(0x40, false);
+        run_to_dot(&mut ppu, 100, 129);
+
+        assert_eq!(ppu.registers.v(), 0x2E40);
+    }
+
     #[test]
     fn test_rendering_disable_well_before_end_of_line_stops_coarse_x_increment() {
         let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
@@ -3110,8 +3126,8 @@ mod tests {
     #[test]
     fn test_ppudata_read_right_after_a_state_restore_is_honoured_and_reads_from_v() {
         let mut ppu = ppu_reading_ppudata_at_dot(0x10, 10 * 341 + 40);
-        // Eight dots on, the bus carries the pattern fetch of dot 47, and the increment at dot
-        // 48 has moved v one tile to $1331, where the spy CHR answers $31.
+        // Eight dots on, the bus carries the pattern-high fetch of dot 48, and that dot's
+        // increment has moved v one tile to $1331, where the spy CHR answers $31.
         ppu.run_ppu_cycles(8);
         let state = ppu.capture_state();
         assert_eq!(state.registers.v, 0x1331);
