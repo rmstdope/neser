@@ -623,12 +623,13 @@ impl Sprites {
     /// Hand the fetched sprite set to the next scanline (dot 321)
     pub fn swap_buffers(&mut self) {
         if self.sprite_buffers_ready {
-            // Copied, not swapped: secondary OAM keeps the last evaluation's set, and each
-            // sprite slot keeps the data last fetched into it, until they are next written.
-            // A line that skips evaluation or the 257-320 fetches (rendering off) draws that
-            // set again, never an older one (nr-3jh).
-            self.sprite_pattern_shift_lo = self.next_sprite_pattern_shift_lo;
-            self.sprite_pattern_shift_hi = self.next_sprite_pattern_shift_hi;
+            // The sprite count comes from the last evaluation, so a line that skips
+            // evaluation (rendering off) keeps that set, never an older one (nr-3jh). The
+            // pattern bytes are handed over and the fetch buffer emptied: an output unit is
+            // loaded only by its 257-320 fetch and shifts out while it is drawn, so a slot
+            // whose fetch was skipped draws nothing on the next line (nr-9b0x; MesenCE #141).
+            self.sprite_pattern_shift_lo = std::mem::take(&mut self.next_sprite_pattern_shift_lo);
+            self.sprite_pattern_shift_hi = std::mem::take(&mut self.next_sprite_pattern_shift_hi);
             self.sprite_x_positions = self.next_sprite_x_positions;
             self.sprite_attributes = self.next_sprite_attributes;
             self.sprite_count = self.next_sprite_count;
@@ -1230,11 +1231,12 @@ mod tests {
         assert_eq!(sprites.sprite_count(), 0, "line 75 draws nothing");
     }
 
-    // nr-3jh review: a line whose sprite fetches (dots 257-320) were skipped keeps the data
-    // last fetched into each slot, as Mesen2's single sprite-tile array does. Swapping the
-    // buffers brought back the fetch from a line earlier.
+    // nr-9b0x: a line whose sprite fetches (dots 257-320) were skipped reloads no output
+    // unit. The slots shifted out while they were drawn, so the next line draws nothing from
+    // them, though the evaluated sprite count stands (nr-3jh). NESER copied the last fetched
+    // pattern bytes back in.
     #[test]
-    fn test_swap_without_refetch_keeps_the_last_fetched_sprite_data() {
+    fn test_swap_without_refetch_draws_nothing_from_the_slot() {
         let mut sprites = Sprites::new(crate::nes::console::RamInitMode::Zero);
         sprites.next_sprite_x_positions[0] = 10;
         sprites.next_sprite_pattern_shift_lo[0] = 0xF0;
@@ -1247,8 +1249,8 @@ mod tests {
         sprites.swap_buffers();
 
         assert_eq!(sprites.sprite_count(), 1);
-        assert_eq!(sprites.sprite_x_positions[0], 10);
-        assert_eq!(sprites.sprite_pattern_shift_lo[0], 0xF0);
+        assert_eq!(sprites.sprite_pattern_shift_lo[0], 0);
+        assert_eq!(sprites.get_pixel(10, true), None);
     }
 
     #[test]
