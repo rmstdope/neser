@@ -48,6 +48,13 @@ impl Cpu {
         self.total_cycles += 1;
         let ppu_cycles = self.master_clock.ppu_cycles_since_last();
         self.ppu.borrow_mut().run_ppu_cycles(ppu_cycles);
+
+        // CPU-cycle mapper hooks (Konami VRC IRQ counters, expansion audio) run at the start
+        // of the cycle, before its bus access (Mesen2 NesCpu::StartCpuCycle). A register write
+        // in this cycle lands after this cycle's clock: the write that enables a VRC IRQ is
+        // first clocked on the next cycle, and NESER's VRC IRQs came one cycle early (nr-hzgo).
+        self.bus.borrow_mut().mapper_cpu_cycle();
+
         let expansion = if self.mapper_has_expansion_audio {
             self.bus.borrow().mapper_expansion_audio_sample()
         } else {
@@ -60,9 +67,6 @@ impl Cpu {
         self.master_clock.after_cpu_cycle(is_write);
         let ppu_cycles = self.master_clock.ppu_cycles_since_last();
         self.ppu.borrow_mut().run_ppu_cycles(ppu_cycles);
-
-        // Some mappers (e.g., Konami VRC) use CPU-cycle-driven IRQ counters.
-        self.bus.borrow_mut().mapper_cpu_cycle();
 
         // Latch interrupt lines at the end of each CPU cycle.
         // Some edge cases require skipping latching for a single cycle.
