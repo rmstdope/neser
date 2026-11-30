@@ -76,8 +76,12 @@ impl GbaWebDebugger {
         self.controller.enter_debugger(gba);
     }
 
-    /// Continue: close and run on.
+    /// Continue: close and run on. A step over or run-to still in flight is
+    /// given up, so nothing stops the game until a breakpoint does.
     pub fn continue_run(&mut self, gba: &Gba) {
+        if !self.controller.is_paused() {
+            self.controller.enter_debugger(gba);
+        }
         self.controller.continue_from_debugger(gba);
     }
 
@@ -416,6 +420,18 @@ mod tests {
         assert!(dbg.is_paused());
         assert!(dbg.take_stop());
         assert_eq!(snap(&dbg, &mut gba)["hit"], Value::Null);
+    }
+
+    #[test]
+    fn continue_during_a_run_to_lets_the_game_run_on() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaWebDebugger::default();
+        dbg.open(&gba);
+        dbg.run_to(&mut gba, RunToButton::NextFrame);
+        dbg.continue_run(&gba);
+        run_frames(&mut dbg, &mut gba, 3);
+        assert!(!dbg.is_paused(), "the run-to was given up");
+        assert!(!dbg.take_stop());
     }
 
     #[test]

@@ -129,6 +129,7 @@ import {
 } from "./rom/gb_hardware_choice";
 import { createGamepadInitToastNotifier } from "./ui/gamepad_init_toast";
 import { renderDisasmLines } from "./debugger/debugger_disasm";
+import { GbaDebuggerView } from "./debugger/gba_debugger_view";
 import { buildOamHtml } from "./debugger/debugger_oam";
 import { formatWatchEntry, parseWatchAddressInput } from "./debugger/debugger_watch";
 import {
@@ -944,6 +945,13 @@ type ActiveEmulator =
 let emulator: ActiveEmulator | null = null;
 /** Convenience alias for NES-specific code paths. Non-null only when emulator.kind === "nes". */
 let nes: WasmNes | null = null;
+/** The GBA game's debugger panel; made when a GBA game starts, gone with its core. */
+let gbaDebugger: GbaDebuggerView | null = null;
+
+/** The running GBA core, for its debugger. */
+function gbaCore(): WasmGba | null {
+    return emulator?.kind === "gba" ? emulator.inst : null;
+}
 
 function frameTextureFormat(): number {
     return emulator && CONSOLES[emulator.kind].frameFormat === "rgb" ? gl.RGB : gl.RGBA;
@@ -1525,6 +1533,7 @@ function createEmulatorInstance(kind: ConsoleKind): void {
         // A core that panicked cannot be freed; it is simply dropped.
     }
     nes = null;
+    gbaDebugger = null;
     if (kind === "gb") {
         const gb = new WasmGb();
         gb.set_cgb_color_correction(cgbColor.enabled());
@@ -1551,9 +1560,10 @@ function createEmulatorInstance(kind: ConsoleKind): void {
  * Called whenever the emulator kind changes.
  */
 function updateEmulatorKindUI() {
-    // The debugger panel is there for NES and Game Boy games.
+    // The debugger panel is there for NES, Game Boy and GBA games.
     if (debuggerPanel) {
-        debuggerPanel.style.display = emulator?.kind === "nes" || emulator?.kind === "gb" ? "" : "none";
+        debuggerPanel.style.display =
+            emulator?.kind === "nes" || emulator?.kind === "gb" || emulator?.kind === "gba" ? "" : "none";
     }
     // Save and Load stay in the bar; where save states are not supported they say why, disabled.
     const saveStateNote = emulator?.kind === "gba" && !supportsWebSaveState("gba")
@@ -2010,6 +2020,11 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
         emulator!.inst.load_rom(romBytes, romName);
         restoreGbDebugger(romName);
+        const gba = gbaCore();
+        if (gba && debuggerPanel) {
+            gbaDebugger = new GbaDebuggerView(debuggerPanel, gba, romName, browserStorage(), debuggerClose);
+            gbaDebugger.restore();
+        }
         gbaPipeline.restartHistory();
         filterUntouched = false;
         superScopeSession = createSuperScopeSession();
@@ -2415,6 +2430,10 @@ function updateDebuggerPanel() {
         updateGbDebuggerPanel(gb);
         return;
     }
+    if (gbaDebugger) {
+        gbaDebugger.render();
+        return;
+    }
     if (!nes || !debuggerPanel) return;
     let snap;
     try {
@@ -2594,7 +2613,7 @@ function hideDebuggerPanel() {
     updateDebuggerButton();
 }
 
-/** The running game's core when its console has a debugger (NES and Game Boy). */
+/** The running game's core when its console has a debugger (NES and Game Boy; the GBA's is `gbaDebugger`). */
 function debuggerCore(): WasmNes | WasmGb | null {
     return nes ?? gbCore();
 }
@@ -2604,12 +2623,33 @@ function gbCore(): WasmGb | null {
     return emulator?.kind === "gb" ? emulator.inst : null;
 }
 
-/** Whether the docked panel is showing. */
+/** Whether the docked panel is showing. A Game Boy or GBA game's panel stays up through a step over or run-to. */
 function debuggerPanelShown(): boolean {
     return debuggerPanel !== null && !debuggerPanel.classList.contains("hidden");
 }
 
+/** Whether the debugger holds the game, so its keys go to the panel and not to the game. */
+function debuggerHoldsGame(): boolean {
+    return !!debuggerCore()?.is_debugger_open() || ((!!gbCore() || !!gbaDebugger) && debuggerPanelShown());
+}
+
+/** Leaving the game, or sharing it: its debugger closes and the core lets the game run. */
+function closeDebuggerForGame() {
+    const core = debuggerCore();
+    if (core?.is_debugger_open()) core.debugger_continue();
+    const gba = gbaCore();
+    if (gba?.is_debugger_open()) gba.debugger_continue();
+    hideDebuggerPanel();
+}
+
 function debuggerOpen() {
+    const gba = gbaCore();
+    if (gba && gbaDebugger) {
+        gba.debugger_open();
+        gbaDebugger.opened();
+        showDebuggerPanel();
+        return;
+    }
     const core = debuggerCore();
     if (!core) return;
     core.debugger_open();
@@ -2618,9 +2658,15 @@ function debuggerOpen() {
 
 /** Continue, F5 or the bug button: the panel closes and the game runs on. */
 function debuggerClose() {
+    const gba = gbaCore();
     const core = debuggerCore();
-    if (!core) return;
-    core.debugger_continue();
+    if (gba && gbaDebugger) {
+        gba.debugger_continue();
+    } else if (core) {
+        core.debugger_continue();
+    } else {
+        return;
+    }
     hideDebuggerPanel();
     if (!paused) {
         resumeFrameLoop();
@@ -2629,20 +2675,34 @@ function debuggerClose() {
 
 function debuggerToggle() {
     if (refusedWhilePlaying()) return;
-    const core = debuggerCore();
-    if (!core || !running) return;
-    // A Game Boy panel left open over a step over or run-to still on its way closes too, and the
-    // game runs on freely: Continue drops the stop it was heading for.
-    if (core.is_debugger_open() || debuggerPanelShown()) {
+    if (!running || !(debuggerCore() || gbaDebugger)) return;
+    // A Game Boy or GBA panel left open over a step over or run-to still on its way closes too, and
+    // the game runs on freely: Continue drops the stop it was heading for.
+    if (debuggerHoldsGame() || debuggerPanelShown()) {
         debuggerClose();
     } else {
         debuggerOpen();
     }
 }
 
+/** F10 and F11 on a GBA game: a closed panel opens first, as the NES's does. */
+function gbaDebuggerStep(step: (gba: WasmGba) => void): boolean {
+    const gba = gbaCore();
+    if (!gba || !gbaDebugger) return false;
+    if (!gba.is_debugger_open()) {
+        gba.debugger_open();
+        if (!debuggerPanelShown()) gbaDebugger.opened();
+    }
+    step(gba);
+    showDebuggerPanel();
+    return true;
+}
+
 function debuggerStepOver() {
+    if (!running) return;
+    if (gbaDebuggerStep((gba) => gba.debugger_step_over())) return;
     const core = debuggerCore();
-    if (!core || !running) return;
+    if (!core) return;
     // A Game Boy game steps only while the panel holds it.
     if (core instanceof WasmGb && !core.is_debugger_open()) return;
     core.debugger_step_over();
@@ -2650,8 +2710,10 @@ function debuggerStepOver() {
 }
 
 function debuggerStepInto() {
+    if (!running) return;
+    if (gbaDebuggerStep((gba) => gba.debugger_step_into())) return;
     const core = debuggerCore();
-    if (!core || !running) return;
+    if (!core) return;
     if (core instanceof WasmGb && !core.is_debugger_open()) return;
     core.debugger_step_into();
     showDebuggerPanel();
@@ -3046,9 +3108,8 @@ function stop() {
     captureRecentThumbnail();
     lastFrame = null;
     // The docked debugger belongs to the game being left: the core lets go of it too, since the
-    // same NES core may run the next game.
-    if (debuggerCore()?.is_debugger_open()) debuggerCore()!.debugger_continue();
-    hideDebuggerPanel();
+    // same core may run the next game.
+    closeDebuggerForGame();
     // ── NES and Game Boy: Eject saves a recording and stops a replay ──────
     endRun();
 
@@ -3364,6 +3425,12 @@ function step(timestamp: number) {
         } else {
             frame = emulator!.kind === "gba" ? emulator!.inst.render_frame_rgb() : emulator!.inst.render_frame_rgba();
             noticeGbDebuggerStop();
+            // A breakpoint, or the end of a step over or run-to: the panel opens or shows where it stopped.
+            if (gbaDebugger && gbaCore()?.debugger_take_stop()) {
+                if (!debuggerPanelShown()) gbaDebugger.opened();
+                showDebuggerPanel();
+                frame = gbaCore()!.render_frame_rgb();
+            }
         }
         const sourceFormat = frameTextureFormat();
         const wasmElapsedMs = performance.now() - wasmT0;
@@ -3563,8 +3630,9 @@ function updateDebuggerButton() {
     const button = document.getElementById("debugger-open");
     const toggle = document.getElementById("settings-debugger-button") as HTMLInputElement | null;
     if (!button || !toggle) return;
-    button.classList.toggle("hidden", !(toggle.checked && debuggerCore() && running));
-    button.setAttribute("aria-pressed", debuggerCore() && debuggerPanelShown() ? "true" : "false");
+    const hasDebugger = !!debuggerCore() || !!gbaDebugger;
+    button.classList.toggle("hidden", !(toggle.checked && hasDebugger && running));
+    button.setAttribute("aria-pressed", hasDebugger && debuggerPanelShown() ? "true" : "false");
 }
 
 const emulationControls = document.getElementById("emulation-controls");
@@ -3873,8 +3941,7 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
     heldForSending = false;
     playTogether.close();
     // The debugger belongs to one game; this one is shared.
-    if (debuggerCore()?.is_debugger_open()) debuggerCore()!.debugger_continue();
-    hideDebuggerPanel();
+    closeDebuggerForGame();
     if (role === "join") {
         if (running) stop();
         romInput.value = "";
@@ -4460,7 +4527,7 @@ async function handleKeyDown(event: KeyboardEvent) {
     }
 
     // The game's keys wait while the debugger holds it or its panel is open.
-    if (debuggerCore()?.is_debugger_open() || (gbCore() && debuggerPanelShown())) {
+    if (debuggerHoldsGame()) {
         return;
     }
 
@@ -4477,7 +4544,7 @@ function handleKeyUp(event: KeyboardEvent) {
     }
 
     // The game's keys wait while the debugger holds it or its panel is open.
-    if (debuggerCore()?.is_debugger_open() || (gbCore() && debuggerPanelShown())) {
+    if (debuggerHoldsGame()) {
         return;
     }
 

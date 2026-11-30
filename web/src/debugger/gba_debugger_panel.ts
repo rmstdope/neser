@@ -219,7 +219,7 @@ export function buildGbaDebuggerHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi):
         hit +
         buttonsHtml() +
         breakpointsHtml(snap, ui) +
-        `<div class="debugger-body">` +
+        `<div class="debugger-body gba-dbg-body">` +
         codeColumnHtml(snap) +
         `<div class="debugger-regs"><div class="debugger-regs-scroll">` +
         registersHtml(snap, ui) +
