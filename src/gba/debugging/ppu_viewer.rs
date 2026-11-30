@@ -708,6 +708,192 @@ pub fn screen_outline(snap: &GbaPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32)
     segments
 }
 
+pub const SPRITE_COUNT: usize = 128;
+/// A hidden sprite's square.
+pub const HIDDEN_SPRITE_RGBA: [u8; 4] = [0x20, 0x20, 0x20, 255];
+
+/// One sprite's OAM attributes, decoded (GBATek "LCD OBJ - OAM Attributes").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpriteInfo {
+    pub index: usize,
+    /// −256 … 255.
+    pub x: i32,
+    /// 0 … 255, as written.
+    pub y: u32,
+    pub width: usize,
+    pub height: usize,
+    /// OAM mode 1 or 3.
+    pub affine: bool,
+    pub double_size: bool,
+    /// OAM mode 2.
+    pub disabled: bool,
+    pub semi_transparent: bool,
+    pub window: bool,
+    pub colours_256: bool,
+    pub hflip: bool,
+    pub vflip: bool,
+    pub matrix: u16,
+    pub tile: usize,
+    pub priority: u16,
+    pub palette: usize,
+    /// Shape 3, which the hardware does not have.
+    pub bad_shape: bool,
+}
+
+/// Sprite sizes by shape (square, wide, tall) and size (GBATek).
+const SPRITE_SIZES: [[(usize, usize); 4]; 3] = [
+    [(8, 8), (16, 16), (32, 32), (64, 64)],
+    [(16, 8), (32, 8), (32, 16), (64, 32)],
+    [(8, 16), (8, 32), (16, 32), (32, 64)],
+];
+
+pub fn sprite_info(snap: &GbaPpuViewerSnapshot, index: usize) -> SpriteInfo {
+    let base = (index % SPRITE_COUNT) * 8;
+    let (a0, a1, a2) = (snap.oam16(base), snap.oam16(base + 2), snap.oam16(base + 4));
+    let mode = (a0 >> 8) & 3;
+    let shape = (a0 >> 14) as usize;
+    let size = (a1 >> 14) as usize;
+    let (width, height) = SPRITE_SIZES.get(shape).map_or((8, 8), |s| s[size]);
+    let affine = mode & 1 != 0;
+    let x = (a1 & 0x1FF) as i32;
+    SpriteInfo {
+        index,
+        x: if x >= 256 { x - 512 } else { x },
+        y: (a0 & 0xFF) as u32,
+        width,
+        height,
+        affine,
+        double_size: mode == 3,
+        disabled: mode == 2,
+        semi_transparent: (a0 >> 10) & 3 == 1,
+        window: (a0 >> 10) & 3 == 2,
+        colours_256: a0 & 0x2000 != 0,
+        hflip: !affine && a1 & 0x1000 != 0,
+        vflip: !affine && a1 & 0x2000 != 0,
+        matrix: (a1 >> 9) & 0x1F,
+        tile: (a2 & 0x3FF) as usize,
+        priority: (a2 >> 10) & 3,
+        palette: (a2 >> 12) as usize,
+        bad_shape: shape == 3,
+    }
+}
+
+/// Whether any of the sprite's box (doubled for double size) lies on the
+/// 240×160 screen, X wrapping at 512 and Y at 256. A disabled sprite never.
+pub fn sprite_on_screen(snap: &GbaPpuViewerSnapshot, index: usize) -> bool {
+    let s = sprite_info(snap, index);
+    if s.disabled || s.bad_shape {
+        return false;
+    }
+    let k = if s.double_size { 2 } else { 1 };
+    let (w, h) = (s.width as u32 * k, s.height as u32 * k);
+    let x = (s.x as u32) & 0x1FF;
+    (x < SCREEN_W as u32 || x + w > 512) && (s.y < SCREEN_H as u32 || s.y + h > 256)
+}
+
+pub fn sprites_on_screen(snap: &GbaPpuViewerSnapshot) -> usize {
+    (0..SPRITE_COUNT)
+        .filter(|&i| sprite_on_screen(snap, i))
+        .count()
+}
+
+/// "128 sprites · 23 on screen".
+pub fn format_sprite_header(snap: &GbaPpuViewerSnapshot) -> String {
+    format!(
+        "{SPRITE_COUNT} sprites · {} on screen",
+        sprites_on_screen(snap)
+    )
+}
+
+/// The picked sprite's detail lines; a hidden one has just one.
+pub fn format_sprite_details(snap: &GbaPpuViewerSnapshot, index: usize) -> Vec<String> {
+    if !sprite_on_screen(snap, index) {
+        return vec![format!("Sprite {index} · hidden")];
+    }
+    let s = sprite_info(snap, index);
+    let colours = if s.colours_256 {
+        "256 colours".to_string()
+    } else {
+        format!("palette {}", s.palette)
+    };
+    let flip = match (s.hflip, s.vflip) {
+        (false, false) => "not flipped",
+        (true, false) => "flipped H",
+        (false, true) => "flipped V",
+        (true, true) => "flipped H+V",
+    };
+    let mut kind = match (s.affine, s.double_size) {
+        (false, _) => "normal".to_string(),
+        (true, false) => format!("rotated/scaled · matrix {}", s.matrix),
+        (true, true) => format!("rotated/scaled, double size · matrix {}", s.matrix),
+    };
+    if s.semi_transparent {
+        kind.push_str(" · semi-transparent");
+    } else if s.window {
+        kind.push_str(" · window");
+    }
+    vec![
+        format!("Sprite {index} · X={} Y={}", s.x, s.y),
+        format!("{}×{} · tile {:03X} · {colours}", s.width, s.height, s.tile),
+        format!("priority {} · {flip}", s.priority),
+        kind,
+    ]
+}
+
+/// The sprite as stored, flips applied, not rotated or scaled; colour 0 is
+/// the backdrop. Tiles follow DISPCNT's 1D or 2D mapping (GBATek "LCD VRAM
+/// Character Data": 2D rows are 32 tiles apart).
+pub fn render_sprite(snap: &GbaPpuViewerSnapshot, index: usize) -> RgbaImage {
+    let s = sprite_info(snap, index);
+    let bytes = tile_bytes(s.colours_256);
+    let mut image = RgbaImage::new(s.width, s.height);
+    for y in 0..s.height {
+        for x in 0..s.width {
+            let (cx, cy) = (x / 8, y / 8);
+            let row = if snap.obj_1d() {
+                cy * (s.width / 8) * bytes
+            } else {
+                cy * 32 * 32
+            };
+            let offset = (s.tile * 32 + row + cx * bytes) % (2 * BLOCK_BYTES);
+            let index = tile_pixel(snap, OBJ_VRAM + offset, s.colours_256, x % 8, y % 8)
+                .unwrap_or(0) as usize;
+            let rgba = match index {
+                0 => backdrop(snap),
+                i if s.colours_256 => colour_rgba(snap.pram16(256 + i)),
+                i => colour_rgba(snap.pram16(256 + s.palette * 16 + i)),
+            };
+            let px = if s.hflip { s.width - 1 - x } else { x };
+            let py = if s.vflip { s.height - 1 - y } else { y };
+            image.put(px, py, rgba);
+        }
+    }
+    image
+}
+
+/// The sprite scaled by a whole factor to fit a `cell`×`cell` square,
+/// centred on clear pixels; a hidden sprite's square is dark.
+pub fn render_sprite_cell(snap: &GbaPpuViewerSnapshot, index: usize, cell: usize) -> RgbaImage {
+    if !sprite_on_screen(snap, index) {
+        return RgbaImage::filled(cell, cell, HIDDEN_SPRITE_RGBA);
+    }
+    let sprite = render_sprite(snap, index);
+    let scale = (cell / sprite.width.max(sprite.height)).max(1);
+    let (ox, oy) = (
+        cell.saturating_sub(sprite.width * scale) / 2,
+        cell.saturating_sub(sprite.height * scale) / 2,
+    );
+    let mut image = RgbaImage::new(cell, cell);
+    for y in 0..sprite.height * scale {
+        for x in 0..sprite.width * scale {
+            let i = ((y / scale) * sprite.width + x / scale) * 4;
+            let rgba = sprite.pixels[i..i + 4].try_into().unwrap_or([0; 4]);
+            image.put(ox + x, oy + y, rgba);
+        }
+    }
+    image
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1278,5 +1464,162 @@ mod outline_tests {
             ..Default::default()
         };
         assert!(screen_outline(&snap, 3).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod sprite_tests {
+    use super::*;
+
+    fn set_sprite(snap: &mut GbaPpuViewerSnapshot, i: usize, attrs: [u16; 3]) {
+        for (k, a) in attrs.iter().enumerate() {
+            let at = i * 8 + k * 2;
+            snap.oam[at..at + 2].copy_from_slice(&a.to_le_bytes());
+        }
+    }
+
+    fn set_colour(snap: &mut GbaPpuViewerSnapshot, index: usize, colour: u16) {
+        snap.pram[index * 2..index * 2 + 2].copy_from_slice(&colour.to_le_bytes());
+    }
+
+    fn pixel(image: &RgbaImage, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * image.width + x) * 4;
+        image.pixels[i..i + 4].try_into().unwrap()
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+    /// Every sprite disabled (OAM mode 2), as a cleared OAM is not.
+    fn all_hidden() -> GbaPpuViewerSnapshot {
+        let mut snap = GbaPpuViewerSnapshot::default();
+        for i in 0..128 {
+            set_sprite(&mut snap, i, [0x0200, 0, 0]);
+        }
+        snap
+    }
+
+    #[test]
+    fn sprites_on_screen_counts_only_visible_enabled_sprites() {
+        let mut snap = all_hidden();
+        assert_eq!(sprites_on_screen(&snap), 0);
+        assert_eq!(format_sprite_header(&snap), "128 sprites · 0 on screen");
+        set_sprite(&mut snap, 0, [96, 88, 0]); // 8×8 at (88, 96)
+        set_sprite(&mut snap, 1, [160, 0, 0]); // below the screen
+        set_sprite(&mut snap, 2, [250, 0, 0]); // wraps to the top: rows 250..258
+        set_sprite(&mut snap, 3, [0, 240, 0]); // right of the screen
+        set_sprite(&mut snap, 4, [0, 508, 0]); // X = −4: its right half shows
+        set_sprite(&mut snap, 5, [0, 248, 0]); // right of the screen
+        set_sprite(&mut snap, 6, [150 | 0x0300, 232, 0]); // rotated, double size: 16×16 at (232, 150)
+        assert_eq!(sprites_on_screen(&snap), 4, "0, 2, 4 and 6");
+        assert!(sprite_on_screen(&snap, 0) && !sprite_on_screen(&snap, 1));
+        assert_eq!(format_sprite_header(&snap), "128 sprites · 4 on screen");
+    }
+
+    #[test]
+    fn sprite_details_read_out_four_lines() {
+        let mut snap = all_hidden();
+        // 16×16 (square, size 1) at (88, 96), H-flipped, tile 0x2C, priority 1, palette 2.
+        set_sprite(
+            &mut snap,
+            3,
+            [96, 88 | 0x1000 | 0x4000, 0x2C | 0x400 | 0x2000],
+        );
+        assert_eq!(
+            format_sprite_details(&snap, 3),
+            [
+                "Sprite 3 · X=88 Y=96",
+                "16×16 · tile 02C · palette 2",
+                "priority 1 · flipped H",
+                "normal",
+            ]
+        );
+        // 256 colours, rotated, double size, matrix 3, semi-transparent; 32×16 (wide, size 2).
+        set_sprite(
+            &mut snap,
+            3,
+            [
+                96 | 0x0300 | 0x0400 | 0x2000 | 0x4000,
+                508 | (3 << 9) | 0x8000,
+                0x2C,
+            ],
+        );
+        assert_eq!(
+            format_sprite_details(&snap, 3),
+            [
+                "Sprite 3 · X=-4 Y=96",
+                "32×16 · tile 02C · 256 colours",
+                "priority 0 · not flipped",
+                "rotated/scaled, double size · matrix 3 · semi-transparent",
+            ]
+        );
+        set_sprite(&mut snap, 3, [0x0100 | 0x0800 | 0x8000, 3 << 9, 0]);
+        let lines = format_sprite_details(&snap, 3);
+        assert_eq!(lines[1], "8×16 · tile 000 · palette 0");
+        assert_eq!(lines[3], "rotated/scaled · matrix 3 · window");
+        set_sprite(&mut snap, 3, [96, 0x3000, 0]);
+        assert_eq!(
+            format_sprite_details(&snap, 3)[2],
+            "priority 0 · flipped H+V"
+        );
+        set_sprite(&mut snap, 3, [96, 0x2000, 0]);
+        assert_eq!(format_sprite_details(&snap, 3)[2], "priority 0 · flipped V");
+        set_sprite(&mut snap, 3, [96, 0, 0]);
+        assert_eq!(
+            format_sprite_details(&snap, 3)[2],
+            "priority 0 · not flipped"
+        );
+    }
+
+    #[test]
+    fn a_hidden_sprite_reads_hidden_and_nothing_more() {
+        let snap = all_hidden();
+        assert_eq!(format_sprite_details(&snap, 40), ["Sprite 40 · hidden"]);
+    }
+
+    #[test]
+    fn a_sprite_picture_follows_its_mapping_depth_and_flips() {
+        let mut snap = all_hidden();
+        set_colour(&mut snap, 256 + 2 * 16 + 5, 0x001F); // Sprites 2 colour 5: red
+        set_colour(&mut snap, 256 + 9, 0x03E0); // sprite colour 9: green
+        // 16×16, 16 colours, tile 4, palette 2.
+        set_sprite(&mut snap, 0, [0, 0x4000, 4 | 0x2000]);
+        // 1D: the sprite's second tile row starts at tile 4 + 2.
+        snap.dispcnt = 0x40;
+        snap.vram[OBJ_VRAM + 6 * 32] = 0x05;
+        let image = render_sprite(&snap, 0);
+        assert_eq!((image.width, image.height), (16, 16));
+        assert_eq!(pixel(&image, 0, 8), RED);
+        // 2D: it starts 32 tiles further on.
+        snap.dispcnt = 0;
+        snap.vram[OBJ_VRAM + 6 * 32] = 0;
+        snap.vram[OBJ_VRAM + (4 + 32) * 32 + 4] = 0x50; // pixel (1, 1)
+        assert_eq!(pixel(&render_sprite(&snap, 0), 1, 9), RED);
+        // Flipped both ways, pixel (1, 9) lands on (14, 6).
+        set_sprite(&mut snap, 0, [0, 0x4000 | 0x3000, 4 | 0x2000]);
+        assert_eq!(pixel(&render_sprite(&snap, 0), 14, 6), RED);
+        // 256 colours, 8×8, tile 2: 64 bytes a tile.
+        set_sprite(&mut snap, 1, [0x2000, 0, 2]);
+        snap.vram[OBJ_VRAM + 2 * 32 + 8 + 3] = 9; // pixel (3, 1)
+        assert_eq!(pixel(&render_sprite(&snap, 1), 3, 1), GREEN);
+    }
+
+    #[test]
+    fn a_sprite_cell_is_scaled_whole_or_dark_when_hidden() {
+        let mut snap = all_hidden();
+        set_colour(&mut snap, 256 + 5, 0x001F);
+        set_sprite(&mut snap, 0, [0, 0x4000, 0]); // 16×16 on screen
+        snap.vram[OBJ_VRAM] = 0x05;
+        let cell = render_sprite_cell(&snap, 0, 64);
+        assert_eq!((cell.width, cell.height), (64, 64));
+        assert_eq!(pixel(&cell, 0, 0), RED);
+        assert_eq!(pixel(&cell, 3, 3), RED, "×4");
+        set_sprite(&mut snap, 2, [0x4000, 0x4000, 0]); // 32×8: ×2, centred vertically
+        let wide = render_sprite_cell(&snap, 2, 64);
+        assert_eq!(pixel(&wide, 0, 0)[3], 0, "padding is clear");
+        assert_eq!(pixel(&wide, 0, 24), RED);
+        let hidden = render_sprite_cell(&snap, 40, 64);
+        assert_eq!(pixel(&hidden, 10, 10), HIDDEN_SPRITE_RGBA);
+        assert_eq!(pixel(&hidden, 63, 63), HIDDEN_SPRITE_RGBA);
     }
 }
