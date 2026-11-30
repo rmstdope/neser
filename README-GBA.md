@@ -121,6 +121,13 @@ a rotated or scaled layer); Sprites shows all 128 sprites, and the details of th
 Palettes shows the 512 colours. Hover a tile or a colour to read it out. The choices are kept until
 the app closes.
 
+In the browser, F5 (or the bug button, once the settings switch shows it) opens the same debugger
+docked beside the picture, laid out as the NES panel: Continue, Step over and Step into, the run-to
+buttons, a folding Breakpoints row, the disassembly and CPU Trace, then Registers, Memory and
+Memory Watch. A breakpoint stop opens the panel with "Paused at breakpoint: …" at its top. The
+breakpoints and watches are kept for each game in this browser. PPU Viewer is greyed out there until the
+video viewers come to the browser too.
+
 ## Diagnostics
 
 GBA trace channels are available for emulator diagnostics:
