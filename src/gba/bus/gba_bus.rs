@@ -355,6 +355,11 @@ impl GbaBus {
         self.bios[offset % self.bios.len()]
     }
 
+    /// Video memory, palette memory and OAM, for the debugger's PPU viewer.
+    pub fn video_memory(&self) -> (&[u8], &[u8], &[u8]) {
+        (&self.vram, &self.pram, &self.oam)
+    }
+
     /// Debug: read a byte from VRAM at the given offset (no side effects).
     #[cfg(test)]
     pub fn debug_read_vram(&self, offset: usize) -> u8 {
