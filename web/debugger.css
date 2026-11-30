@@ -705,3 +705,206 @@
 .gba-dbg-mem-line {
   display: block;
 }
+
+/* ── The GBA PPU viewer (nr-f5at.4), over everything under the button rows ── */
+
+/* PPU Viewer lit while the viewer is open (docs/ui/nr-f5at.4-button.html, A). */
+#gdbg-ppu[aria-pressed="true"],
+.gppu-btn[aria-pressed="true"] {
+  background: #2b5c93;
+  color: #fff;
+  border-color: #7fb0e3;
+}
+
+.gba-dbg-below {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Opaque: the code and registers under it would otherwise show through the pictures. */
+.gppu-overlay {
+  white-space: normal;
+  background: #090f19;
+}
+
+.gppu-body {
+  gap: 4px;
+}
+
+.gppu-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid rgba(127, 176, 227, 0.35);
+}
+
+.gppu-tab {
+  background: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  color: #a9c8ea;
+  font: inherit;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.gppu-tab[aria-selected="true"] {
+  border-color: rgba(127, 176, 227, 0.35);
+  background: rgba(30, 50, 78, 0.9);
+  color: #fff;
+}
+
+.gppu-row,
+.gppu-palette {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.gppu-palette {
+  margin-left: 8px;
+}
+
+.gppu-greyed {
+  opacity: 0.45;
+}
+
+/* A layer the mode lacks: greyed, its reason in its hover words, and pressing it does nothing. */
+.gppu-btn[aria-disabled="true"],
+.gppu-btn[aria-disabled="true"]:hover {
+  opacity: 0.45;
+  cursor: default;
+  background: rgba(30, 50, 78, 0.9);
+  border-color: rgba(127, 176, 227, 0.5);
+}
+
+.gppu-palette-name {
+  min-width: 6em;
+  text-align: center;
+  color: #e6f2ff;
+}
+
+.gppu-mode,
+.gppu-readout,
+.gppu-info,
+.gppu-caption,
+.gppu-sprite-header,
+.gppu-detail-line {
+  color: #e6f2ff;
+}
+
+.gppu-note {
+  color: #ffb057;
+}
+
+.gppu-pic {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
+  border: 1px solid rgba(127, 176, 227, 0.35);
+  border-radius: 3px;
+  background: rgba(5, 10, 18, 0.95);
+  box-sizing: border-box;
+}
+
+/* Both halves stay side by side, also on a narrow window. */
+.gppu-halves,
+.gppu-grids {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.gppu-half,
+.gppu-grid-block {
+  flex: 1;
+  min-width: 0;
+}
+
+.gppu-half-title,
+.gppu-grid-title {
+  color: #a9c8ea;
+  margin-bottom: 2px;
+}
+
+.gppu-map-wrap,
+.gppu-sprite-wrap {
+  position: relative;
+}
+
+.gppu-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.gppu-outline line {
+  stroke: #ffdd00;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* 128 squares over the grid picture, for picking, hovering and the picked outline. */
+.gppu-sprite-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+}
+
+.gppu-sprite {
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.gppu-sprite:hover {
+  outline: 1.5px dashed #fff;
+  outline-offset: -2px;
+}
+
+.gppu-sprite.gppu-picked {
+  outline: 2px solid #ffdd00;
+  outline-offset: -2px;
+}
+
+.gppu-detail {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+
+.gppu-detail-pic {
+  width: 128px;
+  height: 128px;
+  flex: none;
+  image-rendering: pixelated;
+  border: 1px solid #2c4560;
+}
+
+.gppu-grid {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+}
+
+.gppu-swatch {
+  display: block;
+  aspect-ratio: 1;
+}
+
+.gppu-swatch:hover {
+  outline: 1.5px solid #fff;
+  outline-offset: -1.5px;
+}

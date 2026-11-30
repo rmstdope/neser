@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { GbaDebuggerView, type GbaDebuggerCore } from "./gba_debugger_view";
 import { gbaDebugStorageKey, type GbaDebuggerSnapshot } from "./gba_debugger_panel";
+import { newGbaPpuViewerUi, type GbaPpuInfo, type GbaPpuViewerUi } from "./gba_ppu_viewer";
 
 /** A core that keeps breakpoints and watches as plain lists and records what it was asked. */
 class FakeCore implements GbaDebuggerCore {
@@ -63,6 +64,52 @@ class FakeCore implements GbaDebuggerCore {
         return [...this.breakpoints.map((b) => b.label), ...this.watches.map((w) => w.address)].join("\n");
     }
     debugger_restore_text(text: string) { this.restored = text; }
+
+    /** What the PPU viewer's JSON says; a test changes it to stand for a step. */
+    ppu: GbaPpuInfo = {
+        mode_label: "· Mode 1",
+        layers: ["BG0", "BG1", "BG2", "BG3"].map((name, i) => ({ name, present: i < 3, missing: i < 3 ? null : "Mode 1 has no BG3" })),
+        layer: 0,
+        frames: null,
+        layer_off: null,
+        layer_info: "BG0: 256×256 · 16 colours · priority 0 · scroll X=0 Y=0",
+        layer_size: [256, 256],
+        outline: [],
+        palette_name: "BG 0",
+        tiles_sizes: [[256, 512], [256, 256]],
+        sprite_header: "128 sprites · 0 on screen",
+        sprites_on_screen: Array.from({ length: 128 }, () => false),
+        sprite_details: ["Sprite 0 · hidden"],
+        palettes: [
+            { name: "Backgrounds", colours: Array.from({ length: 256 }, () => "#000000") },
+            { name: "Sprites", colours: Array.from({ length: 256 }, () => "#000000") },
+        ],
+    };
+    ppuAsked: string[] = [];
+    debugger_ppu_json(layer: number, frame: number, sprite: number, colours256: boolean, palette: number): string {
+        this.ppuAsked.push(`json ${layer} ${frame} ${sprite} ${colours256} ${palette}`);
+        return JSON.stringify(this.ppu);
+    }
+    debugger_ppu_tiles_rgba(half: number, colours256: boolean, palette: number): Uint8Array {
+        this.ppuAsked.push(`tiles ${half} ${colours256} ${palette}`);
+        const [w, h] = this.ppu.tiles_sizes[half];
+        return new Uint8Array(w * h * 4);
+    }
+    debugger_ppu_layer_rgba(layer: number, frame: number): Uint8Array {
+        this.ppuAsked.push(`layer ${layer} ${frame}`);
+        const [w, h] = this.ppu.layer_size ?? [0, 0];
+        return new Uint8Array(w * h * 4);
+    }
+    debugger_ppu_sprites_rgba(): Uint8Array {
+        this.ppuAsked.push("sprites");
+        return new Uint8Array(1024 * 512 * 4);
+    }
+    debugger_ppu_tile_readout(colours256: boolean, half: number, x: number, y: number): string {
+        return `tile ${colours256} ${half} ${x} ${y}`;
+    }
+    debugger_ppu_colour_readout(bank: number, palette: number, colour: number): string {
+        return `colour ${bank} ${palette} ${colour}`;
+    }
 }
 
 function memoryStorage(): Storage {
@@ -242,5 +289,126 @@ describe("the GBA debugger view", () => {
         type("#gdbg-bp-value", "zz");
         enter("#gdbg-bp-value");
         expect(document.activeElement?.id).toBe("gdbg-bp-value");
+    });
+});
+
+describe("the GBA PPU viewer in the panel", () => {
+    let viewer: GbaPpuViewerUi;
+
+    /** A pointer event of `pointerType` at (x, y) in the element's own pixels. */
+    function point(selector: string, type: string, pointerType: string, x = 0, y = 0) {
+        const el = panel.querySelector(selector) as HTMLElement;
+        const event = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true });
+        Object.defineProperty(event, "pointerType", { value: pointerType });
+        el.dispatchEvent(event);
+    }
+
+    /** Pictures laid out one screen pixel to a picture pixel, as jsdom lays out nothing. */
+    function laidOut(selector: string, width: number, height: number) {
+        (panel.querySelector(selector) as HTMLElement).getBoundingClientRect = () =>
+            ({ left: 0, top: 0, width, height, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    }
+
+    const readout = () => panel.querySelector("#gppu-readout")!.textContent;
+
+    beforeEach(() => {
+        HTMLCanvasElement.prototype.getContext = (() => null) as never;
+        viewer = newGbaPpuViewerUi();
+        view = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => continued++, viewer);
+        view.render();
+    });
+
+    it("opens over the code with PPU Viewer lit, and closes again with it", () => {
+        expect(panel.querySelector(".gppu-overlay")).toBeNull();
+        click("#gdbg-ppu");
+        expect(viewer.open).toBe(true);
+        expect(panel.querySelector(".gba-dbg-below .gppu-overlay")).not.toBeNull();
+        expect(panel.querySelector("#gdbg-ppu")!.getAttribute("aria-pressed")).toBe("true");
+        expect(panel.querySelector("#gppu-tab-tiles")!.getAttribute("aria-selected")).toBe("true");
+        click("#gdbg-ppu");
+        expect(viewer.open).toBe(false);
+        expect(panel.querySelector(".gppu-overlay")).toBeNull();
+    });
+
+    it("asks the core for the chosen pictures, and a step shows the new state with the choices kept", () => {
+        click("#gdbg-ppu");
+        click("#gppu-colours-256");
+        expect(core.ppuAsked).toContain("tiles 1 true 0");
+        click("#gppu-tab-backgrounds");
+        click("#gppu-layer-2");
+        expect(viewer).toMatchObject({ tab: "backgrounds", layer: 2, colours256: true });
+        expect(core.ppuAsked).toContain("layer 2 0");
+        core.ppu = { ...core.ppu, layer: 2, layer_info: "BG2: 128×128 · rotated/scaled · priority 0 · wraps" };
+        click("#gdbg-step-into");
+        expect(core.calls).toEqual(["step_into"]);
+        expect(panel.querySelector(".gppu-info")!.textContent).toBe("BG2: 128×128 · rotated/scaled · priority 0 · wraps");
+        expect(panel.querySelector("#gppu-layer-2")!.getAttribute("aria-pressed")).toBe("true");
+        expect(core.ppuAsked.at(-2)).toBe("json 2 0 0 true 0");
+    });
+
+    it("steps the palette and picks frames, layers and sprites", () => {
+        click("#gdbg-ppu");
+        click("#gppu-pal-prev");
+        expect(viewer.palette).toBe(31);
+        click("#gppu-pal-next");
+        click("#gppu-pal-next");
+        expect(viewer.palette).toBe(1);
+        click("#gppu-tab-backgrounds");
+        click("#gppu-layer-3");
+        expect(viewer.layer).toBe(0);
+        core.ppu = { ...core.ppu, mode_label: "· Mode 4", layer: 2, frames: ["0 (on screen)", "1"] };
+        view.render();
+        click("#gppu-frame-1");
+        expect(viewer.frame).toBe(1);
+        click("#gppu-tab-sprites");
+        click("[data-sprite='5']");
+        expect(viewer.sprite).toBe(5);
+        expect(panel.querySelector(".gppu-picked")!.getAttribute("data-sprite")).toBe("5");
+        click("#gppu-tab-palettes");
+        expect(viewer.tab).toBe("palettes");
+    });
+
+    it("comes back as it was in a new panel sharing the page's choices, and keeps nothing in the browser", () => {
+        click("#gdbg-ppu");
+        click("#gppu-tab-sprites");
+        click("[data-sprite='7']");
+        const again = new GbaDebuggerView(panel, core, "games/b.gba", storage, () => {}, viewer);
+        again.render();
+        expect(panel.querySelector("#gppu-tab-sprites")!.getAttribute("aria-selected")).toBe("true");
+        expect(panel.querySelector(".gppu-picked")!.getAttribute("data-sprite")).toBe("7");
+        for (let i = 0; i < storage.length; i++) expect(storage.key(i) ?? "").not.toMatch(/ppu/i);
+        expect(storage.getItem("neser.gbaPpuViewer")).toBeNull();
+    });
+
+    it("reads out the tile under the mouse, and forgets it when the mouse leaves", () => {
+        click("#gdbg-ppu");
+        expect(readout()).toBe("Point at a tile to read its address.");
+        laidOut("#gppu-tiles-0", 256, 512);
+        point("#gppu-tiles-0", "pointermove", "mouse", 26 * 8 + 3, 2);
+        expect(readout()).toBe("tile false 0 211 2");
+        point("#gppu-tiles-0", "pointerleave", "mouse");
+        expect(readout()).toBe("Point at a tile to read its address.");
+    });
+
+    it("keeps a tapped tile's reading until the next tap", () => {
+        click("#gdbg-ppu");
+        laidOut("#gppu-tiles-1", 128, 128);
+        point("#gppu-tiles-1", "pointerdown", "touch", 64, 32);
+        expect(readout()).toBe("tile false 1 128 64");
+        point("#gppu-tiles-1", "pointerleave", "touch");
+        expect(readout()).toBe("tile false 1 128 64");
+    });
+
+    it("reads out a colour on hover or tap, keeping a tapped one", () => {
+        click("#gdbg-ppu");
+        click("#gppu-tab-palettes");
+        expect(readout()).toBe("Point at a colour to read its value.");
+        point(".gppu-swatch[data-bank='1'][data-palette='2'][data-colour='5']", "pointermove", "mouse");
+        expect(readout()).toBe("colour 1 2 5");
+        point(".gppu-swatch[data-bank='1'][data-palette='2'][data-colour='5']", "pointerleave", "mouse");
+        expect(readout()).toBe("Point at a colour to read its value.");
+        point(".gppu-swatch[data-bank='0'][data-palette='0'][data-colour='3']", "pointerdown", "touch");
+        point(".gppu-swatch[data-bank='0'][data-palette='0'][data-colour='3']", "pointerleave", "touch");
+        expect(readout()).toBe("colour 0 0 3");
     });
 });

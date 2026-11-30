@@ -130,6 +130,7 @@ import {
 import { createGamepadInitToastNotifier } from "./ui/gamepad_init_toast";
 import { renderDisasmLines } from "./debugger/debugger_disasm";
 import { GbaDebuggerView } from "./debugger/gba_debugger_view";
+import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
 import { buildOamHtml } from "./debugger/debugger_oam";
 import { formatWatchEntry, parseWatchAddressInput } from "./debugger/debugger_watch";
 import {
@@ -2629,11 +2630,17 @@ function debuggerHoldsGame(): boolean {
     return !!debuggerCore()?.is_debugger_open() || ((!!gbCore() || !!gbaDebugger) && debuggerPanelShown());
 }
 
+/**
+ * The GBA PPU viewer's choices, open or not included: one for every GBA game until the page
+ * reloads, and never kept in the browser.
+ */
+const gbaPpuViewerUi = newGbaPpuViewerUi();
+
 /** A GBA game just loaded gets its debugger panel, with the breakpoints and watches kept for it. */
 function attachGbaDebugger(romName: string) {
     const gba = gbaCore();
     gbaDebugger = gba && debuggerPanel
-        ? new GbaDebuggerView(debuggerPanel, gba, romName, browserStorage(), debuggerClose)
+        ? new GbaDebuggerView(debuggerPanel, gba, romName, browserStorage(), debuggerClose, gbaPpuViewerUi)
         : null;
     gbaDebugger?.restore();
 }
