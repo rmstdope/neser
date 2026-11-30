@@ -117,7 +117,7 @@ describe("the panel", () => {
     it("shows only the buttons that work, in two rows", () => {
         const root = render();
         expect(texts(root, ".debugger-controls-upper button")).toEqual([
-            "Continue (F5)", "Step over (F10)", "Step into (F11)",
+            "Continue (F5)", "Step over (F10)", "Step into (F11)", "Show PPU Viewer",
         ]);
         expect(texts(root, ".debugger-controls-lower button")).toEqual([
             "Run to next frame", "Run to VBlank", "Run to STAT", "Run to Timer",
@@ -214,5 +214,32 @@ describe("the panel", () => {
         const root = render(snapshot(), ui);
         expect(root.querySelector("b")).toBeNull();
         expect((root.querySelector("#dbg-gb-bp-value") as HTMLInputElement).value).toBe("\"><b>x");
+    });
+});
+
+describe("the PPU Viewer button", () => {
+    const withViewer = (viewer: string | null) => {
+        const root = document.createElement("div");
+        const ui = newGbPanelUi({ breakpoints: true, memory: true });
+        root.innerHTML = buildGbDebuggerPanelHtml(snapshot(), new Array(GB_MEMORY_ROWS * 16).fill(0), ui, viewer);
+        return root;
+    };
+
+    it("sits at the right of the upper row and reads Show while the viewer is closed", () => {
+        const root = withViewer(null);
+        expect(texts(root, ".debugger-controls-upper button")).toEqual(
+            ["Continue (F5)", "Step over (F10)", "Step into (F11)", "Show PPU Viewer"]);
+        expect(root.querySelector(".debugger-controls-upper .dbg-spacer + #dbg-toggle-ppu-viewer")).not.toBeNull();
+        expect(root.querySelector(".gb-ppu-overlay")).toBeNull();
+    });
+
+    it("reads Hide while the viewer covers everything under the button rows", () => {
+        const root = withViewer(`<div class="gb-ppu-overlay"></div>`);
+        expect(texts(root, "#dbg-toggle-ppu-viewer")).toEqual(["Hide PPU Viewer"]);
+        const below = root.querySelector(".gb-dbg-below");
+        expect(below?.querySelector(":scope > .gb-ppu-overlay")).not.toBeNull();
+        expect(below?.querySelector("#dbg-gb-breakpoints")).not.toBeNull();
+        expect(below?.querySelector(".gb-dbg-body")).not.toBeNull();
+        expect(root.querySelector(".debugger-controls .gb-ppu-overlay")).toBeNull();
     });
 });

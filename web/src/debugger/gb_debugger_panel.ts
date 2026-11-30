@@ -141,13 +141,15 @@ const error = (text: string) => `<span class="debugger-error">${esc(text)}</span
 const button = (id: string, label: string) => `<button class="dbg-btn" id="${id}">${esc(label)}</button>`;
 const title = (text: string) => `<span class="gb-dbg-section-title">${esc(text)}</span>`;
 
-function buttonsHtml(): string {
+function buttonsHtml(viewerOpen: boolean): string {
     return (
         `<div class="debugger-controls">` +
         `<div class="debugger-controls-upper">` +
         button("dbg-continue", "Continue (F5)") +
         button("dbg-step-over", "Step over (F10)") +
         button("dbg-step-into", "Step into (F11)") +
+        `<span class="dbg-spacer"></span>` +
+        button("dbg-toggle-ppu-viewer", viewerOpen ? "Hide PPU Viewer" : "Show PPU Viewer") +
         `</div>` +
         `<div class="debugger-controls-lower">` +
         button("dbg-run-next-frame", "Run to next frame") +
@@ -252,11 +254,18 @@ function memoryHtml(bytes: number[], ui: GbPanelUi): string {
     );
 }
 
-/** The whole panel. `memory` is the Memory view's bytes, `GB_MEMORY_ROWS` rows from its base. */
-export function buildGbDebuggerPanelHtml(snap: GbDebuggerSnapshot, memory: number[], ui: GbPanelUi): string {
+/**
+ * The whole panel. `memory` is the Memory view's bytes, `GB_MEMORY_ROWS` rows from its base;
+ * `ppuViewer` is the open PPU viewer's markup, laid over everything under the button rows, or null
+ * while it is closed.
+ */
+export function buildGbDebuggerPanelHtml(
+    snap: GbDebuggerSnapshot, memory: number[], ui: GbPanelUi, ppuViewer: string | null = null,
+): string {
     const registers = gbRegisterLines(snap.regs).map((line) => `<span>${esc(line)}</span>`).join("\n");
     return (
-        buttonsHtml() +
+        buttonsHtml(ppuViewer !== null) +
+        `<div class="gb-dbg-below">` +
         breakpointsHtml(snap, ui) +
         `<div class="debugger-body gb-dbg-body">` +
         codeHtml(snap) +
@@ -268,6 +277,8 @@ export function buildGbDebuggerPanelHtml(snap: GbDebuggerSnapshot, memory: numbe
         memoryHtml(memory, ui) +
         `</div>` +
         `</div>` +
+        `</div>` +
+        (ppuViewer ?? "") +
         `</div>`
     );
 }
