@@ -26,8 +26,6 @@ async function openGbDebugger(page: Page, fileName: string, firstTime = true) {
         await closeSettings(page);
     }
     await loadGbRom(page, fileName);
-    // Let the game draw its picture before it is stopped.
-    await page.waitForTimeout(500);
     await page.locator("#screen").focus();
     await page.keyboard.press("F5");
     const panel = page.locator("#debugger-panel");

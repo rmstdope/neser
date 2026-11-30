@@ -509,6 +509,7 @@
 .gb-ppu-outline {
   position: absolute;
   border: 2px solid #ffd43b;
+  box-sizing: border-box;
   pointer-events: none;
 }
 

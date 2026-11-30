@@ -1194,4 +1194,36 @@ mod web_viewer_tests {
         let flipped = render_sprite_rgba(&snap, 0);
         assert_eq!(pixel(&flipped, 8, 0, 7), [0, 0, 0, 0xFF]);
     }
+    #[test]
+    fn a_color_sprite_is_drawn_from_its_bank_in_its_palette() {
+        let mut snap = blank(true);
+        mark_tile(&mut snap.vram_bank1, 4);
+        // Bank 1, palette 6.
+        snap.oam[0..4].copy_from_slice(&[16, 8, 4, 0x08 | 0x06]);
+        let at = (6 * 4 + 3) * 2;
+        snap.obj_palette_ram[at] = 0xE0;
+        snap.obj_palette_ram[at + 1] = 0x03; // colour 3 = pure green
+        assert_eq!(
+            pixel(&render_sprite_rgba(&snap, 0), 8, 0, 0),
+            [0, 0xFF, 0, 0xFF]
+        );
+    }
+
+    #[test]
+    fn a_plain_sprite_with_attribute_bit_4_is_drawn_in_obp1() {
+        let mut snap = blank(false);
+        mark_tile(&mut snap.vram, 4);
+        snap.obp0 = 0xE4; // colour 3 -> black
+        snap.obp1 = 0x1B; // colour 3 -> white
+        snap.oam[0..4].copy_from_slice(&[16, 8, 4, 0x10]);
+        assert_eq!(
+            pixel(&render_sprite_rgba(&snap, 0), 8, 0, 0),
+            [0xFF, 0xFF, 0xFF, 0xFF]
+        );
+        snap.oam[3] = 0x00;
+        assert_eq!(
+            pixel(&render_sprite_rgba(&snap, 0), 8, 0, 0),
+            [0, 0, 0, 0xFF]
+        );
+    }
 }
