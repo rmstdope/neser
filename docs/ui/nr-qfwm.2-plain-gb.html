@@ -1,0 +1,162 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A plain Game Boy game (one bank of tiles; palettes BGP, OBP0, OBP1): which colours? · Seeing a Game Boy game&#39;s video in the browser debugger</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{max-width:580px;margin:8px auto;background:#090f19;border:1px solid #3a5a7c;border-radius:14px;padding:8px 10px;color:#b9dcff;font:12px/1.45 "JetBrains Mono",ui-monospace,Menlo,monospace;box-sizing:border-box}
+.pn *{box-sizing:border-box}
+.row{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px;align-items:center}
+.b{background:#13243a;border:1px solid #3a5a7c;color:#d6ebff;border-radius:4px;padding:2px 7px;font:inherit;white-space:nowrap}
+.b.on{background:#2a5a8c;color:#fff;border-color:#7fb0e3}
+.b.off{opacity:.4}
+.sp{flex:1}
+.ov{border:1px solid #3a5a7c;border-radius:6px;padding:6px;background:#0b1320}
+.tt{color:#e6f2ff;margin-bottom:4px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid #3a5a7c;margin-bottom:6px}
+.tab{padding:3px 10px;border:1px solid transparent;border-bottom:none;border-radius:4px 4px 0 0;color:#a9c8ea}
+.tab.on{border-color:#3a5a7c;background:#13243a;color:#fff}
+.lbl{color:#a9c8ea;margin:4px 0 2px}
+.pic{display:block;width:100%;image-rendering:pixelated;border:1px solid #2c4560;border-radius:3px;background:#050a12}
+.ro{color:#e6f2ff;margin-top:4px;white-space:pre-wrap}
+.dim{color:#6f8db0}
+.note{background:#fff7d6;color:#5a4500;border:1px solid #e6c860;border-radius:6px;padding:6px 8px;font:13px/1.4 system-ui,sans-serif;max-width:580px;margin:10px auto}
+.two{display:flex;gap:6px}.two>div{flex:1;min-width:0}
+.wrapo{position:relative}
+.outl{position:absolute;border:2px solid #ffd43b;pointer-events:none}
+.sg{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}
+.sg div{aspect-ratio:1;background:#16202e;border:1px solid #2c4560;display:flex;align-items:center;justify-content:center;border-radius:2px}
+.sg div.pk{border:2px solid #ffd43b}
+.sg img{height:85%;image-rendering:pixelated}
+.det{display:flex;gap:10px;margin-top:8px;align-items:flex-start}
+.det img{width:40px;image-rendering:pixelated;border:1px solid #2c4560;background:#16202e}
+.pg{display:grid;grid-template-columns:auto repeat(4,1fr);gap:3px;align-items:center}
+.pg span{color:#a9c8ea}
+.pg i{display:block;height:20px;border:1px solid #2c4560;border-radius:2px}
+.pg i.hv{outline:2px solid #ffd43b}
+.tl{width:100%;border-collapse:collapse}
+.tl td{padding:1px 4px;white-space:nowrap}
+.tl tr.pk{background:#1d3550}
+.tl img{height:16px;image-rendering:pixelated;vertical-align:middle}
+.scroll{max-height:300px;overflow:auto}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Seeing a Game Boy game&#39;s video in the browser debugger</div>
+<h1 class="ux-heading">A plain Game Boy game (one bank of tiles; palettes BGP, OBP0, OBP1): which colours?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Greys<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — The screen&#39;s own colours</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Greys<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">matches the desktop; not the colours on the screen beside it</p>
+<p class="ux-why">Recommended: the same as the desktop viewer, and the four shades are easy to tell apart whatever screen colours are chosen</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab on">Tiles</span><span class="tab">Backgrounds</span><span class="tab">Sprites</span><span class="tab">Palettes</span></div><div class="row"><span>Palette:</span><span class="b">◀</span><span style="min-width:62px;text-align:center;color:#fff">BGP</span><span class="b">▶</span></div>
+<img class="pic" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAABgCAIAAAB9kzvfAAAS50lEQVR42s1dWZIrNwzrS/YlfclOKlOlaLhABMSWxx8pz4sXWisJguD1JI8redz37V/87z9+kkf2+eMF93+P8Wf2vT9vGYaZP7PX/3z4sHD+3qKdP2+8p8fPn+B72fH8+czxXjMg1HgaO/F4/nyXeZK9/ufDwTzWx3Me0vGka97Dr/7kj2tM5/j9Yz78gI4NML7p542VCTPrw0/zGAj/+mFMaKcf0GHnWPfzn5SdwzbzJLMTPJl/8vixs3nzE2E8/Yu18fQHk9kz8054ezz9xpvn3TzmLwq/N9gAY5KG3T9/Zl8w/p06CcKzh9oA43/Ndo617u00PwcfA8DOdOBWds4zAewcR9oY1cpNldkZ3gCZneHxnG3UnyE1sz/GmZp3aqMu7fTjaZb+vGzCebyy+zociHEDmDeCgcD+iTlvrvzhTyBg53ya/ik7zYSN/47P1+z0FlZctfn1+KZiT1ZgZ/jA4znMmz8ZjKfZTuDm/3+O5w063z6hCzQPGfhV827xP4k6sYad808CN9X8rvlDBDv9i5d2hj4rcNVC/1AYzzCmAq7aPJ5mAwDXwvv0dTvBRhXm3Y/nvHordqKgLfyC7GQFA4GvwvpAeJ8V2Jm5aoKdWdDG2hn61uMymR22cNdhO9kDxfiH43uzg8//8HEUsnb68dRiqmw8QfCtbADjqJmzv3Ji4SC4iAYA3zqcsBCTCY83bCcI2rCdPlZZboA53BTGk0Wr/HiCm39euyNKEewEGwDbWYxRx7b0MFfqenlfEDtkxs2qnARgR5qjKzsJgG8N7DTfKNjJnljAZwWP+oQtxzPzXjI76/MensTCeFKgAjue3r8QbwAhqMp8NTzxZjVruHK4kfAAed8XnOgCTFmf+BY7swWq5T2EefcxZIbTz59fRL0ax9PmPQQXRcOV/XafY3bjOVC4MhWksvmEbOA0OynfN7zBAOxrMJCd8TSurzyexbzHEp7eH880n4CDv7qLAny1bJsKCwvYWbz6se/rffRGnJ5aWHg8w5jHe6caTk8dfMu8RwhPzzeANu8COhfPuwD/1VkAcxbdzHrGrZBx5aILBHzKLPijEmQC7KuNZ2gnlanFdhaD/ux7cZDaaCdF/QjsxBuAhatCbglOWHiywNu4Msa/fQY0c0jezntQds6vLwbTb+P0INKdb7bN8aQoKsF4dqWsWfzbIK2VRFXXVZj51tnJOu/MY3kPgaPlV9gSngb5BIqrw3K05icVGH3f9U3zHgJZrQWnH0HJOAY8kl3H6etogAk2lhwY41UXNwAI1ouUCpyfCXkE4SDI+Rl23kOOVjHzreU9WFZpHFMt4bDiDSDgtSHCKODfWQKoBf+eCSBFSgVLVwZXdp1Wbfgp894+k0+oz7u5h7XxlNdncd5/JcbneZJxZW9oSz7BHKXzTGg89eLJx+Lf2eI+kPegxpPF3Zcbngqm6/UJ/kTX7ERsSk9/1XjqLEwJfPSM+2FOIA1XFk7oOkclu+403r9ZWHIdRUbPnie9mKiqUzNauF4s6zOz88Lcj9lT3+Gp11mKSx/dJ4BCuOZtnJ6tT8g2tsanr28ANj9jDuAdnF6rTyjO+3zq1TdqeCGnGTuqugzDamxJYcZTzzK1FAWgkU9fJxGaad7k/dfHk61PMOO/X0dB5ZGy/EyWSN1fnxdAafwVg1EatgCihaduCAIVklYXrgx4/4ACYFaVXJ/g0SQNp/fH84xGVMAJvFHrN1V4ouPEHxX0LzZAeO/73abh312+YFb4cp73L9SqCmjSfikp4P1XSgqL9Oyu+gR/nOO6lP31eWFuCVv4AoLgImqBuSUZ5tVip+YC+RgrmzAz/RqfnnWBcH1ClvibYz+tPoF1gdh8QuilC3mPEq+aWlh1GQzM+6+A378ust+EpzM4vb+CwQSHYZlWn0Blvql8gkknV1w1nJ+pu0AZpwiPpwFpWDsvAa/NfDUMfm/itQJOT/HpPXm4wqY8r3vjvYUdvSP2xhPqE+pkx6/oHV0amSw8UUBQZRaunE9oqU/IiqkNNWMnn0AVpwvcpDDH+Wp+ZumjZ+lYNqFWd6Fbap2vRvwbCCqxGWUMjFbQDwGnnx0Akwx5rz6Bxb/NkQbS7b26TMs6Cs9BMjfb4XkPOWkBnMq6QAKuzApptejJLHnqHqY0VZrLDdDCp1/i3z6j7BcW3gCN+Zk67z/j/HxXlykIpoUrO4sBstVplu8OT52CUzPfOqMTFxn/b9gZcopAPqGrPoGdd6DP49VDusaTvam49fm2bz1nUnb0ZBo5Rfga2axPEHxrPJ5mYflzWtMRaucUZauTUpFosRPEALEL1IjXhj5ro45Q3QXa5+rIvP/G+oRlQcmx+gRgZxashwnNt/MzSzttae4B/NuoKW3q89SLyilc2YCMxv6/w1M3So+H8zOUjpBR/djMe9SpH9y8G/9kB6d/VUcozPveko4+deMJfPqQ8iDz/tmgv55D9IlOIe+hVboROH3imrblZ2614cV7/G9wpXqaxgEdIZZLY+7Gk3aGOD2gu/u75cy8g7yHud4NI6Ne8FSVuAypfzu8/6Lk3UNqPoZOsKz3X2d9LmOJTEc/LKx7T5+H1REKa6nk+oR6IlXLz3jfT66jsBt1MCgqadp2nRagT5+drJv5hEZ9ngz9CMlkX9TRz07WeeRn2a8v9iUAQf9+vUcMp46pMhVVMq5cvwEw/l3JgJ7Ukwn1jgCloi6jghdWXZYmYzvi/MwSIz6mIwQSlJ6i0pj3UGjPb+vJZDClkVL6bj4BFGqwas8t0pSAoxUm/jxJUdMRelWb9Y466OzYGQTrRfGZCq4cwpQsnz67sr3w0w5OH5wEHfUJhlFXpz1v2gm4Opne0e20/w/w/pcb1WPcoZaoNp6x65txTl7lf1+k3n9IA9bsFEo0KX2eEI87VkdRHE9zOWzaKYxnEac3FprRaMkjLXZqtYImCsI0/jd7k1A4/YfsIyts+BY+fQa/HsgnCPUed0f/hJvsHEOtTxNz/np9S22uV73LOKi9/G+B82NqiGSeehf+DSQZZ5RG0725pf7BWa1z1pTOv0u2s66dCvIzxRJKtAEEzk+IP3yRpw5gyvnE2sSViy6fxqXxSNSB8QS1zmDeN+sT2GCajc386q+qI3ruR8b6NMqEX9cRyhhpocuk8dTZK/tT7subVf3L+HexRBPPe3ag7PP+WfGEi+wfbJTdSi7QQ+r9m64qS5Tmbfwb8P4p9KNRnwfoCGEZFVNdxNrJ9nkA+YTwGvHarF+s98Dr04BCl1YDCiKq0A95W/eGspNNqDXi9OETEKsYC4XxZDeqoHc0//wiPL0/nst5D1szxUFwi06LTNPdzCewujddekesC5SRDvF4eoqKjH8XSzTZ2C+EVjQ7tXkPYwDsoczDezXy/q+y2P/9Qv/gIgf4/i16fAz/vkgd/fDKft7vx8zOu4m4zusy+ZgK1KX4k+jP9eVlK616ef91fZ7HtWTc0b2pV5AJ4xkq0p3pn0DlE8y7ZN4/1Y+CxukFzcfMp8S9w9jEyiZO/5H6B3szzugIXbmOvqdm+IV4LJ9QH09/+RQLdOouX3wzv837v3nd97BI7YA+Pauh6UkEz5H+wRROP5849Qx9i94RxumzDUBVJu7P+/VdnZYsA+oVKo/hyh7/zuTjQ06LVp/AukChj15fWMK8H8gnGJqqPJ7c+jzD+6/jtcY3q8Cp7AZ4T/fmTB3Fw/RPENi+vTi9jwGw3r95r5yfKWaURVy5fmWz3JJZonC+Cg7kE7CdIe2ZlXvpqqPIYqrspgrDAEGf50P2OQb5BH/z+w3Qy/tXNkCLPk+Gf4NmcsXjqqInU0QDlpyi/Qo18Po6unKrfY5vpjF1C++fqvk2nJSn1uh7P+9xncGV61B9hnCdwekpTRG/sA7g9LKOECukVacrt9jpMcnNfEIVBWJ1WvzhekxHiNpIxlMsojSNujdU3oMq+m7UEaLsNMflzrxTdRRsfsaU0SxiLcxRCf2H8HQ/gH9nGwCQyfZ56qydLE/deFz7dlLB9JX0Oc78nBn1utS+BEI/CsChCmOJOpq00FPPQmm2oGQ/mL6/1JdXW1hZrXP4IWbPnMG/hXzCxzWo69Tnaar3CGnkoJIO1WhmJ4EPVg7kEwD+jZXk5v32vN/vlrXTy9Js5j0oHaHQnww36gzSP9t9jilwIlufGTnvcn10FhsA499epsJvMhytszotGv4d0l8vRp24UUeIctUeUka8C6endIRYVLCxPoHqn+AZIosYieXqGFqijCsLBSVASzRszXSTDZ9bXCAW/57ZznW5l5b8zMP00vIlmjv6UV0xVShNGdZ8pxsA+4IZ84mqAMJktSIaINQo+6vzTD6BramdCwCO4fQs98n846Y+T4suEz6VCJRMw2vNk7+Gf2fB5ds8dTafEFLrNN0bIViv8+l9zfdVa6CdwaCUq1avT8gqxdY3QD2h0ILXyvIk+3oymzz1k3kPSkco3Ht/sN6DFU/ozc/YfJdQotbiq5nrXsaVNR+9rklq1taV9wbt1TsCduJif3ZhvacjlNV7mAmS+xL01I4vyU+sOsOOnswO/t2l9x9iiBSduGU8hZrXr/DpWTvb6z3q8x5zqHpx+ofsI2sqXw/o87B6MmO2lsdksS9B3aWkeP8GJdwcz8Z6j3Den7Lq4/N2X4IzvP+MUuHPrTP4d51Pz3JvlnYWleRAfiZzLR5SlZotfGF5/0DuJaym0PIz9cx3vD6XfPr6QLDcko/reK7VJ7ADgfMJZrfPOf9NnJ49UCht1luSZQf5hGKiiq33MPfMpi7Th+xvHdjZpdOyjAF8Ashf2YKeDIvTL/FvH/GH8ZNcR1FHVzCfPiwe8K2Z3s7PsHUU82gXK+lY0QNu3tt41TxO/0iNJL6VT5i5T8fsfBi9/xDukHn/RfSPtdNUVIc+Qn086ygQne/ypYkn+d830z/Y3P6bvH9KR+hm+hKM377E/j4v9A8O/8wEuVrqE1iR4w/Zj7lFP+oCrLpQQe0M/g24NJnqb4X7+ln15aVIWlifx0fkYbD43XxCKEUREubO1CfUSYQhRV8Yz2tZo2ny8zLvv7iwBG1KoaBkv+gb8/5DMtn47U9HP+Yimexe9SUI/ZyufMJ7dt6/1dhlOy+cqPIL8QxOH/qUoFLJb/G3+xJcq/4JPtvF3gAYpiwW0V9kn4c76Uh3ZjxBfYJnJc8O8K32t77exr81vPbO+8hmqILB+L/L+8/kXnz+Qda9ofoS1Os9hGC6l/dfnPfsBmbtvAC3xCTYK/Ik+5J6YGFhbgmF0uzXJwh6RwKcup/3WHKKPMbtXy/nZ1o4WuBD7u1+zBf2sRp56sXUOta9waKqxZMA68n4hdVSn2Cumh07tfEs6jKZEup93n9R8lGI/TylQsgjLRRa6rzqr+P092/h/z+I08+e9CZOTyif8TpCYfCq8f7r5L+WfIIwnpdAevuw3faic0jT0a+f0Gx9QginnuGps3UUoTf11+oTMnKk3JegKMrL2nkJvlrMq86vVEGepAX/BnYCcdYWPn2dnMdqfXraz8541jOpLDfJXMv7eaRiDEnXEAtBKqv5GF5zb+PKbDBtDun9fALL+898X491er3b6/0+DwLXq0uXqVE/KiCM3Wpf3pCnnk3YPu9f072p69OHCTUBV5bx7yKfvjHv0asj5EWOjRyTnE+4pb4ExXqP69PXRxZkFn2W8ev6PKGOkD+xDvD+M58VuGo+aNF4/yw8Xddl8qU5sn5UxtHCdtra38ylFPDvzLfOjpPsqtLwb0pHn6qprZPUG3VvcH0CoFSYhJGQn2E3KlufcPEy96/WUcT6USwasKwBzRofGM/1u7jyJ+rL6wEWuT5B4KkXa2rNTO3buc/7B3UUAt29TlLsyc9oVyGlJzMXvhQzdoCMVTxZBZz+E/V8PsZTL2LKYeVXJUG5aSeiE8PUR/ESEGDQlvFMU/QyTk8VfRN4rdNn3cHpKR2hh+yfYFbkpt5RvSJP4NN/RZ9HyHtQIAqXR/Lch6/ryWTXkdckPYN/P1CfPsS/i47sCd2bVWx27/VPaLcz/JCnqX9CsAGMD7PD/2ZZilk+YVlEX78BWoI/qubVj97OeFL4t8ChusmG5PvjeUs943yY21aXMott7ODfAlWBqgASruwlIacudgvyHmEhkcd8v9iXAOsI1TcAK5+j5T1CtWcD+O7kPSyToF33pq7Pk+m+A1Thdh1Kzuje1HnqJt+5g3+zcCq2M5SmNF1OdvIJRYqKrMtUl1Hh5j0L8w/w/nFNrTmeQ3GeA3oyrN5Rhpkc4P0/sDeZD8yypfm2jhCIAUJ4ej7ywfUoz7siUPX09bsNfcHwBrijro+ynXV2IY5VvJ1hzPB2fQLmaGUlmsbvfd7vc7y007sP5oaRdZliDyUkNTwbuu/FYOgidfSz15/h09fzCSZuu9T+wUIpqZCfEQS/ztd7PK7Nj7w+/ez/AxR3E/FVqhkNAAAAAElFTkSuQmCC"><div class="ro">Tile 1A · 81A0</div></div></div><div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab">Tiles</span><span class="tab">Backgrounds</span><span class="tab">Sprites</span><span class="tab on">Palettes</span></div><div class="pg" style="max-width:320px"><span>BGP</span><i style="background:rgb(255, 255, 255)"></i><i style="background:rgb(170, 170, 170)"></i><i style="background:rgb(85, 85, 85)"></i><i style="background:rgb(0, 0, 0)"></i><span>OBP0</span><i style="background:rgb(255, 255, 255)"></i><i style="background:rgb(255, 255, 255)"></i><i style="background:rgb(170, 170, 170)"></i><i style="background:rgb(0, 0, 0)"></i><span>OBP1</span><i style="background:rgb(255, 255, 255)"></i><i style="background:rgb(170, 170, 170)"></i><i style="background:rgb(85, 85, 85)"></i><i style="background:rgb(85, 85, 85)"></i></div>
+<div class="ro">BGP colour 2 · shade 2 · BGP=E4</div><div class="ro dim">Shades drawn in four greys.</div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — The screen&#39;s own colours</h2>
+<p class="ux-cost">matches the picture beside it; changes when the screen colours are changed in Settings</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab on">Tiles</span><span class="tab">Backgrounds</span><span class="tab">Sprites</span><span class="tab">Palettes</span></div><div class="row"><span>Palette:</span><span class="b">◀</span><span style="min-width:62px;text-align:center;color:#fff">BGP</span><span class="b">▶</span></div>
+<img class="pic" src="data:image/png;base64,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"><div class="ro">Tile 1A · 81A0</div></div></div><div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab">Tiles</span><span class="tab">Backgrounds</span><span class="tab">Sprites</span><span class="tab on">Palettes</span></div><div class="pg" style="max-width:320px"><span>BGP</span><i style="background:rgb(224, 248, 208)"></i><i style="background:rgb(136, 192, 112)"></i><i style="background:rgb(52, 104, 86)"></i><i style="background:rgb(8, 24, 32)"></i><span>OBP0</span><i style="background:rgb(224, 248, 208)"></i><i style="background:rgb(224, 248, 208)"></i><i style="background:rgb(136, 192, 112)"></i><i style="background:rgb(8, 24, 32)"></i><span>OBP1</span><i style="background:rgb(224, 248, 208)"></i><i style="background:rgb(136, 192, 112)"></i><i style="background:rgb(52, 104, 86)"></i><i style="background:rgb(52, 104, 86)"></i></div>
+<div class="ro">BGP colour 2 · shade 2 · BGP=E4</div><div class="ro dim">Shades drawn in the screen colours chosen in Settings (here: green).</div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

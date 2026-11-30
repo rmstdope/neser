@@ -1,0 +1,157 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Sprites tab: pictures or lines? · Seeing a Game Boy game&#39;s video in the browser debugger</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{max-width:580px;margin:8px auto;background:#090f19;border:1px solid #3a5a7c;border-radius:14px;padding:8px 10px;color:#b9dcff;font:12px/1.45 "JetBrains Mono",ui-monospace,Menlo,monospace;box-sizing:border-box}
+.pn *{box-sizing:border-box}
+.row{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px;align-items:center}
+.b{background:#13243a;border:1px solid #3a5a7c;color:#d6ebff;border-radius:4px;padding:2px 7px;font:inherit;white-space:nowrap}
+.b.on{background:#2a5a8c;color:#fff;border-color:#7fb0e3}
+.b.off{opacity:.4}
+.sp{flex:1}
+.ov{border:1px solid #3a5a7c;border-radius:6px;padding:6px;background:#0b1320}
+.tt{color:#e6f2ff;margin-bottom:4px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid #3a5a7c;margin-bottom:6px}
+.tab{padding:3px 10px;border:1px solid transparent;border-bottom:none;border-radius:4px 4px 0 0;color:#a9c8ea}
+.tab.on{border-color:#3a5a7c;background:#13243a;color:#fff}
+.lbl{color:#a9c8ea;margin:4px 0 2px}
+.pic{display:block;width:100%;image-rendering:pixelated;border:1px solid #2c4560;border-radius:3px;background:#050a12}
+.ro{color:#e6f2ff;margin-top:4px;white-space:pre-wrap}
+.dim{color:#6f8db0}
+.note{background:#fff7d6;color:#5a4500;border:1px solid #e6c860;border-radius:6px;padding:6px 8px;font:13px/1.4 system-ui,sans-serif;max-width:580px;margin:10px auto}
+.two{display:flex;gap:6px}.two>div{flex:1;min-width:0}
+.wrapo{position:relative}
+.outl{position:absolute;border:2px solid #ffd43b;pointer-events:none}
+.sg{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}
+.sg div{aspect-ratio:1;background:#16202e;border:1px solid #2c4560;display:flex;align-items:center;justify-content:center;border-radius:2px}
+.sg div.pk{border:2px solid #ffd43b}
+.sg img{height:85%;image-rendering:pixelated}
+.det{display:flex;gap:10px;margin-top:8px;align-items:flex-start}
+.det img{width:40px;image-rendering:pixelated;border:1px solid #2c4560;background:#16202e}
+.pg{display:grid;grid-template-columns:auto repeat(4,1fr);gap:3px;align-items:center}
+.pg span{color:#a9c8ea}
+.pg i{display:block;height:20px;border:1px solid #2c4560;border-radius:2px}
+.pg i.hv{outline:2px solid #ffd43b}
+.tl{width:100%;border-collapse:collapse}
+.tl td{padding:1px 4px;white-space:nowrap}
+.tl tr.pk{background:#1d3550}
+.tl img{height:16px;image-rendering:pixelated;vertical-align:middle}
+.scroll{max-height:300px;overflow:auto}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Seeing a Game Boy game&#39;s video in the browser debugger</div>
+<h1 class="ux-heading">The Sprites tab: pictures or lines?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Picture grid, click for details<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — All 40 as lines</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Picture grid, click for details<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">the 40 sprites as pictures; the numbers for one sprite at a time</p>
+<p class="ux-why">Recommended: the same as the GBA viewer you agreed; the sprite you are after is found by eye</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab">Tiles</span><span class="tab">Backgrounds</span><span class="tab on">Sprites</span><span class="tab">Palettes</span></div><div class="ro" style="margin:0 0 4px">40 sprites · 11 on screen</div>
+<div class="sg"><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAUUlEQVR42mMQk9PBihjgLAUBDiBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJH6cmPHAQgOOgFyoBLIoBKFIABXCtRJhFFwOwkCRgCOEBFYEABTQVIGVuz7aAAAAAElFTkSuQmCC"></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATklEQVR42mMQk9PBihjgLA4NASBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJBQmOEx4UAAk4QyEBBpCkQCqhesjQgd2O+CicDmoBFYEAEKlRUHl0TInAAAAAElFTkSuQmCC"></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLAcFDiBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJF5MUACiHx8KgAjCRpFARkRIwA2BMKASyKZD2IQksCIApQZmgUa1MQsAAAAASUVORK5CYII="></div><div class="pk"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLA4BByBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJBYc+AFEBhE3gAjChkogC0HYxEkgI4QdyKIIO3BKYEUAVWleATbdZjgAAAAASUVORK5CYII="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAQklEQVR42mMQk9PBihjgLAMwQJcwQAIICQMMQEgCp1H4LMfiXAMcACSxAgNQIvH//3+IEIQBlfgPBnAJICBkFFYAAO/peT8xaNPvAAAAAElFTkSuQmCC"></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAT0lEQVR42mMQk9PBihjgLA4LByBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJCx2nDjx4weQhDOgEkAOsgQQISQgonA5hFFwtRA22TqwIgDyHnThgsHRXQAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAASUlEQVR42mMQk9PBihjgLAsFASBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJGYUOKAhqMSLGxuQRYFcQhJwPlwFcTqwWI4VAQAo2VuBeITdcQAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLAUBDiBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJB5YaADRjxMzgAjCJk4CGUElIGqREUIH3BAIg5AEVgQAd6dWsQ6tqNIAAAAASUVORK5CYII="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAT0lEQVR42mMQk9PBihjgLAcFDiBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJH58KACiFxMUgAjChkpAhJARQgJZB4oETh34jIIjhARWBAADVWUBUpzcRQAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAUUlEQVR42mMQk9PBihjgLA4BByBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJBYc+AFEBhE3gAjChkpAhJARQgKiEK4VRQeygcQZBdeHkMCKAFVpXgEi8wM0AAAAAElFTkSuQmCC"></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLAcODSBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJE5YdPxYcQNIwhkICTQElQCqQkMICWTlCAl8dmCXwIoASmNqAR+9mt4AAAAASUVORK5CYII="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div><div class=""><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></div></div>
+<div class="det"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLA4BByBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJBYc+AFEBhE3gAjChkogC0HYxEkgI4QdyKIIO3BKYEUAVWleATbdZjgAAAAASUVORK5CYII="><div class="ro" style="margin:0">Sprite 3 · X=88 Y=96
+8×16 · tile 2C · palette 3 · bank 1
+in front of background · flipped H</div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — All 40 as lines</h2>
+<p class="ux-cost">every number in sight at once, but it scrolls, and the pictures are tiny</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab">Tiles</span><span class="tab">Backgrounds</span><span class="tab on">Sprites</span><span class="tab">Palettes</span></div><div class="scroll"><table class="tl"><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAUUlEQVR42mMQk9PBihjgLAUBDiBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJH6cmPHAQgOOgFyoBLIoBKFIABXCtRJhFFwOwkCRgCOEBFYEABTQVIGVuz7aAAAAAElFTkSuQmCC"></td><td>0 Y=96 X=88 tile=20 attr=00 pal=0</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATklEQVR42mMQk9PBihjgLA4NASBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJBQmOEx4UAAk4QyEBBpCkQCqhesjQgd2O+CicDmoBFYEAEKlRUHl0TInAAAAAElFTkSuQmCC"></td><td>1 Y=104 X=101 tile=23 attr=25 pal=1</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLAcFDiBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJF5MUACiHx8KgAjCRpFARkRIwA2BMKASyKZD2IQksCIApQZmgUa1MQsAAAAASUVORK5CYII="></td><td>2 Y=112 X=114 tile=26 attr=4A pal=2</td></tr><tr class="pk"><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLA4BByBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJBYc+AFEBhE3gAjChkogC0HYxEkgI4QdyKIIO3BKYEUAVWleATbdZjgAAAAASUVORK5CYII="></td><td>3 Y=120 X=127 tile=29 attr=6F pal=3</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAQklEQVR42mMQk9PBihjgLAMwQJcwQAIICQMMQEgCp1H4LMfiXAMcACSxAgNQIvH//3+IEIQBlfgPBnAJICBkFFYAAO/peT8xaNPvAAAAAElFTkSuQmCC"></td><td>4 Y=128 X=140 tile=2C attr=94 pal=4</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>5 Y=0 X=0 tile=2F attr=B9 pal=5</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAT0lEQVR42mMQk9PBihjgLA4LByBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJCx2nDjx4weQhDOgEkAOsgQQISQgonA5hFFwtRA22TqwIgDyHnThgsHRXQAAAABJRU5ErkJggg=="></td><td>6 Y=144 X=166 tile=32 attr=DE pal=6</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAASUlEQVR42mMQk9PBihjgLAsFASBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJGYUOKAhqMSLGxuQRYFcQhJwPlwFcTqwWI4VAQAo2VuBeITdcQAAAABJRU5ErkJggg=="></td><td>7 Y=152 X=11 tile=35 attr=03 pal=7</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLAUBDiBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJB5YaADRjxMzgAjCJk4CGUElIGqREUIH3BAIg5AEVgQAd6dWsQ6tqNIAAAAASUVORK5CYII="></td><td>8 Y=0 X=24 tile=38 attr=28 pal=0</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>9 Y=0 X=0 tile=3B attr=4D pal=1</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAT0lEQVR42mMQk9PBihjgLAcFDiBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJH58KACiFxMUgAjChkpAhJARQgJZB4oETh34jIIjhARWBAADVWUBUpzcRQAAAABJRU5ErkJggg=="></td><td>10 Y=16 X=50 tile=3E attr=72 pal=2</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAUUlEQVR42mMQk9PBihjgLA4BByBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJBYc+AFEBhE3gAjChkpAhJARQgKiEK4VRQeygcQZBdeHkMCKAFVpXgEi8wM0AAAAAElFTkSuQmCC"></td><td>11 Y=24 X=63 tile=41 attr=97 pal=3</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>12 Y=0 X=0 tile=44 attr=BC pal=4</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAATUlEQVR42mMQk9PBihjgLAcODSBCl4CIIssxoInC5fBK4DQKn+VYnItpAQSBJE5YdPxYcQNIwhkICTQElQCqQkMICWTlCAl8dmCXwIoASmNqAR+9mt4AAAAASUVORK5CYII="></td><td>13 Y=40 X=89 tile=47 attr=E1 pal=5</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>14 Y=0 X=0 tile=4A attr=06 pal=6</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>15 Y=0 X=0 tile=4D attr=2B pal=7</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>16 Y=0 X=0 tile=50 attr=50 pal=0</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>17 Y=0 X=0 tile=53 attr=75 pal=1</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>18 Y=0 X=0 tile=56 attr=9A pal=2</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>19 Y=0 X=0 tile=59 attr=BF pal=3</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>20 Y=0 X=0 tile=5C attr=E4 pal=4</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>21 Y=0 X=0 tile=5F attr=09 pal=5</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>22 Y=0 X=0 tile=62 attr=2E pal=6</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>23 Y=0 X=0 tile=65 attr=53 pal=7</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>24 Y=0 X=0 tile=68 attr=78 pal=0</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>25 Y=0 X=0 tile=6B attr=9D pal=1</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>26 Y=0 X=0 tile=6E attr=C2 pal=2</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>27 Y=0 X=0 tile=71 attr=E7 pal=3</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>28 Y=0 X=0 tile=74 attr=0C pal=4</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>29 Y=0 X=0 tile=77 attr=31 pal=5</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>30 Y=0 X=0 tile=7A attr=56 pal=6</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>31 Y=0 X=0 tile=7D attr=7B pal=7</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>32 Y=0 X=0 tile=80 attr=A0 pal=0</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>33 Y=0 X=0 tile=83 attr=C5 pal=1</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>34 Y=0 X=0 tile=86 attr=EA pal=2</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>35 Y=0 X=0 tile=89 attr=0F pal=3</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>36 Y=0 X=0 tile=8C attr=34 pal=4</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>37 Y=0 X=0 tile=8F attr=59 pal=5</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>38 Y=0 X=0 tile=92 attr=7E pal=6</td></tr><tr class=""><td><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAQCAIAAACk6KkqAAAAE0lEQVR42mOQUjLAihhGJQZCAgApBjYBgnXkWgAAAABJRU5ErkJggg=="></td><td>39 Y=0 X=0 tile=95 attr=A3 pal=7</td></tr></table></div>
+<div class="ro dim">All 40 lines, the desktop's wording, a small picture before each. Scrolls.</div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

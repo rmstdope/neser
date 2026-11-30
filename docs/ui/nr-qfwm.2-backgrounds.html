@@ -1,0 +1,157 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Backgrounds tab: both maps, or one at a time? · Seeing a Game Boy game&#39;s video in the browser debugger</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{max-width:580px;margin:8px auto;background:#090f19;border:1px solid #3a5a7c;border-radius:14px;padding:8px 10px;color:#b9dcff;font:12px/1.45 "JetBrains Mono",ui-monospace,Menlo,monospace;box-sizing:border-box}
+.pn *{box-sizing:border-box}
+.row{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px;align-items:center}
+.b{background:#13243a;border:1px solid #3a5a7c;color:#d6ebff;border-radius:4px;padding:2px 7px;font:inherit;white-space:nowrap}
+.b.on{background:#2a5a8c;color:#fff;border-color:#7fb0e3}
+.b.off{opacity:.4}
+.sp{flex:1}
+.ov{border:1px solid #3a5a7c;border-radius:6px;padding:6px;background:#0b1320}
+.tt{color:#e6f2ff;margin-bottom:4px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid #3a5a7c;margin-bottom:6px}
+.tab{padding:3px 10px;border:1px solid transparent;border-bottom:none;border-radius:4px 4px 0 0;color:#a9c8ea}
+.tab.on{border-color:#3a5a7c;background:#13243a;color:#fff}
+.lbl{color:#a9c8ea;margin:4px 0 2px}
+.pic{display:block;width:100%;image-rendering:pixelated;border:1px solid #2c4560;border-radius:3px;background:#050a12}
+.ro{color:#e6f2ff;margin-top:4px;white-space:pre-wrap}
+.dim{color:#6f8db0}
+.note{background:#fff7d6;color:#5a4500;border:1px solid #e6c860;border-radius:6px;padding:6px 8px;font:13px/1.4 system-ui,sans-serif;max-width:580px;margin:10px auto}
+.two{display:flex;gap:6px}.two>div{flex:1;min-width:0}
+.wrapo{position:relative}
+.outl{position:absolute;border:2px solid #ffd43b;pointer-events:none}
+.sg{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}
+.sg div{aspect-ratio:1;background:#16202e;border:1px solid #2c4560;display:flex;align-items:center;justify-content:center;border-radius:2px}
+.sg div.pk{border:2px solid #ffd43b}
+.sg img{height:85%;image-rendering:pixelated}
+.det{display:flex;gap:10px;margin-top:8px;align-items:flex-start}
+.det img{width:40px;image-rendering:pixelated;border:1px solid #2c4560;background:#16202e}
+.pg{display:grid;grid-template-columns:auto repeat(4,1fr);gap:3px;align-items:center}
+.pg span{color:#a9c8ea}
+.pg i{display:block;height:20px;border:1px solid #2c4560;border-radius:2px}
+.pg i.hv{outline:2px solid #ffd43b}
+.tl{width:100%;border-collapse:collapse}
+.tl td{padding:1px 4px;white-space:nowrap}
+.tl tr.pk{background:#1d3550}
+.tl img{height:16px;image-rendering:pixelated;vertical-align:middle}
+.scroll{max-height:300px;overflow:auto}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Seeing a Game Boy game&#39;s video in the browser debugger</div>
+<h1 class="ux-heading">The Backgrounds tab: both maps, or one at a time?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="false" tabindex="-1">A — Both maps side by side</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="true" tabindex="0">B — One map at a time<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A — Both maps side by side</h2>
+<p class="ux-cost">both in sight at once, each at half the width</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab">Tiles</span><span class="tab on">Backgrounds</span><span class="tab">Sprites</span><span class="tab">Palettes</span></div><div class="two"><div><div class="lbl">9800 · background</div><div class="wrapo"><img class="pic" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAFL0lEQVR42u3dMXLUMBSAYZWUW6akTLklR0jJEVJyhJSUlByFY2yZco+wJaVLPCNGo/E6u2uzCbLeN/MPOMoLSHL+WO89M6RhOAFhSeVq9/BlxI60hvvyEQLkXbbXbX73uy/vK0C9y/a6ze9+94UABHBfHIEcgSAJlgTj/gIABAAI4FHuiEUAyZwkmwDKecqsBLDRBCCAR60jEAEkW5JgAgAEAAjgUY7N35fU0y5zwH2JKIBynvtCAAK4L45AvvvdF0kw3BdlUIAAAAEcsdwXAkiy3RcCKLO6LwQggPtCAEcg94UAkmD3hQBQBrULIAAcsQgASTYBoMxKABCAAHAEIgAkwQQACAAQwKPcEYsAkjlJNgGU85RZCWCjCUAAj1pHIAJItiTBBAAIABDAo9wRiwCSOUk2AZTzlFkJYKMJQABHIEcgAkiCJcEEAAgAEMCjHP/1vhBAkh36vhBAmTX0fSEAAQgARyBHIEiCJcGAMihAADhiEQCSbAJAmZUAIAAB4AhEAEiCCQAQAAgsgEe5I1ZcASRzkuy4AijnKbMSwEYTwBHILjsCSYIhCVYGBQgAEMCj3BGLAJI5STYBlPOUWQlgowlAAI9aRyACSIIlwQQAti3A4/f9aThOGAeXjre2EdYVc10rBfj0uHs5POeL+i+4fbzNDbWuaOtaLMD4lbM+LR1vbUOtK+a61j8BskP102TReLM/Uawr1LpWCjD+mh8lkzPW7eNtbqh1RVvXYgGKTLMpxe3jrW2odcVc15onQO1Qbdii8QZ/olhXwHWtfALUZ6ki1qLxNn+iWFe0dekDWJc+gLqydekDqCtblz6AurJ16QOoK1uXPoC6snXpA6grW5c+gLqydekDAP5BDEAAgAAAAQACAAQACABsUIDTcCwviOYeQWmYGTfe/Xgaf8sdsvqt0XHQuPEI46mM5qD6zWnjxrsfT/WrEeWtickrE8aN9zr+Nwco7wnVL80ZN979eCpvydVno/rtOePGOx5P9ejkX08aN979uBzAeOwc4PDzKfPy9Hmk/rAMlk9NAsSL33p8msRNvnL2Qrz4buKvCHCOePE9xadzRVy7jnOd6o/Pj00TZj8lXvx249MFP+q8YTIoXnwf8emtT1xNMsSL7yA+zXpTF5VmPxQvvo94fQDx+gDqxOL1AdSJxesDuHatD6BOLF4fQJ1YvD6AOrF4fQB1ZfH6AOrK4vUB1JXF6wOIF68P4Nq1PoB48foA4sXrA4gXrw8gXvwG+wBv/ccB+91ultb+gwPzNM9/meclAYbX5+PXfWH8sM2NME/zXD3PSwLUf3qmzY0wT/NcPc/rAoxiFdVa3gjzNE9HIPM0z7s+AcrfkS+a/Ulgnub5Lkeg/HwpT5mWN8I8zfPOAijbmWfoMqgbZp76AJI289QHULc2T30AdWvz1AfwyDZPfQB1a/PUB1C3Nk99AGU78+y0DApEgAAgAEAAgAAAAQACAAQACAAQACAAQACAAAABAAIABAAIABAAIABAAIAAAAEAAgAEAAgAEAAgAEAAgAAAAQACAAQAPkqAH4ffQFgIAAIABAAiCrD/9gsICwFAAIAAQEQBpEFQBQIIABAA0AcAVIEAAgAEAPQBAFUggAAAAQB9AEAVCCAAQABAHwBQBQIIABAA0AcAVIEAAgAEAPQBAFUggAAAAQB9AEAVCCAAQABAHwBQBQIIABAA0AcAVIEAAgAEAPQBAFUggAAAAQB9AEAVCCAAQABAHwBQBQIIABAA+gAyIagCAQQACAAE4g+pMyItqAf1MQAAAABJRU5ErkJggg=="><div class="outl" style="left:18%;top:0;width:62.5%;height:56%"></div></div></div>
+<div><div class="lbl">9C00 · window</div><img class="pic" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAACqklEQVR42u3ZW4qDQBRF0TvUDDfDyQwMRJBCKevDelzIkvURxHAksOnYia1yvAcfdu1m2I3jivgd82/Urt2Fu1FeXb5nzo3atbt2N05XH++ZcKN27S7frQbwGnzYtZtht/oVaMKN2rW7fLf6EDznRu3aXbsbtX8bTbtRu3YX7kbz/6b7ddenh4fn7drNsNv4CnRd6nXert0Mu42H4NE3atfu2t273wHK93R/bdduht3GD2F96yzP27WbYffuK9CgRvfXdu1m2G0/BJ9e9Dpv126G3fbvANe/HV3O27WbYTc+2wZ/SwAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAkAAPgUEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAASAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAQAAgABgABAACAAEAAIAAH4CBAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEgAB8CggABAACAAGAAEAAIAAQAAgABAACAAGAAEAAIAAQAAgABAACAAGAAEAAIAAQAAgABAACAAGAAEAAIAAY7AuHEUVWK9v03gAAAABJRU5ErkJggg=="></div></div>
+<div class="ro">Yellow outline: the part on screen now.</div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B">
+<div class="ux-intro">
+<h2 class="ux-name">B — One map at a time<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">a click to switch maps, but each is twice the size</p>
+<p class="ux-why">Recommended: the same as the GBA viewer you agreed, and a map at full width is easier to read</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab">Tiles</span><span class="tab on">Backgrounds</span><span class="tab">Sprites</span><span class="tab">Palettes</span></div><div class="row"><span class="b on">9800 · background</span><span class="b">9C00 · window</span></div>
+<div class="ro" style="margin:0 0 4px">9800: background · tiles at 8800 · scroll X=48 Y=0</div>
+<div class="wrapo"><img class="pic" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAFL0lEQVR42u3dMXLUMBSAYZWUW6akTLklR0jJEVJyhJSUlByFY2yZco+wJaVLPCNGo/E6u2uzCbLeN/MPOMoLSHL+WO89M6RhOAFhSeVq9/BlxI60hvvyEQLkXbbXbX73uy/vK0C9y/a6ze9+94UABHBfHIEcgSAJlgTj/gIABAAI4FHuiEUAyZwkmwDKecqsBLDRBCCAR60jEAEkW5JgAgAEAAjgUY7N35fU0y5zwH2JKIBynvtCAAK4L45AvvvdF0kw3BdlUIAAAAEcsdwXAkiy3RcCKLO6LwQggPtCAEcg94UAkmD3hQBQBrULIAAcsQgASTYBoMxKABCAAHAEIgAkwQQACAAQwKPcEYsAkjlJNgGU85RZCWCjCUAAj1pHIAJItiTBBAAIABDAo9wRiwCSOUk2AZTzlFkJYKMJQABHIEcgAkiCJcEEAAgAEMCjHP/1vhBAkh36vhBAmTX0fSEAAQgARyBHIEiCJcGAMihAADhiEQCSbAJAmZUAIAAB4AhEAEiCCQAQAAgsgEe5I1ZcASRzkuy4AijnKbMSwEYTwBHILjsCSYIhCVYGBQgAEMCj3BGLAJI5STYBlPOUWQlgowlAAI9aRyACSIIlwQQAti3A4/f9aThOGAeXjre2EdYVc10rBfj0uHs5POeL+i+4fbzNDbWuaOtaLMD4lbM+LR1vbUOtK+a61j8BskP102TReLM/Uawr1LpWCjD+mh8lkzPW7eNtbqh1RVvXYgGKTLMpxe3jrW2odcVc15onQO1Qbdii8QZ/olhXwHWtfALUZ6ki1qLxNn+iWFe0dekDWJc+gLqydekDqCtblz6AurJ16QOoK1uXPoC6snXpA6grW5c+gLqydekDAP5BDEAAgAAAAQACAAQACABsUIDTcCwviOYeQWmYGTfe/Xgaf8sdsvqt0XHQuPEI46mM5qD6zWnjxrsfT/WrEeWtickrE8aN9zr+Nwco7wnVL80ZN979eCpvydVno/rtOePGOx5P9ejkX08aN979uBzAeOwc4PDzKfPy9Hmk/rAMlk9NAsSL33p8msRNvnL2Qrz4buKvCHCOePE9xadzRVy7jnOd6o/Pj00TZj8lXvx249MFP+q8YTIoXnwf8emtT1xNMsSL7yA+zXpTF5VmPxQvvo94fQDx+gDqxOL1AdSJxesDuHatD6BOLF4fQJ1YvD6AOrF4fQB1ZfH6AOrK4vUB1JXF6wOIF68P4Nq1PoB48foA4sXrA4gXrw8gXvwG+wBv/ccB+91ultb+gwPzNM9/meclAYbX5+PXfWH8sM2NME/zXD3PSwLUf3qmzY0wT/NcPc/rAoxiFdVa3gjzNE9HIPM0z7s+AcrfkS+a/Ulgnub5Lkeg/HwpT5mWN8I8zfPOAijbmWfoMqgbZp76AJI289QHULc2T30AdWvz1AfwyDZPfQB1a/PUB1C3Nk99AGU78+y0DApEgAAgAEAAgAAAAQACAAQACAAQACAAQACAAAABAAIABAAIABAAIABAAIAAAAEAAgAEAAgAEAAgAEAAgAAAAQACAAQAPkqAH4ffQFgIAAIABAAiCrD/9gsICwFAAIAAQEQBpEFQBQIIABAA0AcAVIEAAgAEAPQBAFUggAAAAQB9AEAVCCAAQABAHwBQBQIIABAA0AcAVIEAAgAEAPQBAFUggAAAAQB9AEAVCCAAQABAHwBQBQIIABAA0AcAVIEAAgAEAPQBAFUggAAAAQB9AEAVCCAAQABAHwBQBQIIABAA+gAyIagCAQQACAAE4g+pMyItqAf1MQAAAABJRU5ErkJggg=="><div class="outl" style="left:18.75%;top:0;width:62.5%;height:56.25%"></div></div>
+<div class="ro">Yellow outline: the part on screen now.</div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
