@@ -20,6 +20,7 @@ use crate::gb::debugging::ui::{
     debugger_window_frame, error_text, submit_requested,
 };
 use crate::platform::debugging::breakpoints::BreakpointList;
+use crate::platform::debugging::run_to_wait::{RunToEvent, WaitCard, draw_wait_card};
 
 pub const WINDOW_TITLE: &str = "GBA CPU/PPU Data";
 const INVALID_VALUE: &str = "Invalid value";
@@ -65,6 +66,7 @@ pub fn render(
     breakpoints: &BreakpointList<u32>,
     view: &mut GbaDebuggerViewState,
     state: &mut GbaDebuggerUiState,
+    wait_card: Option<&WaitCard>,
 ) -> GbaDebuggerUiAction {
     let mut action = GbaDebuggerUiAction::default();
     let content = ui.ctx().content_rect().size();
@@ -80,6 +82,8 @@ pub fn render(
         .show(ui.ctx(), |ui| {
             apply_debugger_ui_font_scale(ui);
             render_buttons(ui, &mut action);
+            // Everything from here down is the stop a waiting Run to dims under its card.
+            let below_buttons = ui.cursor().top();
             render_breakpoints(ui, breakpoints, state, &mut action);
             ui.separator();
 
@@ -103,6 +107,14 @@ pub fn render(
                     },
                 );
             });
+            if let Some(card) = wait_card {
+                let window = ui.max_rect();
+                let lower = egui::Rect::from_min_max(
+                    egui::pos2(window.left(), below_buttons),
+                    window.right_bottom(),
+                );
+                draw_wait_card(ui.ctx(), lower, card);
+            }
         });
     action
 }
@@ -502,6 +514,21 @@ fn render_memory(
         });
 }
 
+/// What the Run to button pressed this frame waits for; Run to next scanline gets no card.
+pub fn run_to_event(action: &GbaDebuggerUiAction) -> Option<RunToEvent> {
+    if action.run_to_next_frame {
+        Some(RunToEvent::NextFrame)
+    } else if action.run_to_vblank {
+        Some(RunToEvent::VBlank)
+    } else if action.run_to_hblank {
+        Some(RunToEvent::HBlank)
+    } else if action.run_to_timer {
+        Some(RunToEvent::Timer)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,7 +562,7 @@ mod tests {
         // The first frame sizes the window; the second draws it.
         for _ in 0..2 {
             let out = ctx.run_ui(input(), |ui| {
-                action = render(ui, snapshot, 1.0, &breakpoints, view, state);
+                action = render(ui, snapshot, 1.0, &breakpoints, view, state, None);
             });
             texts.clear();
             out.shapes
@@ -565,7 +592,15 @@ mod tests {
                 ..Default::default()
             };
             let out = ctx.run_ui(input, |ui| {
-                action = render(ui, &snapshot, 1.0, &breakpoints, &mut view, &mut state);
+                action = render(
+                    ui,
+                    &snapshot,
+                    1.0,
+                    &breakpoints,
+                    &mut view,
+                    &mut state,
+                    None,
+                );
             });
             fn find(shape: &egui::epaint::Shape, out: &mut Option<egui::Pos2>) {
                 match shape {
@@ -647,5 +682,99 @@ mod tests {
             "Banked registers starts folded"
         );
         assert_eq!(action, GbaDebuggerUiAction::default());
+    }
+}
+
+#[cfg(test)]
+mod wait_card_tests {
+    use super::*;
+    use crate::gba::debugging::controller::GbaDebuggerController;
+    use crate::gba::debugging::test_support::{LOOP, gba_running_thumb};
+    use crate::platform::debugging::run_to_wait::wait_card_words;
+
+    fn drawn(wait_card: Option<&WaitCard>) -> Vec<String> {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let dbg = GbaDebuggerController::new(false);
+        let mut view = GbaDebuggerViewState::default();
+        let snapshot = view.snapshot(&mut gba, dbg.trace());
+        let mut state = GbaDebuggerUiState::default();
+        let ctx = egui::Context::default();
+        let breakpoints = BreakpointList::new();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                render(
+                    ui,
+                    &snapshot,
+                    1.0,
+                    &breakpoints,
+                    &mut view,
+                    &mut state,
+                    wait_card,
+                );
+            });
+            texts = crate::platform::debugging::run_to_wait::tests::drawn_texts(&out)
+                .into_iter()
+                .map(|(t, _)| t)
+                .collect();
+        }
+        texts
+    }
+
+    #[test]
+    fn a_waiting_run_to_draws_its_card_over_the_window() {
+        let card = WaitCard {
+            words: wait_card_words(RunToEvent::HBlank, true),
+            dim_also: Vec::new(),
+        };
+        let texts = drawn(Some(&card));
+        for word in [
+            "Paused",
+            "Running to HBlank…",
+            "The game is paused. When it resumes, it runs on until the next HBlank event or a breakpoint.",
+            "Continue (F5) lets it run freely.",
+        ] {
+            assert!(texts.iter().any(|t| t == word), "{word} in {texts:?}");
+        }
+        assert!(
+            texts.iter().any(|t| t == "Run to Timer"),
+            "the buttons are still drawn"
+        );
+    }
+
+    #[test]
+    fn without_a_wait_there_is_no_card() {
+        assert!(!drawn(None).iter().any(|t| t.starts_with("Running to")));
+    }
+
+    #[test]
+    fn each_run_to_button_names_its_event_and_scanline_none() {
+        let pressed = |set: fn(&mut GbaDebuggerUiAction)| {
+            let mut action = GbaDebuggerUiAction::default();
+            set(&mut action);
+            run_to_event(&action)
+        };
+        assert_eq!(
+            pressed(|a| a.run_to_next_frame = true),
+            Some(RunToEvent::NextFrame)
+        );
+        assert_eq!(
+            pressed(|a| a.run_to_vblank = true),
+            Some(RunToEvent::VBlank)
+        );
+        assert_eq!(
+            pressed(|a| a.run_to_hblank = true),
+            Some(RunToEvent::HBlank)
+        );
+        assert_eq!(pressed(|a| a.run_to_timer = true), Some(RunToEvent::Timer));
+        assert_eq!(pressed(|a| a.run_to_next_scanline = true), None);
+        assert_eq!(pressed(|a| a.step_over = true), None);
     }
 }

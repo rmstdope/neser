@@ -19,6 +19,7 @@ use crate::nes::debugging::ui::{
 use crate::platform::app_context::SharedAppContext;
 use crate::platform::debugging::breakpoints::BreakpointList;
 use crate::platform::debugging::log_info;
+use crate::platform::debugging::run_to_wait::{WaitCard, WaitCardWords};
 use crate::platform::emulator::{Console, PpuViewerSnapshotKind, SystemType};
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -113,6 +114,12 @@ pub struct GlBackend {
     gba_debugger_ui_state: GbaDebuggerUiState,
     /// Taken by the event loop before each render while the window is open.
     gba_debugger_snapshot: Option<GbaDebuggerSnapshot>,
+    /// A GB or GBA run-to on its way (nr-8q1n): `Some` keeps the window up over the stop it was
+    /// pressed at, with the card's words once its half second has passed.
+    run_to_wait: Option<Option<WaitCardWords>>,
+    /// The stop each window last drew while open, shown dimmed under a waiting run-to's card.
+    held_gb_debugger_snapshot: Option<crate::gb::debugging::GbDebuggerSnapshot>,
+    held_gba_debugger_snapshot: Option<GbaDebuggerSnapshot>,
     last_gba_action: GbaDebuggerUiAction,
     /// The GBA PPU Viewer's choices, kept until the app closes.
     gba_ppu_viewer_state: GbaPpuViewerState,
@@ -648,6 +655,9 @@ impl GlBackend {
             gba_breakpoints: BreakpointList::default(),
             gba_debugger_ui_state: GbaDebuggerUiState::default(),
             gba_debugger_snapshot: None,
+            run_to_wait: None,
+            held_gb_debugger_snapshot: None,
+            held_gba_debugger_snapshot: None,
             last_gba_action: GbaDebuggerUiAction::default(),
             gba_ppu_viewer_state: GbaPpuViewerState::default(),
             gba_ppu_viewer_textures: GbaPpuViewerTextures::default(),
@@ -695,6 +705,12 @@ impl GlBackend {
 
     pub fn set_gba_debugger_snapshot(&mut self, snapshot: GbaDebuggerSnapshot) {
         self.gba_debugger_snapshot = Some(snapshot);
+    }
+
+    /// A GB or GBA run-to on its way, for the next render: `Some(None)` before its half second,
+    /// `Some(Some(words))` once its card shows, `None` when nothing is waited for.
+    pub fn set_run_to_wait(&mut self, wait: Option<Option<WaitCardWords>>) {
+        self.run_to_wait = wait;
     }
 
     pub fn take_gba_debugger_action(&mut self) -> GbaDebuggerUiAction {
@@ -879,7 +895,11 @@ impl GlBackend {
         }
 
         let visible_toasts = self.app_context.borrow_mut().visible_toasts(now);
-        let ppu_viewer_snapshot = if show_debugger {
+        // While a run-to waits, the GB or GBA window stays up over the stop it was pressed at.
+        let waiting = self.run_to_wait.is_some();
+        let window_up = show_debugger || waiting;
+        let wait_words = self.run_to_wait.clone().flatten();
+        let ppu_viewer_snapshot = if window_up {
             match console.system_type() {
                 SystemType::Nes if self.debugger_view_state.is_ppu_viewer_visible() => console
                     .as_ppu_viewer()
@@ -926,17 +946,25 @@ impl GlBackend {
             None
         };
         let gb_debugger_snapshot = if show_debugger {
-            console
-                .as_gameboy()
-                .map(|gb| gb.create_debugger_snapshot(&mut self.gb_debugger_view_state))
+            console.as_gameboy().map(|gb| {
+                let snapshot = gb.create_debugger_snapshot(&mut self.gb_debugger_view_state);
+                self.held_gb_debugger_snapshot = Some(snapshot.clone());
+                snapshot
+            })
+        } else if waiting && console.as_gameboy().is_some() {
+            self.held_gb_debugger_snapshot.clone()
         } else {
             None
         };
-        let gba_debugger_snapshot = self.gba_debugger_snapshot.take().filter(|_| show_debugger);
-        let gba_ppu_viewer_snapshot = self
-            .gba_ppu_viewer_snapshot
-            .take()
-            .filter(|_| show_debugger);
+        let gba_debugger_snapshot = match self.gba_debugger_snapshot.take() {
+            Some(snapshot) if show_debugger => {
+                self.held_gba_debugger_snapshot = Some(snapshot.clone());
+                Some(snapshot)
+            }
+            _ if waiting && console.as_gba().is_some() => self.held_gba_debugger_snapshot.clone(),
+            _ => None,
+        };
+        let gba_ppu_viewer_snapshot = self.gba_ppu_viewer_snapshot.take().filter(|_| window_up);
         let cropped_w = self.tex_w;
         let cropped_h = self.tex_h;
 
@@ -1035,6 +1063,23 @@ impl GlBackend {
                             watchlist_ui_state,
                         ));
                     }
+                    // The card dims an open PPU viewer too, where it was last drawn.
+                    let wait_card = wait_words.clone().map(|words| {
+                        let viewer = if gb_ppu_viewer_snapshot.is_some() {
+                            Some("GB PPU Viewer")
+                        } else if gba_ppu_viewer_snapshot.is_some() {
+                            Some(crate::gba::debugging::ppu_viewer_ui::WINDOW_TITLE)
+                        } else {
+                            None
+                        };
+                        let dim_also = viewer
+                            .and_then(|title| {
+                                ui.ctx().memory(|m| m.area_rect(egui::Id::new(title)))
+                            })
+                            .into_iter()
+                            .collect();
+                        WaitCard { words, dim_also }
+                    });
                     if let Some(snapshot) = gb_debugger_snapshot.as_ref() {
                         gb_debugger_action = Some(gb_debugger_ui::render(
                             ui,
@@ -1044,6 +1089,7 @@ impl GlBackend {
                             gb_bp_add_state,
                             gb_hexdump_ui_state,
                             gb_watchlist_ui_state,
+                            wait_card.as_ref(),
                         ));
                     }
                     if let Some(snapshot) = gba_debugger_snapshot.as_ref() {
@@ -1054,6 +1100,7 @@ impl GlBackend {
                             gba_breakpoints,
                             gba_view_state,
                             gba_ui_state,
+                            wait_card.as_ref(),
                         ));
                     }
                     if let Some(snapshot) = gba_ppu_viewer_snapshot.as_ref() {

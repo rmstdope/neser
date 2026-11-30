@@ -243,6 +243,15 @@ impl NativeGlWrapper {
         self.gl_backend.set_gba_debugger_snapshot(snapshot);
     }
 
+    /// A GB or GBA run-to on its way, for the next render (nr-8q1n): `Some(None)` keeps the window
+    /// up over its stop, `Some(Some(words))` adds the waiting card.
+    pub fn set_run_to_wait(
+        &mut self,
+        wait: Option<Option<crate::platform::debugging::run_to_wait::WaitCardWords>>,
+    ) {
+        self.gl_backend.set_run_to_wait(wait);
+    }
+
     /// Whether the GBA PPU Viewer is open, so the event loop copies video state for it.
     pub fn is_gba_ppu_viewer_visible(&self) -> bool {
         self.gl_backend.is_gba_ppu_viewer_visible()
