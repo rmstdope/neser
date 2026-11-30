@@ -343,7 +343,7 @@ describe("the GBA PPU viewer in the panel", () => {
         expect(core.calls).toEqual(["step_into"]);
         expect(panel.querySelector(".gppu-info")!.textContent).toBe("BG2: 128×128 · rotated/scaled · priority 0 · wraps");
         expect(panel.querySelector("#gppu-layer-2")!.getAttribute("aria-pressed")).toBe("true");
-        expect(core.ppuAsked.at(-2)).toBe("json 2 0 0 true 0");
+        expect(core.ppuAsked[core.ppuAsked.length - 2]).toBe("json 2 0 0 true 0");
     });
 
     it("steps the palette and picks frames, layers and sprites", () => {
