@@ -259,12 +259,18 @@ test.describe("The top bar in a narrow window", () => {
         await page.setViewportSize({ width: 500, height: 700 });
         await runGame(page);
         await counterShown(page);
-        await page.locator("#fps-counter .fps-short").evaluate((el) => (el.textContent = "144 fps"));
 
-        await expect.poll(() => page.locator("#fps-counter").evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThanOrEqual(
-            await page.locator("#game-name").evaluate((el) => el.getBoundingClientRect().right),
-        );
-        await expectCounterClearOfTitle(page);
+        // The chip is redrawn every second, so inject and measure in one go, after the bar has fitted it.
+        const r = await page.evaluate(async () => {
+            document.querySelector("#fps-counter .fps-short")!.textContent = "144 fps";
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const chip = document.getElementById("fps-counter")!;
+            const right = (id: string) => document.getElementById(id)!.getBoundingClientRect().right;
+            return { text: chip.querySelector(".fps-short")!.textContent, left: chip.getBoundingClientRect().left, badge: right("game-system"), name: right("game-name") };
+        });
+        expect(r.text, "the three-digit rate is what was measured").toBe("144 fps");
+        expect(r.left, "the counter starts after the badge").toBeGreaterThanOrEqual(r.badge);
+        expect(r.left, "the counter starts after the name").toBeGreaterThanOrEqual(r.name);
     });
 
     test("Given the short counter, when it is pointed at, then its hint is the full counter, inside the window", async ({ page }) => {

@@ -879,6 +879,15 @@ body:not(.handheld) .game-file {
   flex: 1 1 auto;
 }
 
+/* A phone keeps its own bar: the chip never shrinks, and the name takes all the shrinking. */
+body.handheld .fps-slot {
+  flex: none;
+}
+
+body.handheld .app-topbar > .game-title {
+  flex-shrink: 10000;
+}
+
 @media (max-width: 1000px) {
   /* The narrow bar's 8 px gaps, so the words, the Debugger icon and both chips fit down to 760 px. */
   body:not(.handheld) .app-topbar {
