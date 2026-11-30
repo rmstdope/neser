@@ -125,8 +125,8 @@ In the browser, F5 (or the bug button, once the settings switch shows it) opens 
 docked beside the picture, laid out as the NES panel: Continue, Step over and Step into, the run-to
 buttons, a folding Breakpoints row, the disassembly and CPU Trace, then Registers, Memory and
 Memory Watch. A breakpoint stop opens the panel with "Paused at breakpoint: …" at its top. The
-breakpoints and watches are kept for each game in this browser. PPU Viewer is greyed out there until the
-video viewers come to the browser too.
+breakpoints and watches are kept for each game in this browser. PPU Viewer is greyed out there
+until the video viewers come to the browser too.
 
 ## Diagnostics
 
