@@ -364,17 +364,123 @@ pub fn disasm_thumb(instr: u16, pc: u32) -> String {
                 disasm_thumb_format4(instr)
             } else if instr & 0xFC00 == 0x4400 {
                 disasm_thumb_format5(instr)
-            } else if instr & 0xF800 == 0x4800 {
-                disasm_thumb_format6(instr, pc)
             } else {
-                "<undefined>".to_string()
+                disasm_thumb_format6(instr, pc)
             }
         }
+        0b01010 | 0b01011 if instr & 0x0200 == 0 => disasm_thumb_format7(instr),
+        0b01010 | 0b01011 => disasm_thumb_format8(instr),
+        0b01100..=0b01111 => disasm_thumb_format9(instr),
+        0b10000 | 0b10001 => disasm_thumb_format10(instr),
+        0b10010 | 0b10011 => disasm_thumb_format11(instr),
+        0b10100 | 0b10101 => disasm_thumb_format12(instr, pc),
+        0b10110 if instr & 0xFF00 == 0xB000 => disasm_thumb_format13(instr),
         0b10110 | 0b10111 if instr & 0xF600 == 0xB400 => disasm_thumb_format14(instr),
+        0b11000 | 0b11001 => disasm_thumb_format15(instr),
         0b11010 | 0b11011 => disasm_thumb_format16(instr, pc),
         0b11100 => disasm_thumb_format18(instr, pc),
+        0b11110 => "BL (prefix)".to_string(),
+        0b11111 => "BL (suffix)".to_string(),
         _ => "<undefined>".to_string(),
     }
+}
+
+/// Like [`disasm_thumb`], but given the halfword that follows `instr` so a
+/// Thumb `BL` pair (format 19) can be shown with its full target address on
+/// the prefix halfword. Any other instruction ignores `next`.
+pub fn disasm_thumb_with_next(instr: u16, next: u16, pc: u32) -> String {
+    if instr & 0xF800 == 0xF000 && next & 0xF800 == 0xF800 {
+        let hi = (((instr & 0x7FF) as i32) << 21) >> 9; // sign-extended << 12
+        let lo = ((next & 0x7FF) as i32) << 1;
+        let target = (pc.wrapping_add(4) as i32).wrapping_add(hi + lo) as u32;
+        return format!("BL #0x{target:08X}");
+    }
+    disasm_thumb(instr, pc)
+}
+
+fn thumb_reg_list(list: u16) -> String {
+    (0..8)
+        .filter(|i| list & (1 << i) != 0)
+        .map(|i| format!("R{i}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn disasm_thumb_format7(instr: u16) -> String {
+    let load = (instr >> 11) & 1 != 0;
+    let byte = (instr >> 10) & 1 != 0;
+    let ro = (instr >> 6) & 0x7;
+    let rb = (instr >> 3) & 0x7;
+    let rd = instr & 0x7;
+    let op = if load { "LDR" } else { "STR" };
+    let b = if byte { "B" } else { "" };
+    format!("{op}{b} R{rd}, [R{rb}, R{ro}]")
+}
+
+fn disasm_thumb_format8(instr: u16) -> String {
+    let ro = (instr >> 6) & 0x7;
+    let rb = (instr >> 3) & 0x7;
+    let rd = instr & 0x7;
+    let op = match (instr >> 10) & 0x3 {
+        0b00 => "STRH",
+        0b01 => "LDRSB",
+        0b10 => "LDRH",
+        _ => "LDRSH",
+    };
+    format!("{op} R{rd}, [R{rb}, R{ro}]")
+}
+
+fn disasm_thumb_format9(instr: u16) -> String {
+    let byte = (instr >> 12) & 1 != 0;
+    let load = (instr >> 11) & 1 != 0;
+    let imm5 = (instr >> 6) & 0x1F;
+    let rb = (instr >> 3) & 0x7;
+    let rd = instr & 0x7;
+    let op = if load { "LDR" } else { "STR" };
+    let (b, offset) = if byte { ("B", imm5) } else { ("", imm5 << 2) };
+    format!("{op}{b} R{rd}, [R{rb}, #0x{offset:X}]")
+}
+
+fn disasm_thumb_format10(instr: u16) -> String {
+    let load = (instr >> 11) & 1 != 0;
+    let offset = ((instr >> 6) & 0x1F) << 1;
+    let rb = (instr >> 3) & 0x7;
+    let rd = instr & 0x7;
+    let op = if load { "LDRH" } else { "STRH" };
+    format!("{op} R{rd}, [R{rb}, #0x{offset:X}]")
+}
+
+fn disasm_thumb_format11(instr: u16) -> String {
+    let load = (instr >> 11) & 1 != 0;
+    let rd = (instr >> 8) & 0x7;
+    let offset = (instr & 0xFF) << 2;
+    let op = if load { "LDR" } else { "STR" };
+    format!("{op} R{rd}, [SP, #0x{offset:X}]")
+}
+
+fn disasm_thumb_format12(instr: u16, pc: u32) -> String {
+    let sp = (instr >> 11) & 1 != 0;
+    let rd = (instr >> 8) & 0x7;
+    let offset = ((instr & 0xFF) as u32) << 2;
+    if sp {
+        format!("ADD R{rd}, SP, #0x{offset:X}")
+    } else {
+        let target = (pc.wrapping_add(4) & !0x2).wrapping_add(offset);
+        format!("ADD R{rd}, PC, #0x{offset:X} ; =0x{target:08X}")
+    }
+}
+
+fn disasm_thumb_format13(instr: u16) -> String {
+    let offset = (instr & 0x7F) << 2;
+    let sign = if (instr >> 7) & 1 != 0 { "-" } else { "" };
+    format!("ADD SP, #{sign}0x{offset:X}")
+}
+
+fn disasm_thumb_format15(instr: u16) -> String {
+    let load = (instr >> 11) & 1 != 0;
+    let rb = (instr >> 8) & 0x7;
+    let op = if load { "LDMIA" } else { "STMIA" };
+    format!("{op} R{rb}!, {{{}}}", thumb_reg_list(instr & 0xFF))
 }
 
 fn disasm_thumb_format1(instr: u16) -> String {
@@ -472,6 +578,9 @@ fn disasm_thumb_format16(instr: u16, pc: u32) -> String {
     if cond == 0xF {
         let comment = instr & 0xFF;
         return format!("SWI #0x{:02X}", comment);
+    }
+    if cond == 0xE {
+        return "<undefined>".to_string();
     }
     let offset = ((instr & 0xFF) as i8) as i32 * 2;
     // Thumb PC is 4 ahead during execute.
@@ -901,8 +1010,94 @@ mod tests {
 
     #[test]
     fn thumb_undefined_opcode() {
-        // 0b11111_xxxxxxxxxxxx is BL/BLX prefix — not implemented yet.
-        let instr = 0b11111_000_00000000u16;
-        assert_eq!(disasm_thumb(instr, 0), "<undefined>");
+        // 0b11101 is the ARMv5 BLX suffix: undefined on the ARM7TDMI.
+        assert_eq!(disasm_thumb(0xE800, 0), "<undefined>");
+        // Format 16 with cond=1110 is undefined.
+        assert_eq!(disasm_thumb(0xDE00, 0), "<undefined>");
+    }
+
+    #[test]
+    fn thumb_format7_register_offset_load_store() {
+        // STR R0, [R1, R2]: 0101 L=0 B=0 0 Ro=2 Rb=1 Rd=0
+        assert_eq!(disasm_thumb(0x5088, 0), "STR R0, [R1, R2]");
+        // LDRB R3, [R4, R5]: L=1 B=1
+        assert_eq!(disasm_thumb(0x5D63, 0), "LDRB R3, [R4, R5]");
+    }
+
+    #[test]
+    fn thumb_format8_sign_extended_load_store() {
+        // STRH R0, [R1, R2]: 0101 H=0 S=0 1
+        assert_eq!(disasm_thumb(0x5288, 0), "STRH R0, [R1, R2]");
+        // LDSB -> LDRSB R0, [R1, R2]: H=0 S=1
+        assert_eq!(disasm_thumb(0x5688, 0), "LDRSB R0, [R1, R2]");
+        // LDRH: H=1 S=0
+        assert_eq!(disasm_thumb(0x5A88, 0), "LDRH R0, [R1, R2]");
+        // LDSH -> LDRSH: H=1 S=1
+        assert_eq!(disasm_thumb(0x5E88, 0), "LDRSH R0, [R1, R2]");
+    }
+
+    #[test]
+    fn thumb_format9_immediate_offset_load_store() {
+        // STR R0, [R1, #0x4]: 011 B=0 L=0 imm5=1
+        assert_eq!(disasm_thumb(0x6048, 0), "STR R0, [R1, #0x4]");
+        // LDRB R2, [R3, #0x1F]: B=1 L=1 imm5=31 (bytes, not scaled)
+        assert_eq!(disasm_thumb(0x7FDA, 0), "LDRB R2, [R3, #0x1F]");
+    }
+
+    #[test]
+    fn thumb_format10_halfword_load_store() {
+        // LDRH R0, [R1, #0x6]: 1000 L=1 imm5=3 (×2)
+        assert_eq!(disasm_thumb(0x88C8, 0), "LDRH R0, [R1, #0x6]");
+        assert_eq!(disasm_thumb(0x80C8, 0), "STRH R0, [R1, #0x6]");
+    }
+
+    #[test]
+    fn thumb_format11_sp_relative_load_store() {
+        // STR R2, [SP, #0x8]: 1001 L=0 Rd=2 imm8=2 (×4)
+        assert_eq!(disasm_thumb(0x9202, 0), "STR R2, [SP, #0x8]");
+        assert_eq!(disasm_thumb(0x9A02, 0), "LDR R2, [SP, #0x8]");
+    }
+
+    #[test]
+    fn thumb_format12_load_address() {
+        // ADD R0, PC, #0x10: 1010 SP=0 Rd=0 imm8=4; PC is (pc+4)&!2
+        assert_eq!(
+            disasm_thumb(0xA004, 0x102),
+            "ADD R0, PC, #0x10 ; =0x00000114"
+        );
+        // ADD R1, SP, #0x10
+        assert_eq!(disasm_thumb(0xA904, 0), "ADD R1, SP, #0x10");
+    }
+
+    #[test]
+    fn thumb_format13_adjust_stack_pointer() {
+        assert_eq!(disasm_thumb(0xB004, 0), "ADD SP, #0x10");
+        assert_eq!(disasm_thumb(0xB084, 0), "ADD SP, #-0x10");
+    }
+
+    #[test]
+    fn thumb_format15_ldmia_stmia() {
+        // STMIA R0!, {R1, R2}: 1100 L=0 Rb=0
+        assert_eq!(disasm_thumb(0xC006, 0), "STMIA R0!, {R1, R2}");
+        assert_eq!(disasm_thumb(0xCB01, 0), "LDMIA R3!, {R0}");
+    }
+
+    #[test]
+    fn thumb_format19_bl_pair() {
+        // BL from 0x08000000 to 0x08000100: offset 0xFC = (hi 0, lo 0x7E)
+        assert_eq!(
+            disasm_thumb_with_next(0xF000, 0xF87E, 0x0800_0000),
+            "BL #0x08000100"
+        );
+        // Backwards: target 0x08000000 from 0x08000100: offset -0x104
+        assert_eq!(
+            disasm_thumb_with_next(0xF7FF, 0xFF7E, 0x0800_0100),
+            "BL #0x08000000"
+        );
+        // Each half on its own names its role.
+        assert_eq!(disasm_thumb(0xF000, 0), "BL (prefix)");
+        assert_eq!(disasm_thumb(0xF87E, 0), "BL (suffix)");
+        // A non-BL instruction ignores the following halfword.
+        assert_eq!(disasm_thumb_with_next(0x2000, 0xF87E, 0), "MOV R0, #0");
     }
 }

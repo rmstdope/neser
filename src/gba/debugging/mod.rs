@@ -19,6 +19,6 @@ pub mod trace;
 #[allow(unused_imports)]
 pub use controller::{BreakpointHit, GbaDebuggerController};
 #[allow(unused_imports)]
-pub use disasm::{disasm_arm, disasm_thumb};
+pub use disasm::{disasm_arm, disasm_thumb, disasm_thumb_with_next};
 #[allow(unused_imports)]
 pub use trace::{CpuTrace, DEFAULT_TRACE_CAPACITY, TraceEntry};
