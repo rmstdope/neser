@@ -161,7 +161,7 @@ pub struct GbaBus {
     /// executing an instruction.
     pub(super) cpu_instruction_active: bool,
     /// Last CPU store of the current instruction, for write breakpoints.
-    pub(super) last_cpu_write: Option<(u32, u8)>,
+    pub(super) last_cpu_write: Option<(u32, u32)>,
     /// Timer cycles already advanced inside the current CPU instruction.
     pub(super) timer_cycles_prestepped_this_instruction: u32,
     /// Timers whose next IRQ follows an immediate FFFF overflow reload-write

@@ -131,12 +131,18 @@ impl GbaDebuggerController {
 
     // ── Open and close ─────────────────────────────────────────────────
 
-    /// Open the debugger and pause. Any step over or run-to in flight ends,
-    /// and the trace starts recording afresh.
+    /// Open the debugger and pause (F5, or a breakpoint reached). Any step
+    /// over or run-to in flight ends, and the trace starts recording afresh.
     pub fn enter_debugger(&mut self, _gba: &Gba) {
+        self.stop(false);
+    }
+
+    fn stop(&mut self, keep_trace: bool) {
         self.step_over_target = None;
         self.run_to = None;
-        self.trace.clear();
+        if !keep_trace {
+            self.trace.clear();
+        }
         self.trace.set_enabled(true);
         self.paused = true;
         self.debugger_open = true;
@@ -247,12 +253,13 @@ impl GbaDebuggerController {
         if self.paused {
             return;
         }
-        let armed = !self.breakpoints.is_empty()
-            || self.step_over_target.is_some()
-            || self.run_to.is_some();
+        let armed = self.is_armed();
+        // A step over or run-to stopping keeps the trace stepped so far; a
+        // breakpoint stop opens the debugger afresh, as F5 does.
+        let keep_trace = self.step_over_target.is_some() || self.run_to.is_some();
         while !gba.is_ready_to_render() {
             if armed && self.stops_before_instruction(gba) {
-                self.enter_debugger(gba);
+                self.stop(keep_trace);
                 return;
             }
             if armed {
@@ -262,16 +269,30 @@ impl GbaDebuggerController {
             }
             audio_drain(gba);
             if armed && self.stops_after_instruction(gba) {
-                self.enter_debugger(gba);
+                self.stop(keep_trace);
                 return;
             }
         }
     }
 
+    /// Whether anything can stop the game, so frames run the checked path.
+    pub fn is_armed(&self) -> bool {
+        self.breakpoints.iter().any(|bp| bp.enabled)
+            || self.step_over_target.is_some()
+            || self.run_to.is_some()
+    }
+
     /// One emulation tick, traced while the debugger is open. Returns whether
     /// an instruction executed (not an idle halted tick or an IRQ entry).
     fn run_one_instruction(&mut self, gba: &mut Gba) -> bool {
-        let executes = !gba.cpu().is_halted() && !irq_about_to_be_taken(gba, u16::MAX);
+        // What `Gba::run_tick` will do, in its order: an IRQ is taken first;
+        // a HALTCNT write from the last instruction halts the CPU, which then
+        // idles; a halted CPU that is woken with the IRQ masked runs on.
+        let irq_entry = irq_about_to_be_taken(gba, u16::MAX);
+        let halting = gba.bus().halt_requested();
+        let halted = gba.cpu().is_halted();
+        let wakes = halted && gba.bus().cpu_halt_exit_line();
+        let executes = !irq_entry && !halting && (!halted || wakes);
         let traced = (executes && self.trace.is_enabled()).then(|| decode_at_pc(gba));
         let _ = gba.run_tick();
         if let Some((pc, instr, thumb, disasm)) = traced {
@@ -286,10 +307,13 @@ impl GbaDebuggerController {
                 cycles: cpu.cycles,
             });
         }
-        executes || !gba.cpu().is_halted()
+        executes || irq_entry
     }
 
     fn stops_before_instruction(&mut self, gba: &Gba) -> bool {
+        // The ignore-once covers only the first check after Continue. If an
+        // IRQ is taken there instead, the same breakpoint stops again when
+        // the handler returns: that instruction still has not run.
         let pc = gba.cpu().regs.r[15];
         let halted = gba.cpu().is_halted();
         let ignored = self.ignore_once_at_pc.take() == Some(pc);
@@ -324,7 +348,7 @@ impl GbaDebuggerController {
                 && match bp.kind {
                     BreakpointKind::Pc(_) => false,
                     BreakpointKind::WriteAddress(addr) => {
-                        write.is_some_and(|(start, len)| addr.wrapping_sub(start) < u32::from(len))
+                        write.is_some_and(|(start, len)| addr.wrapping_sub(start) < len)
                     }
                     _ => bp.is_hit(&ctx),
                 }
@@ -536,6 +560,92 @@ mod tests {
         assert!(dbg.is_paused());
         assert_eq!(pc(&gba), CODE + 8, "stopped after the STR");
         assert_eq!(gba.cpu().regs.r[2], 0);
+    }
+
+    #[test]
+    fn write_breakpoint_on_the_first_slot_of_a_push_stops() {
+        // PUSH {R4, LR} stores R4 at SP-8 and LR at SP-4; then b .
+        let mut gba = gba_running_thumb(&[0xB510, LOOP]);
+        gba.cpu_mut().regs.r[13] = 0x0300_7F08;
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut()
+            .add(BreakpointKind::WriteAddress(0x0300_7F00));
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert!(dbg.is_paused());
+        assert_eq!(pc(&gba), CODE + 2, "stopped after the PUSH");
+    }
+
+    /// Thumb code that writes 0 to HALTCNT (04000301), then `MOV R2,#1`.
+    const HALT_THEN_MOV_R2: [u16; 10] = [
+        0x2004, 0x0600, 0x2103, 0x0209, 0x3101, 0x4408, 0x2100, 0x7001, 0x2201, LOOP,
+    ];
+
+    #[test]
+    fn step_into_across_a_halt_runs_until_the_cpu_wakes_and_executes() {
+        use crate::gba::cpu::Bus;
+        let mut gba = gba_running_thumb(&HALT_THEN_MOV_R2);
+        // A V-Blank request wakes the halt; IME off, so no IRQ is taken.
+        gba.bus_mut().write16(0x0400_0004, 1 << 3);
+        gba.bus_mut().write16(0x0400_0200, 1);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        for _ in 0..8 {
+            dbg.step_into(&mut gba);
+        }
+        assert_eq!(pc(&gba), CODE + 16, "the HALTCNT store has run");
+        assert_eq!(dbg.trace().len(), 8);
+
+        dbg.step_into(&mut gba);
+        assert_eq!(gba.cpu().regs.r[2], 1, "MOV R2,#1 ran after the wake");
+        assert_eq!(pc(&gba), CODE + 18);
+        assert_eq!(
+            dbg.trace().len(),
+            9,
+            "only executed instructions are traced"
+        );
+        assert_eq!(dbg.trace().last().unwrap().pc, CODE + 16);
+    }
+
+    #[test]
+    fn a_step_over_keeps_the_trace_built_by_stepping() {
+        // C0: MOV R0,#0 ; C2: BL D0 ; C6: b . ... D0: BX LR
+        let mut code = vec![MOV_R0_0, 0xF000, 0xF805, LOOP, 0, 0, 0, 0];
+        code.push(0x4770);
+        let mut gba = gba_running_thumb(&code);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.toggle_debugger(&gba);
+        dbg.step_into(&mut gba);
+        dbg.step_over(&mut gba);
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert_eq!(pc(&gba), CODE + 6);
+        assert_eq!(
+            dbg.trace().len(),
+            1,
+            "the line stepped before the step over stays"
+        );
+    }
+
+    #[test]
+    fn reaching_a_breakpoint_opens_with_an_empty_trace() {
+        let mut gba = gba_running_thumb(&[MOV_R0_0, MOV_R0_0, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.toggle_debugger(&gba);
+        dbg.step_into(&mut gba);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE + 4));
+        dbg.toggle_debugger(&gba);
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert!(dbg.is_paused());
+        assert!(dbg.trace().is_empty());
+    }
+
+    #[test]
+    fn only_disabled_breakpoints_leave_the_plain_loop_running() {
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE));
+        dbg.breakpoints_mut().disable(0);
+        assert!(!dbg.is_armed());
+        dbg.breakpoints_mut().enable(0);
+        assert!(dbg.is_armed());
     }
 
     #[test]

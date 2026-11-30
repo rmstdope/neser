@@ -10,7 +10,6 @@
 use super::addressing::vram_offset;
 use super::gba_bus::GbaBus;
 use super::memory::{BIOS_SIZE, EWRAM_SIZE, IWRAM_SIZE, OAM_SIZE, PRAM_SIZE};
-use crate::gba::cartridge::SaveBackend;
 use crate::gba::cpu::bus::Bus;
 
 impl GbaBus {
@@ -28,8 +27,8 @@ impl GbaBus {
 
     /// The byte at `addr` as the debugger shows it, or `None` where nothing
     /// exists: 00004000–01FFFFFF, 04000400–04FFFFFF, cartridge addresses past
-    /// the ROM's size, save memory when the cartridge has no SRAM or Flash or
-    /// past its 64 KiB (0E010000–0FFFFFFF), and everything from 10000000 up.
+    /// the ROM's size, save memory past its 64 KiB (0E010000–0FFFFFFF), and
+    /// everything from 10000000 up.
     pub fn debug_read8(&mut self, addr: u32) -> Option<u8> {
         let a = addr as usize;
         match addr >> 24 {
@@ -41,26 +40,36 @@ impl GbaBus {
             0x06 => Some(self.vram[vram_offset(addr)]),
             0x07 => Some(self.oam[a % OAM_SIZE]),
             0x08..=0x0D => self.rom.get(a & 0x01FF_FFFF).copied(),
-            0x0E if addr & 0x00FF_FFFF < 0x1_0000
-                && matches!(self.cart_save, SaveBackend::Sram(_) | SaveBackend::Flash(_)) =>
-            {
-                Some(self.cart_read8(addr & 0xFFFF))
-            }
+            // What the game reads there, whatever the save chip (cart_read8
+            // has no side effects, unlike a Flash write sequence).
+            0x0E if addr & 0x00FF_FFFF < 0x1_0000 => Some(self.cart_read8(addr & 0xFFFF)),
             _ => None,
         }
     }
 
-    /// The address and length of the last CPU store made during the current
-    /// instruction (cleared by [`GbaBus::begin_cpu_instruction`]). DMA
+    /// The address range the CPU stored to during the current instruction,
+    /// as (start, length): every store of an `STM`/`PUSH` included (cleared
+    /// by [`GbaBus::begin_cpu_instruction`]). DMA
     /// transfers and writes made outside an instruction are not recorded.
-    pub fn last_cpu_write(&self) -> Option<(u32, u8)> {
+    pub fn last_cpu_write(&self) -> Option<(u32, u32)> {
         self.last_cpu_write
     }
 
-    pub(super) fn record_cpu_write(&mut self, addr: u32, len: u8) {
-        if self.cpu_instruction_active {
-            self.last_cpu_write = Some((addr, len));
+    /// Widen the record to cover this store too: an `STM` or `PUSH` makes
+    /// one store per register, and a breakpoint on any of them must fire.
+    pub(super) fn record_cpu_write(&mut self, addr: u32, len: u32) {
+        if !self.cpu_instruction_active {
+            return;
         }
+        self.last_cpu_write = Some(match self.last_cpu_write {
+            None => (addr, len),
+            Some((start, prev_len)) => {
+                let lo = start.min(addr);
+                let hi =
+                    (u64::from(start) + u64::from(prev_len)).max(u64::from(addr) + u64::from(len));
+                (lo, (hi - u64::from(lo)) as u32)
+            }
+        });
     }
 }
 
@@ -139,9 +148,12 @@ mod tests {
     }
 
     #[test]
-    fn debug_read8_has_no_save_memory_without_sram_or_flash() {
+    fn debug_read8_shows_the_first_64k_of_save_memory() {
         let mut bus = bus_with_rom(16);
-        assert_eq!(bus.debug_read8(0x0E00_0000), None);
+        bus.write8(0x0E00_0010, 0x5A);
+        assert_eq!(bus.debug_read8(0x0E00_0010), Some(0x5A));
+        assert_eq!(bus.debug_read8(0x0E01_0000), None);
+        assert_eq!(bus.debug_read8(0x0F00_0000), None);
     }
 
     #[test]
@@ -160,13 +172,25 @@ mod tests {
         bus.begin_cpu_instruction();
         bus.write32(0x0300_0001, 0);
         assert_eq!(bus.last_cpu_write(), Some((0x0300_0000, 4)));
+        bus.begin_cpu_instruction();
         bus.write16(0x0300_0013, 0);
         assert_eq!(bus.last_cpu_write(), Some((0x0300_0012, 2)));
+        bus.begin_cpu_instruction();
         bus.write8(0x0300_0021, 0);
         assert_eq!(bus.last_cpu_write(), Some((0x0300_0021, 1)));
         bus.end_cpu_instruction();
         bus.begin_cpu_instruction();
         assert_eq!(bus.last_cpu_write(), None, "cleared per instruction");
+    }
+
+    #[test]
+    fn a_multi_register_store_records_the_whole_range() {
+        let mut bus = bus_with_rom(16);
+        bus.begin_cpu_instruction();
+        bus.write32(0x0300_7F00, 0);
+        bus.write32(0x0300_7F04, 0);
+        bus.write32(0x0300_7F08, 0);
+        assert_eq!(bus.last_cpu_write(), Some((0x0300_7F00, 12)));
     }
 
     #[test]
