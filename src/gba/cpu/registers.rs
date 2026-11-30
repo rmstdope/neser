@@ -128,6 +128,26 @@ pub fn condition_met(cpsr: u32, cond: u8) -> bool {
 // Register file
 // ---------------------------------------------------------------------------
 
+/// One mode's banked SP, LR and SPSR, as [`Registers::banked`] reads them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ModeBank {
+    pub sp: u32,
+    pub lr: u32,
+    pub spsr: u32,
+}
+
+/// Every mode's banked copies, read from the live `r[]` for the mode that is
+/// live and from the bank otherwise (debugger display).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BankedRegisters {
+    pub fiq_r8_r12: [u32; 5],
+    pub fiq: ModeBank,
+    pub svc: ModeBank,
+    pub abt: ModeBank,
+    pub irq: ModeBank,
+    pub und: ModeBank,
+}
+
 /// ARM7TDMI register file with banked register support.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Registers {
@@ -346,6 +366,34 @@ impl Registers {
         }
     }
 
+    /// Every exception mode's banked registers (see [`BankedRegisters`]).
+    pub fn banked(&self) -> BankedRegisters {
+        let live = self.live_mode;
+        let bank = |mode: CpuMode, sp: u32, lr: u32, spsr: u32| {
+            if live == mode {
+                ModeBank {
+                    sp: self.r[13],
+                    lr: self.r[14],
+                    spsr,
+                }
+            } else {
+                ModeBank { sp, lr, spsr }
+            }
+        };
+        let mut fiq_r8_r12 = self.fiq_r8_12;
+        if live == CpuMode::Fiq {
+            fiq_r8_r12.copy_from_slice(&self.r[8..13]);
+        }
+        BankedRegisters {
+            fiq_r8_r12,
+            fiq: bank(CpuMode::Fiq, self.sp_fiq, self.lr_fiq, self.spsr_fiq),
+            svc: bank(CpuMode::Supervisor, self.sp_svc, self.lr_svc, self.spsr_svc),
+            abt: bank(CpuMode::Abort, self.sp_abt, self.lr_abt, self.spsr_abt),
+            irq: bank(CpuMode::Irq, self.sp_irq, self.lr_irq, self.spsr_irq),
+            und: bank(CpuMode::Undefined, self.sp_und, self.lr_und, self.spsr_und),
+        }
+    }
+
     // --- Mode switching ---------------------------------------------------
 
     /// Switch CPU mode, banking registers as needed. Updates CPSR's M field.
@@ -451,6 +499,48 @@ impl Registers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn banked_reads_live_registers_for_current_mode() {
+        let mut regs = Registers::new(); // Supervisor
+        regs.r[13] = 0x0300_7FE0;
+        regs.r[14] = 0x0800_0100;
+        regs.set_spsr(0x0000_0010);
+        let banked = regs.banked();
+        assert_eq!(banked.svc.sp, 0x0300_7FE0);
+        assert_eq!(banked.svc.lr, 0x0800_0100);
+        assert_eq!(banked.svc.spsr, 0x0000_0010);
+    }
+
+    #[test]
+    fn banked_reads_stored_copies_for_other_modes() {
+        let mut regs = Registers::new();
+        regs.switch_mode(CpuMode::Irq);
+        regs.r[13] = 0x0300_7FA0;
+        regs.r[14] = 0x0800_0300;
+        regs.set_spsr(0x0000_001F);
+        regs.switch_mode(CpuMode::Fiq);
+        regs.r[8] = 8;
+        regs.r[12] = 12;
+        regs.r[13] = 0x1111;
+        regs.switch_mode(CpuMode::System);
+        regs.r[8] = 0x88; // USR r8, not FIQ's
+
+        let banked = regs.banked();
+        assert_eq!(banked.irq.sp, 0x0300_7FA0);
+        assert_eq!(banked.irq.lr, 0x0800_0300);
+        assert_eq!(banked.irq.spsr, 0x0000_001F);
+        assert_eq!(banked.fiq_r8_r12, [8, 0, 0, 0, 12]);
+        assert_eq!(banked.fiq.sp, 0x1111);
+    }
+
+    #[test]
+    fn banked_fiq_r8_r12_are_the_live_ones_in_fiq_mode() {
+        let mut regs = Registers::new();
+        regs.switch_mode(CpuMode::Fiq);
+        regs.r[9] = 9;
+        assert_eq!(regs.banked().fiq_r8_r12, [0, 9, 0, 0, 0]);
+    }
 
     #[test]
     fn condition_codes_basic() {

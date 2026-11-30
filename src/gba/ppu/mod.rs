@@ -269,6 +269,9 @@ pub struct Ppu {
     /// True after the PPU finishes scanline 159's render and until the
     /// frontend acknowledges via [`Self::clear_frame_ready`].
     frame_ready: bool,
+    /// Frames completed since power-on, counted at each V-Blank start. For
+    /// the debugger only: not part of a save state, never visible to a game.
+    frame_count: u64,
     /// Affine register file for BG2 and BG3 (`0x0400_0020..=0x0400_003E`).
     /// Index `0` is BG2, index `1` is BG3. Consumed by the (future)
     /// affine renderer; the registers are write-only on the bus side.
@@ -505,6 +508,7 @@ impl Ppu {
             framebuffer: vec![0; FRAMEBUFFER_BYTES],
             canonical_framebuffer: vec![0; FRAMEBUFFER_BYTES],
             frame_ready: false,
+            frame_count: 0,
             bg_affine: [BgAffine::default(); 2],
             bg_scroll: [(0, 0); 4],
             win_h: [0; 2],
@@ -546,6 +550,8 @@ impl Ppu {
             // Derived from the shown frame on restore; not saved.
             canonical_framebuffer: _,
             frame_ready,
+            // A debugger count, not machine state; not saved.
+            frame_count: _,
             bg_affine,
             bg_scroll,
             win_h,
@@ -765,6 +771,16 @@ impl Ppu {
     /// Read `VCOUNT`.
     pub fn read_vcount(&self) -> u16 {
         self.vcount
+    }
+
+    /// Cycle within the current scanline (`0..1232`); the dot is this ÷ 4.
+    pub fn line_cycle(&self) -> u32 {
+        self.line_cycle
+    }
+
+    /// Frames completed since power-on (debugger display and breakpoints).
+    pub fn frame_count(&self) -> u64 {
+        self.frame_count
     }
 
     /// The current display mode (DISPCNT[2:0]).
@@ -1273,6 +1289,7 @@ impl Ppu {
             self.dispstat |= dispstat::VBLANK_FLAG;
             events.vblank_starts = events.vblank_starts.saturating_add(1);
             events.frames_completed = events.frames_completed.saturating_add(1);
+            self.frame_count = self.frame_count.wrapping_add(1);
             self.frame_ready = true;
             // Latch affine internal reference points at VBlank start.
             for aff in &mut self.bg_affine {
@@ -2615,6 +2632,40 @@ mod tests {
         assert_eq!(events.hblank_starts, VISIBLE_SCANLINES);
         assert_eq!(events.vblank_starts, 1);
         assert_eq!(events.frames_completed, 1);
+    }
+
+    #[test]
+    fn frame_count_advances_once_per_frame() {
+        let mut ppu = Ppu::new();
+        let mut ic = make_ic();
+        let (vram, pram, oam) = (make_vram(), make_pram(), make_oam());
+        assert_eq!(ppu.frame_count(), 0);
+        ppu.step(
+            CYCLES_PER_SCANLINE * SCANLINES_PER_FRAME,
+            &mut ic,
+            &vram,
+            &pram,
+            &oam,
+        );
+        assert_eq!(ppu.frame_count(), 1);
+        ppu.step(
+            CYCLES_PER_SCANLINE * SCANLINES_PER_FRAME * 2,
+            &mut ic,
+            &vram,
+            &pram,
+            &oam,
+        );
+        assert_eq!(ppu.frame_count(), 3);
+    }
+
+    #[test]
+    fn line_cycle_reports_the_cycle_within_the_scanline() {
+        let mut ppu = Ppu::new();
+        let mut ic = make_ic();
+        let (vram, pram, oam) = (make_vram(), make_pram(), make_oam());
+        ppu.step(CYCLES_PER_SCANLINE + 100, &mut ic, &vram, &pram, &oam);
+        assert_eq!(ppu.read_vcount(), 1);
+        assert_eq!(ppu.line_cycle(), 100);
     }
 
     #[test]

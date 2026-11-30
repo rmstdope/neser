@@ -160,6 +160,8 @@ pub struct GbaBus {
     /// Whether memory accesses are currently being made by the CPU core while
     /// executing an instruction.
     pub(super) cpu_instruction_active: bool,
+    /// Last CPU store of the current instruction, for write breakpoints.
+    pub(super) last_cpu_write: Option<(u32, u8)>,
     /// Timer cycles already advanced inside the current CPU instruction.
     pub(super) timer_cycles_prestepped_this_instruction: u32,
     /// Timers whose next IRQ follows an immediate FFFF overflow reload-write
@@ -253,6 +255,7 @@ impl GbaBus {
             irq_line_delay_cycles: 0,
             irq_sources_were_asserted: 0,
             cpu_instruction_active: false,
+            last_cpu_write: None,
             timer_cycles_prestepped_this_instruction: 0,
             immediate_overflow_irq_compensation_pending: [false; 4],
             hblank_edge_timer_sample_index: 0,
@@ -307,6 +310,7 @@ impl GbaBus {
     /// Mark the start of one CPU instruction for instruction-internal timing.
     pub fn begin_cpu_instruction(&mut self) {
         self.cpu_instruction_active = true;
+        self.last_cpu_write = None;
         self.timer_cycles_prestepped_this_instruction = 0;
         self.dma_open_bus_instructions = self.dma_open_bus_instructions.saturating_sub(1);
     }
@@ -817,6 +821,7 @@ impl GbaBus {
             irq_line_delay_cycles,
             irq_sources_were_asserted,
             cpu_instruction_active: _, // intra-instruction: reset in restore_memory_state
+            last_cpu_write: _,         // intra-instruction: reset in restore_memory_state
             timer_cycles_prestepped_this_instruction: _, // intra-instruction: reset in restore_memory_state
             immediate_overflow_irq_compensation_pending: _, // intra-instruction: reset in restore_memory_state
             hblank_edge_timer_sample_index,
@@ -950,6 +955,7 @@ impl GbaBus {
         self.timer_start_delay_pending = false;
         self.dma_start_delay_cycles = 0;
         self.cpu_instruction_active = false;
+        self.last_cpu_write = None;
         self.timer_cycles_prestepped_this_instruction = 0;
         self.immediate_overflow_irq_compensation_pending = [false; 4];
         Ok(())

@@ -22,7 +22,10 @@ impl dma::DmaBus for GbaBus {
     }
     fn dma_write16(&mut self, addr: u32, value: u16) {
         let saved = self.last_bus_value;
+        let cpu_write = self.last_cpu_write;
         <Self as Bus>::write16(self, addr, value);
+        // A DMA store is not the CPU's: keep the instruction's own record.
+        self.last_cpu_write = cpu_write;
         let shift = if addr & 0x2 == 0 { 0 } else { 16 };
         self.dma_latch = (self.dma_latch & !(0xFFFFu32 << shift)) | ((value as u32) << shift);
         self.dma_latch_valid = true;
@@ -45,7 +48,10 @@ impl dma::DmaBus for GbaBus {
     }
     fn dma_write32(&mut self, addr: u32, value: u32) {
         let saved = self.last_bus_value;
+        let cpu_write = self.last_cpu_write;
         <Self as Bus>::write32(self, addr, value);
+        // A DMA store is not the CPU's: keep the instruction's own record.
+        self.last_cpu_write = cpu_write;
         self.dma_latch = value;
         self.dma_latch_valid = true;
         self.dma_open_bus_instructions = super::gba_bus::DMA_OPEN_BUS_INSTRUCTION_WINDOW;

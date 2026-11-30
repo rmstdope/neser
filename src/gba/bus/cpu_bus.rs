@@ -264,6 +264,7 @@ impl Bus for GbaBus {
 
     fn write32(&mut self, addr: u32, value: u32) {
         let aligned = addr & !0x3;
+        self.record_cpu_write(aligned, 4);
         let region = (aligned >> 24) & 0xF;
         if region != 0x4 {
             self.last_bus_value = value;
@@ -292,6 +293,7 @@ impl Bus for GbaBus {
 
     fn write16(&mut self, addr: u32, value: u16) {
         let aligned = addr & !0x1;
+        self.record_cpu_write(aligned, 2);
         let region = (aligned >> 24) & 0xF;
         if region != 0x4 {
             let shift = if aligned & 0x2 == 0 { 0 } else { 16 };
@@ -321,6 +323,7 @@ impl Bus for GbaBus {
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
+        self.record_cpu_write(addr, 1);
         if self.trace_config.bus > 0 {
             emit_gba_bus_trace_line(format!("[GBA BUS] W8 {addr:08X}={value:02X}"));
         }

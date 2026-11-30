@@ -12,6 +12,7 @@
 
 mod addressing;
 mod cpu_bus;
+mod debug_read;
 pub mod dma;
 mod dma_bus;
 mod gba_bus;
