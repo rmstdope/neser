@@ -5,18 +5,15 @@
 //! support. It mirrors the subset of instructions implemented by the
 //! executor in [`crate::gba::cpu::arm`] and [`crate::gba::cpu::thumb`].
 //!
-//! Coverage:
+//! Coverage: the whole ARMv4T instruction set the ARM7TDMI executes.
 //!
-//! * **ARM**: data-processing (AND, EOR, SUB, RSB, ADD, ADC, SBC, RSC, TST,
-//!   TEQ, CMP, CMN, ORR, MOV, BIC, MVN) with immediate or register-shifted
-//!   operands, branch / branch-with-link (B/BL), branch and exchange (BX),
-//!   single-data transfer (LDR/STR/LDRB/STRB) with immediate offset, and
-//!   software interrupt (SWI). All 16 condition codes are honoured.
-//! * **Thumb**: format 1 (LSL/LSR/ASR), format 2 (ADD/SUB), format 3
-//!   (MOV/CMP/ADD/SUB immediate), format 4 (ALU register), format 5
-//!   (high-register / BX), format 6 (PC-relative load), format 14
-//!   (PUSH/POP), format 16 (conditional branch / SWI) and format 18
-//!   (unconditional branch).
+//! * **ARM**: data processing, PSR transfer (MRS/MSR), multiply and multiply
+//!   long, single data swap, halfword and signed transfers, single and block
+//!   data transfer, branch / branch-with-link, BX and SWI, with all 16
+//!   condition codes, in pre-UAL syntax (`LDR{cond}H`, `LDM{cond}IA`).
+//! * **Thumb**: formats 1–19. A `BL` pair needs both halfwords for its
+//!   target, so [`disasm_thumb_with_next`] takes the following halfword;
+//!   [`disasm_thumb`] alone names each half `BL (prefix)` / `BL (suffix)`.
 //!
 //! Instructions outside this subset disassemble to `"<undefined>"` so that
 //! debugger output remains useful even when the executor encounters an
@@ -50,8 +47,20 @@ pub fn disasm_arm(instr: u32, pc: u32) -> String {
 
     let bits_27_25 = (instr >> 25) & 0x7;
     match bits_27_25 {
+        0b000 if instr & 0x0FC0_00F0 == 0x0000_0090 => disasm_arm_multiply(instr, cond_str),
+        0b000 if instr & 0x0F80_00F0 == 0x0080_0090 => disasm_arm_multiply_long(instr, cond_str),
+        0b000 if instr & 0x0FB0_0FF0 == 0x0100_0090 => disasm_arm_swap(instr, cond_str),
+        0b000 if instr & 0x0E00_0090 == 0x0000_0090 && instr & 0x60 != 0 => {
+            disasm_arm_halfword_transfer(instr, cond_str)
+        }
+        // TST/TEQ/CMP/CMN without S is the PSR transfer space.
+        0b000 | 0b001 if instr & 0x0190_0000 == 0x0100_0000 => {
+            disasm_arm_psr_transfer(instr, cond_str)
+        }
         0b000 | 0b001 => disasm_arm_data_processing(instr, cond_str),
+        0b011 if instr & 0x10 != 0 => "<undefined>".to_string(),
         0b010 | 0b011 => disasm_arm_single_data_transfer(instr, cond_str),
+        0b100 => disasm_arm_block_transfer(instr, cond_str),
         0b101 => disasm_arm_branch(instr, pc, cond_str),
         0b111 if (instr >> 24) & 0xF == 0xF => {
             let comment = instr & 0x00FF_FFFF;
@@ -59,6 +68,144 @@ pub fn disasm_arm(instr: u32, pc: u32) -> String {
         }
         _ => "<undefined>".to_string(),
     }
+}
+
+fn disasm_arm_multiply(instr: u32, cond_str: &str) -> String {
+    let accumulate = (instr >> 21) & 1 != 0;
+    let s_suffix = if (instr >> 20) & 1 != 0 { "S" } else { "" };
+    let rd = (instr >> 16) & 0xF;
+    let rn = (instr >> 12) & 0xF;
+    let rs = (instr >> 8) & 0xF;
+    let rm = instr & 0xF;
+    if accumulate {
+        format!("MLA{cond_str}{s_suffix} R{rd}, R{rm}, R{rs}, R{rn}")
+    } else {
+        format!("MUL{cond_str}{s_suffix} R{rd}, R{rm}, R{rs}")
+    }
+}
+
+fn disasm_arm_multiply_long(instr: u32, cond_str: &str) -> String {
+    let signed = (instr >> 22) & 1 != 0;
+    let accumulate = (instr >> 21) & 1 != 0;
+    let s_suffix = if (instr >> 20) & 1 != 0 { "S" } else { "" };
+    let rd_hi = (instr >> 16) & 0xF;
+    let rd_lo = (instr >> 12) & 0xF;
+    let rs = (instr >> 8) & 0xF;
+    let rm = instr & 0xF;
+    let mnemonic = match (signed, accumulate) {
+        (false, false) => "UMULL",
+        (false, true) => "UMLAL",
+        (true, false) => "SMULL",
+        (true, true) => "SMLAL",
+    };
+    format!("{mnemonic}{cond_str}{s_suffix} R{rd_lo}, R{rd_hi}, R{rm}, R{rs}")
+}
+
+fn disasm_arm_swap(instr: u32, cond_str: &str) -> String {
+    let b_suffix = if (instr >> 22) & 1 != 0 { "B" } else { "" };
+    let rn = (instr >> 16) & 0xF;
+    let rd = (instr >> 12) & 0xF;
+    let rm = instr & 0xF;
+    format!("SWP{cond_str}{b_suffix} R{rd}, R{rm}, [R{rn}]")
+}
+
+fn disasm_arm_halfword_transfer(instr: u32, cond_str: &str) -> String {
+    let p_bit = (instr >> 24) & 1 != 0;
+    let u_bit = (instr >> 23) & 1 != 0;
+    let imm_form = (instr >> 22) & 1 != 0;
+    let w_bit = (instr >> 21) & 1 != 0;
+    let l_bit = (instr >> 20) & 1 != 0;
+    let rn = (instr >> 16) & 0xF;
+    let rd = (instr >> 12) & 0xF;
+    // Pre-UAL syntax, as the rest of this file: the condition sits between
+    // the base mnemonic and the size suffix (LDR{cond}H).
+    let (base, size) = match ((instr >> 5) & 0x3, l_bit) {
+        (0b01, false) => ("STR", "H"),
+        (0b01, true) => ("LDR", "H"),
+        (0b10, true) => ("LDR", "SB"),
+        (0b11, true) => ("LDR", "SH"),
+        _ => return "<undefined>".to_string(),
+    };
+    let mnemonic = format!("{base}{cond_str}{size}");
+    let sign = if u_bit { "" } else { "-" };
+    let offset = if imm_form {
+        let imm = ((instr >> 4) & 0xF0) | (instr & 0xF);
+        format!("#{sign}0x{imm:X}")
+    } else {
+        format!("{sign}R{}", instr & 0xF)
+    };
+    format_arm_transfer(&mnemonic, rd, rn, &offset, p_bit, w_bit)
+}
+
+fn format_arm_transfer(
+    mnemonic: &str,
+    rd: u32,
+    rn: u32,
+    offset: &str,
+    pre_indexed: bool,
+    writeback: bool,
+) -> String {
+    if pre_indexed {
+        let bang = if writeback { "!" } else { "" };
+        format!("{mnemonic} R{rd}, [R{rn}, {offset}]{bang}")
+    } else {
+        format!("{mnemonic} R{rd}, [R{rn}], {offset}")
+    }
+}
+
+fn disasm_arm_psr_transfer(instr: u32, cond_str: &str) -> String {
+    let psr = if (instr >> 22) & 1 != 0 {
+        "SPSR"
+    } else {
+        "CPSR"
+    };
+    if (instr >> 21) & 1 == 0 {
+        if instr & 0x0FBF_0FFF == 0x010F_0000 {
+            let rd = (instr >> 12) & 0xF;
+            return format!("MRS{cond_str} R{rd}, {psr}");
+        }
+        return "<undefined>".to_string();
+    }
+    let mask = (instr >> 16) & 0xF;
+    let fields: String = [(8, 'f'), (4, 's'), (2, 'x'), (1, 'c')]
+        .iter()
+        .filter(|(bit, _)| mask & bit != 0)
+        .map(|(_, c)| *c)
+        .collect();
+    let source = if (instr >> 25) & 1 != 0 {
+        let imm = instr & 0xFF;
+        let rotate = ((instr >> 8) & 0xF) * 2;
+        format!("#0x{:X}", imm.rotate_right(rotate))
+    } else {
+        format!("R{}", instr & 0xF)
+    };
+    format!("MSR{cond_str} {psr}_{fields}, {source}")
+}
+
+fn disasm_arm_block_transfer(instr: u32, cond_str: &str) -> String {
+    let p_bit = (instr >> 24) & 1 != 0;
+    let u_bit = (instr >> 23) & 1 != 0;
+    let s_bit = (instr >> 22) & 1 != 0;
+    let w_bit = (instr >> 21) & 1 != 0;
+    let l_bit = (instr >> 20) & 1 != 0;
+    let rn = (instr >> 16) & 0xF;
+    let op = if l_bit { "LDM" } else { "STM" };
+    let mode = match (p_bit, u_bit) {
+        (false, true) => "IA",
+        (true, true) => "IB",
+        (false, false) => "DA",
+        (true, false) => "DB",
+    };
+    let bang = if w_bit { "!" } else { "" };
+    let caret = if s_bit { "^" } else { "" };
+    let regs: Vec<String> = (0..16)
+        .filter(|i| instr & (1 << i) != 0)
+        .map(|i| format!("R{i}"))
+        .collect();
+    format!(
+        "{op}{cond_str}{mode} R{rn}{bang}, {{{}}}{caret}",
+        regs.join(", ")
+    )
 }
 
 fn disasm_arm_data_processing(instr: u32, cond_str: &str) -> String {
@@ -217,17 +364,123 @@ pub fn disasm_thumb(instr: u16, pc: u32) -> String {
                 disasm_thumb_format4(instr)
             } else if instr & 0xFC00 == 0x4400 {
                 disasm_thumb_format5(instr)
-            } else if instr & 0xF800 == 0x4800 {
-                disasm_thumb_format6(instr, pc)
             } else {
-                "<undefined>".to_string()
+                disasm_thumb_format6(instr, pc)
             }
         }
+        0b01010 | 0b01011 if instr & 0x0200 == 0 => disasm_thumb_format7(instr),
+        0b01010 | 0b01011 => disasm_thumb_format8(instr),
+        0b01100..=0b01111 => disasm_thumb_format9(instr),
+        0b10000 | 0b10001 => disasm_thumb_format10(instr),
+        0b10010 | 0b10011 => disasm_thumb_format11(instr),
+        0b10100 | 0b10101 => disasm_thumb_format12(instr, pc),
+        0b10110 if instr & 0xFF00 == 0xB000 => disasm_thumb_format13(instr),
         0b10110 | 0b10111 if instr & 0xF600 == 0xB400 => disasm_thumb_format14(instr),
+        0b11000 | 0b11001 => disasm_thumb_format15(instr),
         0b11010 | 0b11011 => disasm_thumb_format16(instr, pc),
         0b11100 => disasm_thumb_format18(instr, pc),
+        0b11110 => "BL (prefix)".to_string(),
+        0b11111 => "BL (suffix)".to_string(),
         _ => "<undefined>".to_string(),
     }
+}
+
+/// Like [`disasm_thumb`], but given the halfword that follows `instr` so a
+/// Thumb `BL` pair (format 19) can be shown with its full target address on
+/// the prefix halfword. Any other instruction ignores `next`.
+pub fn disasm_thumb_with_next(instr: u16, next: u16, pc: u32) -> String {
+    if instr & 0xF800 == 0xF000 && next & 0xF800 == 0xF800 {
+        let hi = (((instr & 0x7FF) as i32) << 21) >> 9; // sign-extended << 12
+        let lo = ((next & 0x7FF) as i32) << 1;
+        let target = (pc.wrapping_add(4) as i32).wrapping_add(hi + lo) as u32;
+        return format!("BL #0x{target:08X}");
+    }
+    disasm_thumb(instr, pc)
+}
+
+fn thumb_reg_list(list: u16) -> String {
+    (0..8)
+        .filter(|i| list & (1 << i) != 0)
+        .map(|i| format!("R{i}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn disasm_thumb_format7(instr: u16) -> String {
+    let load = (instr >> 11) & 1 != 0;
+    let byte = (instr >> 10) & 1 != 0;
+    let ro = (instr >> 6) & 0x7;
+    let rb = (instr >> 3) & 0x7;
+    let rd = instr & 0x7;
+    let op = if load { "LDR" } else { "STR" };
+    let b = if byte { "B" } else { "" };
+    format!("{op}{b} R{rd}, [R{rb}, R{ro}]")
+}
+
+fn disasm_thumb_format8(instr: u16) -> String {
+    let ro = (instr >> 6) & 0x7;
+    let rb = (instr >> 3) & 0x7;
+    let rd = instr & 0x7;
+    let op = match (instr >> 10) & 0x3 {
+        0b00 => "STRH",
+        0b01 => "LDRSB",
+        0b10 => "LDRH",
+        _ => "LDRSH",
+    };
+    format!("{op} R{rd}, [R{rb}, R{ro}]")
+}
+
+fn disasm_thumb_format9(instr: u16) -> String {
+    let byte = (instr >> 12) & 1 != 0;
+    let load = (instr >> 11) & 1 != 0;
+    let imm5 = (instr >> 6) & 0x1F;
+    let rb = (instr >> 3) & 0x7;
+    let rd = instr & 0x7;
+    let op = if load { "LDR" } else { "STR" };
+    let (b, offset) = if byte { ("B", imm5) } else { ("", imm5 << 2) };
+    format!("{op}{b} R{rd}, [R{rb}, #0x{offset:X}]")
+}
+
+fn disasm_thumb_format10(instr: u16) -> String {
+    let load = (instr >> 11) & 1 != 0;
+    let offset = ((instr >> 6) & 0x1F) << 1;
+    let rb = (instr >> 3) & 0x7;
+    let rd = instr & 0x7;
+    let op = if load { "LDRH" } else { "STRH" };
+    format!("{op} R{rd}, [R{rb}, #0x{offset:X}]")
+}
+
+fn disasm_thumb_format11(instr: u16) -> String {
+    let load = (instr >> 11) & 1 != 0;
+    let rd = (instr >> 8) & 0x7;
+    let offset = (instr & 0xFF) << 2;
+    let op = if load { "LDR" } else { "STR" };
+    format!("{op} R{rd}, [SP, #0x{offset:X}]")
+}
+
+fn disasm_thumb_format12(instr: u16, pc: u32) -> String {
+    let sp = (instr >> 11) & 1 != 0;
+    let rd = (instr >> 8) & 0x7;
+    let offset = ((instr & 0xFF) as u32) << 2;
+    if sp {
+        format!("ADD R{rd}, SP, #0x{offset:X}")
+    } else {
+        let target = (pc.wrapping_add(4) & !0x2).wrapping_add(offset);
+        format!("ADD R{rd}, PC, #0x{offset:X} ; =0x{target:08X}")
+    }
+}
+
+fn disasm_thumb_format13(instr: u16) -> String {
+    let offset = (instr & 0x7F) << 2;
+    let sign = if (instr >> 7) & 1 != 0 { "-" } else { "" };
+    format!("ADD SP, #{sign}0x{offset:X}")
+}
+
+fn disasm_thumb_format15(instr: u16) -> String {
+    let load = (instr >> 11) & 1 != 0;
+    let rb = (instr >> 8) & 0x7;
+    let op = if load { "LDMIA" } else { "STMIA" };
+    format!("{op} R{rb}!, {{{}}}", thumb_reg_list(instr & 0xFF))
 }
 
 fn disasm_thumb_format1(instr: u16) -> String {
@@ -325,6 +578,9 @@ fn disasm_thumb_format16(instr: u16, pc: u32) -> String {
     if cond == 0xF {
         let comment = instr & 0xFF;
         return format!("SWI #0x{:02X}", comment);
+    }
+    if cond == 0xE {
+        return "<undefined>".to_string();
     }
     let offset = ((instr & 0xFF) as i8) as i32 * 2;
     // Thumb PC is 4 ahead during execute.
@@ -526,6 +782,81 @@ mod tests {
 
     // ---------------------------------------------------------------
     // Thumb
+    #[test]
+    fn arm_mul_and_mla() {
+        // MUL R0, R1, R2: cond=AL, Rd=0 (19-16), Rs=2 (11-8), 1001, Rm=1
+        assert_eq!(disasm_arm(0xE000_0291, 0), "MUL R0, R1, R2");
+        // MULS R3, R4, R5
+        assert_eq!(disasm_arm(0xE013_0594, 0), "MULS R3, R4, R5");
+        // MLA R0, R1, R2, R3: A=1, Rn=3 (15-12)
+        assert_eq!(disasm_arm(0xE020_3291, 0), "MLA R0, R1, R2, R3");
+        // MULNE R0, R1, R2
+        assert_eq!(disasm_arm(0x1000_0291, 0), "MULNE R0, R1, R2");
+    }
+
+    #[test]
+    fn arm_long_multiplies() {
+        // UMULL R0, R1, R2, R3: RdHi=1 (19-16), RdLo=0 (15-12), Rs=3, Rm=2
+        assert_eq!(disasm_arm(0xE081_0392, 0), "UMULL R0, R1, R2, R3");
+        // UMLAL: A=1
+        assert_eq!(disasm_arm(0xE0A1_0392, 0), "UMLAL R0, R1, R2, R3");
+        // SMULL: U(signed)=1
+        assert_eq!(disasm_arm(0xE0C1_0392, 0), "SMULL R0, R1, R2, R3");
+        // SMLALS: signed, accumulate, S
+        assert_eq!(disasm_arm(0xE0F1_0392, 0), "SMLALS R0, R1, R2, R3");
+    }
+
+    #[test]
+    fn arm_swp() {
+        // SWP R0, R1, [R2]: Rn=2 (19-16), Rd=0 (15-12), Rm=1
+        assert_eq!(disasm_arm(0xE102_0091, 0), "SWP R0, R1, [R2]");
+        assert_eq!(disasm_arm(0xE142_0091, 0), "SWPB R0, R1, [R2]");
+    }
+
+    #[test]
+    fn arm_halfword_and_signed_transfers() {
+        // LDRH R0, [R1, #0x12]: P=1 U=1 I=1 L=1, imm hi=1 lo=2, SH=01
+        assert_eq!(disasm_arm(0xE1D1_01B2, 0), "LDRH R0, [R1, #0x12]");
+        // STRH R0, [R1, #-0x4]: U=0, L=0
+        assert_eq!(disasm_arm(0xE141_00B4, 0), "STRH R0, [R1, #-0x4]");
+        // LDRSB R2, [R3, R4]: register offset, SH=10
+        assert_eq!(disasm_arm(0xE193_20D4, 0), "LDRSB R2, [R3, R4]");
+        // LDRSH R2, [R3], #0x2: post-indexed, SH=11
+        assert_eq!(disasm_arm(0xE0D3_20F2, 0), "LDRSH R2, [R3], #0x2");
+        // LDRH R0, [R1, #0x2]!: writeback
+        assert_eq!(disasm_arm(0xE1F1_00B2, 0), "LDRH R0, [R1, #0x2]!");
+    }
+
+    #[test]
+    fn arm_mrs_msr() {
+        assert_eq!(disasm_arm(0xE10F_0000, 0), "MRS R0, CPSR");
+        assert_eq!(disasm_arm(0xE14F_1000, 0), "MRS R1, SPSR");
+        // MSR CPSR_fc, R0 (field mask f+c = 1001)
+        assert_eq!(disasm_arm(0xE129_F000, 0), "MSR CPSR_fc, R0");
+        // MSR SPSR_f, #0xF0000000 (imm 0xF0 ror 8)
+        assert_eq!(disasm_arm(0xE368_F4F0, 0), "MSR SPSR_f, #0xF0000000");
+    }
+
+    #[test]
+    fn arm_ldm_stm() {
+        // STMDB R13!, {R0, R1, R14}: P=1 U=0 W=1 L=0
+        assert_eq!(disasm_arm(0xE92D_4003, 0), "STMDB R13!, {R0, R1, R14}");
+        // LDMIA R13!, {R0, R1, R15}
+        assert_eq!(disasm_arm(0xE8BD_8003, 0), "LDMIA R13!, {R0, R1, R15}");
+        // LDMIB R2, {R3}
+        assert_eq!(disasm_arm(0xE992_0008, 0), "LDMIB R2, {R3}");
+        // STMDA R4, {R5}^ (S bit)
+        assert_eq!(disasm_arm(0xE844_0020, 0), "STMDA R4, {R5}^");
+    }
+
+    #[test]
+    fn arm_register_shift_and_test_ops_still_decode_as_alu() {
+        // ADD R0, R1, R2, LSL R3 (bit 4 set, bit 7 clear) is not a multiply.
+        assert_eq!(disasm_arm(0xE081_0312, 0), "ADD R0, R1, R2, LSL R3");
+        // TST R0, #1 with S=1 is ALU, not MSR.
+        assert_eq!(disasm_arm(0xE310_0001, 0), "TST R0, #0x1");
+    }
+
     // ---------------------------------------------------------------
 
     #[test]
@@ -679,8 +1010,94 @@ mod tests {
 
     #[test]
     fn thumb_undefined_opcode() {
-        // 0b11111_xxxxxxxxxxxx is BL/BLX prefix — not implemented yet.
-        let instr = 0b11111_000_00000000u16;
-        assert_eq!(disasm_thumb(instr, 0), "<undefined>");
+        // 0b11101 is the ARMv5 BLX suffix: undefined on the ARM7TDMI.
+        assert_eq!(disasm_thumb(0xE800, 0), "<undefined>");
+        // Format 16 with cond=1110 is undefined.
+        assert_eq!(disasm_thumb(0xDE00, 0), "<undefined>");
+    }
+
+    #[test]
+    fn thumb_format7_register_offset_load_store() {
+        // STR R0, [R1, R2]: 0101 L=0 B=0 0 Ro=2 Rb=1 Rd=0
+        assert_eq!(disasm_thumb(0x5088, 0), "STR R0, [R1, R2]");
+        // LDRB R3, [R4, R5]: L=1 B=1
+        assert_eq!(disasm_thumb(0x5D63, 0), "LDRB R3, [R4, R5]");
+    }
+
+    #[test]
+    fn thumb_format8_sign_extended_load_store() {
+        // STRH R0, [R1, R2]: 0101 H=0 S=0 1
+        assert_eq!(disasm_thumb(0x5288, 0), "STRH R0, [R1, R2]");
+        // LDSB -> LDRSB R0, [R1, R2]: H=0 S=1
+        assert_eq!(disasm_thumb(0x5688, 0), "LDRSB R0, [R1, R2]");
+        // LDRH: H=1 S=0
+        assert_eq!(disasm_thumb(0x5A88, 0), "LDRH R0, [R1, R2]");
+        // LDSH -> LDRSH: H=1 S=1
+        assert_eq!(disasm_thumb(0x5E88, 0), "LDRSH R0, [R1, R2]");
+    }
+
+    #[test]
+    fn thumb_format9_immediate_offset_load_store() {
+        // STR R0, [R1, #0x4]: 011 B=0 L=0 imm5=1
+        assert_eq!(disasm_thumb(0x6048, 0), "STR R0, [R1, #0x4]");
+        // LDRB R2, [R3, #0x1F]: B=1 L=1 imm5=31 (bytes, not scaled)
+        assert_eq!(disasm_thumb(0x7FDA, 0), "LDRB R2, [R3, #0x1F]");
+    }
+
+    #[test]
+    fn thumb_format10_halfword_load_store() {
+        // LDRH R0, [R1, #0x6]: 1000 L=1 imm5=3 (×2)
+        assert_eq!(disasm_thumb(0x88C8, 0), "LDRH R0, [R1, #0x6]");
+        assert_eq!(disasm_thumb(0x80C8, 0), "STRH R0, [R1, #0x6]");
+    }
+
+    #[test]
+    fn thumb_format11_sp_relative_load_store() {
+        // STR R2, [SP, #0x8]: 1001 L=0 Rd=2 imm8=2 (×4)
+        assert_eq!(disasm_thumb(0x9202, 0), "STR R2, [SP, #0x8]");
+        assert_eq!(disasm_thumb(0x9A02, 0), "LDR R2, [SP, #0x8]");
+    }
+
+    #[test]
+    fn thumb_format12_load_address() {
+        // ADD R0, PC, #0x10: 1010 SP=0 Rd=0 imm8=4; PC is (pc+4)&!2
+        assert_eq!(
+            disasm_thumb(0xA004, 0x102),
+            "ADD R0, PC, #0x10 ; =0x00000114"
+        );
+        // ADD R1, SP, #0x10
+        assert_eq!(disasm_thumb(0xA904, 0), "ADD R1, SP, #0x10");
+    }
+
+    #[test]
+    fn thumb_format13_adjust_stack_pointer() {
+        assert_eq!(disasm_thumb(0xB004, 0), "ADD SP, #0x10");
+        assert_eq!(disasm_thumb(0xB084, 0), "ADD SP, #-0x10");
+    }
+
+    #[test]
+    fn thumb_format15_ldmia_stmia() {
+        // STMIA R0!, {R1, R2}: 1100 L=0 Rb=0
+        assert_eq!(disasm_thumb(0xC006, 0), "STMIA R0!, {R1, R2}");
+        assert_eq!(disasm_thumb(0xCB01, 0), "LDMIA R3!, {R0}");
+    }
+
+    #[test]
+    fn thumb_format19_bl_pair() {
+        // BL from 0x08000000 to 0x08000100: offset 0xFC = (hi 0, lo 0x7E)
+        assert_eq!(
+            disasm_thumb_with_next(0xF000, 0xF87E, 0x0800_0000),
+            "BL #0x08000100"
+        );
+        // Backwards: target 0x08000000 from 0x08000100: offset -0x104
+        assert_eq!(
+            disasm_thumb_with_next(0xF7FF, 0xFF7E, 0x0800_0100),
+            "BL #0x08000000"
+        );
+        // Each half on its own names its role.
+        assert_eq!(disasm_thumb(0xF000, 0), "BL (prefix)");
+        assert_eq!(disasm_thumb(0xF87E, 0), "BL (suffix)");
+        // A non-BL instruction ignores the following halfword.
+        assert_eq!(disasm_thumb_with_next(0x2000, 0xF87E, 0), "MOV R0, #0");
     }
 }

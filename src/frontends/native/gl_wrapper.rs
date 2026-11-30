@@ -225,6 +225,39 @@ impl NativeGlWrapper {
         self.gl_backend.take_gb_debugger_action()
     }
 
+    /// Updates the GBA breakpoint list used by the GBA debugger window.
+    pub fn update_gba_breakpoints(&mut self, breakpoints: &BreakpointList<u32>) {
+        self.gl_backend.update_gba_breakpoints(breakpoints);
+    }
+
+    /// What the GBA debugger window is looking at (memory view, watches).
+    pub fn gba_debugger_view(&self) -> &crate::gba::debugging::snapshot::GbaDebuggerViewState {
+        self.gl_backend.gba_debugger_view()
+    }
+
+    /// The machine state the GBA debugger window draws on the next render.
+    pub fn set_gba_debugger_snapshot(
+        &mut self,
+        snapshot: crate::gba::debugging::snapshot::GbaDebuggerSnapshot,
+    ) {
+        self.gl_backend.set_gba_debugger_snapshot(snapshot);
+    }
+
+    /// Takes the last GBA debugger window action, replacing it with default.
+    pub fn take_gba_debugger_action(&mut self) -> crate::gba::debugging::GbaDebuggerUiAction {
+        self.gl_backend.take_gba_debugger_action()
+    }
+
+    /// The GBA debugger's memory watches, for the game's `.debug` file.
+    pub fn gba_watches(&self) -> Vec<crate::gba::debugging::snapshot::Watch> {
+        self.gl_backend.gba_watches()
+    }
+
+    /// Replaces the GBA debugger's memory watches (from the `.debug` file).
+    pub fn set_gba_watches(&mut self, watches: Vec<crate::gba::debugging::snapshot::Watch>) {
+        self.gl_backend.set_gba_watches(watches);
+    }
+
     /// Returns the current watch addresses from the debugger.
     pub fn watch_addresses(&self) -> Vec<u16> {
         self.gl_backend.watch_addresses()

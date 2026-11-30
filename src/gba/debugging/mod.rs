@@ -14,11 +14,17 @@
 
 pub mod controller;
 pub mod disasm;
+pub mod persist;
+pub mod snapshot;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod trace;
+#[cfg(feature = "native")]
+pub mod ui;
 
 #[allow(unused_imports)]
-pub use controller::{BreakpointHit, GbaDebuggerController};
+pub use controller::{GbaDebuggerController, GbaDebuggerUiAction};
 #[allow(unused_imports)]
-pub use disasm::{disasm_arm, disasm_thumb};
+pub use disasm::{disasm_arm, disasm_thumb, disasm_thumb_with_next};
 #[allow(unused_imports)]
 pub use trace::{CpuTrace, DEFAULT_TRACE_CAPACITY, TraceEntry};

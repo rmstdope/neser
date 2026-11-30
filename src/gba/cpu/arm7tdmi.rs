@@ -481,7 +481,6 @@ impl Arm7tdmi {
     }
 
     /// Returns true if the CPU is currently in halt state.
-    #[cfg(test)]
     pub fn is_halted(&self) -> bool {
         self.halted
     }

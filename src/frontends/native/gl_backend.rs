@@ -4,6 +4,9 @@ use crate::frontends::native::input::{EguiInputState, InputEvent};
 use crate::frontends::native::shader_manager::ShaderManager;
 use crate::gb::debugging::GbDebuggerViewState;
 use crate::gb::debugging::debugger_ui as gb_debugger_ui;
+use crate::gba::debugging::GbaDebuggerUiAction;
+use crate::gba::debugging::snapshot::{GbaDebuggerSnapshot, GbaDebuggerViewState, Watch};
+use crate::gba::debugging::ui::{self as gba_debugger_ui, GbaDebuggerUiState};
 use crate::nes::debugging::DebuggerViewState;
 use crate::nes::debugging::ppu_viewer::{
     PpuViewerSnapshot as NesPpuViewerSnapshot, render_nametables_rgba, render_pattern_tables_rgba,
@@ -101,6 +104,14 @@ pub struct GlBackend {
     gb_hexdump_ui_state: gb_debugger_ui::HexdumpUiState,
     gb_watchlist_ui_state: gb_debugger_ui::WatchlistUiState,
     last_gb_action: gb_debugger_ui::GbDebuggerUiAction,
+    // GBA debugger state
+    gba_debugger_view_state: GbaDebuggerViewState,
+    gba_debugger_alpha: f32,
+    gba_breakpoints: BreakpointList<u32>,
+    gba_debugger_ui_state: GbaDebuggerUiState,
+    /// Taken by the event loop before each render while the window is open.
+    gba_debugger_snapshot: Option<GbaDebuggerSnapshot>,
+    last_gba_action: GbaDebuggerUiAction,
     // GB PPU viewer textures
     gb_ppu_viewer_tiles_texture: gl::types::GLuint,
     gb_ppu_viewer_tiles_texture_id: egui::TextureId,
@@ -624,6 +635,13 @@ impl GlBackend {
             gb_hexdump_ui_state: gb_debugger_ui::HexdumpUiState::default(),
             gb_watchlist_ui_state: gb_debugger_ui::WatchlistUiState::default(),
             last_gb_action: gb_debugger_ui::GbDebuggerUiAction::default(),
+            // GBA debugger state
+            gba_debugger_view_state: GbaDebuggerViewState::default(),
+            gba_debugger_alpha: 1.0,
+            gba_breakpoints: BreakpointList::default(),
+            gba_debugger_ui_state: GbaDebuggerUiState::default(),
+            gba_debugger_snapshot: None,
+            last_gba_action: GbaDebuggerUiAction::default(),
             // GB PPU viewer textures
             gb_ppu_viewer_tiles_texture,
             gb_ppu_viewer_tiles_texture_id,
@@ -651,6 +669,34 @@ impl GlBackend {
     /// Sets the debugger window background opacity (clamped to 0.1–1.0).
     pub fn set_debugger_alpha(&mut self, alpha: f32) {
         self.debugger_alpha = alpha.clamp(0.1, 1.0);
+        self.gba_debugger_alpha = self.debugger_alpha;
+    }
+
+    // GBA debugger methods
+
+    /// Updates the GBA breakpoint list used by the GBA debugger window.
+    pub fn update_gba_breakpoints(&mut self, breakpoints: &BreakpointList<u32>) {
+        self.gba_breakpoints = breakpoints.clone();
+    }
+
+    pub fn gba_debugger_view(&self) -> &GbaDebuggerViewState {
+        &self.gba_debugger_view_state
+    }
+
+    pub fn set_gba_debugger_snapshot(&mut self, snapshot: GbaDebuggerSnapshot) {
+        self.gba_debugger_snapshot = Some(snapshot);
+    }
+
+    pub fn take_gba_debugger_action(&mut self) -> GbaDebuggerUiAction {
+        std::mem::take(&mut self.last_gba_action)
+    }
+
+    pub fn gba_watches(&self) -> Vec<Watch> {
+        self.gba_debugger_view_state.watches().to_vec()
+    }
+
+    pub fn set_gba_watches(&mut self, watches: Vec<Watch>) {
+        self.gba_debugger_view_state.set_watches(watches);
     }
 
     /// Updates the breakpoint list used by the debugger UI.
@@ -867,6 +913,7 @@ impl GlBackend {
         } else {
             None
         };
+        let gba_debugger_snapshot = self.gba_debugger_snapshot.take().filter(|_| show_debugger);
         let cropped_w = self.tex_w;
         let cropped_h = self.tex_h;
 
@@ -908,6 +955,11 @@ impl GlBackend {
         let gb_hexdump_ui_state = &mut self.gb_hexdump_ui_state;
         let gb_watchlist_ui_state = &mut self.gb_watchlist_ui_state;
         let mut gb_debugger_action = None;
+        let gba_debugger_alpha = self.gba_debugger_alpha;
+        let gba_breakpoints = &self.gba_breakpoints;
+        let gba_view_state = &mut self.gba_debugger_view_state;
+        let gba_ui_state = &mut self.gba_debugger_ui_state;
+        let mut gba_debugger_action = None;
         let egui_paint_data =
             self.egui_renderer
                 .run(egui_frame_input, &mut self.egui_input, |ui| {
@@ -967,6 +1019,16 @@ impl GlBackend {
                             gb_bp_add_state,
                             gb_hexdump_ui_state,
                             gb_watchlist_ui_state,
+                        ));
+                    }
+                    if let Some(snapshot) = gba_debugger_snapshot.as_ref() {
+                        gba_debugger_action = Some(gba_debugger_ui::render(
+                            ui,
+                            snapshot,
+                            gba_debugger_alpha,
+                            gba_breakpoints,
+                            gba_view_state,
+                            gba_ui_state,
                         ));
                     }
                 });
@@ -1041,6 +1103,16 @@ impl GlBackend {
                 self.gb_debugger_alpha = (self.gb_debugger_alpha - 0.1).max(0.1);
             }
             self.last_gb_action = gb_action;
+        }
+
+        if let Some(gba_action) = gba_debugger_action {
+            if gba_action.increase_opacity {
+                self.gba_debugger_alpha = (self.gba_debugger_alpha + 0.1).min(1.0);
+            }
+            if gba_action.decrease_opacity {
+                self.gba_debugger_alpha = (self.gba_debugger_alpha - 0.1).max(0.1);
+            }
+            self.last_gba_action = gba_action;
         }
 
         self.render_target.swap_buffers();
