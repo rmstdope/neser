@@ -53,7 +53,8 @@ impl GbWebDebugger {
         gb.with_debugger(&mut self.controller, GbDebuggerCommand::Open);
     }
 
-    /// Close the debugger and let the game run on.
+    /// Close the debugger and let the game run on, also from a step over or run-to still on its
+    /// way: its stop is dropped.
     pub fn continue_run(&mut self, gb: &mut GameBoy) {
         gb.with_debugger(&mut self.controller, GbDebuggerCommand::Continue);
     }
@@ -467,6 +468,70 @@ mod tests {
                 .is_empty(),
             "the run-to leaves no breakpoint behind"
         );
+    }
+
+    #[test]
+    fn continuing_during_a_step_over_lets_the_game_run_on() {
+        let mut gb = loop_game();
+        let mut debugger = GbWebDebugger::new();
+        stop_at(&mut debugger, &mut gb, CALL_AT);
+        debugger.step_over(&mut gb);
+        debugger.continue_run(&mut gb);
+        for _ in 0..5 {
+            debugger.run_frame(&mut gb);
+        }
+        assert!(!debugger.is_open(), "the step over's stop was dropped");
+    }
+
+    #[test]
+    fn continuing_during_a_run_to_lets_the_game_run_on() {
+        let mut gb = loop_game();
+        let mut debugger = GbWebDebugger::new();
+        stop_at(&mut debugger, &mut gb, LOOP_START);
+        debugger.run_to_next_frame(&mut gb);
+        debugger.continue_run(&mut gb);
+        for _ in 0..5 {
+            debugger.run_frame(&mut gb);
+        }
+        assert!(!debugger.is_open());
+        assert_eq!(
+            debugger.saved_breakpoints(),
+            "",
+            "no hidden FRM= left in the list"
+        );
+    }
+
+    #[test]
+    fn run_to_vblank_stops_as_the_interrupt_is_about_to_be_taken() {
+        // 0150: LD A,1; LDH ($FF),A; EI; JR self      0040: RETI
+        let mut rom = loop_rom(0x00, &[0x3E, 0x01, 0xE0, 0xFF, 0xFB, 0x18, 0xFE]);
+        rom[0x0040] = 0xD9;
+        let mut gb = game(&rom);
+        let mut debugger = GbWebDebugger::new();
+        stop_at(&mut debugger, &mut gb, 0x0155);
+        debugger.run_to_interrupt(&mut gb, GbInterruptKind::VBlank);
+        assert!(!debugger.is_open());
+        run_until_stopped(&mut debugger, &mut gb);
+        let regs = snapshot(&mut debugger, &gb)["regs"].clone();
+        let (ie, if_reg) = (regs["ie"].as_u64().unwrap(), regs["if"].as_u64().unwrap());
+        assert_eq!(ie & if_reg & 0x01, 0x01, "VBlank is pending and enabled");
+        assert_eq!(regs["ime"], true);
+        assert_eq!(regs["pc"], 0x0155, "the handler has not been entered yet");
+        assert_eq!(
+            debugger.saved_breakpoints(),
+            "",
+            "the run-to leaves no breakpoint behind"
+        );
+    }
+
+    #[test]
+    fn only_switched_on_breakpoints_slow_the_game_down() {
+        let mut debugger = GbWebDebugger::new();
+        debugger.add_breakpoint("pc", "0150");
+        debugger.set_breakpoint_enabled(0, false);
+        assert!(!debugger.controller.has_armed_breakpoints());
+        debugger.set_breakpoint_enabled(0, true);
+        assert!(debugger.controller.has_armed_breakpoints());
     }
 
     #[test]

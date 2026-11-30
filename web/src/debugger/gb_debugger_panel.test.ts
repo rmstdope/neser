@@ -13,7 +13,6 @@ import {
     gbRegionStart,
     gbRegisterLines,
     newGbPanelUi,
-    parseGbAddress,
     stepGbMemoryBase,
 } from "./gb_debugger_panel";
 
@@ -111,16 +110,6 @@ describe("memory regions", () => {
 
     it("the view starts at C000", () => {
         expect(newGbPanelUi({ breakpoints: true, memory: true }).memoryBase).toBe(0xc000);
-    });
-});
-
-describe("addresses typed", () => {
-    it("take one to four hex digits, rounded to the row for memory", () => {
-        expect(parseGbAddress("c000")).toBe(0xc000);
-        expect(parseGbAddress(" 0xFF44 ")).toBe(0xff44);
-        expect(parseGbAddress("")).toBeNull();
-        expect(parseGbAddress("10000")).toBeNull();
-        expect(parseGbAddress("xyz")).toBeNull();
     });
 });
 

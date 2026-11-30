@@ -85,10 +85,13 @@ impl GbDebuggerController {
         &mut self.view_state
     }
 
-    /// Whether anything can stop a running game: a breakpoint in the list, switched on or off,
-    /// or the hidden one a step over or run-to left. Without one, the game may run unchecked.
+    /// Whether anything can stop a running game: a switched-on breakpoint, or the hidden one a
+    /// step over or run-to left. Without one, the game may run unchecked. A breakpoint is switched
+    /// on only while the game is held, and Continue then sets where cycle and frame breakpoints
+    /// count from, so the unchecked frames before it lose nothing.
     pub fn has_armed_breakpoints(&self) -> bool {
-        !self.core.breakpoints().is_empty() || self.core.temporary_breakpoint.is_some()
+        self.core.breakpoints().iter().any(|bp| bp.enabled)
+            || self.core.temporary_breakpoint.is_some()
     }
 
     // ── Debugger open/close ────────────────────────────────────────────
@@ -104,6 +107,14 @@ impl GbDebuggerController {
         gb.set_cpu_trace_enabled(true);
         self.core.paused = true;
         self.core.debugger_open = true;
+    }
+
+    /// Forget the stop a step over or run-to still on its way has left, so the game runs freely.
+    fn drop_pending_stops(&mut self) {
+        self.clear_temporary_breakpoint();
+        if let Some(kind) = self.run_to_breakpoint.take() {
+            self.core.breakpoints_mut().remove_first_matching(&kind);
+        }
     }
 
     /// Close the debugger and resume emulation.
@@ -137,11 +148,15 @@ impl GbDebuggerController {
         }
     }
 
-    /// Carry out `command`. A run-to lets the game run on until it stops there.
+    /// Carry out `command`. A run-to lets the game run on until it stops there; Continue lets it
+    /// run on freely, dropping a step over's or run-to's stop still on its way.
     pub fn apply_command<B: GbBus>(&mut self, gb: &mut Gb<B>, command: GbDebuggerCommand) {
         match command {
             GbDebuggerCommand::Open => self.enter_debugger(gb),
-            GbDebuggerCommand::Continue => self.continue_from_debugger(gb),
+            GbDebuggerCommand::Continue => {
+                self.drop_pending_stops();
+                self.continue_from_debugger(gb);
+            }
             GbDebuggerCommand::StepInto => self.step_into(gb),
             GbDebuggerCommand::StepOver => self.step_over(gb),
             GbDebuggerCommand::RunToNextFrame => {

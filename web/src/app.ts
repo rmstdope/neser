@@ -143,7 +143,6 @@ import {
     buildGbDebuggerPanelHtml,
     gbRegionStart,
     newGbPanelUi,
-    parseGbAddress,
     stepGbMemoryBase,
 } from "./debugger/gb_debugger_panel";
 import {
@@ -2614,7 +2613,8 @@ function debuggerToggle() {
     if (refusedWhilePlaying()) return;
     const core = debuggerCore();
     if (!core || !running) return;
-    // A Game Boy panel left open over a step over or run-to still in flight closes too.
+    // A Game Boy panel left open over a step over or run-to still on its way closes too, and the
+    // game runs on freely: Continue drops the stop it was heading for.
     if (core.is_debugger_open() || debuggerPanelShown()) {
         debuggerClose();
     } else {
@@ -2864,7 +2864,7 @@ function wireGbDebuggerPanel(gb: WasmGb) {
         const index = Number(box.id.slice("dbg-gb-watch-addr-".length));
         box.addEventListener("input", () => gbPanelUi.watchRowDrafts.set(index, box.value));
         onEnter(box.id, held(() => {
-            const address = parseGbAddress(box.value);
+            const address = parseWatchAddressInput(box.value);
             if (address === null) {
                 gbPanelUi.watchRowErrors.add(index);
             } else {
@@ -2889,7 +2889,7 @@ function wireGbDebuggerPanel(gb: WasmGb) {
     });
     onTyping("dbg-gb-watch-add-input", (text) => { gbPanelUi.watchAddDraft = text; });
     const addWatch = held(() => {
-        const address = parseGbAddress(gbPanelUi.watchAddDraft);
+        const address = parseWatchAddressInput(gbPanelUi.watchAddDraft);
         if (address === null) {
             gbPanelUi.watchAddError = true;
         } else {
@@ -2914,7 +2914,7 @@ function wireGbDebuggerPanel(gb: WasmGb) {
         showMemoryAt(gbRegionStart((event.target as HTMLSelectElement).value)));
     onTyping("dbg-gb-mem-addr", (text) => { gbPanelUi.memoryDraft = text; });
     const goToAddress = () => {
-        const address = parseGbAddress(gbPanelUi.memoryDraft ?? "");
+        const address = parseWatchAddressInput(gbPanelUi.memoryDraft ?? "");
         if (gbPanelUi.memoryDraft === null) return;
         if (address === null) {
             gbPanelUi.memoryError = true;
@@ -4358,8 +4358,8 @@ async function handleKeyDown(event: KeyboardEvent) {
         return;
     }
 
-    // The game's keys wait while the debugger holds it.
-    if (debuggerCore()?.is_debugger_open()) {
+    // The game's keys wait while the debugger holds it or its panel is open.
+    if (debuggerCore()?.is_debugger_open() || (gbCore() && debuggerPanelShown())) {
         return;
     }
 
@@ -4375,8 +4375,8 @@ function handleKeyUp(event: KeyboardEvent) {
         return;
     }
 
-    // The game's keys wait while the debugger holds it.
-    if (debuggerCore()?.is_debugger_open()) {
+    // The game's keys wait while the debugger holds it or its panel is open.
+    if (debuggerCore()?.is_debugger_open() || (gbCore() && debuggerPanelShown())) {
         return;
     }
 

@@ -137,12 +137,6 @@ export function stepGbMemoryBase(base: number, delta: number): number {
     return Math.min(0xfff0, Math.max(0, base + delta));
 }
 
-/** An address typed as one to four hex digits, `0x` allowed; null for anything else. */
-export function parseGbAddress(text: string): number | null {
-    const trimmed = text.trim().replace(/^0x/i, "");
-    return /^[0-9a-fA-F]{1,4}$/.test(trimmed) ? Number.parseInt(trimmed, 16) : null;
-}
-
 const error = (text: string) => `<span class="debugger-error">${esc(text)}</span>`;
 const button = (id: string, label: string) => `<button class="dbg-btn" id="${id}">${esc(label)}</button>`;
 const title = (text: string) => `<span class="gb-dbg-section-title">${esc(text)}</span>`;

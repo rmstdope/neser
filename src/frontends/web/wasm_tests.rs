@@ -1042,8 +1042,14 @@ fn wasm_gb_debugger_opens_steps_and_reports_its_snapshot() {
     assert!(snap["regs"]["pc"].is_u64());
     assert_eq!(snap["trace"].as_array().map(Vec::len), Some(1));
     assert!(!gb.debugger_breakpoint_add("pc", "zz"));
-    assert!(gb.debugger_breakpoint_add("pc", "0100"));
     assert_eq!(snap["breakpoints"], serde_json::json!([]));
+    assert!(gb.debugger_breakpoint_add("pc", "0100"));
+    let snap: serde_json::Value =
+        serde_json::from_str(&gb.debugger_snapshot_json()).expect("valid JSON");
+    assert_eq!(
+        snap["breakpoints"],
+        serde_json::json!([{"text": "PC=0100", "enabled": true}])
+    );
     assert_eq!(gb.debugger_memory(0xFFFE, 4).len(), 4);
     gb.debugger_continue();
     assert!(!gb.is_debugger_open());
