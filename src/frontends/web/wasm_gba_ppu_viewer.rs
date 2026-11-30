@@ -9,8 +9,8 @@ use crate::gba::debugging::ppu_viewer::{
     SPRITE_COUNT, TileHalf, backgrounds_caption, format_colour_readout, format_frame_label,
     format_layer_info, format_layer_missing, format_layer_off, format_mode, format_sprite_details,
     format_sprite_header, format_tile_readout, has_frames, layer_kind, layer_name, layer_size,
-    palette_colour, palette_name, render_layer, render_sprite_grid, render_tile_half,
-    screen_outline, shown_layer, sprite_on_screen, tile_at, tile_half_size, visible_outline,
+    palette_colour, palette_name, render_layer, render_sprite_grid, render_tile_half, shown_layer,
+    sprite_on_screen, tile_at, tile_half_size, visible_outline,
 };
 use serde_json::json;
 
@@ -170,6 +170,7 @@ pub fn colour_readout(
 mod tests {
     use super::*;
     use crate::gba::debugging::ppu_viewer::colour_rgba;
+    use crate::gba::debugging::ppu_viewer::screen_outline;
     use crate::gba::debugging::ppu_viewer::{format_colour_readout, format_tile_readout};
     use serde_json::Value;
 
