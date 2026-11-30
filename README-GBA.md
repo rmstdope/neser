@@ -104,6 +104,15 @@ It applies to everything the Game Boy Advance shows. F8 switches it while a Game
 Advance game is running (desktop and web). In the web frontend, the "Colors"
 button in the top bar switches it too.
 
+## Debugger
+
+On the desktop, F5 opens the CPU debugger ("GBA CPU/PPU Data") and pauses the game; F5 again, or
+Continue, closes it and the game runs on. F10 steps over (past `BL` and `SWI`) and F11 steps into.
+It shows the ARM/Thumb disassembly and trace (each line tagged `A` or `T`), the registers with every
+mode's banked copies, sized memory watches and any address of the memory map. PC, Cycle, Write and
+Frame breakpoints and the watches are saved beside the game in `<game>.debug` when the app closes,
+and come back the next time it is opened. `neser --debugger path/to/game.gba` starts paused in it.
+
 ## Diagnostics
 
 GBA trace channels are available for emulator diagnostics:
