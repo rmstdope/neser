@@ -8,6 +8,8 @@
 //! runs the plain emulation loop, so a closed debugger costs nothing.
 
 use super::disasm::{disasm_arm, disasm_thumb_with_next};
+use super::persist;
+use super::snapshot::Watch;
 use super::trace::{CpuTrace, TraceEntry};
 use crate::gba::Gba;
 use crate::gba::bus::interrupt::bits as irq_bits;
@@ -105,6 +107,26 @@ impl GbaDebuggerController {
     /// Instructions executed since the debugger last opened.
     pub fn trace(&self) -> &CpuTrace {
         &self.trace
+    }
+
+    // ── The game's .debug file ─────────────────────────────────────────
+
+    /// Read the breakpoints from the `.debug` file beside the game and
+    /// return its watches (none when there is no file).
+    pub fn load_debug_state(&mut self, gba: &Gba) -> Vec<Watch> {
+        let Some((breakpoints, watches)) = gba.debug_path().and_then(|p| persist::load(&p)) else {
+            return Vec::new();
+        };
+        self.breakpoints = breakpoints;
+        watches
+    }
+
+    /// Write the breakpoints and `watches` to the `.debug` file beside the
+    /// game, or remove it when both are empty.
+    pub fn save_debug_state(&self, gba: &Gba, watches: &[Watch]) {
+        if let Some(path) = gba.debug_path() {
+            persist::save(&path, &self.breakpoints, watches);
+        }
     }
 
     // ── Open and close ─────────────────────────────────────────────────
@@ -369,6 +391,7 @@ fn call_return_address(gba: &mut Gba) -> Option<u32> {
 mod tests {
     use super::*;
     use crate::gba::cpu::registers::FLAG_I;
+    use crate::platform::emulator::Emulator;
 
     use crate::gba::debugging::test_support::{CODE, LOOP, MOV_R0_0, gba_running_thumb};
 
@@ -669,6 +692,29 @@ mod tests {
             },
         );
         assert_eq!(dbg.breakpoints().len(), 1);
+    }
+
+    #[test]
+    fn breakpoints_and_watches_come_back_when_the_game_is_opened_again() {
+        use crate::gba::debugging::snapshot::{Watch, WatchSize};
+        let dir = tempfile::tempdir().unwrap();
+        let rom_path = dir.path().join("game.gba");
+        let rom = crate::gba::debugging::test_support::minimal_rom();
+        let watches = vec![Watch {
+            address: 0x0300_0000,
+            size: WatchSize::Word,
+        }];
+
+        let mut gba = gba_running_thumb(&[LOOP]);
+        gba.load_rom(&rom, rom_path.to_str().unwrap()).unwrap();
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(0x0800_0124));
+        dbg.save_debug_state(&gba, &watches);
+        assert!(dir.path().join("game.debug").exists());
+
+        let mut reopened = GbaDebuggerController::new(false);
+        assert_eq!(reopened.load_debug_state(&gba), watches);
+        assert_eq!(reopened.breakpoints(), dbg.breakpoints());
     }
 
     #[test]

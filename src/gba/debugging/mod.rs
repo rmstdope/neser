@@ -14,6 +14,7 @@
 
 pub mod controller;
 pub mod disasm;
+pub mod persist;
 pub mod snapshot;
 #[cfg(test)]
 pub(crate) mod test_support;
