@@ -7,7 +7,7 @@
 use super::GbDebuggerSnapshot;
 use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList};
 
-const DEBUGGER_OUTER_MARGIN: f32 = 10.0;
+pub(crate) const DEBUGGER_OUTER_MARGIN: f32 = 10.0;
 pub(crate) const DEBUGGER_UI_FONT_SCALE: f32 = 0.85;
 const CODE_VIEW_LONGEST_LINE_CHARS: f32 = 28.0;
 const CODE_VIEW_PREFIX_CHARS: f32 = 15.0;
@@ -23,17 +23,17 @@ fn debugger_ui_font_scale() -> f32 {
 }
 
 #[cfg(feature = "native")]
-fn apply_debugger_ui_font_scale(ui: &mut egui::Ui) {
+pub(crate) fn apply_debugger_ui_font_scale(ui: &mut egui::Ui) {
     ui.style_mut().override_font_id = Some(debugger_font_id());
 }
 
 #[cfg(feature = "native")]
-fn debugger_font_id() -> egui::FontId {
+pub(crate) fn debugger_font_id() -> egui::FontId {
     egui::FontId::monospace(debugger_font_size())
 }
 
 #[cfg(feature = "native")]
-fn debugger_window_frame(ui: &egui::Ui, alpha: f32) -> egui::Frame {
+pub(crate) fn debugger_window_frame(ui: &egui::Ui, alpha: f32) -> egui::Frame {
     let fill = ui.visuals().window_fill();
     egui::Frame::window(ui.style()).fill(egui::Color32::from_rgba_unmultiplied(
         fill.r(),
@@ -44,7 +44,7 @@ fn debugger_window_frame(ui: &egui::Ui, alpha: f32) -> egui::Frame {
 }
 
 #[cfg(feature = "native")]
-fn error_text(message: &str) -> egui::RichText {
+pub(crate) fn error_text(message: &str) -> egui::RichText {
     egui::RichText::new(message).color(egui::Color32::from_rgb(255, 102, 102))
 }
 
@@ -203,7 +203,7 @@ fn debugger_font_size() -> f32 {
     13.0 * debugger_ui_font_scale()
 }
 
-fn submit_requested(clicked: bool, enter_pressed: bool) -> bool {
+pub(crate) fn submit_requested(clicked: bool, enter_pressed: bool) -> bool {
     clicked || enter_pressed
 }
 
