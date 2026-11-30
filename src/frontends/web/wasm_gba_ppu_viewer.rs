@@ -6,11 +6,11 @@
 
 use crate::gba::debugging::ppu_viewer::{
     GbaPpuViewerSnapshot, PALETTE_CHOICES, PaletteBank, RgbaImage, SPRITE_CELL, SPRITE_COLUMNS,
-    SPRITE_COUNT, TileHalf, format_colour_readout, format_frame_label, format_layer_info,
-    format_layer_missing, format_layer_off, format_mode, format_sprite_details,
+    SPRITE_COUNT, TileHalf, backgrounds_caption, format_colour_readout, format_frame_label,
+    format_layer_info, format_layer_missing, format_layer_off, format_mode, format_sprite_details,
     format_sprite_header, format_tile_readout, has_frames, layer_kind, layer_name, layer_size,
-    palette_colour, palette_name, render_layer, render_sprite_grid, render_tile_half,
-    screen_outline, shown_layer, sprite_on_screen, tile_at, tile_half_size,
+    palette_colour, palette_name, render_layer, render_sprite_grid, render_tile_half, shown_layer,
+    sprite_on_screen, tile_at, tile_half_size, visible_outline,
 };
 use serde_json::json;
 
@@ -74,7 +74,7 @@ pub fn viewer_json(snap: &GbaPpuViewerSnapshot, choices: &PpuChoices) -> String 
             .collect::<Vec<_>>()
     });
     let outline: Vec<[f32; 4]> = shown
-        .map(|bg| screen_outline(snap, bg))
+        .map(|bg| visible_outline(snap, bg, c.frame))
         .unwrap_or_default()
         .into_iter()
         .map(|[a, b]| [a.0, a.1, b.0, b.1])
@@ -103,6 +103,7 @@ pub fn viewer_json(snap: &GbaPpuViewerSnapshot, choices: &PpuChoices) -> String 
         "layer_info": shown.and_then(|bg| format_layer_info(snap, bg)),
         "layer_size": shown.and_then(|bg| layer_size(snap, bg)).map(|(w, h)| [w, h]),
         "outline": outline,
+        "caption": backgrounds_caption(snap, shown.unwrap_or(0), c.frame),
         "palette_name": palette_name(c.palette),
         "tiles_sizes": tiles_sizes,
         "sprite_cell": SPRITE_CELL,
@@ -169,6 +170,7 @@ pub fn colour_readout(
 mod tests {
     use super::*;
     use crate::gba::debugging::ppu_viewer::colour_rgba;
+    use crate::gba::debugging::ppu_viewer::screen_outline;
     use crate::gba::debugging::ppu_viewer::{format_colour_readout, format_tile_readout};
     use serde_json::Value;
 
@@ -233,6 +235,36 @@ mod tests {
         assert_eq!(none["layer"], Value::Null);
         assert_eq!(none["layer_info"], Value::Null);
         assert_eq!(none["outline"], json!([]));
+    }
+
+    #[test]
+    fn the_frame_not_on_screen_has_no_outline_and_says_so() {
+        let mut snap = mode(0x0404); // mode 4, frame 0 shown
+        snap.bg_affine[0].pa = 0x100;
+        snap.bg_affine[0].pd = 0x100;
+        let pick = |frame| PpuChoices {
+            frame,
+            ..Default::default()
+        };
+        let shown = json(&snap, pick(0));
+        assert_ne!(shown["outline"], json!([]));
+        assert_eq!(shown["caption"], "Yellow outline: the part on screen now.");
+        let hidden = json(&snap, pick(1));
+        assert_eq!(hidden["outline"], json!([]));
+        assert_eq!(hidden["caption"], "This frame is not on screen now.");
+        // The game flips frames: the pick stays and the outline follows.
+        snap.dispcnt |= 0x10;
+        assert_eq!(json(&snap, pick(0))["outline"], json!([]));
+        assert_eq!(
+            json(&snap, pick(0))["caption"],
+            "This frame is not on screen now."
+        );
+        assert_ne!(json(&snap, pick(1))["outline"], json!([]));
+        // A mode without frames keeps the caption whatever frame was picked.
+        assert_eq!(
+            json(&mode(0x0100), pick(1))["caption"],
+            "Yellow outline: the part on screen now."
+        );
     }
 
     #[test]

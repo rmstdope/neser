@@ -75,6 +75,7 @@ class FakeCore implements GbaDebuggerCore {
         layer_info: "BG0: 256×256 · 16 colours · priority 0 · scroll X=0 Y=0",
         layer_size: [256, 256],
         outline: [],
+        caption: "Yellow outline: the part on screen now.",
         palette_name: "BG 0",
         tiles_sizes: [[256, 512], [256, 256]],
         sprite_cell: 64,

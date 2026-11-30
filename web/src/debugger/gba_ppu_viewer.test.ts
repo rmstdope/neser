@@ -26,6 +26,7 @@ function gbaPpuInfo(over: Partial<GbaPpuInfo> = {}): GbaPpuInfo {
         layer_info: "BG0: 256×256 · 16 colours · priority 0 · scroll X=0 Y=0",
         layer_size: [256, 256],
         outline: [[0, 0, 240, 0], [240, 0, 240, 160], [240, 160, 0, 160], [0, 160, 0, 0]],
+        caption: "Yellow outline: the part on screen now.",
         palette_name: "BG 0",
         tiles_sizes: [[256, 512], [256, 256]],
         sprite_cell: 64,
@@ -140,6 +141,18 @@ describe("the Backgrounds tab", () => {
         );
         expect(texts(root, ".gppu-frames > *")).toEqual(["Frame:", "0 (on screen)", "1"]);
         expect(one(root, "#gppu-frame-1").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("shows the core's line in the caption's place, with no outline, on the frame not on screen", () => {
+        const root = render(
+            gbaPpuInfo({
+                mode_label: "· Mode 4", layer: 2, frames: ["0 (on screen)", "1"],
+                layer_size: [240, 160], outline: [], caption: "This frame is not on screen now.",
+            }),
+            { tab: "backgrounds", frame: 1 },
+        );
+        expect(one(root, ".gppu-outline").querySelectorAll("line")).toHaveLength(0);
+        expect(texts(root, ".gppu-caption")).toEqual(["This frame is not on screen now."]);
     });
 
     it("has only the greyed buttons and the mode where the mode has no layer", () => {
