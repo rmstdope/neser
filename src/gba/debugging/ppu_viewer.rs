@@ -894,6 +894,66 @@ pub fn render_sprite_cell(snap: &GbaPpuViewerSnapshot, index: usize, cell: usize
     image
 }
 
+/// The two grids on the Palettes tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteBank {
+    Backgrounds,
+    Sprites,
+}
+
+impl PaletteBank {
+    pub fn name(self) -> &'static str {
+        match self {
+            PaletteBank::Backgrounds => "Backgrounds",
+            PaletteBank::Sprites => "Sprites",
+        }
+    }
+
+    fn base(self) -> usize {
+        match self {
+            PaletteBank::Backgrounds => 0,
+            PaletteBank::Sprites => 256,
+        }
+    }
+}
+
+fn palette_value(
+    snap: &GbaPpuViewerSnapshot,
+    bank: PaletteBank,
+    palette: usize,
+    colour: usize,
+) -> u16 {
+    snap.pram16(bank.base() + palette * 16 + colour)
+}
+
+/// A square on the Palettes tab.
+pub fn palette_colour(
+    snap: &GbaPpuViewerSnapshot,
+    bank: PaletteBank,
+    palette: usize,
+    colour: usize,
+) -> [u8; 4] {
+    colour_rgba(palette_value(snap, bank, palette, colour))
+}
+
+/// The Palettes tab's read-out line for the square under the mouse.
+pub fn format_colour_readout(
+    snap: &GbaPpuViewerSnapshot,
+    at: Option<(PaletteBank, usize, usize)>,
+) -> String {
+    let Some((bank, palette, colour)) = at else {
+        return "Point at a colour to read its value.".to_string();
+    };
+    let v = palette_value(snap, bank, palette, colour);
+    format!(
+        "{} palette {palette}, colour {colour} · {v:04X} · R={} G={} B={}",
+        bank.name(),
+        v & 0x1F,
+        (v >> 5) & 0x1F,
+        (v >> 10) & 0x1F
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1621,5 +1681,37 @@ mod sprite_tests {
         let hidden = render_sprite_cell(&snap, 40, 64);
         assert_eq!(pixel(&hidden, 10, 10), HIDDEN_SPRITE_RGBA);
         assert_eq!(pixel(&hidden, 63, 63), HIDDEN_SPRITE_RGBA);
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    #[test]
+    fn colour_readout_names_palette_index_value_and_channels() {
+        let mut snap = GbaPpuViewerSnapshot::default();
+        let at = (2 * 16 + 5) * 2;
+        snap.pram[at..at + 2].copy_from_slice(&0x7FE0u16.to_le_bytes());
+        let at = 0x200 + (15 * 16 + 1) * 2;
+        snap.pram[at..at + 2].copy_from_slice(&0x001Fu16.to_le_bytes());
+        assert_eq!(
+            format_colour_readout(&snap, Some((PaletteBank::Backgrounds, 2, 5))),
+            "Backgrounds palette 2, colour 5 · 7FE0 · R=0 G=31 B=31"
+        );
+        assert_eq!(
+            format_colour_readout(&snap, Some((PaletteBank::Sprites, 15, 1))),
+            "Sprites palette 15, colour 1 · 001F · R=31 G=0 B=0"
+        );
+        assert_eq!(
+            format_colour_readout(&snap, None),
+            "Point at a colour to read its value."
+        );
+        assert_eq!(PaletteBank::Backgrounds.name(), "Backgrounds");
+        assert_eq!(PaletteBank::Sprites.name(), "Sprites");
+        assert_eq!(
+            palette_colour(&snap, PaletteBank::Backgrounds, 2, 5),
+            [0, 255, 255, 255]
+        );
     }
 }
