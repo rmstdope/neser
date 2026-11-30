@@ -19,10 +19,10 @@ it("the code column grows only to its longest line and gives way first (nr-k631,
     expect(rule).toMatch(/\bflex\s*:\s*0 1 auto\s*;/);
 });
 
-it("Registers and Memory take every width the code column leaves, but never less than the Registers lines need (nr-k631)", () => {
+it("Registers and Memory take every width the code column leaves, but never less than the Registers lines and a classic scroll bar beside them need (nr-k631)", () => {
     const rule = extractRule(css, ".debugger-regs");
     expect(rule).toMatch(/\bflex\s*:\s*1 1 0\s*;/);
-    expect(rule).toContain("min-width: min(100%, var(--dbg-regs-min))");
+    expect(rule).toContain("min-width: min(100%, calc(var(--dbg-regs-min) + 17px))");
 });
 
 it("docked beside the picture, the panel fills the row and is never narrower than before (nr-k631)", () => {
