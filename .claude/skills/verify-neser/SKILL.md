@@ -84,11 +84,19 @@ origin of your own instead:
    ```
 
    ```js
-   ({ dbs: (await indexedDB.databases()).map((d) => d.name), keys: localStorage.length })
+   { const records = {};
+     for (const { name } of await indexedDB.databases()) {
+       const db = await new Promise((ok, no) => {
+         const r = indexedDB.open(name); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+       for (const store of db.objectStoreNames)
+         records[`${name}/${store}`] = await new Promise((ok) => {
+           const r = db.transaction(store).objectStore(store).count(); r.onsuccess = () => ok(r.result); });
+       db.close(); }
+     ({ records, localStorageKeys: localStorage.length }) }
    ```
 
-   Both must come back empty (the app may recreate a database at start-up; an empty one is fine,
-   one holding records is not: run the clear again).
+   The app recreates its databases at start-up, so names in `records` are expected; every count
+   must be 0, and `localStorageKeys` 0. A count above 0 means a delete was blocked: clear again.
 
    A bead about state that carries between visits (recent games, saves, settings, firmware) builds
    that state on this origin during the look. Name the port in the report: "verified on
@@ -146,8 +154,9 @@ on.
 **The rest of the navigator's browser.** Mute the game (`#mute`) right after the first load, so it
 does not play through their speakers, and unmute only for a sound check you hand them. Go
 fullscreen (the button, Ctrl+F) only in a window that is yours: it takes over the whole window. A
-look that exports something (a recording, a save) downloads into their Downloads folder; note each
-file's name and delete it when the look is over.
+look that exports something (a recording, a save) downloads into their Downloads folder; note the
+exact path each download produced (Chrome names a clash `name (1).ext`, so the name the app
+suggested may be a file of theirs) and delete only those paths when the look is over.
 
 To send game input, focus the canvas with `document.getElementById("screen").focus()` and press
 keys through the Chrome integration; the bindings for each console are in the app's own *Keys and
@@ -179,9 +188,9 @@ siblings in the same suite folder (for instance the rest of
 `roms/gb/automated_tests/mts-20240926-1737-443f6e1`) and screenshot each result. For a sibling that
 fails, find out whether it failed before: `git worktree add --detach <scratchpad>/parent <bead's
 commit>^`, then a headless capture there (below) of the ROM by its path in the psylocke tree, so
-the parent needs no submodules. Its cold release build takes minutes; sharing the psylocke tree's
-`CARGO_TARGET_DIR=.cerebro/worktrees/psylocke/target` avoids most of it. `git worktree remove` it
-afterwards. Failing now and passing at the parent is a regression this bead caused; failing at both
+the parent needs no submodules. It builds in its own target directory, a cold release build of
+several minutes: accept that cost rather than sharing psylocke's, whose binary a desktop hand-off
+may be running. `git worktree remove` it afterwards. Failing now and passing at the parent is a regression this bead caused; failing at both
 is a follow-up.
 
 ## The desktop
