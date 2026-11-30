@@ -418,6 +418,216 @@ pub fn format_tile_readout(tile: Option<TileRef>) -> String {
     }
 }
 
+/// "BG0" … "BG3".
+pub fn layer_name(bg: usize) -> String {
+    format!("BG{bg}")
+}
+
+/// The mode beside the layer buttons.
+pub fn format_mode(mode: u8) -> String {
+    format!("· Mode {mode}")
+}
+
+/// The orange note over a layer the game has turned off.
+pub fn format_layer_off(bg: usize) -> String {
+    format!("BG{bg} is turned off: not on screen.")
+}
+
+/// Hovering a greyed layer button.
+pub fn format_layer_missing(mode: u8, bg: usize) -> String {
+    format!("Mode {mode} has no BG{bg}")
+}
+
+/// Modes 4 and 5 have two bitmap frames.
+pub fn has_frames(mode: u8) -> bool {
+    matches!(mode, 4 | 5)
+}
+
+/// A Frame button: "0", or "0 (on screen)" for the frame shown.
+pub fn format_frame_label(frame: u8, on_screen: u8) -> String {
+    if frame == on_screen {
+        format!("{frame} (on screen)")
+    } else {
+        frame.to_string()
+    }
+}
+
+pub const OUTLINE_CAPTION: &str = "Yellow outline: the part on screen now.";
+
+const SCREEN_W: usize = 240;
+const SCREEN_H: usize = 160;
+/// Where frame 1 of a mode 4 or 5 bitmap starts.
+const FRAME_1: usize = 0xA000;
+
+/// BGnCNT's fields (GBATek "LCD I/O BG Control").
+#[derive(Debug, Clone, Copy)]
+struct BgControl {
+    priority: u16,
+    char_base: usize,
+    colours_256: bool,
+    screen_base: usize,
+    wraps: bool,
+    size: usize,
+}
+
+impl BgControl {
+    fn of(cnt: u16) -> Self {
+        Self {
+            priority: cnt & 3,
+            char_base: ((cnt >> 2) & 3) as usize * BLOCK_BYTES,
+            colours_256: cnt & 0x80 != 0,
+            screen_base: ((cnt >> 8) & 0x1F) as usize * 0x800,
+            wraps: cnt & 0x2000 != 0,
+            size: (cnt >> 14) as usize,
+        }
+    }
+
+    fn text_size(self) -> (usize, usize) {
+        [(256, 256), (512, 256), (256, 512), (512, 512)][self.size]
+    }
+
+    fn affine_size(self) -> usize {
+        128 << self.size
+    }
+}
+
+/// The width and height of a layer's map, or of BG2's bitmap.
+pub fn layer_size(snap: &GbaPpuViewerSnapshot, bg: usize) -> Option<(usize, usize)> {
+    let ctl = BgControl::of(snap.bg_cnt[bg]);
+    Some(match layer_kind(snap.mode(), bg)? {
+        LayerKind::Text => ctl.text_size(),
+        LayerKind::Affine => (ctl.affine_size(), ctl.affine_size()),
+        LayerKind::Bitmap if snap.mode() == 5 => (160, 128),
+        LayerKind::Bitmap => (SCREEN_W, SCREEN_H),
+    })
+}
+
+/// The colour of a background tile pixel: `palette` is the 16-colour
+/// palette (ignored at 256 colours); colour 0 is the backdrop.
+fn bg_tile_colour(
+    snap: &GbaPpuViewerSnapshot,
+    tile_offset: usize,
+    colours_256: bool,
+    palette: usize,
+    x: usize,
+    y: usize,
+) -> [u8; 4] {
+    // Background tiles never come from the sprite half of video memory.
+    if tile_offset + tile_bytes(colours_256) > OBJ_VRAM {
+        return backdrop(snap);
+    }
+    match tile_pixel(snap, tile_offset, colours_256, x, y) {
+        None | Some(0) => backdrop(snap),
+        Some(i) if colours_256 => colour_rgba(snap.pram16(i as usize)),
+        Some(i) => colour_rgba(snap.pram16(palette * 16 + i as usize)),
+    }
+}
+
+/// A layer's whole map, or BG2's bitmap frame `frame` (0 or 1; mode 3 has
+/// only frame 0). `None` where the mode has no such layer.
+pub fn render_layer(snap: &GbaPpuViewerSnapshot, bg: usize, frame: u8) -> Option<RgbaImage> {
+    let kind = layer_kind(snap.mode(), bg)?;
+    let (w, h) = layer_size(snap, bg)?;
+    let ctl = BgControl::of(snap.bg_cnt[bg]);
+    let mut image = RgbaImage::new(w, h);
+    match kind {
+        LayerKind::Text => {
+            let bytes = tile_bytes(ctl.colours_256);
+            for ty in 0..h / 8 {
+                for tx in 0..w / 8 {
+                    let block = tx / 32 + (ty / 32) * (w / 256);
+                    let at = ctl.screen_base + block * 0x800 + ((ty % 32) * 32 + tx % 32) * 2;
+                    let entry = snap.vram16(at).unwrap_or(0);
+                    let tile = (entry & 0x3FF) as usize;
+                    let (hflip, vflip) = (entry & 0x400 != 0, entry & 0x800 != 0);
+                    let palette = (entry >> 12) as usize;
+                    for y in 0..8 {
+                        for x in 0..8 {
+                            let sx = if hflip { 7 - x } else { x };
+                            let sy = if vflip { 7 - y } else { y };
+                            let rgba = bg_tile_colour(
+                                snap,
+                                ctl.char_base + tile * bytes,
+                                ctl.colours_256,
+                                palette,
+                                sx,
+                                sy,
+                            );
+                            image.put(tx * 8 + x, ty * 8 + y, rgba);
+                        }
+                    }
+                }
+            }
+        }
+        LayerKind::Affine => {
+            let row = w / 8;
+            for ty in 0..h / 8 {
+                for tx in 0..row {
+                    let tile = snap.vram8(ctl.screen_base + ty * row + tx).unwrap_or(0) as usize;
+                    for y in 0..8 {
+                        for x in 0..8 {
+                            let rgba =
+                                bg_tile_colour(snap, ctl.char_base + tile * 64, true, 0, x, y);
+                            image.put(tx * 8 + x, ty * 8 + y, rgba);
+                        }
+                    }
+                }
+            }
+        }
+        LayerKind::Bitmap => {
+            let mode = snap.mode();
+            let base = if has_frames(mode) && frame == 1 {
+                FRAME_1
+            } else {
+                0
+            };
+            for y in 0..h {
+                for x in 0..w {
+                    let rgba = if mode == 4 {
+                        match snap.vram8(base + y * w + x).unwrap_or(0) {
+                            0 => backdrop(snap),
+                            i => colour_rgba(snap.pram16(i as usize)),
+                        }
+                    } else {
+                        colour_rgba(snap.vram16(base + (y * w + x) * 2).unwrap_or(0))
+                    };
+                    image.put(x, y, rgba);
+                }
+            }
+        }
+    }
+    Some(image)
+}
+
+/// The info line under the layer buttons, or `None` where the mode has no
+/// such layer.
+pub fn format_layer_info(snap: &GbaPpuViewerSnapshot, bg: usize) -> Option<String> {
+    let kind = layer_kind(snap.mode(), bg)?;
+    let (w, h) = layer_size(snap, bg)?;
+    let ctl = BgControl::of(snap.bg_cnt[bg]);
+    Some(match kind {
+        LayerKind::Text => {
+            let colours = if ctl.colours_256 { 256 } else { 16 };
+            let (x, y) = snap.bg_scroll[bg];
+            format!(
+                "BG{bg}: {w}×{h} · {colours} colours · priority {} · scroll X={x} Y={y}",
+                ctl.priority
+            )
+        }
+        LayerKind::Affine => {
+            let wrap = if ctl.wraps { "wraps" } else { "doesn't wrap" };
+            format!(
+                "BG{bg}: {w}×{h} · rotated/scaled · priority {} · {wrap}",
+                ctl.priority
+            )
+        }
+        LayerKind::Bitmap => {
+            let colours = if snap.mode() == 4 { 256 } else { 32768 };
+            format!("BG{bg}: bitmap {w}×{h} · {colours} colours")
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,5 +877,193 @@ mod tiles_tests {
             Tab::ALL.map(Tab::name),
             ["Tiles", "Backgrounds", "Sprites", "Palettes"]
         );
+    }
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    fn set_colour(snap: &mut GbaPpuViewerSnapshot, index: usize, colour: u16) {
+        snap.pram[index * 2..index * 2 + 2].copy_from_slice(&colour.to_le_bytes());
+    }
+
+    fn set16(snap: &mut GbaPpuViewerSnapshot, offset: usize, value: u16) {
+        snap.vram[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn pixel(image: &RgbaImage, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * image.width + x) * 4;
+        image.pixels[i..i + 4].try_into().unwrap()
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    /// Mode 0 with BG1 at 512×256, 16 colours, tiles at block 1, map at
+    /// screenblock 8; tile 3 has its top-left pixel set to colour 5.
+    fn text_snapshot() -> GbaPpuViewerSnapshot {
+        let mut snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0200,
+            ..Default::default()
+        };
+        snap.bg_cnt[1] = 0x4000 | (8 << 8) | (1 << 2) | 1; // 512×256, SB 8, CB 1, priority 1
+        snap.bg_scroll[1] = (120, 0);
+        set_colour(&mut snap, 0, 0x7C00);
+        set_colour(&mut snap, 2 * 16 + 5, 0x001F);
+        snap.vram[0x4000 + 3 * 32] = 0x05;
+        snap
+    }
+
+    #[test]
+    fn a_text_map_reads_its_screenblocks_in_order() {
+        let mut snap = text_snapshot();
+        // Map (33, 1) is in the second screenblock: tile 3, palette 2, H-flipped.
+        set16(
+            &mut snap,
+            0x4000 + 0x800 + (32 + 1) * 2,
+            3 | (1 << 10) | (2 << 12),
+        );
+        // Map (0, 0): tile 3, palette 2, V-flipped.
+        set16(&mut snap, 0x4000, 3 | (1 << 11) | (2 << 12));
+
+        let image = render_layer(&snap, 1, 0).expect("mode 0 has BG1");
+        assert_eq!((image.width, image.height), (512, 256));
+        assert_eq!(
+            pixel(&image, 33 * 8 + 7, 8),
+            RED,
+            "H flip moves pixel 0 to 7"
+        );
+        assert_eq!(pixel(&image, 33 * 8, 8), BLUE);
+        assert_eq!(pixel(&image, 0, 7), RED, "V flip moves row 0 to 7");
+        assert_eq!(pixel(&image, 0, 0), BLUE);
+    }
+
+    #[test]
+    fn a_tall_text_map_puts_the_second_screenblock_below() {
+        let mut snap = text_snapshot();
+        snap.bg_cnt[1] = 0x8000 | (8 << 8) | (1 << 2); // 256×512
+        set16(&mut snap, 0x4000 + 0x800, 3 | (2 << 12)); // SB 9, entry (0, 0)
+        let image = render_layer(&snap, 1, 0).unwrap();
+        assert_eq!((image.width, image.height), (256, 512));
+        assert_eq!(pixel(&image, 0, 256), RED);
+    }
+
+    #[test]
+    fn a_256_colour_text_map_uses_the_whole_palette() {
+        let mut snap = text_snapshot();
+        snap.bg_cnt[1] |= 0x80;
+        set_colour(&mut snap, 9, 0x03E0);
+        snap.vram[0x4000 + 2 * 64] = 9; // 8bpp tile 2, pixel 0
+        set16(&mut snap, 0x4000, 2);
+        let image = render_layer(&snap, 1, 0).unwrap();
+        assert_eq!(pixel(&image, 0, 0), GREEN);
+    }
+
+    #[test]
+    fn text_tiles_past_background_memory_are_backdrop() {
+        let mut snap = text_snapshot();
+        snap.bg_cnt[1] = (8 << 8) | (3 << 2); // CB 3: tile 512 is at 06010000
+        snap.vram[0x10000] = 0x05;
+        set16(&mut snap, 0x4000, 512 | (2 << 12));
+        let image = render_layer(&snap, 1, 0).unwrap();
+        assert_eq!(pixel(&image, 0, 0), BLUE);
+    }
+
+    #[test]
+    fn an_affine_map_has_one_byte_per_tile_and_256_colours() {
+        let mut snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0401, // mode 1, BG2 on
+            ..Default::default()
+        };
+        snap.bg_cnt[2] = 0x8000 | (16 << 8) | (1 << 2); // 512×512, SB 16, CB 1
+        set_colour(&mut snap, 9, 0x03E0);
+        snap.vram[0x4000 + 7 * 64 + 8 + 2] = 9; // tile 7, pixel (2, 1)
+        snap.vram[16 * 0x800 + 64 + 1] = 7; // map (1, 1) of 64 tiles a row
+        let image = render_layer(&snap, 2, 0).unwrap();
+        assert_eq!((image.width, image.height), (512, 512));
+        assert_eq!(pixel(&image, 8 + 2, 8 + 1), GREEN);
+    }
+
+    #[test]
+    fn bitmap_modes_draw_the_chosen_frame() {
+        let mut snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0403, // mode 3
+            ..Default::default()
+        };
+        set16(&mut snap, (2 * 240 + 3) * 2, 0x001F);
+        let image = render_layer(&snap, 2, 1).unwrap();
+        assert_eq!((image.width, image.height), (240, 160));
+        assert_eq!(pixel(&image, 3, 2), RED, "mode 3 has one frame");
+
+        snap.dispcnt = 0x0404; // mode 4
+        set_colour(&mut snap, 6, 0x03E0);
+        snap.vram[0xA000 + 240 + 4] = 6;
+        assert_eq!(pixel(&render_layer(&snap, 2, 1).unwrap(), 4, 1), GREEN);
+        assert_ne!(pixel(&render_layer(&snap, 2, 0).unwrap(), 4, 1), GREEN);
+
+        snap.dispcnt = 0x0405; // mode 5
+        set16(&mut snap, 0xA000 + (160 + 5) * 2, 0x7C00);
+        let image = render_layer(&snap, 2, 1).unwrap();
+        assert_eq!((image.width, image.height), (160, 128));
+        assert_eq!(pixel(&image, 5, 1), BLUE);
+    }
+
+    #[test]
+    fn a_layer_the_mode_lacks_has_no_picture() {
+        let snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0001,
+            ..Default::default()
+        };
+        assert!(render_layer(&snap, 3, 0).is_none());
+    }
+
+    #[test]
+    fn layer_info_lines() {
+        let mut snap = text_snapshot();
+        assert_eq!(
+            format_layer_info(&snap, 1).unwrap(),
+            "BG1: 512×256 · 16 colours · priority 1 · scroll X=120 Y=0"
+        );
+        snap.bg_cnt[1] |= 0x80;
+        assert_eq!(
+            format_layer_info(&snap, 1).unwrap(),
+            "BG1: 512×256 · 256 colours · priority 1 · scroll X=120 Y=0"
+        );
+        snap.dispcnt = 0x0001;
+        snap.bg_cnt[2] = 0x8000 | 0x2000;
+        assert_eq!(
+            format_layer_info(&snap, 2).unwrap(),
+            "BG2: 512×512 · rotated/scaled · priority 0 · wraps"
+        );
+        snap.bg_cnt[2] = 0x4003;
+        assert_eq!(
+            format_layer_info(&snap, 2).unwrap(),
+            "BG2: 256×256 · rotated/scaled · priority 3 · doesn't wrap"
+        );
+        assert_eq!(format_layer_info(&snap, 3), None);
+        for (mode, words) in [
+            (3, "BG2: bitmap 240×160 · 32768 colours"),
+            (4, "BG2: bitmap 240×160 · 256 colours"),
+            (5, "BG2: bitmap 160×128 · 32768 colours"),
+        ] {
+            snap.dispcnt = mode;
+            assert_eq!(format_layer_info(&snap, 2).unwrap(), words);
+        }
+    }
+
+    #[test]
+    fn backgrounds_tab_words() {
+        assert_eq!(format_mode(0), "· Mode 0");
+        assert_eq!(format_mode(5), "· Mode 5");
+        assert_eq!(format_layer_off(3), "BG3 is turned off: not on screen.");
+        assert_eq!(format_layer_missing(1, 3), "Mode 1 has no BG3");
+        assert_eq!(layer_name(2), "BG2");
+        assert_eq!(format_frame_label(0, 0), "0 (on screen)");
+        assert_eq!(format_frame_label(1, 0), "1");
+        assert_eq!(format_frame_label(1, 1), "1 (on screen)");
+        assert!(!has_frames(3) && has_frames(4) && has_frames(5) && !has_frames(0));
+        assert_eq!(OUTLINE_CAPTION, "Yellow outline: the part on screen now.");
     }
 }
