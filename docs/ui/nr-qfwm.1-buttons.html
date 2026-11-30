@@ -1,0 +1,146 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which buttons go along the top of the panel? · Debugging a Game Boy game in the browser</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{max-width:600px;margin:12px auto;padding:8px 10px;border-radius:14px;background:rgba(9,15,25,.97);border:1px solid rgba(127,176,227,.35);color:#b9dcff;font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;box-sizing:border-box}
+.row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:4px}
+.b{background:rgba(30,50,78,.9);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:2px 7px;border-radius:4px}
+.b.off{opacity:.38}
+.sp{flex:1}
+.t{color:#e6f2ff;border-bottom:1px solid rgba(127,176,227,.25);margin:4px 0 2px;display:block}
+.dim{color:#7d8fa6}
+.cur{color:#e9b65f;font-weight:bold;background:rgba(233,182,95,.18)}
+.in{width:64px;background:rgba(9,15,25,.96);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:1px 4px;border-radius:4px}
+.sel{background:rgba(9,15,25,.96);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:1px 4px;border-radius:4px}
+.err{color:#f2718a;display:block}
+.cols{display:flex;gap:10px}
+.cols>div{flex:1;min-width:0}
+pre{margin:0;font:inherit;white-space:pre;overflow:hidden}
+.hl{outline:2px dashed #e9b65f;outline-offset:3px;border-radius:4px}
+.cap{max-width:600px;margin:4px auto;color:#555;font:13px system-ui}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Debugging a Game Boy game in the browser</div>
+<h1 class="ux-heading">Which buttons go along the top of the panel?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Only what works<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Every desktop button</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — Only what works + PPU Viewer greyed</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Only what works<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Run to next scanline and the PPU Viewer button stay away until they work</p>
+<p class="ux-why">Recommended: A dead button that does nothing when pressed only confuses; the PPU Viewer button arrives with the viewer itself</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<span class="t">▾ Breakpoints</span><span class="dim">…</span></div>
+<p class="cap">The browser panel's own two rows: continuing and stepping on top with their keys, running to an event below. No transparency buttons: the panel sits beside the picture, so there is nothing behind it to see through.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Every desktop button</h2>
+<p class="ux-cost">two buttons do nothing when pressed (greyed), and alpha-/alpha+ fade a panel that has nothing behind it</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b off">PPU Viewer</span><span class="b">alpha-</span><span class="b">alpha+</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b off">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<span class="t">▾ Breakpoints</span><span class="dim">…</span></div>
+<p class="cap">Every button the desktop window has, greyed where the desktop greys it. PPU Viewer comes to life with the viewer (separate work).</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — Only what works + PPU Viewer greyed</h2>
+<p class="ux-cost">one greyed button until the viewer arrives</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b off">Show PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<span class="t">▾ Breakpoints</span><span class="dim">…</span></div>
+<p class="cap">As A, but the PPU Viewer button already sits where the NES panel has it, greyed until the viewer arrives.</p>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

@@ -1,0 +1,278 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The states — the Game Boy debugger panel · Debugging a Game Boy game in the browser</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{max-width:600px;margin:12px auto;padding:8px 10px;border-radius:14px;background:rgba(9,15,25,.97);border:1px solid rgba(127,176,227,.35);color:#b9dcff;font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;box-sizing:border-box}
+.row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:4px}
+.b{background:rgba(30,50,78,.9);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:2px 7px;border-radius:4px}
+.b.off{opacity:.38}
+.sp{flex:1}
+.t{color:#e6f2ff;border-bottom:1px solid rgba(127,176,227,.25);margin:4px 0 2px;display:block}
+.dim{color:#7d8fa6}
+.cur{color:#e9b65f;font-weight:bold;background:rgba(233,182,95,.18)}
+.in{width:64px;background:rgba(9,15,25,.96);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:1px 4px;border-radius:4px}
+.sel{background:rgba(9,15,25,.96);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:1px 4px;border-radius:4px}
+.err{color:#f2718a;display:block}
+.cols{display:flex;gap:10px}
+.cols>div{flex:1;min-width:0}
+pre{margin:0;font:inherit;white-space:pre;overflow:hidden}
+.hl{outline:2px dashed #e9b65f;outline-offset:3px;border-radius:4px}
+.cap{max-width:600px;margin:4px auto;color:#555;font:13px system-ui}
+.chk{display:inline-block;width:10px;height:10px;border:1px solid #7fb0e3;border-radius:2px;margin-right:4px;vertical-align:-1px}.chk.on{background:#7fb0e3}.x{padding:0 5px}.page{display:flex;gap:16px;align-items:flex-start;max-width:900px;margin:0 auto}.pic{flex:none;width:240px;height:216px;background:#9bbc0f;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#0f380f;font:600 14px system-ui}.page{flex-wrap:wrap}.page .pn{flex:1 1 320px;min-width:0;margin:0}.narrow{max-width:390px;margin:0 auto;display:block}.narrow .pic{width:100%;height:200px;margin-bottom:10px}.narrow .cols{flex-direction:column}</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Debugging a Game Boy game in the browser</div>
+<h1 class="ux-heading">The states — the Game Boy debugger panel</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="1" id="ux-tab-1" aria-controls="ux-panel-1" aria-selected="true" tabindex="0">Stopped at a breakpoint</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="2" id="ux-tab-2" aria-controls="ux-panel-2" aria-selected="false" tabindex="-1">Just opened, nothing set up</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="3" id="ux-tab-3" aria-controls="ux-panel-3" aria-selected="false" tabindex="-1">A bad value typed</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="4" id="ux-tab-4" aria-controls="ux-panel-4" aria-selected="false" tabindex="-1">No cartridge RAM</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="5" id="ux-tab-5" aria-controls="ux-panel-5" aria-selected="false" tabindex="-1">Narrow window</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-1" aria-labelledby="ux-tab-1">
+<div class="ux-intro">
+<h2 class="ux-name">Stopped at a breakpoint</h2>
+<p class="ux-cost">The game stopped before 0150 ran. That line is highlighted and scrolled into view; every panel shows the values as they are now.</p>
+</div>
+<div class="ux-draw">
+<div class="page"><div class="pic">the game (paused)</div><div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><span class="t">▾ Breakpoints</span><div class="row"><span class="chk on"></span><span>PC=0150</span><span class="b x">X</span></div><div class="row"><span class="chk"></span><span>WR=C000</span><span class="b x">X</span></div><div class="row"><select class="sel"><option>PC</option></select><input class="in" value=""><span class="b">Add</span></div><div class="cols"><div><span class="t">Disassembly</span><pre class="dim">014A: 00        NOP
+014B: C3 50 01  JP $0150
+014C: 21 00 C0  LD HL,$C000
+<span class="cur">0150: 3E 42     LD A,$42</span>
+0152: EA 00 C0  LD ($C000),A
+0155: CD 20 02  CALL $0220
+0158: 18 F6     JR $0150
+015A: F3        DI
+015B: AF        XOR A</pre><span class="t">CPU Trace</span><pre class="dim">0220: C9        RET
+0155: CD 20 02  CALL $0220
+0152: EA 00 C0  LD ($C000),A
+0150: 3E 42     LD A,$42</pre></div><div><span class="t">Registers</span><pre>AF: 4280  BC: 0013
+DE: 00D8  HL: C000
+SP: FFFE  PC: 0150
+
+Flags: Z---
+Cycles: 1823344
+Frame: 61
+Scanline: 112  Dot: 204
+PPU Mode: 3
+IME: ON  State: RUN
+IE: 01  IF: 00</pre><span class="t">Memory Watch</span><div class="row"><input class="in" value="C000"><span>= 42</span><span class="b x">X</span></div><div class="row"><input class="in" value="FF44"><span>= 70</span><span class="b x">X</span></div><div class="row"><input class="in" value=""><span class="b">Add</span></div><span class="t">▾ Memory</span><div class="row"><select class="sel"><option>WRAM</option></select><input class="in" value="C000"><span class="b">Go</span><span class="b">-16</span><span class="b">+16</span></div><pre class="dim">C000: 42 00 1F 03 FF 00 00 00  10 20 00 00 01 00 00 00
+C010: 00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00
+C020: 3C 3C 7E 7E FF FF 00 00  00 00 00 00 00 00 00 00
+C030: 00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00</pre></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-2" aria-labelledby="ux-tab-2" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Just opened, nothing set up</h2>
+<p class="ux-cost">F5 or the bug button pauses the game and opens the panel. No breakpoints or watches yet: only their add rows show. The trace starts recording now.</p>
+</div>
+<div class="ux-draw">
+<div class="page"><div class="pic">the game (paused)</div><div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><span class="t">▾ Breakpoints</span><div class="row"><select class="sel"><option>PC</option></select><input class="in" value=""><span class="b">Add</span></div><div class="cols"><div><span class="t">Disassembly</span><pre class="dim">014A: 00        NOP
+014B: C3 50 01  JP $0150
+014C: 21 00 C0  LD HL,$C000
+<span class="cur">0150: 3E 42     LD A,$42</span>
+0152: EA 00 C0  LD ($C000),A
+0155: CD 20 02  CALL $0220
+0158: 18 F6     JR $0150
+015A: F3        DI
+015B: AF        XOR A</pre><span class="t">CPU Trace</span><span class="dim">No instructions traced yet</span></div><div><span class="t">Registers</span><pre>AF: 4280  BC: 0013
+DE: 00D8  HL: C000
+SP: FFFE  PC: 0150
+
+Flags: Z---
+Cycles: 1823344
+Frame: 61
+Scanline: 112  Dot: 204
+PPU Mode: 3
+IME: ON  State: RUN
+IE: 01  IF: 00</pre><span class="t">Memory Watch</span><div class="row"><input class="in" value=""><span class="b">Add</span></div><span class="t">▾ Memory</span><div class="row"><select class="sel"><option>WRAM</option></select><input class="in" value="C000"><span class="b">Go</span><span class="b">-16</span><span class="b">+16</span></div><pre class="dim">C000: 42 00 1F 03 FF 00 00 00  10 20 00 00 01 00 00 00
+C010: 00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00
+C020: 3C 3C 7E 7E FF FF 00 00  00 00 00 00 00 00 00 00
+C030: 00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00</pre></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-3" aria-labelledby="ux-tab-3" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A bad value typed</h2>
+<p class="ux-cost">Red text under the box; the bad value stays so it can be fixed. Enter in any box does the same as its button.</p>
+</div>
+<div class="ux-draw">
+<div class="page"><div class="pic">the game (paused)</div><div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><span class="t">▾ Breakpoints</span><div class="row"><span class="chk on"></span><span>PC=0150</span><span class="b x">X</span></div><div class="row"><select class="sel"><option>PC</option></select><input class="in" value="15G"><span class="b">Add</span></div><span class="err">Invalid value</span><div class="cols"><div><span class="t">Disassembly</span><pre class="dim">014A: 00        NOP
+014B: C3 50 01  JP $0150
+014C: 21 00 C0  LD HL,$C000
+<span class="cur">0150: 3E 42     LD A,$42</span>
+0152: EA 00 C0  LD ($C000),A
+0155: CD 20 02  CALL $0220
+0158: 18 F6     JR $0150
+015A: F3        DI
+015B: AF        XOR A</pre><span class="t">CPU Trace</span><pre class="dim">0220: C9        RET
+0155: CD 20 02  CALL $0220
+0152: EA 00 C0  LD ($C000),A
+0150: 3E 42     LD A,$42</pre></div><div><span class="t">Registers</span><pre>AF: 4280  BC: 0013
+DE: 00D8  HL: C000
+SP: FFFE  PC: 0150
+
+Flags: Z---
+Cycles: 1823344
+Frame: 61
+Scanline: 112  Dot: 204
+PPU Mode: 3
+IME: ON  State: RUN
+IE: 01  IF: 00</pre><span class="t">Memory Watch</span><div class="row"><input class="in" value="C000"><span>= 42</span><span class="b x">X</span></div><div class="row"><input class="in" value="12345"><span class="b">Add</span></div><span class="err">Invalid</span><span class="t">▾ Memory</span><div class="row"><select class="sel"><option>WRAM</option></select><input class="in" value="ZZ"><span class="b">Go</span><span class="b">-16</span><span class="b">+16</span></div><span class="err">Invalid</span><pre class="dim">C000: 42 00 1F 03 FF 00 00 00  10 20 00 00 01 00 00 00
+C010: 00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00
+C020: 3C 3C 7E 7E FF FF 00 00  00 00 00 00 00 00 00 00
+C030: 00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00</pre></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-4" aria-labelledby="ux-tab-4" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">No cartridge RAM</h2>
+<p class="ux-cost">The game has no cartridge RAM: the Cart RAM region shows FF, what the game itself reads there.</p>
+</div>
+<div class="ux-draw">
+<div class="page"><div class="pic">the game (paused)</div><div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><span class="t">▾ Breakpoints</span><div class="row"><span class="chk on"></span><span>PC=0150</span><span class="b x">X</span></div><div class="row"><select class="sel"><option>PC</option></select><input class="in" value=""><span class="b">Add</span></div><div class="cols"><div><span class="t">Disassembly</span><pre class="dim">014A: 00        NOP
+014B: C3 50 01  JP $0150
+014C: 21 00 C0  LD HL,$C000
+<span class="cur">0150: 3E 42     LD A,$42</span>
+0152: EA 00 C0  LD ($C000),A
+0155: CD 20 02  CALL $0220
+0158: 18 F6     JR $0150
+015A: F3        DI
+015B: AF        XOR A</pre><span class="t">CPU Trace</span><pre class="dim">0220: C9        RET
+0155: CD 20 02  CALL $0220
+0152: EA 00 C0  LD ($C000),A
+0150: 3E 42     LD A,$42</pre></div><div><span class="t">Registers</span><pre>AF: 4280  BC: 0013
+DE: 00D8  HL: C000
+SP: FFFE  PC: 0150
+
+Flags: Z---
+Cycles: 1823344
+Frame: 61
+Scanline: 112  Dot: 204
+PPU Mode: 3
+IME: ON  State: RUN
+IE: 01  IF: 00</pre><span class="t">Memory Watch</span><div class="row"><input class="in" value="A000"><span>= FF</span><span class="b x">X</span></div><div class="row"><input class="in" value=""><span class="b">Add</span></div><span class="t">▾ Memory</span><div class="row"><select class="sel"><option>Cart RAM</option></select><input class="in" value="A000"><span class="b">Go</span><span class="b">-16</span><span class="b">+16</span></div><pre class="dim">A000: FF FF FF FF FF FF FF FF  FF FF FF FF FF FF FF FF
+A010: FF FF FF FF FF FF FF FF  FF FF FF FF FF FF FF FF
+A020: FF FF FF FF FF FF FF FF  FF FF FF FF FF FF FF FF
+A030: FF FF FF FF FF FF FF FF  FF FF FF FF FF FF FF FF</pre></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-5" aria-labelledby="ux-tab-5" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Narrow window</h2>
+<p class="ux-cost">As the NES panel does today, the panel docks under the picture at full width. On a phone-wide window, the right column moves under the left.</p>
+</div>
+<div class="ux-draw">
+<div class="narrow"><div class="pic">the game (paused)</div><div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><span class="t">▾ Breakpoints</span><div class="row"><span class="chk on"></span><span>PC=0150</span><span class="b x">X</span></div><div class="row"><select class="sel"><option>PC</option></select><input class="in" value=""><span class="b">Add</span></div><div class="cols"><div><span class="t">Disassembly</span><pre class="dim">014A: 00        NOP
+014B: C3 50 01  JP $0150
+014C: 21 00 C0  LD HL,$C000
+<span class="cur">0150: 3E 42     LD A,$42</span>
+0152: EA 00 C0  LD ($C000),A
+0155: CD 20 02  CALL $0220
+0158: 18 F6     JR $0150
+015A: F3        DI
+015B: AF        XOR A</pre><span class="t">CPU Trace</span><pre class="dim">0220: C9        RET
+0155: CD 20 02  CALL $0220
+0152: EA 00 C0  LD ($C000),A
+0150: 3E 42     LD A,$42</pre></div><div><span class="t">Registers</span><pre>AF: 4280  BC: 0013
+DE: 00D8  HL: C000
+SP: FFFE  PC: 0150
+
+Flags: Z---
+Cycles: 1823344
+Frame: 61
+Scanline: 112  Dot: 204
+PPU Mode: 3
+IME: ON  State: RUN
+IE: 01  IF: 00</pre><span class="t">Memory Watch</span><div class="row"><input class="in" value="C000"><span>= 42</span><span class="b x">X</span></div><div class="row"><input class="in" value=""><span class="b">Add</span></div><span class="t">▾ Memory</span><div class="row"><select class="sel"><option>WRAM</option></select><input class="in" value="C000"><span class="b">Go</span><span class="b">-16</span><span class="b">+16</span></div><pre class="dim">C000: 42 00 1F 03 FF 00 00 00  10 20 00 00 01 00 00 00
+C010: 00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00
+C020: 3C 3C 7E 7E FF FF 00 00  00 00 00 00 00 00 00 00
+C030: 00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00</pre></div></div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
