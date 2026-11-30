@@ -118,4 +118,23 @@ test.describe("The debugger with a GBA game", () => {
             .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
         expect(columns).toBe(4);
     });
+    test("Given armwrestler, which runs no timer, when Run to Timer is pressed, then the waiting card shows until Continue closes the panel", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        const panel = await openGbaDebugger(page);
+        const card = panel.locator(".gba-dbg-below > .dbg-wait-card");
+        await panel.locator("[data-gdbg-run='4']").click();
+        await expect(card.locator(".dbg-wait-title")).toHaveText("Running to Timer…");
+        await expect(card.locator("p").first()).toHaveText("The game runs on until the next Timer event or a breakpoint.");
+        await page.waitForTimeout(1000);
+        await expect(card).toBeVisible();
+
+        await panel.locator("#gdbg-continue").click();
+        await expect(panel).toBeHidden();
+        await waitForRunningState(page);
+        await page.waitForTimeout(700);
+        await expect(panel).toBeHidden();
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
 });

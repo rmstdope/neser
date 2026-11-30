@@ -2,7 +2,7 @@ import { test, expect, Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { collectBrowserErrors } from "../helpers/browser-errors.helpers";
-import { closeSettings, openApp, openSettings, waitForRunningState } from "../helpers/lifecycle.helpers";
+import { closeSettings, openApp, openSettings, waitForPausedState, waitForRunningState } from "../helpers/lifecycle.helpers";
 
 const ACID_DIR = path.join("roms", "gb", "automated_tests", "acid");
 
@@ -146,6 +146,52 @@ test.describe("The debugger with a Game Boy game", () => {
         await page.keyboard.press("F5");
         await expect(panel).toBeVisible();
         await expect(panel.locator(".gb-dbg-bp-row")).toHaveCount(0);
+    });
+
+    test("Given a Run to Timer that never lands, when half a second passes, then a waiting card sits over the dimmed stop; pausing says so, and Step into takes over", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        // dmg-acid2 never starts its timer, so the run to Timer waits for ever.
+        const panel = await openGbDebugger(page);
+        const card = panel.locator(".gb-dbg-below > .dbg-wait-card");
+        const stop = await panel.locator(".debugger-regs-block").textContent();
+        await panel.locator("#dbg-gb-run-to-timer").click();
+        await expect(card).toBeVisible();
+        await expect(card.locator(".dbg-wait-title")).toHaveText("Running to Timer…");
+        await expect(card.locator("p")).toHaveText([
+            "The game runs on until the next Timer event or a breakpoint.",
+            "Continue (F5) lets it run freely.",
+        ]);
+        await expect(card.locator("button")).toHaveCount(0);
+        // The old stop stays under it, dimmed.
+        await expect(panel.locator(".debugger-regs-block")).toHaveText(stop!);
+        await expect(panel.locator(".gb-dbg-below")).toHaveClass(/dbg-waiting/);
+        await expect(panel.locator(".gb-dbg-body")).toHaveCSS("opacity", "0.35");
+
+        await page.locator("#pause").click();
+        await waitForPausedState(page);
+        await expect(card.locator(".dbg-wait-paused")).toHaveText("Paused");
+        await expect(card.locator("p").first()).toHaveText(
+            "The game is paused. When it resumes, it runs on until the next Timer event or a breakpoint.",
+        );
+        await page.locator("#pause").click();
+        await waitForRunningState(page);
+        await expect(card.locator(".dbg-wait-paused")).toHaveCount(0);
+
+        await panel.locator("#dbg-step-into").click();
+        await expect(card).toHaveCount(0);
+        await expect(panel.locator(".gb-dbg-below")).not.toHaveClass(/dbg-waiting/);
+        await expect(panel.locator(".disasm-current")).toHaveCount(1);
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
+
+    test("Given a Run to next frame, when it lands within half a second, then no waiting card ever shows", async ({ page }) => {
+        const panel = await openGbDebugger(page);
+        const frame = await frameNumber(panel);
+        await panel.locator("#dbg-run-next-frame").click();
+        await expect.poll(() => frameNumber(panel)).toBe(frame + 1);
+        await page.waitForTimeout(700);
+        await expect(panel.locator(".dbg-wait-card")).toHaveCount(0);
     });
 
     test("Given the Memory fold closed, when the page is reloaded, then it stays closed; picking a region jumps to its start", async ({ page }) => {
