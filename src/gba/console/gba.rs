@@ -243,11 +243,12 @@ impl Gba {
     }
 
     /// The ARM7TDMI, for the debugger's register and state reads.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn cpu(&self) -> &Arm7tdmi {
         &self.cpu
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn cpu_mut(&mut self) -> &mut Arm7tdmi {
         &mut self.cpu
     }
