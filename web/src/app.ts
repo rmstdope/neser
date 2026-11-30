@@ -209,8 +209,10 @@ import gbPass4FragGlsl from "./shaders/gb-pass4.frag.glsl?raw";
 
 const statusEl = document.getElementById("status");
 const fpsCounterEl = document.getElementById("fps-counter");
-// The counter hides whole when the bar has no room left for it (nr-mykq).
-if (fpsCounterEl?.parentElement) watchFpsCounterFit(fpsCounterEl.parentElement, fpsCounterEl);
+// The counter turns short, then hides whole, when the bar has no room left for it (nr-mykq, nr-836u).
+const fitFpsCounterNow = fpsCounterEl?.parentElement
+    ? watchFpsCounterFit({ slot: fpsCounterEl.parentElement, chip: fpsCounterEl, title: document.getElementById("game-title"), badge: document.getElementById("game-system") })
+    : () => {};
 
 // Screen Wake Lock and AudioWorklet CPU keepalive were tried but did not
 // improve idle-state FPS on Android (S21 FE). The idle/touch FPS gap is caused
@@ -3524,6 +3526,7 @@ function step(timestamp: number) {
                 // A phone's chip is small, as drawn: the whole number only.
                 drawFpsCounter(fpsCounterEl, fps, avgWasm, avgRender, document.body.classList.contains("handheld"));
                 fpsCounterEl.style.display = "";
+                fitFpsCounterNow();
             }
             fpsFrames = 0;
             fpsLastTime = timestamp;
