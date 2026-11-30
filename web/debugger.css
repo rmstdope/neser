@@ -604,3 +604,104 @@
 .gb-ppu-swatch:hover {
   outline: 2px solid #ffd43b;
 }
+
+/* ── The GBA panel (nr-f5at.3) ─────────────────────────────── */
+
+/* Where a breakpoint stopped the game: the panel's first line, above the buttons. */
+.gba-dbg-hit {
+  margin-bottom: 6px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(233, 182, 95, 0.22);
+  border: 1px solid rgba(233, 182, 95, 0.6);
+  color: #f5d49a;
+  font-weight: bold;
+  white-space: normal;
+}
+
+.dbg-btn:disabled,
+.dbg-btn:disabled:hover {
+  opacity: 0.45;
+  cursor: default;
+  background: rgba(30, 50, 78, 0.9);
+  border-color: rgba(127, 176, 227, 0.5);
+}
+
+/* A folding line: "▸ Breakpoints (2)", "▸ Banked registers". */
+.gba-dbg-fold {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0;
+  color: #e6f2ff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.gba-dbg-fold:hover {
+  color: #ffffff;
+}
+
+.gba-dbg-breakpoints {
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(127, 176, 227, 0.25);
+  white-space: normal;
+}
+
+.gba-dbg-bp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 3px 0;
+}
+
+.gba-dbg-bp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gba-dbg-bp-empty {
+  color: #7d8fa6;
+}
+
+.gba-dbg-error {
+  display: block;
+}
+
+/* ARM lines and 32-bit memory rows are wider than the NES's: the columns share the panel, and
+   each scrolls sideways rather than cutting a line off. */
+.gba-dbg-body .debugger-disasm {
+  flex: 45;
+}
+
+.gba-dbg-body .debugger-regs {
+  flex: 55;
+}
+
+.gba-dbg-body .disasm-block,
+.gba-dbg-body .debugger-trace-block,
+.gba-dbg-body .debugger-regs-scroll {
+  overflow-x: auto;
+}
+
+.gba-dbg-body .debugger-hexdump-controls,
+.gba-dbg-body .debugger-watch-controls {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+.gba-dbg-reg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  column-gap: 12px;
+}
+
+.gba-dbg-reg-line,
+.gba-dbg-banked,
+.gba-dbg-mem-line {
+  display: block;
+}

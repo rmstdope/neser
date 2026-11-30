@@ -1,0 +1,238 @@
+// The GBA debugger panel at work (nr-f5at.3): draws it from the core's snapshot, wires its
+// buttons and boxes to the core, and keeps the game's breakpoints and watches in this browser.
+// The page decides when the panel shows; Continue is handed back to it, since closing the panel
+// and running the game on is the page's.
+
+import {
+    buildGbaDebuggerHtml,
+    newGbaPanelUi,
+    readBreakpointsOpen,
+    readGbaDebugText,
+    writeBreakpointsOpen,
+    writeGbaDebugText,
+    type GbaDebuggerSnapshot,
+    type GbaPanelUi,
+} from "./gba_debugger_panel";
+
+/** What the panel asks of `WasmGba`. */
+export type GbaDebuggerCore = {
+    debugger_snapshot_json(): string;
+    debugger_step_into(): void;
+    debugger_step_over(): void;
+    debugger_run_to(button: number): void;
+    debugger_add_breakpoint(kind: number, value: string): boolean;
+    debugger_remove_breakpoint(index: number): void;
+    debugger_set_breakpoint_enabled(index: number, enabled: boolean): void;
+    debugger_memory_go(address: string): boolean;
+    debugger_memory_nudge(delta: number): void;
+    debugger_memory_pick_region(index: number): void;
+    debugger_watch_add(address: string, bits: number): boolean;
+    debugger_watch_update(index: number, address: string): boolean;
+    debugger_watch_set_size(index: number, bits: number): void;
+    debugger_watch_remove(index: number): void;
+    debugger_saved_text(): string;
+    debugger_restore_text(text: string): void;
+};
+
+type PanelStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+
+/** The data attributes a control is found by again after a redraw. */
+const KEYED = ["data-gdbg-watch-addr", "data-gdbg-watch-size", "data-gdbg-bp-enable"];
+
+export class GbaDebuggerView {
+    readonly ui: GbaPanelUi;
+
+    constructor(
+        private readonly panel: HTMLElement,
+        private readonly core: GbaDebuggerCore,
+        private readonly romName: string,
+        private readonly storage: PanelStorage,
+        private readonly continueRun: () => void,
+    ) {
+        this.ui = newGbaPanelUi(readBreakpointsOpen(storage));
+    }
+
+    /** Brings back the breakpoints and watches kept for this game. */
+    restore(): void {
+        const text = readGbaDebugText(this.storage, this.romName);
+        if (text !== "") this.core.debugger_restore_text(text);
+    }
+
+    /** The panel opens: Banked registers start folded. */
+    opened(): void {
+        this.ui.bankedOpen = false;
+    }
+
+    render(): void {
+        let snap: GbaDebuggerSnapshot;
+        try {
+            snap = JSON.parse(this.core.debugger_snapshot_json());
+        } catch {
+            return;
+        }
+        const focused = this.focusedSelector();
+        this.panel.innerHTML = buildGbaDebuggerHtml(snap, this.ui);
+        this.wire();
+        if (focused) (this.panel.querySelector(focused) as HTMLElement | null)?.focus();
+        this.scrollToCurrent();
+    }
+
+    private focusedSelector(): string | null {
+        const active = this.panel.ownerDocument.activeElement;
+        if (!(active instanceof HTMLElement) || !this.panel.contains(active)) return null;
+        if (active.id) return `#${active.id}`;
+        const key = KEYED.find((name) => active.hasAttribute(name));
+        return key ? `[${key}="${active.getAttribute(key)}"]` : null;
+    }
+
+    /** The current instruction in the middle of the code, and the newest traced at the bottom. */
+    private scrollToCurrent(): void {
+        const code = this.panel.querySelector("#gdbg-disasm") as HTMLElement | null;
+        const current = code?.querySelector(".disasm-current") as HTMLElement | null;
+        if (code && current) {
+            code.scrollTop = current.offsetTop - code.offsetTop - (code.clientHeight - current.offsetHeight) / 2;
+        }
+        const trace = this.panel.querySelector("#gdbg-trace") as HTMLElement | null;
+        if (trace) trace.scrollTop = trace.scrollHeight;
+    }
+
+    private save(): void {
+        writeGbaDebugText(this.storage, this.romName, this.core.debugger_saved_text());
+    }
+
+    /** Runs `action` and draws the panel again. */
+    private then(action: () => void): () => void {
+        return () => {
+            action();
+            this.render();
+        };
+    }
+
+    private wire(): void {
+        const on = (selector: string, event: string, handler: (el: HTMLElement, e: Event) => void) => {
+            this.panel.querySelectorAll(selector).forEach((el) =>
+                el.addEventListener(event, (e) => handler(el as HTMLElement, e)),
+            );
+        };
+        const click = (selector: string, action: (el: HTMLElement) => void) =>
+            on(selector, "click", (el) => {
+                action(el);
+                this.render();
+            });
+        const onEnter = (selector: string, action: () => void) =>
+            on(selector, "keydown", (_, e) => {
+                if ((e as KeyboardEvent).key === "Enter") this.then(action)();
+            });
+        const index = (el: HTMLElement, name: string) => Number(el.getAttribute(name));
+        const value = (el: HTMLElement) => (el as HTMLInputElement).value;
+
+        on("#gdbg-continue", "click", () => this.continueRun());
+        click("#gdbg-step-over", () => this.core.debugger_step_over());
+        click("#gdbg-step-into", () => this.core.debugger_step_into());
+        click("[data-gdbg-run]", (el) => this.core.debugger_run_to(index(el, "data-gdbg-run")));
+
+        // Breakpoints
+        click("#gdbg-bp-toggle", () => {
+            this.ui.breakpointsOpen = !this.ui.breakpointsOpen;
+            writeBreakpointsOpen(this.storage, this.ui.breakpointsOpen);
+        });
+        on("#gdbg-bp-kind", "change", (el) => (this.ui.bpKind = Number(value(el))));
+        on("#gdbg-bp-value", "input", (el) => (this.ui.bpValue = value(el)));
+        const addBreakpoint = () => {
+            const ok = this.core.debugger_add_breakpoint(this.ui.bpKind, this.ui.bpValue);
+            this.ui.bpError = !ok;
+            if (ok) {
+                this.ui.bpValue = "";
+                this.save();
+            }
+        };
+        click("#gdbg-bp-add", addBreakpoint);
+        onEnter("#gdbg-bp-value", addBreakpoint);
+        on("[data-gdbg-bp-enable]", "change", (el) => {
+            this.core.debugger_set_breakpoint_enabled(index(el, "data-gdbg-bp-enable"), (el as HTMLInputElement).checked);
+            this.save();
+            this.render();
+        });
+        click("[data-gdbg-bp-remove]", (el) => {
+            this.core.debugger_remove_breakpoint(index(el, "data-gdbg-bp-remove"));
+            this.save();
+        });
+
+        // Registers
+        click("#gdbg-banked-toggle", () => (this.ui.bankedOpen = !this.ui.bankedOpen));
+
+        // Memory: the address box shows the view's address again after any move.
+        const moved = () => {
+            this.ui.memInput = null;
+            this.ui.memError = false;
+        };
+        on("#gdbg-mem-addr", "input", (el) => (this.ui.memInput = value(el)));
+        const go = () => {
+            const typed = this.ui.memInput ?? "";
+            if (this.core.debugger_memory_go(typed)) {
+                moved();
+            } else {
+                this.ui.memInput = typed;
+                this.ui.memError = true;
+            }
+        };
+        click("#gdbg-mem-go", go);
+        onEnter("#gdbg-mem-addr", go);
+        click("#gdbg-mem-prev", () => {
+            this.core.debugger_memory_nudge(-16);
+            moved();
+        });
+        click("#gdbg-mem-next", () => {
+            this.core.debugger_memory_nudge(16);
+            moved();
+        });
+        on("#gdbg-mem-region", "change", this.then(() => {
+            const select = this.panel.querySelector("#gdbg-mem-region") as HTMLSelectElement;
+            this.core.debugger_memory_pick_region(Number(select.value));
+            moved();
+        }));
+
+        // Memory Watch. A row's address is kept as typed and acts on Enter, as the NES panel's
+        // does: acting when the box loses focus would redraw the panel under a button mid-click.
+        on("[data-gdbg-watch-addr]", "input", (el) => {
+            this.ui.watchRowInputs.set(index(el, "data-gdbg-watch-addr"), value(el));
+        });
+        on("[data-gdbg-watch-addr]", "keydown", (el, e) => {
+            if ((e as KeyboardEvent).key !== "Enter") return;
+            const i = index(el, "data-gdbg-watch-addr");
+            if (this.core.debugger_watch_update(i, value(el))) {
+                this.ui.watchRowInputs.delete(i);
+                this.ui.watchRowErrors.delete(i);
+                this.save();
+            } else {
+                this.ui.watchRowErrors.add(i);
+            }
+            this.render();
+        });
+        on("[data-gdbg-watch-size]", "change", (el) => {
+            this.core.debugger_watch_set_size(index(el, "data-gdbg-watch-size"), Number(value(el)));
+            this.save();
+            this.render();
+        });
+        click("[data-gdbg-watch-remove]", (el) => {
+            this.core.debugger_watch_remove(index(el, "data-gdbg-watch-remove"));
+            // The rows below move up, so what was typed in them no longer lines up.
+            this.ui.watchRowInputs.clear();
+            this.ui.watchRowErrors.clear();
+            this.save();
+        });
+        on("#gdbg-watch-addr", "input", (el) => (this.ui.watchAddInput = value(el)));
+        on("#gdbg-watch-size", "change", (el) => (this.ui.watchAddSize = Number(value(el))));
+        const addWatch = () => {
+            const ok = this.core.debugger_watch_add(this.ui.watchAddInput, this.ui.watchAddSize);
+            this.ui.watchAddError = !ok;
+            if (ok) {
+                this.ui.watchAddInput = "";
+                this.ui.watchAddSize = 8;
+                this.save();
+            }
+        };
+        click("#gdbg-watch-add", addWatch);
+        onEnter("#gdbg-watch-addr", addWatch);
+    }
+}

@@ -505,15 +505,30 @@ pub fn format_memory_byte(byte: Option<u8>) -> String {
     byte.map_or_else(|| "--".to_string(), |b| format!("{b:02X}"))
 }
 
+/// A Memory view line: `03000000: 00 1F -- …`, the address and its bytes.
+pub fn format_memory_line(addr: u32, bytes: &[Option<u8>]) -> String {
+    let bytes: Vec<String> = bytes.iter().map(|b| format_memory_byte(*b)).collect();
+    format!("{addr:08X}: {}", bytes.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::gba::cpu::CpuMode;
     use crate::gba::cpu::registers::{BankedRegisters, ModeBank};
     use crate::gba::debugging::controller::GbaDebuggerController;
     use crate::gba::debugging::test_support::{
         CODE, LOOP, MOV_R0_0, gba_running_arm, gba_running_thumb,
     };
+
+    #[test]
+    fn memory_line_shows_the_address_and_dashes_where_nothing_is() {
+        assert_eq!(
+            format_memory_line(0x0300_0000, &[Some(0x00), Some(0x1F), None]),
+            "03000000: 00 1F --"
+        );
+    }
 
     #[test]
     fn cpsr_line_writes_set_flags_uppercase() {

@@ -1546,6 +1546,64 @@ fn minimal_gba_rom() -> Vec<u8> {
     rom
 }
 
+/// A zero-copy frame view's bytes. Copied in JS first: `to_vec` alone allocates
+/// in wasm memory before it reads, and a heap that grows there detaches the view.
+fn copied(view: &js_sys::Uint8Array) -> Vec<u8> {
+    js_sys::Uint8Array::new(view).to_vec()
+}
+
+/// A GBA past the BIOS running the header's zero words (ARM no-ops) from 08000000.
+fn gba_running_header() -> WasmGba {
+    let mut gba = WasmGba::new_with_skip_bios_intro(true);
+    gba.load_rom(&minimal_gba_rom(), "debugger.gba")
+        .expect("load minimal GBA ROM");
+    gba
+}
+
+#[wasm_bindgen_test]
+fn wasm_gba_pc_breakpoint_stops_the_frame_and_is_reported_once() {
+    let mut gba = gba_running_header();
+    assert!(gba.debugger_add_breakpoint(0, "08000010"));
+    assert!(!gba.debugger_add_breakpoint(0, "zz"));
+    let _ = gba.render_frame_rgb();
+    assert!(gba.is_debugger_open());
+    assert!(gba.debugger_take_stop());
+    assert!(!gba.debugger_take_stop());
+    let snap = gba.debugger_snapshot_json();
+    assert!(snap.contains("\"hit\":\"PC 08000010\""), "{snap}");
+    let _ = gba.render_frame_rgb();
+    assert_eq!(
+        gba.debugger_snapshot_json(),
+        snap,
+        "a stopped game does not run"
+    );
+    gba.debugger_continue();
+    assert!(!gba.is_debugger_open());
+}
+
+#[wasm_bindgen_test]
+fn wasm_gba_debugger_keeps_breakpoints_and_watches_as_text() {
+    let mut gba = gba_running_header();
+    assert_eq!(gba.debugger_saved_text(), "");
+    assert!(gba.debugger_add_breakpoint(3, "61"));
+    assert!(gba.debugger_watch_add("03000000", 16));
+    let text = gba.debugger_saved_text();
+    let mut again = gba_running_header();
+    again.debugger_restore_text(&text);
+    assert_eq!(again.debugger_saved_text(), text);
+}
+
+#[wasm_bindgen_test]
+fn wasm_gba_debugger_opens_paused_and_a_new_game_forgets_it() {
+    let mut gba = gba_running_header();
+    gba.debugger_open();
+    assert!(gba.is_debugger_open());
+    assert!(gba.debugger_add_breakpoint(0, "08000010"));
+    gba.load_rom(&minimal_gba_rom(), "other.gba").expect("load");
+    assert!(!gba.is_debugger_open());
+    assert_eq!(gba.debugger_saved_text(), "");
+}
+
 #[wasm_bindgen_test]
 fn wasm_gba_constructs() {
     let _gba = WasmGba::new();
@@ -1576,7 +1634,7 @@ fn wasm_gba_frame_rate_hz_is_gba_rate() {
 #[wasm_bindgen_test]
 fn wasm_gba_no_rom_renders_opaque_black_frame() {
     let mut gba = WasmGba::new();
-    let frame = gba.render_frame_rgba().to_vec();
+    let frame = copied(&gba.render_frame_rgba());
     let expected_len = 240 * 160 * 4;
     assert_eq!(
         frame.len(),
@@ -1595,7 +1653,7 @@ fn wasm_gba_no_rom_renders_opaque_black_frame() {
 #[wasm_bindgen_test]
 fn wasm_gba_no_rom_renders_native_rgb_frame() {
     let mut gba = WasmGba::new();
-    let frame = gba.render_frame_rgb().to_vec();
+    let frame = copied(&gba.render_frame_rgb());
     let expected_len = 240 * 160 * 3;
     assert_eq!(
         frame.len(),

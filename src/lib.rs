@@ -19,6 +19,9 @@ pub mod wasm_gb;
 #[path = "frontends/web/wasm_gba.rs"]
 pub mod wasm_gba;
 #[cfg(feature = "wasm")]
+#[path = "frontends/web/wasm_gba_debugger.rs"]
+pub mod wasm_gba_debugger;
+#[cfg(feature = "wasm")]
 #[path = "frontends/web/wasm_lockstep.rs"]
 pub mod wasm_lockstep;
 #[cfg(feature = "wasm")]

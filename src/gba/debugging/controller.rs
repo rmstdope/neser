@@ -66,6 +66,8 @@ pub struct GbaDebuggerController {
     /// PC whose breakpoint is skipped on the first check after continuing.
     ignore_once_at_pc: Option<u32>,
     run_to: Option<RunTo>,
+    /// The breakpoint that stopped the game, until it steps or runs on.
+    hit: Option<BreakpointKind<u32>>,
     trace: CpuTrace,
     last_cycles: u64,
     last_frame: u64,
@@ -84,6 +86,7 @@ impl GbaDebuggerController {
             step_over_target: None,
             ignore_once_at_pc: None,
             run_to: None,
+            hit: None,
             trace,
             last_cycles: 0,
             last_frame: 0,
@@ -104,6 +107,12 @@ impl GbaDebuggerController {
 
     pub fn breakpoints_mut(&mut self) -> &mut BreakpointList<u32> {
         &mut self.breakpoints
+    }
+
+    /// The breakpoint the game is stopped at; `None` once it steps, runs on
+    /// or was stopped by anything else (F5, a step, a run-to).
+    pub fn hit_breakpoint(&self) -> Option<BreakpointKind<u32>> {
+        self.hit
     }
 
     /// Instructions executed since the debugger last opened.
@@ -136,10 +145,11 @@ impl GbaDebuggerController {
     /// Open the debugger and pause (F5, or a breakpoint reached). Any step
     /// over or run-to in flight ends, and the trace starts recording afresh.
     pub fn enter_debugger(&mut self, _gba: &Gba) {
-        self.stop(false);
+        self.stop(false, None);
     }
 
-    fn stop(&mut self, keep_trace: bool) {
+    fn stop(&mut self, keep_trace: bool, hit: Option<BreakpointKind<u32>>) {
+        self.hit = hit;
         self.step_over_target = None;
         self.run_to = None;
         if !keep_trace {
@@ -160,6 +170,7 @@ impl GbaDebuggerController {
         self.last_cycles = gba.cpu().cycles;
         self.last_frame = gba.bus().ppu.frame_count();
         self.trace.set_enabled(false);
+        self.hit = None;
         self.paused = false;
         self.debugger_open = false;
     }
@@ -181,6 +192,7 @@ impl GbaDebuggerController {
         if !self.paused {
             return;
         }
+        self.hit = None;
         for _ in 0..HALTED_STEP_LIMIT {
             if self.run_one_instruction(gba) {
                 return;
@@ -261,8 +273,8 @@ impl GbaDebuggerController {
         // as F5 does.
         let keep_trace = self.step_over_target.is_some() || self.run_to.is_some();
         while !gba.is_ready_to_render() {
-            if armed && self.stops_before_instruction(gba) {
-                self.stop(keep_trace);
+            if armed && let Some(stop) = self.stops_before_instruction(gba) {
+                self.stop(keep_trace, stop.hit);
                 return;
             }
             if armed {
@@ -271,8 +283,8 @@ impl GbaDebuggerController {
                 let _ = gba.run_tick();
             }
             audio_drain(gba);
-            if armed && self.stops_after_instruction(gba) {
-                self.stop(keep_trace);
+            if armed && let Some(stop) = self.stops_after_instruction(gba) {
+                self.stop(keep_trace, stop.hit);
                 return;
             }
         }
@@ -313,25 +325,22 @@ impl GbaDebuggerController {
         executes || irq_entry
     }
 
-    fn stops_before_instruction(&mut self, gba: &Gba) -> bool {
+    fn stops_before_instruction(&mut self, gba: &Gba) -> Option<Stop> {
         // The ignore-once covers only the first check after Continue. If an
         // IRQ is taken there instead, the same breakpoint stops again when
         // the handler returns: that instruction still has not run.
         let pc = gba.cpu().regs.r[15];
         let halted = gba.cpu().is_halted();
         let ignored = self.ignore_once_at_pc.take() == Some(pc);
-        if self.step_over_target == Some(pc) && !halted {
-            return true;
-        }
-        if let Some(RunTo::Interrupt(mask)) = self.run_to
-            && irq_about_to_be_taken(gba, mask)
-        {
-            return true;
-        }
-        !ignored && !halted && self.breakpoints.has_enabled_pc_breakpoint_at(pc)
+        let hit = (!ignored && !halted && self.breakpoints.has_enabled_pc_breakpoint_at(pc))
+            .then_some(BreakpointKind::Pc(pc));
+        let step_over_done = self.step_over_target == Some(pc) && !halted;
+        let run_to_done = matches!(self.run_to, Some(RunTo::Interrupt(mask))
+            if irq_about_to_be_taken(gba, mask));
+        (hit.is_some() || step_over_done || run_to_done).then_some(Stop { hit })
     }
 
-    fn stops_after_instruction(&mut self, gba: &Gba) -> bool {
+    fn stops_after_instruction(&mut self, gba: &Gba) -> Option<Stop> {
         let cycles = gba.cpu().cycles;
         let frame = gba.bus().ppu.frame_count();
         let ctx = EvalContext::<u32> {
@@ -346,23 +355,32 @@ impl GbaDebuggerController {
         self.last_frame = frame;
 
         let write = gba.bus().last_cpu_write();
-        let hit = self.breakpoints.iter().any(|bp| {
-            bp.enabled
-                && match bp.kind {
-                    BreakpointKind::Pc(_) => false,
-                    BreakpointKind::WriteAddress(addr) => {
-                        write.is_some_and(|(start, len)| addr.wrapping_sub(start) < len)
+        let hit = self
+            .breakpoints
+            .iter()
+            .find(|bp| {
+                bp.enabled
+                    && match bp.kind {
+                        BreakpointKind::Pc(_) => false,
+                        BreakpointKind::WriteAddress(addr) => {
+                            write.is_some_and(|(start, len)| addr.wrapping_sub(start) < len)
+                        }
+                        _ => bp.is_hit(&ctx),
                     }
-                    _ => bp.is_hit(&ctx),
-                }
-        });
+            })
+            .map(|bp| bp.kind);
         let run_to_hit = match self.run_to {
             Some(RunTo::Frame(target)) => frame >= target,
             Some(RunTo::Scanline(from)) => gba.bus().ppu.read_vcount() != from,
             _ => false,
         };
-        hit || run_to_hit
+        (hit.is_some() || run_to_hit).then_some(Stop { hit })
     }
+}
+
+/// Why the game stops here: `hit` names the breakpoint, if one did it.
+struct Stop {
+    hit: Option<BreakpointKind<u32>>,
 }
 
 /// Whether the next tick enters the IRQ handler for a source in `mask`.
@@ -489,6 +507,69 @@ mod tests {
         assert!(dbg.is_paused() && dbg.is_debugger_open());
         assert_eq!(pc(&gba), CODE + 2);
         assert_eq!(gba.cpu().regs.r[1], 0, "MOV R1,#1 has not run yet");
+    }
+
+    #[test]
+    fn a_pc_breakpoint_stop_names_its_breakpoint() {
+        let mut gba = gba_running_thumb(&[MOV_R0_0, 0x2101, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE + 2));
+        assert_eq!(dbg.hit_breakpoint(), None);
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert_eq!(dbg.hit_breakpoint(), Some(BreakpointKind::Pc(CODE + 2)));
+    }
+
+    #[test]
+    fn a_write_breakpoint_stop_names_its_breakpoint() {
+        let mut gba = gba_running_thumb(&[0x2003, 0x0600, 0x2107, 0x6001, 0x2201, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Frame(1_000));
+        dbg.breakpoints_mut()
+            .add(BreakpointKind::WriteAddress(0x0300_0002));
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert_eq!(
+            dbg.hit_breakpoint(),
+            Some(BreakpointKind::WriteAddress(0x0300_0002))
+        );
+    }
+
+    #[test]
+    fn stepping_continuing_and_opening_forget_the_hit() {
+        let forget: [fn(&mut GbaDebuggerController, &mut Gba); 4] = [
+            |dbg, gba| dbg.step_into(gba),
+            |dbg, gba| dbg.step_over(gba),
+            |dbg, gba| dbg.continue_from_debugger(gba),
+            |dbg, gba| {
+                dbg.continue_from_debugger(gba);
+                dbg.enter_debugger(gba);
+            },
+        ];
+        for action in forget {
+            let mut gba = gba_running_thumb(&[MOV_R0_0, 0x2101, LOOP]);
+            let mut dbg = GbaDebuggerController::new(false);
+            dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE + 2));
+            run_until_paused(&mut dbg, &mut gba, 2);
+            assert!(dbg.hit_breakpoint().is_some());
+            action(&mut dbg, &mut gba);
+            assert_eq!(dbg.hit_breakpoint(), None);
+        }
+    }
+
+    #[test]
+    fn a_run_to_stop_is_not_a_breakpoint_hit() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                run_to_next_scanline: true,
+                ..Default::default()
+            },
+        );
+        run_until_paused(&mut dbg, &mut gba, 1);
+        assert!(dbg.is_paused());
+        assert_eq!(dbg.hit_breakpoint(), None);
     }
 
     #[test]
