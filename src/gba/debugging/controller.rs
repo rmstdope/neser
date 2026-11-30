@@ -368,38 +368,9 @@ fn call_return_address(gba: &mut Gba) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gba::cartridge::header::{
-        COMPLEMENT_CHECK_OFFSET, FIXED_BYTE_OFFSET, FIXED_BYTE_VALUE, compute_complement_check,
-    };
-    use crate::gba::cpu::CpuMode;
     use crate::gba::cpu::registers::FLAG_I;
-    use crate::platform::app_context::AppContext;
-    use crate::platform::config::Config;
-    use crate::platform::emulator::Emulator;
 
-    const CODE: u32 = 0x0800_00C0;
-    const LOOP: u16 = 0xE7FE; // b . (Thumb)
-    const MOV_R0_0: u16 = 0x2000;
-
-    /// A GBA with the embedded BIOS whose CPU sits at `CODE` in Thumb state,
-    /// System mode, interrupts masked, about to run `code`.
-    fn gba_running_thumb(code: &[u16]) -> Gba {
-        let mut config = Config::default();
-        config.gba.bios_path = Some("embedded".to_string());
-        let mut gba = Gba::new(AppContext::new_with_config(config));
-        let mut rom = vec![0u8; 0x400];
-        rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
-        rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
-        for (i, hw) in code.iter().enumerate() {
-            rom[0xC0 + i * 2..0xC2 + i * 2].copy_from_slice(&hw.to_le_bytes());
-        }
-        gba.load_rom(&rom, "test.gba").expect("valid ROM");
-        let cpu = gba.cpu_mut();
-        cpu.regs.switch_mode(CpuMode::System);
-        cpu.regs.set_thumb(true);
-        cpu.regs.r[15] = CODE;
-        gba
-    }
+    use crate::gba::debugging::test_support::{CODE, LOOP, MOV_R0_0, gba_running_thumb};
 
     fn pc(gba: &Gba) -> u32 {
         gba.cpu().regs.r[15]

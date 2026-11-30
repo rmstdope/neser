@@ -14,6 +14,9 @@
 
 pub mod controller;
 pub mod disasm;
+pub mod snapshot;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod trace;
 
 #[allow(unused_imports)]
