@@ -117,6 +117,21 @@ impl GbDebuggerController {
         }
     }
 
+    /// Whether a step over or run-to is on its way: the game runs, and the stop it heads for is
+    /// armed.
+    fn heading_for_stop(&self) -> bool {
+        !self.core.paused
+            && (self.core.temporary_breakpoint.is_some() || self.run_to_breakpoint.is_some())
+    }
+
+    /// A step or run-to asked for while a step over or run-to is on its way takes over: the game
+    /// stops where it is, dropping the stop it was heading for, and the new command starts there.
+    fn take_over<B: GbBus>(&mut self, gb: &mut Gb<B>) {
+        if self.heading_for_stop() {
+            self.enter_debugger(gb);
+        }
+    }
+
     /// Close the debugger and resume emulation.
     pub fn continue_from_debugger<B: GbBus>(&mut self, gb: &mut Gb<B>) {
         self.prepare_to_run_on(gb);
@@ -160,12 +175,14 @@ impl GbDebuggerController {
             GbDebuggerCommand::StepInto => self.step_into(gb),
             GbDebuggerCommand::StepOver => self.step_over(gb),
             GbDebuggerCommand::RunToNextFrame => {
+                self.take_over(gb);
                 if self.core.paused {
                     self.run_to_next_frame(gb);
                     self.continue_from_debugger(gb);
                 }
             }
             GbDebuggerCommand::RunToInterrupt(kind) => {
+                self.take_over(gb);
                 if self.core.paused {
                     self.run_to_interrupt(gb, kind);
                     self.continue_from_debugger(gb);
@@ -178,6 +195,7 @@ impl GbDebuggerController {
 
     /// Execute one instruction and re-enter the debugger.
     pub fn step_into<B: GbBus>(&mut self, gb: &mut Gb<B>) {
+        self.take_over(gb);
         if self.core.paused {
             self.core.paused = false;
             self.run_one_instruction(gb);
@@ -187,6 +205,7 @@ impl GbDebuggerController {
 
     /// Step over CALL/RST instructions (break at return address).
     pub fn step_over<B: GbBus>(&mut self, gb: &mut Gb<B>) {
+        self.take_over(gb);
         if !self.core.paused {
             return;
         }
@@ -286,6 +305,16 @@ impl GbDebuggerController {
         gb: &mut Gb<B>,
         action: super::ui::GbDebuggerUiAction,
     ) {
+        if action.continue_run
+            || action.step_over
+            || action.step_into
+            || action.run_to_next_frame
+            || action.run_to_vblank
+            || action.run_to_stat
+            || action.run_to_timer
+        {
+            self.take_over(gb);
+        }
         if !self.core.debugger_open {
             return;
         }
@@ -989,6 +1018,65 @@ mod tests {
         );
         assert!(!ctrl.is_paused(), "should be running");
         assert!(!ctrl.is_debugger_open(), "debugger should be closed");
+    }
+
+    /// The desktop's window while a run to Timer is on its way (the NOP loop never starts the timer).
+    #[cfg(feature = "native")]
+    fn waiting_for_a_timer() -> (GbDebuggerController, Gb<DmgBus>) {
+        let mut ctrl = default_controller();
+        let mut gb = gb_with_nop_loop();
+        ctrl.enter_debugger(&mut gb);
+        let action = crate::gb::debugging::ui::GbDebuggerUiAction {
+            run_to_timer: true,
+            ..Default::default()
+        };
+        ctrl.apply_ui_action(&mut gb, action);
+        ctrl.run_frame(&mut gb, &mut |_| {});
+        assert!(!ctrl.is_debugger_open(), "still on its way");
+        (ctrl, gb)
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn continue_from_the_window_during_a_run_to_lets_the_game_run_freely() {
+        let (mut ctrl, mut gb) = waiting_for_a_timer();
+        let action = crate::gb::debugging::ui::GbDebuggerUiAction {
+            continue_run: true,
+            ..Default::default()
+        };
+        ctrl.apply_ui_action(&mut gb, action);
+        assert!(!ctrl.is_debugger_open());
+        assert!(!ctrl.has_armed_breakpoints(), "the run to Timer is dropped");
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn step_into_from_the_window_during_a_run_to_takes_over() {
+        let (mut ctrl, mut gb) = waiting_for_a_timer();
+        let action = crate::gb::debugging::ui::GbDebuggerUiAction {
+            step_into: true,
+            ..Default::default()
+        };
+        ctrl.apply_ui_action(&mut gb, action);
+        assert!(ctrl.is_debugger_open(), "stopped after one instruction");
+        assert!(ctrl.breakpoints().is_empty(), "the run to Timer is dropped");
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_run_to_from_the_window_during_a_run_to_replaces_it() {
+        let (mut ctrl, mut gb) = waiting_for_a_timer();
+        let action = crate::gb::debugging::ui::GbDebuggerUiAction {
+            run_to_vblank: true,
+            ..Default::default()
+        };
+        ctrl.apply_ui_action(&mut gb, action);
+        assert!(!ctrl.is_debugger_open());
+        let kinds: Vec<_> = ctrl.breakpoints().iter().map(|bp| bp.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![BreakpointKind::GbInterrupt(GbInterruptKind::VBlank)]
+        );
     }
 
     #[cfg(feature = "native")]

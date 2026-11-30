@@ -161,6 +161,20 @@ impl GbaDebuggerController {
         self.debugger_open = true;
     }
 
+    /// Whether a step over or run-to is on its way: the game runs, heading for its stop.
+    fn heading_for_stop(&self) -> bool {
+        !self.paused && (self.step_over_target.is_some() || self.run_to.is_some())
+    }
+
+    /// A step, run-to or Continue asked for while a step over or run-to is on its way takes
+    /// over: the game stops where it is, keeping the trace stepped so far and dropping the stop
+    /// it was heading for, and the new command starts there.
+    fn take_over(&mut self) {
+        if self.heading_for_stop() {
+            self.stop(true, None);
+        }
+    }
+
     /// Close the debugger and let the game run on. A breakpoint under the PC
     /// is skipped once, so Continue leaves the instruction it stopped at.
     pub fn continue_from_debugger(&mut self, gba: &Gba) {
@@ -190,6 +204,7 @@ impl GbaDebuggerController {
     /// Execute one instruction and stay paused. A halted CPU is run until it
     /// executes again (an interrupt wakes it), at most for one frame.
     pub fn step_into(&mut self, gba: &mut Gba) {
+        self.take_over();
         if !self.paused {
             return;
         }
@@ -204,6 +219,7 @@ impl GbaDebuggerController {
     /// Step past a call: for ARM `BL`/`SWI` and Thumb `BL` pair/`SWI`, run
     /// until the instruction after it; anything else is a step into.
     pub fn step_over(&mut self, gba: &mut Gba) {
+        self.take_over();
         if !self.paused {
             return;
         }
@@ -226,6 +242,17 @@ impl GbaDebuggerController {
 
     /// Apply what the debugger window asked for this frame.
     pub fn apply_ui_action(&mut self, gba: &mut Gba, action: GbaDebuggerUiAction) {
+        if action.continue_run
+            || action.step_over
+            || action.step_into
+            || action.run_to_next_frame
+            || action.run_to_next_scanline
+            || action.run_to_vblank
+            || action.run_to_hblank
+            || action.run_to_timer
+        {
+            self.take_over();
+        }
         if !self.debugger_open {
             return;
         }
@@ -818,6 +845,94 @@ mod tests {
         run_until_paused(&mut dbg, &mut gba, 3);
         assert!(dbg.is_paused());
         assert_eq!(gba.bus().ppu.frame_count(), before + 1);
+    }
+
+    /// A game whose timers never run, on its way to a Run to Timer that never lands.
+    fn waiting_for_a_timer() -> (GbaDebuggerController, Gba) {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                run_to_timer: true,
+                ..Default::default()
+            },
+        );
+        for _ in 0..3 {
+            dbg.run_frame(&mut gba, &mut |_| {});
+            gba.clear_ready_to_render();
+        }
+        assert!(!dbg.is_debugger_open(), "still on its way");
+        (dbg, gba)
+    }
+
+    #[test]
+    fn step_into_during_a_run_to_stops_there_and_steps() {
+        let (mut dbg, mut gba) = waiting_for_a_timer();
+        let before = gba.cpu().cycles;
+        dbg.step_into(&mut gba);
+        assert!(
+            dbg.is_debugger_open() && dbg.is_paused(),
+            "the step took over"
+        );
+        assert!(gba.cpu().cycles > before, "and ran an instruction");
+        assert!(!dbg.is_armed(), "the run to Timer is dropped");
+    }
+
+    #[test]
+    fn step_over_during_a_run_to_takes_over() {
+        let (mut dbg, mut gba) = waiting_for_a_timer();
+        dbg.step_over(&mut gba);
+        assert!(dbg.is_debugger_open(), "a loop is no call: it steps into");
+        assert!(!dbg.is_armed(), "the run to Timer is dropped");
+    }
+
+    #[test]
+    fn a_run_to_during_a_run_to_replaces_it() {
+        let (mut dbg, mut gba) = waiting_for_a_timer();
+        let before = gba.bus().ppu.frame_count();
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                run_to_next_frame: true,
+                ..Default::default()
+            },
+        );
+        assert!(!dbg.is_debugger_open(), "the new run-to is on its way");
+        run_until_paused(&mut dbg, &mut gba, 3);
+        assert!(dbg.is_paused());
+        assert_eq!(gba.bus().ppu.frame_count(), before + 1);
+    }
+
+    #[test]
+    fn continue_during_a_run_to_runs_freely() {
+        let (mut dbg, mut gba) = waiting_for_a_timer();
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                continue_run: true,
+                ..Default::default()
+            },
+        );
+        assert!(!dbg.is_debugger_open());
+        assert!(!dbg.is_armed(), "nothing is left to stop the game");
+    }
+
+    #[test]
+    fn a_step_while_the_game_runs_freely_does_nothing() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.step_into(&mut gba);
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                run_to_next_frame: true,
+                ..Default::default()
+            },
+        );
+        assert!(!dbg.is_debugger_open());
+        assert!(!dbg.is_armed());
     }
 
     fn run_to_interrupt_stops_before_dispatch(

@@ -20,6 +20,7 @@ use crate::platform::audio::EmulatorAudio;
 use crate::platform::autorun::state::AutorunState;
 use crate::platform::autorun::{AutorunMode, pack_state};
 use crate::platform::debugging::Tracing;
+use crate::platform::debugging::run_to_wait::{RunToWait, next_wait};
 use crate::platform::emulator::{Console, SystemType};
 use crate::platform::frontend_toasts::{
     gamepad_connected_toast_message, gamepad_disconnected_toast_message, gamepad_init_toast_message,
@@ -47,6 +48,9 @@ pub struct NativeEventLoop {
     /// Whether the user had manually paused before the debugger opened,
     /// so we can restore pause state when the debugger closes.
     paused_before_debugger: bool,
+    /// A GB or GBA run-to on its way (nr-8q1n): the window stays up over the stop it was pressed
+    /// at, and after half a second a card says what it waits for.
+    run_to_wait: Option<RunToWait>,
     /// Whether the user had manually paused before the cart-switch dialog opened.
     paused_before_cart_switch: bool,
     gamepad: Option<GamepadManager>,
@@ -151,6 +155,7 @@ impl NativeEventLoop {
             gba_debugger_controller,
             frame_runner,
             paused_before_debugger: false,
+            run_to_wait: None,
             paused_before_cart_switch: false,
             gamepad,
             gamepads_enabled,
@@ -309,6 +314,8 @@ impl NativeEventLoop {
         let debugger_open = self.debugger_open();
 
         if debugger_open {
+            // Whatever stopped the game (the event, a breakpoint, a step) ends a run-to's wait.
+            self.run_to_wait = None;
             if !self.state.debugger_open {
                 // Debugger just opened — remember manual pause state.
                 self.paused_before_debugger = self.state.paused;
@@ -814,6 +821,29 @@ impl ApplicationHandler for NativeEventLoop {
                             }
                             self.sync_gb_palette_with_filter(false);
                         }
+                        KeyOutcome::ToggleDebugger if self.run_to_wait.is_some() => {
+                            // F5 while a run-to waits is Continue, as the card says: the window
+                            // closes and the game runs on freely.
+                            self.run_to_wait = None;
+                            if let Some(gb) = self.console.as_gameboy_mut() {
+                                gb.apply_ui_action_with_controller(
+                                    &mut self.gb_debugger_controller,
+                                    crate::gb::debugging::ui::GbDebuggerUiAction {
+                                        continue_run: true,
+                                        ..Default::default()
+                                    },
+                                );
+                            } else if let Some(gba) = self.console.as_gba_mut() {
+                                self.gba_debugger_controller.apply_ui_action(
+                                    gba,
+                                    crate::gba::debugging::GbaDebuggerUiAction {
+                                        continue_run: true,
+                                        ..Default::default()
+                                    },
+                                );
+                            }
+                            self.sync_from_controller();
+                        }
                         KeyOutcome::ToggleDebugger => {
                             if let Some(nes) = self.console.as_nes_mut() {
                                 self.debugger_controller.toggle_debugger(nes);
@@ -827,6 +857,8 @@ impl ApplicationHandler for NativeEventLoop {
                             self.sync_from_controller();
                         }
                         KeyOutcome::StepOver => {
+                            // A step takes over from a run-to on its way.
+                            self.run_to_wait = None;
                             if let Some(nes) = self.console.as_nes_mut() {
                                 self.debugger_controller.step_over(nes);
                             } else if let Some(gb) = self.console.as_gameboy_mut() {
@@ -837,6 +869,7 @@ impl ApplicationHandler for NativeEventLoop {
                             self.sync_from_controller();
                         }
                         KeyOutcome::StepInto => {
+                            self.run_to_wait = None;
                             if let Some(nes) = self.console.as_nes_mut() {
                                 self.debugger_controller.step_into(nes);
                             } else if let Some(gb) = self.console.as_gameboy_mut() {
@@ -1073,11 +1106,18 @@ impl ApplicationHandler for NativeEventLoop {
                                 .gba_debugger_view()
                                 .snapshot(gba, self.gba_debugger_controller.trace());
                             gl.set_gba_debugger_snapshot(snapshot);
-                            if gl.is_gba_ppu_viewer_visible() {
-                                gl.set_gba_ppu_viewer_snapshot(GbaPpuViewerSnapshot::capture(gba));
-                            }
+                        }
+                        if (self.state.debugger_open || self.run_to_wait.is_some())
+                            && gl.is_gba_ppu_viewer_visible()
+                        {
+                            gl.set_gba_ppu_viewer_snapshot(GbaPpuViewerSnapshot::capture(gba));
                         }
                     }
+                    let now = Instant::now();
+                    gl.set_run_to_wait(
+                        self.run_to_wait
+                            .map(|wait| wait.card(now, self.state.paused)),
+                    );
                     let crosshair =
                         mouse::zapper_crosshair(&self.console, self.state.last_zapper_position)
                             .or_else(|| {
@@ -1106,19 +1146,41 @@ impl ApplicationHandler for NativeEventLoop {
                 };
                 if let Some(nes) = self.console.as_nes_mut() {
                     self.debugger_controller.apply_ui_action(nes, action);
-                } else if let Some(gb) = self.console.as_gameboy_mut()
+                }
+                // What a GB or GBA window asked for: a run-to begins a wait, any other command
+                // (a step, Continue, Run to next scanline) ends one.
+                let mut begun = None;
+                let mut other_command = false;
+                if let Some(gb) = self.console.as_gameboy_mut()
                     && let Some(ref mut gl) = self.gl_wrapper
                 {
                     let gb_action = gl.take_gb_debugger_action();
+                    begun = crate::gb::debugging::ui::run_to_event(&gb_action);
+                    other_command = gb_action.step_over
+                        || gb_action.step_into
+                        || gb_action.continue_run
+                        || gb_action.run_to_next_scanline;
                     gb.apply_ui_action_with_controller(&mut self.gb_debugger_controller, gb_action);
                 } else if let Some(gba) = self.console.as_gba_mut()
                     && let Some(ref mut gl) = self.gl_wrapper
                 {
                     let gba_action = gl.take_gba_debugger_action();
+                    begun = crate::gba::debugging::ui::run_to_event(&gba_action);
+                    other_command = gba_action.step_over
+                        || gba_action.step_into
+                        || gba_action.continue_run
+                        || gba_action.run_to_next_scanline;
                     self.gba_debugger_controller
                         .apply_ui_action(gba, gba_action);
                 }
                 self.sync_from_controller();
+                self.run_to_wait = next_wait(
+                    self.run_to_wait,
+                    begun,
+                    other_command,
+                    self.debugger_open(),
+                    Instant::now(),
+                );
             }
 
             _ => {}

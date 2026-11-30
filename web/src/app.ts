@@ -130,6 +130,7 @@ import {
 import { createGamepadInitToastNotifier } from "./ui/gamepad_init_toast";
 import { renderDisasmLines } from "./debugger/debugger_disasm";
 import { GbaDebuggerView } from "./debugger/gba_debugger_view";
+import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
 import { buildOamHtml } from "./debugger/debugger_oam";
 import { formatWatchEntry, parseWatchAddressInput } from "./debugger/debugger_watch";
@@ -223,6 +224,11 @@ if (!screenWrap) {
     throw new Error("Screen wrapper with class 'screen-wrap' not found");
 }
 const debuggerPanel = document.getElementById("debugger-panel");
+/**
+ * A Game Boy or GBA run-to still on its way (nr-8q1n): after half a second its card sits over the
+ * dimmed stop the panel still shows. A stop, Continue, a step or leaving the game ends it.
+ */
+const runToWait = debuggerPanel ? new RunToWait(debuggerPanel, () => paused) : null;
 
 // Use WebGL for rendering with filter support
 const gl = canvas.getContext("webgl", SCREEN_CONTEXT_ATTRIBUTES)!;
@@ -2128,6 +2134,8 @@ function pauseResume() {
     } else {
         setStatus("Paused");
     }
+    // A run-to's card says whether the game is paused.
+    runToWait?.decorate();
     updateAutorunControls();
     updateEmulationButtons();
 }
@@ -2604,6 +2612,8 @@ function hideDebuggerPanel() {
     if (debuggerPanel) {
         debuggerPanel.classList.add("hidden");
     }
+    // Continue, F5, the bug button or leaving the game: nothing is waited for any more.
+    runToWait?.end();
     // A hidden panel shows no stop, so a breakpoint the game reaches again within the very next
     // frame (before a frame ever sees it running) still brings the panel back.
     gbDebuggerDrawnStopped = false;
@@ -2643,7 +2653,7 @@ const gbaPpuViewerUi = newGbaPpuViewerUi();
 function attachGbaDebugger(romName: string) {
     const gba = gbaCore();
     gbaDebugger = gba && debuggerPanel
-        ? new GbaDebuggerView(debuggerPanel, gba, romName, browserStorage(), debuggerClose, gbaPpuViewerUi)
+        ? new GbaDebuggerView(debuggerPanel, gba, romName, browserStorage(), debuggerClose, gbaPpuViewerUi, runToWait)
         : null;
     gbaDebugger?.restore();
 }
@@ -2704,12 +2714,12 @@ function debuggerToggle() {
 function gbaDebuggerStep(step: (gba: WasmGba) => void): boolean {
     const gba = gbaCore();
     if (!gba || !gbaDebugger) return false;
-    if (!gba.is_debugger_open()) {
-        // Mid step over or run-to the panel is up but the game runs: the keys wait, as its buttons do.
-        if (debuggerPanelShown()) return true;
+    // Mid step over or run-to the panel is up and the game runs: the step takes over from it.
+    if (!gba.is_debugger_open() && !debuggerPanelShown()) {
         gba.debugger_open();
         gbaDebugger.opened();
     }
+    runToWait?.end();
     step(gba);
     showDebuggerPanel();
     return true;
@@ -2720,8 +2730,10 @@ function debuggerStepOver() {
     if (gbaDebuggerStep((gba) => gba.debugger_step_over())) return;
     const core = debuggerCore();
     if (!core) return;
-    // A Game Boy game steps only while the panel holds it.
-    if (core instanceof WasmGb && !core.is_debugger_open()) return;
+    // A Game Boy game steps only while the panel shows: held, or on a step over or run-to's way,
+    // which the step takes over from.
+    if (core instanceof WasmGb && !core.is_debugger_open() && !debuggerPanelShown()) return;
+    runToWait?.end();
     core.debugger_step_over();
     showDebuggerPanel();
 }
@@ -2731,7 +2743,8 @@ function debuggerStepInto() {
     if (gbaDebuggerStep((gba) => gba.debugger_step_into())) return;
     const core = debuggerCore();
     if (!core) return;
-    if (core instanceof WasmGb && !core.is_debugger_open()) return;
+    if (core instanceof WasmGb && !core.is_debugger_open() && !debuggerPanelShown()) return;
+    runToWait?.end();
     core.debugger_step_into();
     showDebuggerPanel();
 }
@@ -2866,6 +2879,7 @@ function noticeGbDebuggerStop() {
     const gb = gbCore();
     if (!gb) return;
     const stopped = gb.is_debugger_open();
+    if (stopped) runToWait?.end();
     if (stopped && !gbDebuggerDrawnStopped) showDebuggerPanel();
     gbDebuggerDrawnStopped = stopped;
 }
@@ -2907,6 +2921,7 @@ function updateGbDebuggerPanel(gb: WasmGb) {
     gbDebuggerDrawnStopped = gb.is_debugger_open();
     wireGbDebuggerPanel(gb);
     if (ppuInfo) drawGbPpuViewer(gb, ppuInfo);
+    runToWait?.decorate();
 }
 
 /** Draws the open PPU viewer's pictures and wires its tabs, buttons and read-outs. */
@@ -2986,9 +3001,12 @@ function wireGbDebuggerPanel(gb: WasmGb) {
         if (gb.is_debugger_open()) handler();
     };
     const redraw = () => updateGbDebuggerPanel(gb);
-    const runTo = (start: () => void) => () => {
-        if (!running || !gb.is_debugger_open()) return;
+    // Pressed while a step over or run-to is on its way, a run-to takes over from it.
+    const runTo = (event: RunToEvent, start: () => void) => () => {
+        if (!running) return;
         start();
+        if (gb.is_debugger_open()) return;
+        runToWait?.start(event);
         gbDebuggerDrawnStopped = false;
         if (!paused) resumeFrameLoop();
     };
@@ -3000,10 +3018,10 @@ function wireGbDebuggerPanel(gb: WasmGb) {
         gbPpuViewerOpen = !gbPpuViewerOpen;
         redraw();
     });
-    onClick("dbg-run-next-frame", runTo(() => gb.debugger_run_to_next_frame()));
-    onClick("dbg-gb-run-to-vblank", runTo(() => gb.debugger_run_to_interrupt("vblank")));
-    onClick("dbg-gb-run-to-stat", runTo(() => gb.debugger_run_to_interrupt("stat")));
-    onClick("dbg-gb-run-to-timer", runTo(() => gb.debugger_run_to_interrupt("timer")));
+    onClick("dbg-run-next-frame", runTo("frame", () => gb.debugger_run_to_next_frame()));
+    onClick("dbg-gb-run-to-vblank", runTo("vblank", () => gb.debugger_run_to_interrupt("vblank")));
+    onClick("dbg-gb-run-to-stat", runTo("stat", () => gb.debugger_run_to_interrupt("stat")));
+    onClick("dbg-gb-run-to-timer", runTo("timer", () => gb.debugger_run_to_interrupt("timer")));
 
     // ── Breakpoints ──
     panel.querySelectorAll<HTMLInputElement>("input[id^='dbg-gb-bp-on-']").forEach((box) => {
@@ -3444,6 +3462,7 @@ function step(timestamp: number) {
             noticeGbDebuggerStop();
             // A breakpoint, or the end of a step over or run-to: the panel opens or shows where it stopped.
             if (gbaDebugger && gbaCore()?.debugger_take_stop()) {
+                runToWait?.end();
                 if (!debuggerPanelShown()) gbaDebugger.opened();
                 showDebuggerPanel();
                 frame = gbaCore()!.render_frame_rgb();

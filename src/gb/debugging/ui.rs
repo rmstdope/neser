@@ -7,6 +7,7 @@
 use super::GbDebuggerSnapshot;
 use super::breakpoint_input::parse_breakpoint_kind;
 use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList};
+use crate::platform::debugging::run_to_wait::{RunToEvent, WaitCard, draw_wait_card};
 
 pub(crate) const DEBUGGER_OUTER_MARGIN: f32 = 10.0;
 pub(crate) const DEBUGGER_UI_FONT_SCALE: f32 = 0.85;
@@ -120,6 +121,21 @@ pub struct WatchlistUiState {
     pub row_errors: Vec<Option<String>>,
 }
 
+/// What the Run to button pressed this frame waits for (nr-8q1n).
+pub fn run_to_event(action: &GbDebuggerUiAction) -> Option<RunToEvent> {
+    if action.run_to_next_frame {
+        Some(RunToEvent::NextFrame)
+    } else if action.run_to_vblank {
+        Some(RunToEvent::VBlank)
+    } else if action.run_to_stat {
+        Some(RunToEvent::Stat)
+    } else if action.run_to_timer {
+        Some(RunToEvent::Timer)
+    } else {
+        None
+    }
+}
+
 pub fn layout_model(display_size: [f32; 2]) -> (&'static str, [f32; 2], [f32; 2]) {
     let [display_w, display_h] = display_size;
     let margin = DEBUGGER_OUTER_MARGIN;
@@ -133,6 +149,10 @@ pub fn layout_model(display_size: [f32; 2]) -> (&'static str, [f32; 2], [f32; 2]
 }
 
 #[cfg(feature = "native")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the window's state is the frontend's, held as separate fields, as the NES window's is"
+)]
 pub fn render(
     ui: &mut egui::Ui,
     snapshot: &GbDebuggerSnapshot,
@@ -141,6 +161,7 @@ pub fn render(
     add_state: &mut BreakpointAddUiState,
     hexdump_state: &mut HexdumpUiState,
     watch_state: &mut WatchlistUiState,
+    wait_card: Option<&WaitCard>,
 ) -> GbDebuggerUiAction {
     let mut action = GbDebuggerUiAction::default();
     let content_size = ui.ctx().content_rect().size();
@@ -152,7 +173,7 @@ pub fn render(
         .frame(debugger_window_frame(ui, alpha))
         .show(ui.ctx(), |ui| {
             apply_debugger_ui_font_scale(ui);
-            render_cpu_window(
+            let below_buttons = render_cpu_window(
                 ui,
                 snapshot,
                 breakpoints,
@@ -161,6 +182,14 @@ pub fn render(
                 watch_state,
                 &mut action,
             );
+            if let Some(card) = wait_card {
+                let window = ui.max_rect();
+                let lower = egui::Rect::from_min_max(
+                    egui::pos2(window.left(), below_buttons),
+                    window.right_bottom(),
+                );
+                draw_wait_card(ui.ctx(), lower, card);
+            }
         });
 
     action
@@ -236,8 +265,10 @@ fn render_cpu_window(
     hexdump_state: &mut HexdumpUiState,
     watch_state: &mut WatchlistUiState,
     action: &mut GbDebuggerUiAction,
-) {
+) -> f32 {
     render_cpu_controls(ui, action);
+    // Everything from here down is the stop a waiting Run to dims under its card.
+    let below_buttons = ui.cursor().top();
     render_breakpoint_panel(ui, breakpoints, add_state, action);
     ui.separator();
 
@@ -267,6 +298,7 @@ fn render_cpu_window(
             },
         );
     });
+    below_buttons
 }
 
 #[cfg(feature = "native")]
@@ -812,5 +844,114 @@ mod tests {
             format_trace_entry(0x0150, &[0x3E, 0x42], "LD A,$42"),
             "0150: 3E 42    LD A,$42"
         );
+    }
+}
+
+#[cfg(test)]
+mod wait_card_tests {
+    use super::*;
+    use crate::platform::debugging::run_to_wait::wait_card_words;
+
+    fn drawn(screen: egui::Vec2, wait_card: Option<&WaitCard>) -> Vec<(String, egui::Rect)> {
+        let snapshot = GbDebuggerSnapshot::default();
+        let breakpoints = BreakpointList::new();
+        let mut add = BreakpointAddUiState::default();
+        let mut hexdump = HexdumpUiState::default();
+        let mut watches = WatchlistUiState::default();
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                render(
+                    ui,
+                    &snapshot,
+                    1.0,
+                    &breakpoints,
+                    &mut add,
+                    &mut hexdump,
+                    &mut watches,
+                    wait_card,
+                );
+            });
+            texts = crate::platform::debugging::run_to_wait::tests::drawn_texts(&out);
+        }
+        texts
+    }
+
+    fn timer_card() -> WaitCard {
+        WaitCard {
+            words: wait_card_words(RunToEvent::Timer, false),
+            dim_also: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_waiting_run_to_draws_its_card_below_the_buttons() {
+        let texts = drawn(egui::vec2(1280.0, 900.0), Some(&timer_card()));
+        let at = |word: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == word)
+                .unwrap_or_else(|| panic!("{word} in {texts:?}"))
+                .1
+        };
+        let title = at("Running to Timer…");
+        at("The game runs on until the next Timer event or a breakpoint.");
+        at("Continue (F5) lets it run freely.");
+        assert!(
+            title.top() > at("Run to Timer").bottom(),
+            "the card sits below the button rows"
+        );
+    }
+
+    #[test]
+    fn without_a_wait_there_is_no_card() {
+        let texts = drawn(egui::vec2(1280.0, 900.0), None);
+        assert!(!texts.iter().any(|(t, _)| t.starts_with("Running to")));
+    }
+
+    #[test]
+    fn in_a_narrow_window_the_card_stays_inside_it() {
+        let texts = drawn(egui::vec2(360.0, 700.0), Some(&timer_card()));
+        let card: Vec<_> = texts
+            .iter()
+            .filter(|(t, _)| {
+                t.starts_with("Running to")
+                    || t.starts_with("The game")
+                    || t.starts_with("Continue (F5)")
+            })
+            .collect();
+        assert_eq!(card.len(), 3);
+        for (text, rect) in card {
+            assert!(
+                rect.left() >= DEBUGGER_OUTER_MARGIN
+                    && rect.right() <= 360.0 - DEBUGGER_OUTER_MARGIN,
+                "{text}: {rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_run_to_button_names_its_event() {
+        let pressed = |set: fn(&mut GbDebuggerUiAction)| {
+            let mut action = GbDebuggerUiAction::default();
+            set(&mut action);
+            run_to_event(&action)
+        };
+        assert_eq!(
+            pressed(|a| a.run_to_next_frame = true),
+            Some(RunToEvent::NextFrame)
+        );
+        assert_eq!(
+            pressed(|a| a.run_to_vblank = true),
+            Some(RunToEvent::VBlank)
+        );
+        assert_eq!(pressed(|a| a.run_to_stat = true), Some(RunToEvent::Stat));
+        assert_eq!(pressed(|a| a.run_to_timer = true), Some(RunToEvent::Timer));
+        assert_eq!(pressed(|a| a.step_into = true), None);
     }
 }

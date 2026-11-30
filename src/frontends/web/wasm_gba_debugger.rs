@@ -435,6 +435,26 @@ mod tests {
     }
 
     #[test]
+    fn a_step_during_a_run_to_takes_over_where_the_game_is() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaWebDebugger::default();
+        dbg.open(&gba);
+        dbg.run_to(&mut gba, RunToButton::Timer);
+        run_frames(&mut dbg, &mut gba, 2);
+        assert!(
+            !dbg.is_paused(),
+            "no timer runs, so the run-to is still on its way"
+        );
+        dbg.step_into(&mut gba);
+        assert!(dbg.is_open() && dbg.is_paused());
+        run_frames(&mut dbg, &mut gba, 2);
+        assert!(
+            !dbg.take_stop(),
+            "the step's stop is drawn by the panel itself"
+        );
+    }
+
+    #[test]
     fn run_to_buttons_are_numbered_in_panel_order() {
         assert_eq!(RunToButton::from_index(0), Some(RunToButton::NextFrame));
         assert_eq!(RunToButton::from_index(4), Some(RunToButton::Timer));

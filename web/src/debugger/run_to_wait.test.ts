@@ -1,0 +1,135 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RUN_TO_CARD_DELAY_MS, RunToWait, runToWaitWords, type RunToEvent } from "./run_to_wait";
+
+const LAST_LINE = "Continue (F5) lets it run freely.";
+
+describe("runToWaitWords", () => {
+    it("says what each Run to waits for, in the agreed words", () => {
+        const cases: [RunToEvent, string, string][] = [
+            ["frame", "Running to next frame…", "The game runs on until the next frame or a breakpoint."],
+            ["vblank", "Running to VBlank…", "The game runs on until the next VBlank event or a breakpoint."],
+            ["stat", "Running to STAT…", "The game runs on until the next STAT event or a breakpoint."],
+            ["hblank", "Running to HBlank…", "The game runs on until the next HBlank event or a breakpoint."],
+            ["timer", "Running to Timer…", "The game runs on until the next Timer event or a breakpoint."],
+        ];
+        for (const [event, title, first] of cases) {
+            expect(runToWaitWords(event, false)).toEqual({ tag: null, title, lines: [first, LAST_LINE] });
+        }
+    });
+
+    it("says the game is paused while it is, keeping the title", () => {
+        expect(runToWaitWords("timer", true)).toEqual({
+            tag: "Paused",
+            title: "Running to Timer…",
+            lines: ["The game is paused. When it resumes, it runs on until the next Timer event or a breakpoint.", LAST_LINE],
+        });
+        expect(runToWaitWords("frame", true).lines[0]).toBe(
+            "The game is paused. When it resumes, it runs on until the next frame or a breakpoint.",
+        );
+    });
+});
+
+describe("RunToWait", () => {
+    let panel: HTMLElement;
+    let paused: boolean;
+    let wait: RunToWait;
+
+    /** The panel as the GB page draws it: the buttons, then everything below them. */
+    function draw() {
+        panel.innerHTML =
+            `<div class="debugger-controls"><button>Run to Timer</button></div>` +
+            `<div class="gb-dbg-below"><div class="debugger-body">Frame 209</div></div>`;
+        wait.decorate();
+    }
+    const below = () => panel.querySelector(".gb-dbg-below")!;
+    const card = () => panel.querySelector<HTMLElement>(".dbg-wait-card");
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        panel = document.createElement("div");
+        paused = false;
+        wait = new RunToWait(panel, () => paused);
+        draw();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("shows nothing for the first half second, then the card over the dimmed stop", () => {
+        wait.start("timer");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS - 1);
+        expect(card()).toBeNull();
+        expect(below().classList.contains("dbg-waiting")).toBe(false);
+        vi.advanceTimersByTime(1);
+        expect(below().classList.contains("dbg-waiting")).toBe(true);
+        expect(card()!.parentElement).toBe(below());
+        expect(card()!.querySelector(".dbg-wait-title")!.textContent).toBe("Running to Timer…");
+        expect([...card()!.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+            "The game runs on until the next Timer event or a breakpoint.",
+            LAST_LINE,
+        ]);
+        expect(card()!.querySelector(".dbg-wait-paused")).toBeNull();
+    });
+
+    it("is not focusable and has no button", () => {
+        wait.start("vblank");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        expect(card()!.hasAttribute("tabindex")).toBe(false);
+        expect(card()!.querySelector("button, a, input")).toBeNull();
+        expect(card()!.getAttribute("role")).toBe("status");
+    });
+
+    it("says Paused while the game is, and runs on again once resumed", () => {
+        wait.start("stat");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        paused = true;
+        wait.decorate();
+        expect(card()!.querySelector(".dbg-wait-paused")!.textContent).toBe("Paused");
+        expect(card()!.querySelector("p")!.textContent).toBe(
+            "The game is paused. When it resumes, it runs on until the next STAT event or a breakpoint.",
+        );
+        paused = false;
+        wait.decorate();
+        expect(card()!.querySelector(".dbg-wait-paused")).toBeNull();
+        expect(panel.querySelectorAll(".dbg-wait-card")).toHaveLength(1);
+    });
+
+    it("comes back after the panel is drawn again", () => {
+        wait.start("timer");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        draw();
+        expect(card()).not.toBeNull();
+        expect(below().classList.contains("dbg-waiting")).toBe(true);
+    });
+
+    it("goes when the wait ends, and a late timer does not bring it back", () => {
+        wait.start("timer");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        wait.end();
+        expect(card()).toBeNull();
+        expect(below().classList.contains("dbg-waiting")).toBe(false);
+        expect(wait.waiting).toBe(false);
+
+        wait.start("timer");
+        wait.end();
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS * 2);
+        expect(card()).toBeNull();
+    });
+
+    it("gives another Run to its own half second", () => {
+        wait.start("timer");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        wait.start("vblank");
+        expect(card()).toBeNull();
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        expect(card()!.querySelector(".dbg-wait-title")!.textContent).toBe("Running to VBlank…");
+    });
+
+    it("sits on the GBA panel too", () => {
+        panel.innerHTML = `<div class="debugger-controls"></div><div class="gba-dbg-below"></div>`;
+        wait.start("hblank");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        expect(panel.querySelector(".gba-dbg-below .dbg-wait-card")).not.toBeNull();
+    });
+});

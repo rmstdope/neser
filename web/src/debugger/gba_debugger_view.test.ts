@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GbaDebuggerView, type GbaDebuggerCore } from "./gba_debugger_view";
 import { gbaDebugStorageKey, type GbaDebuggerSnapshot } from "./gba_debugger_panel";
 import { newGbaPpuViewerUi, type GbaPpuInfo, type GbaPpuViewerUi } from "./gba_ppu_viewer";
+import { RUN_TO_CARD_DELAY_MS, RunToWait } from "./run_to_wait";
 
 /** A core that keeps breakpoints and watches as plain lists and records what it was asked. */
 class FakeCore implements GbaDebuggerCore {
@@ -426,5 +427,57 @@ describe("the GBA PPU viewer in the panel", () => {
         point(".gppu-swatch[data-bank='0'][data-palette='0'][data-colour='3']", "pointerdown", "touch");
         point(".gppu-swatch[data-bank='0'][data-palette='0'][data-colour='3']", "pointerleave", "touch");
         expect(readout()).toBe("colour 0 0 3");
+    });
+});
+
+describe("the GBA debugger view while a Run to is on its way", () => {
+    let wait: RunToWait;
+    const card = () => panel.querySelector(".gba-dbg-below > .dbg-wait-card");
+    const title = () => card()?.querySelector(".dbg-wait-title")?.textContent;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        wait = new RunToWait(panel, () => false);
+        view = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => continued++, newGbaPpuViewerUi(), wait);
+        view.render();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("shows the card half a second after Run to Timer, and keeps it through a redraw", () => {
+        click("[data-gdbg-run='4']");
+        expect(card()).toBeNull();
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        expect(title()).toBe("Running to Timer…");
+        click("#gdbg-bp-toggle");
+        expect(title()).toBe("Running to Timer…");
+    });
+
+    it("names each run-to's event", () => {
+        const names = ["Running to next frame…", null, "Running to VBlank…", "Running to HBlank…", "Running to Timer…"];
+        names.forEach((name, i) => {
+            click(`[data-gdbg-run='${i}']`);
+            vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+            expect(title() ?? null).toBe(name);
+        });
+    });
+
+    it("gives Run to next scanline no card, and ends one that shows", () => {
+        click("[data-gdbg-run='4']");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        click("[data-gdbg-run='1']");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS * 2);
+        expect(card()).toBeNull();
+        expect(wait.waiting).toBe(false);
+    });
+
+    it("lets Step into and Step over take over", () => {
+        for (const step of ["#gdbg-step-into", "#gdbg-step-over"]) {
+            click("[data-gdbg-run='4']");
+            vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+            click(step);
+            expect(card()).toBeNull();
+            expect(wait.waiting).toBe(false);
+        }
+        expect(core.calls).toEqual(["run_to 4", "step_into", "run_to 4", "step_over"]);
     });
 });
