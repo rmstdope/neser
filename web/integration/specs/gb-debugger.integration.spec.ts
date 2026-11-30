@@ -102,6 +102,33 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(panel.locator("#dbg-gb-watch-addr-0")).toHaveValue("FF40");
     });
 
+    test("Given a breakpoint the game reaches within a frame of Continue, when Continue is pressed, then the panel opens again stopped there, and the bug button still toggles it", async ({ page }) => {
+        // Verification of nr-qfwm.1 found the panel never reappeared when a breakpoint was hit
+        // again straight after Continue (WR=FF40 on dmg-acid2); a cycle breakpoint a few hundred
+        // cycles on stops inside that same first frame on any game.
+        const panel = await openGbDebugger(page);
+        const cyclesNow = async () => Number(/Cycles: (\d+)/.exec((await panel.locator(".debugger-regs-block").textContent()) ?? "")![1]);
+        const target = (await cyclesNow()) + 500;
+        await panel.locator("#dbg-gb-bp-kind").selectOption("cycle");
+        await panel.locator("#dbg-gb-bp-value").fill(String(target));
+        await panel.locator("#dbg-gb-bp-value").press("Enter");
+        await expect(panel.locator(".gb-dbg-bp-text")).toHaveText([`CYC=${target}`]);
+
+        await panel.locator("#dbg-continue").click();
+        await expect(panel).toBeVisible();
+        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "true");
+        await expect.poll(cyclesNow).toBeGreaterThanOrEqual(target);
+        await expect(panel.locator(".disasm-current")).toHaveCount(1);
+
+        // The bug button closes it, and with nothing left to stop at, opens it again.
+        await page.locator("#debugger-open").click();
+        await expect(panel).toBeHidden();
+        await waitForRunningState(page);
+        await page.locator("#debugger-open").click();
+        await expect(panel).toBeVisible();
+        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "true");
+    });
+
     test("Given a Run to Timer that never lands, when F5 is pressed, then the panel closes and the game runs on without reopening it", async ({ page }) => {
         // dmg-acid2 never enables the timer interrupt, so the run-to is still on its way.
         const panel = await openGbDebugger(page);

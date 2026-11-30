@@ -1,11 +1,25 @@
-# nr-qfwm.1: the agreed experience quoted words the page never shows
+# nr-qfwm.1 — retrospective
 
-**What happened.** The acceptance says that opening the Game Boy debugger makes the status bar read "Debugger paused", "just as it does for an NES game". The NES panel does call `setStatus("Debugger paused")`. But on the web, `setStatus` drops every message that is not an error: it clears the status line and returns. So the words have never appeared for the NES either. The mockups drew a status bar that the page does not have.
+- **Implementer:** Storm
+- **Date:** 2026-11-30
+- **PR:** #3480 (rework after verification failed at 8f9ca444; first delivered in #3471)
 
-**Why.** The UX stage described the NES behaviour from the code's call site, `setStatus("Debugger paused")`, without checking what `setStatus` does with a non-error message.
+## A breakpoint reached in the first frame after Continue held the game with no panel
 
-**Cost.** I found this while writing the Playwright spec, which could not assert the words. Matching the NES panel was the agreed intent, so I set the words the way the NES panel does, recorded that in the plan's *Decided by me*, and flagged it to the navigator in the PR. Making the words visible would change both consoles' panels, which is a UX decision. No rework was needed.
-
-**Prevent by.** In `agree-experience`, when an acceptance line says "as it does today" and quotes on-screen words, check that the running page shows those words (the browser, or an existing integration spec that asserts them) before quoting them as agreed.
-
-**Seen before.** No. `web-steel-glow-1.md` is about the status line's styling, not about messages being dropped.
+**What happened.** Psylocke found that on dmg-acid2, with `WR=FF40` enabled, pressing Continue at
+that stop froze the picture. The core stopped again almost at once, but the panel never came back,
+and the bug button could only "close". Two review rounds and the Playwright spec had passed.
+**Why.** `web/src/app.ts` shows the panel for a stop the game reaches by itself through an edge
+flag, `gbDebuggerDrawnStopped` ("the panel last drew a stop"). Rendering the panel set it, and only
+a frame that saw the game running cleared it. Closing the panel did not. A stop inside the very
+first frame after Continue was never seen as running, so it looked already drawn. Every test that
+reopened the panel used a breakpoint frames away (`FRM=n+20`), which passes through a running frame
+first.
+**Cost.** One verification round, a reopened P0 bead and a second PR. The diagnosis took a few
+minutes once the flag was read.
+**Prevent by.** A flag that mirrors what the screen shows is cleared wherever the screen changes:
+here `hideDebuggerPanel` clears it. A browser spec for "a breakpoint reopens the panel" includes a
+breakpoint inside the first frame after Continue: the new case in
+`gb-debugger.integration.spec.ts` uses a Cycle breakpoint 500 cycles on. The GBA panel's
+`debugger_take_stop` is a consumed event rather than an edge flag, and has no such gap.
+**Seen before.** none found
