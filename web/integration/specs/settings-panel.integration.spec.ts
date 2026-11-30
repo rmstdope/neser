@@ -151,7 +151,7 @@ test.describe("Settings panel, firmware and debugger", () => {
         await expect(panel).toBeVisible();
     });
 
-    test("Given the debugger button switched on, when a Game Boy game runs, then there is no bug button and the picture has the view to itself", async ({ page }) => {
+    test("Given the NES debugger open, when a Game Boy game starts, then the panel has closed, the picture has the view to itself and the bug button is there for the new game", async ({ page }) => {
         await openApp(page);
         await openSettings(page, "Developer");
         await page.getByLabel("Show debugger button").check();
@@ -163,7 +163,9 @@ test.describe("Settings panel, firmware and debugger", () => {
 
         await page.locator("#rom").setInputFiles("roms/gb/automated_tests/acid/dmg-acid2.gb");
         await waitForRunningState(page);
-        await expect(page.locator("#debugger-open")).toBeHidden();
+        await expect(page.locator("#debugger-panel")).toBeHidden();
+        await expect(page.locator("#debugger-open")).toBeVisible();
+        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "false");
         await expect(page.locator("#game-view")).toHaveCSS("flex-direction", "column");
     });
 

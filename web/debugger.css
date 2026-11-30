@@ -309,3 +309,94 @@
 .debugger-trace-row {
   display: block;
 }
+
+/* ── The Game Boy panel (nr-qfwm.1) ────────────────────────── */
+
+.gb-dbg-section-title {
+  display: block;
+  color: #e6f2ff;
+  border-bottom: 1px solid rgba(127, 176, 227, 0.25);
+  margin: 2px 0;
+}
+
+.gb-dbg-fold > summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.gb-dbg-fold > summary .gb-dbg-section-title {
+  display: inline;
+  border-bottom: none;
+}
+
+/* Across the full width under the buttons; a long list scrolls inside it. */
+.gb-dbg-breakpoints {
+  white-space: normal;
+  margin-bottom: 6px;
+  max-height: 30%;
+  overflow-y: auto;
+  flex: none;
+}
+
+.gb-dbg-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.gb-dbg-bp-text {
+  flex: 1;
+}
+
+.debugger-error {
+  display: block;
+  color: #f2718a;
+  margin-bottom: 2px;
+}
+
+.gb-dbg-empty {
+  color: #7d8fa6;
+}
+
+.gb-dbg-hex {
+  color: #7d8fa6;
+}
+
+.gb-dbg-hex-row {
+  display: block;
+}
+
+.gb-dbg-body .debugger-disasm {
+  flex: 45;
+}
+
+.gb-dbg-body .debugger-regs {
+  flex: 55;
+}
+
+.gb-dbg-body .debugger-regs-scroll {
+  white-space: normal;
+}
+
+.gb-dbg-body .debugger-regs-block,
+.gb-dbg-body .gb-dbg-hex {
+  white-space: pre;
+}
+
+/* A phone-wide window: Registers, Memory Watch and Memory move under the code, and the panel scrolls. */
+@media (max-width: 760px) {
+  .gb-dbg-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .gb-dbg-body .debugger-disasm,
+  .gb-dbg-body .debugger-regs {
+    flex: none;
+  }
+
+  .gb-dbg-body .disasm-block {
+    max-height: 22em;
+  }
+}
