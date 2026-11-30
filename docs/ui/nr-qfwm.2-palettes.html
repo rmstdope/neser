@@ -1,0 +1,170 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Palettes tab: colour squares or numbers? · Seeing a Game Boy game&#39;s video in the browser debugger</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{max-width:580px;margin:8px auto;background:#090f19;border:1px solid #3a5a7c;border-radius:14px;padding:8px 10px;color:#b9dcff;font:12px/1.45 "JetBrains Mono",ui-monospace,Menlo,monospace;box-sizing:border-box}
+.pn *{box-sizing:border-box}
+.row{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px;align-items:center}
+.b{background:#13243a;border:1px solid #3a5a7c;color:#d6ebff;border-radius:4px;padding:2px 7px;font:inherit;white-space:nowrap}
+.b.on{background:#2a5a8c;color:#fff;border-color:#7fb0e3}
+.b.off{opacity:.4}
+.sp{flex:1}
+.ov{border:1px solid #3a5a7c;border-radius:6px;padding:6px;background:#0b1320}
+.tt{color:#e6f2ff;margin-bottom:4px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid #3a5a7c;margin-bottom:6px}
+.tab{padding:3px 10px;border:1px solid transparent;border-bottom:none;border-radius:4px 4px 0 0;color:#a9c8ea}
+.tab.on{border-color:#3a5a7c;background:#13243a;color:#fff}
+.lbl{color:#a9c8ea;margin:4px 0 2px}
+.pic{display:block;width:100%;image-rendering:pixelated;border:1px solid #2c4560;border-radius:3px;background:#050a12}
+.ro{color:#e6f2ff;margin-top:4px;white-space:pre-wrap}
+.dim{color:#6f8db0}
+.note{background:#fff7d6;color:#5a4500;border:1px solid #e6c860;border-radius:6px;padding:6px 8px;font:13px/1.4 system-ui,sans-serif;max-width:580px;margin:10px auto}
+.two{display:flex;gap:6px}.two>div{flex:1;min-width:0}
+.wrapo{position:relative}
+.outl{position:absolute;border:2px solid #ffd43b;pointer-events:none}
+.sg{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}
+.sg div{aspect-ratio:1;background:#16202e;border:1px solid #2c4560;display:flex;align-items:center;justify-content:center;border-radius:2px}
+.sg div.pk{border:2px solid #ffd43b}
+.sg img{height:85%;image-rendering:pixelated}
+.det{display:flex;gap:10px;margin-top:8px;align-items:flex-start}
+.det img{width:40px;image-rendering:pixelated;border:1px solid #2c4560;background:#16202e}
+.pg{display:grid;grid-template-columns:auto repeat(4,1fr);gap:3px;align-items:center}
+.pg span{color:#a9c8ea}
+.pg i{display:block;height:20px;border:1px solid #2c4560;border-radius:2px}
+.pg i.hv{outline:2px solid #ffd43b}
+.tl{width:100%;border-collapse:collapse}
+.tl td{padding:1px 4px;white-space:nowrap}
+.tl tr.pk{background:#1d3550}
+.tl img{height:16px;image-rendering:pixelated;vertical-align:middle}
+.scroll{max-height:300px;overflow:auto}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Seeing a Game Boy game&#39;s video in the browser debugger</div>
+<h1 class="ux-heading">The Palettes tab: colour squares or numbers?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Colour squares<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Lines of numbers, like the desktop</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Colour squares<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">a grid of colours to look at, the numbers for the one under the mouse</p>
+<p class="ux-why">Recommended: the same as the GBA viewer you agreed; a wrong colour is seen at a glance</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab">Tiles</span><span class="tab">Backgrounds</span><span class="tab">Sprites</span><span class="tab on">Palettes</span></div><div class="two"><div><div class="lbl">Backgrounds</div><div class="pg"><span>0</span><i class="" style="background:rgb(248, 248, 232)"></i><i class="" style="background:rgb(136, 200, 240)"></i><i class="" style="background:rgb(48, 104, 176)"></i><i class="" style="background:rgb(16, 24, 56)"></i><span>1</span><i class="" style="background:rgb(248, 232, 184)"></i><i class="" style="background:rgb(200, 144, 72)"></i><i class="" style="background:rgb(120, 72, 32)"></i><i class="" style="background:rgb(40, 24, 8)"></i><span>2</span><i class="" style="background:rgb(232, 248, 216)"></i><i class="" style="background:rgb(120, 200, 96)"></i><i class="hv" style="background:rgb(40, 128, 48)"></i><i class="" style="background:rgb(8, 40, 16)"></i><span>3</span><i class="" style="background:rgb(255, 255, 255)"></i><i class="" style="background:rgb(248, 208, 96)"></i><i class="" style="background:rgb(216, 80, 48)"></i><i class="" style="background:rgb(48, 16, 16)"></i><span>4</span><i class="" style="background:rgb(255, 255, 255)"></i><i class="" style="background:rgb(200, 200, 200)"></i><i class="" style="background:rgb(96, 96, 96)"></i><i class="" style="background:rgb(0, 0, 0)"></i><span>5</span><i class="" style="background:rgb(248, 240, 255)"></i><i class="" style="background:rgb(208, 160, 240)"></i><i class="" style="background:rgb(120, 64, 184)"></i><i class="" style="background:rgb(40, 16, 72)"></i><span>6</span><i class="" style="background:rgb(255, 248, 240)"></i><i class="" style="background:rgb(255, 176, 176)"></i><i class="" style="background:rgb(200, 48, 64)"></i><i class="" style="background:rgb(64, 8, 16)"></i><span>7</span><i class="" style="background:rgb(240, 255, 255)"></i><i class="" style="background:rgb(128, 232, 232)"></i><i class="" style="background:rgb(32, 144, 160)"></i><i class="" style="background:rgb(8, 48, 56)"></i></div></div><div><div class="lbl">Sprites</div><div class="pg"><span>0</span><i class="" style="background:rgb(0, 0, 0)"></i><i class="" style="background:rgb(248, 200, 152)"></i><i class="" style="background:rgb(224, 56, 40)"></i><i class="" style="background:rgb(32, 16, 8)"></i><span>1</span><i class="" style="background:rgb(0, 0, 0)"></i><i class="" style="background:rgb(144, 224, 112)"></i><i class="" style="background:rgb(32, 144, 64)"></i><i class="" style="background:rgb(8, 40, 16)"></i><span>2</span><i class="" style="background:rgb(0, 0, 0)"></i><i class="" style="background:rgb(248, 240, 112)"></i><i class="" style="background:rgb(232, 144, 32)"></i><i class="" style="background:rgb(64, 32, 8)"></i><span>3</span><i class="" style="background:rgb(0, 0, 0)"></i><i class="" style="background:rgb(160, 192, 248)"></i><i class="" style="background:rgb(48, 88, 216)"></i><i class="" style="background:rgb(8, 16, 64)"></i><span>4</span><i class="" style="background:rgb(0, 0, 0)"></i><i class="" style="background:rgb(255, 255, 255)"></i><i class="" style="background:rgb(168, 168, 168)"></i><i class="" style="background:rgb(48, 48, 48)"></i><span>5</span><i class="" style="background:rgb(0, 0, 0)"></i><i class="" style="background:rgb(248, 168, 216)"></i><i class="" style="background:rgb(200, 56, 136)"></i><i class="" style="background:rgb(64, 8, 40)"></i><span>6</span><i class="" style="background:rgb(0, 0, 0)"></i><i class="" style="background:rgb(200, 248, 248)"></i><i class="" style="background:rgb(56, 184, 200)"></i><i class="" style="background:rgb(8, 56, 64)"></i><span>7</span><i class="" style="background:rgb(0, 0, 0)"></i><i class="" style="background:rgb(232, 216, 176)"></i><i class="" style="background:rgb(152, 112, 64)"></i><i class="" style="background:rgb(56, 32, 16)"></i></div></div></div>
+<div class="ro">Backgrounds palette 2, colour 2 · 1A05 · R=5 G=16 B=6</div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Lines of numbers, like the desktop</h2>
+<p class="ux-cost">every number at once, but no colour to look at</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+<div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">Hide PPU Viewer</span></div>
+<div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div>
+<div class="ov"><div class="tt">PPU Viewer</div><div class="tabs"><span class="tab">Tiles</span><span class="tab">Backgrounds</span><span class="tab">Sprites</span><span class="tab on">Palettes</span></div><div class="ro">BG Palettes:
+  Pal0: (248,248,232) (136,200,240) (48,104,176) (16,24,56)
+  Pal1: (248,232,184) (200,144,72) (120,72,32) (40,24,8)
+  Pal2: (232,248,216) (120,200,96) (40,128,48) (8,40,16)
+  Pal3: (255,255,255) (248,208,96) (216,80,48) (48,16,16)
+  Pal4: (255,255,255) (200,200,200) (96,96,96) (0,0,0)
+  Pal5: (248,240,255) (208,160,240) (120,64,184) (40,16,72)
+  Pal6: (255,248,240) (255,176,176) (200,48,64) (64,8,16)
+  Pal7: (240,255,255) (128,232,232) (32,144,160) (8,48,56)
+OBJ Palettes:
+  Pal0: (0,0,0) (248,200,152) (224,56,40) (32,16,8)
+  Pal1: (0,0,0) (144,224,112) (32,144,64) (8,40,16)
+  Pal2: (0,0,0) (248,240,112) (232,144,32) (64,32,8)
+  Pal3: (0,0,0) (160,192,248) (48,88,216) (8,16,64)
+  Pal4: (0,0,0) (255,255,255) (168,168,168) (48,48,48)
+  Pal5: (0,0,0) (248,168,216) (200,56,136) (64,8,40)
+  Pal6: (0,0,0) (200,248,248) (56,184,200) (8,56,64)
+  Pal7: (0,0,0) (232,216,176) (152,112,64) (56,32,16)</div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

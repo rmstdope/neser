@@ -1,0 +1,135 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Every word, exactly as it ships · Seeing a Game Boy game&#39;s video in the browser debugger</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Seeing a Game Boy game&#39;s video in the browser debugger</div>
+<h1 class="ux-heading">Every word, exactly as it ships</h1>
+</header>
+<div class="ux-draw">
+
+<style>
+.w{max-width:720px;margin:0 auto;font:14px/1.5 system-ui,sans-serif;color:#222}
+.w h3{margin:18px 0 4px;font-size:15px}
+.w code{font:13px ui-monospace,Menlo,monospace;background:#eef3f8;border:1px solid #d6e0ea;border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+.w .orange code{background:#fff1e0;border-color:#ffc58a;color:#a14e00}
+.w ul{margin:2px 0;padding-left:20px}
+.w p{margin:4px 0;color:#555}
+</style>
+<div class="w">
+<h3>The debugger's top row</h3>
+<ul><li><code>Show PPU Viewer</code> while the viewer is closed, <code>Hide PPU Viewer</code> while it is open, at the right of the upper button row, as on the NES panel.</li></ul>
+<h3>The viewer</h3>
+<ul><li>Title: <code>PPU Viewer</code></li><li>Tabs: <code>Tiles</code> <code>Backgrounds</code> <code>Sprites</code> <code>Palettes</code></li></ul>
+<h3>Tiles</h3>
+<ul>
+<li><code>Palette:</code> <code>◀</code> <code>▶</code></li>
+<li>Color game palette names: <code>BG 0</code> … <code>BG 7</code>, then <code>Sprites 0</code> … <code>Sprites 7</code>. Plain Game Boy: <code>BGP</code> <code>OBP0</code> <code>OBP1</code></li>
+<li>Color game headings: <code>Bank 0</code> <code>Bank 1</code> (a plain game has one bank and no heading)</li>
+<li>Read-out: <code>Tile 01A · bank 0 · 81A0</code> (Color), <code>Tile 01A · 81A0</code> (plain)</li>
+<li>Nothing under the mouse: <code>Point at a tile to read its address.</code></li>
+</ul>
+<h3>Backgrounds</h3>
+<ul>
+<li>Map buttons say what uses each map: <code>9800 · background</code> <code>9C00 · window</code>; both on one map: <code>9800 · background · window</code>; the other: <code>9C00 · not used</code></li>
+<li>Info lines: <code>9800: background · tiles at 8800 · scroll X=48 Y=0</code>, <code>9C00: window · at X=7 Y=104 · tiles at 8800</code>, <code>9C00: not used by the background or the window</code>, and for a shared map <code>9800: background and window · tiles at 8800 · scroll X=48 Y=0 · window at X=7 Y=104</code> (both outlines drawn)</li>
+<li class="orange">Turned off (orange): <code>The background is turned off: not on screen.</code> <code>The window is turned off: not on screen.</code></li>
+<li>Under the map: <code>Yellow outline: the part on screen now.</code> (left out when nothing of that map is on screen)</li>
+</ul>
+<h3>Sprites</h3>
+<ul>
+<li>Header: <code>40 sprites · 11 on screen</code></li>
+<li>Details, line 1: <code>Sprite 3 · X=88 Y=96</code> (the values as the game wrote them, as on the desktop)</li>
+<li>Line 2: <code>8×16 · tile 2C · palette 3 · bank 1</code> (Color) or <code>8×8 · tile 2C · OBP1</code> (plain)</li>
+<li>Line 3: <code>in front of background</code> or <code>behind background</code>, then <code>· not flipped</code>, <code>· flipped H</code>, <code>· flipped V</code> or <code>· flipped H+V</code></li>
+<li>Hidden: <code>Sprite 14 · hidden</code></li>
+</ul>
+<h3>Palettes</h3>
+<ul>
+<li>Color game: headings <code>Backgrounds</code> <code>Sprites</code>, rows <code>0</code> … <code>7</code>; read-out <code>Backgrounds palette 2, colour 2 · 1A05 · R=5 G=16 B=6</code></li>
+<li>Plain Game Boy: rows <code>BGP</code> <code>OBP0</code> <code>OBP1</code>; read-out <code>BGP colour 2 · shade 2 · BGP=E4</code></li>
+<li>Nothing under the mouse: <code>Point at a colour to read its value.</code></li>
+</ul>
+<h3>Mouse and keyboard</h3>
+<p>Click a sprite to pick it (yellow outline; it stays picked while stepping); hovering shows a dashed outline. Sprite 0 is picked the first time. No new keys: tabs and buttons take a click, or Tab and Enter like any button in the page.</p>
+<h3>A narrow window</h3>
+<p>The tab row and map buttons wrap; every picture scales to the width. A Color game's two tile banks stay side by side.</p>
+</div>
+</div>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
