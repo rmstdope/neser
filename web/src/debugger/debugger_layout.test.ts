@@ -68,3 +68,10 @@ it("docked under the picture on a narrow window, the picture is capped by the wi
     const rule = extractRule(narrow, ".game-view:has(#debugger-panel:not(.hidden)) .screen-wrap:not(:fullscreen) canvas");
     expect(rule).toContain("max-width: min(100%, var(--docked-picture-max-width, 100%))");
 });
+
+it("while a Run to waits, the open GBA PPU viewer stays a solid sheet and only what it shows dims (nr-ivme)", () => {
+    const waiting = css.slice(css.indexOf(".dbg-waiting > :not(.dbg-wait-card)"));
+    expect(extractRule(waiting, ".dbg-waiting > .gppu-overlay")).toMatch(/\bopacity\s*:\s*1\s*;/);
+    expect(extractRule(waiting, ".dbg-waiting > .gppu-overlay > *")).toMatch(/\bopacity\s*:\s*0\.35\s*;/);
+    expect(extractRule(css, ".gppu-overlay")).toMatch(/\bbackground\s*:\s*#090f19\s*;/);
+});
