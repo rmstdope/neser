@@ -144,7 +144,6 @@ test.describe("The PPU viewer with a GBA game", () => {
         await expect(viewer(panel).locator(".gppu-body")).toHaveCSS("overflow-y", "auto");
     });
 
-
     test("Given the viewer open on armwrestler, which runs no timer, when Run to Timer waits, then the viewer dims as one solid sheet under the card, stays usable, closes to the dimmed code, reopens dimmed, and a Step brings it back to full brightness (nr-ivme)", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);
@@ -186,6 +185,7 @@ test.describe("The PPU viewer with a GBA game", () => {
     });
 
     test("Given a narrow window and the viewer open, when Run to Timer waits, then the viewer stays solid and dimmed and the card fits inside it (nr-ivme)", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await page.setViewportSize({ width: 420, height: 800 });
         await openApp(page);
         await loadGbaRom(page);
@@ -199,5 +199,7 @@ test.describe("The PPU viewer with a GBA game", () => {
         const c = (await card.boundingBox())!;
         expect(c.x).toBeGreaterThanOrEqual(box.x - 0.5);
         expect(c.x + c.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        expect(pageErrors).toEqual([]);
+        expect(consoleErrors).toEqual([]);
     });
 });
