@@ -5,6 +5,8 @@ use crate::frontends::native::shader_manager::ShaderManager;
 use crate::gb::debugging::GbDebuggerViewState;
 use crate::gb::debugging::debugger_ui as gb_debugger_ui;
 use crate::gba::debugging::GbaDebuggerUiAction;
+use crate::gba::debugging::ppu_viewer::{GbaPpuViewerSnapshot, GbaPpuViewerState};
+use crate::gba::debugging::ppu_viewer_ui::{self as gba_ppu_viewer_ui, GbaPpuViewerTextures};
 use crate::gba::debugging::snapshot::{GbaDebuggerSnapshot, GbaDebuggerViewState, Watch};
 use crate::gba::debugging::ui::{self as gba_debugger_ui, GbaDebuggerUiState};
 use crate::nes::debugging::DebuggerViewState;
@@ -112,6 +114,11 @@ pub struct GlBackend {
     /// Taken by the event loop before each render while the window is open.
     gba_debugger_snapshot: Option<GbaDebuggerSnapshot>,
     last_gba_action: GbaDebuggerUiAction,
+    /// The GBA PPU Viewer's choices, kept until the app closes.
+    gba_ppu_viewer_state: GbaPpuViewerState,
+    gba_ppu_viewer_textures: GbaPpuViewerTextures,
+    /// Taken by the event loop before each render while the viewer is open.
+    gba_ppu_viewer_snapshot: Option<GbaPpuViewerSnapshot>,
     // GB PPU viewer textures
     gb_ppu_viewer_tiles_texture: gl::types::GLuint,
     gb_ppu_viewer_tiles_texture_id: egui::TextureId,
@@ -642,6 +649,9 @@ impl GlBackend {
             gba_debugger_ui_state: GbaDebuggerUiState::default(),
             gba_debugger_snapshot: None,
             last_gba_action: GbaDebuggerUiAction::default(),
+            gba_ppu_viewer_state: GbaPpuViewerState::default(),
+            gba_ppu_viewer_textures: GbaPpuViewerTextures::default(),
+            gba_ppu_viewer_snapshot: None,
             // GB PPU viewer textures
             gb_ppu_viewer_tiles_texture,
             gb_ppu_viewer_tiles_texture_id,
@@ -689,6 +699,15 @@ impl GlBackend {
 
     pub fn take_gba_debugger_action(&mut self) -> GbaDebuggerUiAction {
         std::mem::take(&mut self.last_gba_action)
+    }
+
+    /// Whether the GBA PPU Viewer is open (shown while the debugger is).
+    pub fn is_gba_ppu_viewer_visible(&self) -> bool {
+        self.gba_ppu_viewer_state.is_visible()
+    }
+
+    pub fn set_gba_ppu_viewer_snapshot(&mut self, snapshot: GbaPpuViewerSnapshot) {
+        self.gba_ppu_viewer_snapshot = Some(snapshot);
     }
 
     pub fn gba_watches(&self) -> Vec<Watch> {
@@ -914,6 +933,10 @@ impl GlBackend {
             None
         };
         let gba_debugger_snapshot = self.gba_debugger_snapshot.take().filter(|_| show_debugger);
+        let gba_ppu_viewer_snapshot = self
+            .gba_ppu_viewer_snapshot
+            .take()
+            .filter(|_| show_debugger);
         let cropped_w = self.tex_w;
         let cropped_h = self.tex_h;
 
@@ -960,6 +983,8 @@ impl GlBackend {
         let gba_view_state = &mut self.gba_debugger_view_state;
         let gba_ui_state = &mut self.gba_debugger_ui_state;
         let mut gba_debugger_action = None;
+        let gba_ppu_viewer_state = &mut self.gba_ppu_viewer_state;
+        let gba_ppu_viewer_textures = &mut self.gba_ppu_viewer_textures;
         let egui_paint_data =
             self.egui_renderer
                 .run(egui_frame_input, &mut self.egui_input, |ui| {
@@ -1030,6 +1055,14 @@ impl GlBackend {
                             gba_view_state,
                             gba_ui_state,
                         ));
+                    }
+                    if let Some(snapshot) = gba_ppu_viewer_snapshot.as_ref() {
+                        gba_ppu_viewer_ui::render(
+                            ui,
+                            snapshot,
+                            gba_ppu_viewer_state,
+                            gba_ppu_viewer_textures,
+                        );
                     }
                 });
         self.egui_renderer.paint(egui_paint_data);
@@ -1106,6 +1139,9 @@ impl GlBackend {
         }
 
         if let Some(gba_action) = gba_debugger_action {
+            if gba_action.toggle_ppu_viewer {
+                self.gba_ppu_viewer_state.toggle();
+            }
             if gba_action.increase_opacity {
                 self.gba_debugger_alpha = (self.gba_debugger_alpha + 0.1).min(1.0);
             }

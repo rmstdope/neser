@@ -113,6 +113,14 @@ mode's banked copies, sized memory watches and any address of the memory map. PC
 Frame breakpoints and the watches are saved beside the game in `<game>.debug` when the app closes,
 and come back the next time it is opened. `neser --debugger path/to/game.gba` starts paused in it.
 
+Its PPU Viewer button opens the "GBA PPU Viewer" beside it, shown while the debugger is open and
+refreshed at every step or stop. Tiles shows all of video memory (background blocks 0–3 and sprite
+blocks 4–5) in 16 or 256 colours with a palette of your choice; Backgrounds shows one layer's whole
+map, or BG2's bitmap frame in modes 3–5, with a yellow outline round the part on screen (tilted for
+a rotated or scaled layer); Sprites shows all 128 sprites, and the details of the one you click;
+Palettes shows the 512 colours. Hover a tile or a colour to read it out. The choices are kept until
+the app closes.
+
 ## Diagnostics
 
 GBA trace channels are available for emulator diagnostics:
