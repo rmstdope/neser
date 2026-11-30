@@ -3,20 +3,17 @@
 //! [`GbaPpuViewerState`].
 
 use super::ppu_viewer::{
-    GbaPpuViewerSnapshot, GbaPpuViewerState, OUTLINE_CAPTION, PaletteBank, RgbaImage, SPRITE_COUNT,
-    Tab, TileHalf, format_colour_readout, format_frame_label, format_layer_info,
-    format_layer_missing, format_layer_off, format_mode, format_sprite_details,
+    GbaPpuViewerSnapshot, GbaPpuViewerState, OUTLINE_CAPTION, PaletteBank, RgbaImage,
+    SPRITE_COLUMNS, SPRITE_COUNT, Tab, TileHalf, format_colour_readout, format_frame_label,
+    format_layer_info, format_layer_missing, format_layer_off, format_mode, format_sprite_details,
     format_sprite_header, format_tile_readout, has_frames, layer_kind, layer_name, layer_size,
-    palette_colour, palette_name, render_layer, render_sprite_cell, render_tiles, screen_outline,
+    palette_colour, palette_name, render_layer, render_sprite_grid, render_tiles, screen_outline,
     shown_layer, tile_at,
 };
 
 pub const WINDOW_TITLE: &str = "GBA PPU Viewer";
 const WINDOW_SIZE: [f32; 2] = [560.0, 700.0];
 const GAP: f32 = 8.0;
-/// Sprite squares: 16 × 8 of 64×64 pixels in one texture.
-const SPRITE_COLUMNS: usize = 16;
-const SPRITE_CELL: usize = 64;
 const SPRITE_DETAIL_SIZE: f32 = 128.0;
 const YELLOW: egui::Color32 = egui::Color32::from_rgb(255, 221, 0);
 const ORANGE: egui::Color32 = egui::Color32::from_rgb(255, 150, 40);
@@ -259,21 +256,7 @@ fn sprites_tab(
 ) {
     ui.label(format_sprite_header(snap));
     if !textures.sprites_drawn {
-        let rows = SPRITE_COUNT / SPRITE_COLUMNS;
-        let mut atlas = RgbaImage::new(SPRITE_COLUMNS * SPRITE_CELL, rows * SPRITE_CELL);
-        for i in 0..SPRITE_COUNT {
-            let cell = render_sprite_cell(snap, i, SPRITE_CELL);
-            let (cx, cy) = (
-                i % SPRITE_COLUMNS * SPRITE_CELL,
-                i / SPRITE_COLUMNS * SPRITE_CELL,
-            );
-            for y in 0..SPRITE_CELL {
-                let from = y * SPRITE_CELL * 4;
-                let to = ((cy + y) * atlas.width + cx) * 4;
-                atlas.pixels[to..to + SPRITE_CELL * 4]
-                    .copy_from_slice(&cell.pixels[from..from + SPRITE_CELL * 4]);
-            }
-        }
+        let atlas = render_sprite_grid(snap);
         upload(ui.ctx(), &mut textures.sprites, "gba_ppu_sprites", &atlas);
         textures.sprites_drawn = true;
     }

@@ -901,6 +901,32 @@ pub fn render_sprite_cell(snap: &GbaPpuViewerSnapshot, index: usize, cell: usize
     image
 }
 
+/// The Sprites tab's grid: 16 columns.
+pub const SPRITE_COLUMNS: usize = 16;
+/// Each sprite's square in the grid, in pixels: room for a 64×64 sprite.
+pub const SPRITE_CELL: usize = 64;
+
+/// All 128 sprites as one picture, 16 × 8 squares of [`render_sprite_cell`],
+/// sprite 0 top left, row by row.
+pub fn render_sprite_grid(snap: &GbaPpuViewerSnapshot) -> RgbaImage {
+    let rows = SPRITE_COUNT / SPRITE_COLUMNS;
+    let mut atlas = RgbaImage::new(SPRITE_COLUMNS * SPRITE_CELL, rows * SPRITE_CELL);
+    for i in 0..SPRITE_COUNT {
+        let cell = render_sprite_cell(snap, i, SPRITE_CELL);
+        let (cx, cy) = (
+            i % SPRITE_COLUMNS * SPRITE_CELL,
+            i / SPRITE_COLUMNS * SPRITE_CELL,
+        );
+        for y in 0..SPRITE_CELL {
+            let from = y * SPRITE_CELL * 4;
+            let to = ((cy + y) * atlas.width + cx) * 4;
+            atlas.pixels[to..to + SPRITE_CELL * 4]
+                .copy_from_slice(&cell.pixels[from..from + SPRITE_CELL * 4]);
+        }
+    }
+    atlas
+}
+
 /// The two grids on the Palettes tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteBank {
@@ -1563,6 +1589,23 @@ mod sprite_tests {
             set_sprite(&mut snap, i, [0x0200, 0, 0]);
         }
         snap
+    }
+
+    #[test]
+    fn render_sprite_grid_is_16_by_8_squares_with_hidden_ones_dark() {
+        let mut snap = all_hidden();
+        set_colour(&mut snap, 256 + 1, 0x001F); // sprite palette 0, colour 1: red
+        snap.vram[OBJ_VRAM] = 0x11; // tile 0's top-left pixels use colour 1
+        set_sprite(&mut snap, 17, [96, 88, 0]); // 8×8, tile 0, on screen
+        let grid = render_sprite_grid(&snap);
+        assert_eq!((grid.width, grid.height), (16 * 64, 8 * 64));
+        assert_eq!(pixel(&grid, 3, 3), HIDDEN_SPRITE_RGBA, "sprite 0 is hidden");
+        // Sprite 17 is column 1, row 1; an 8×8 sprite is scaled ×8 to fill its square.
+        assert_eq!(pixel(&grid, 64, 64), RED);
+        assert_eq!(
+            render_sprite_cell(&snap, 17, SPRITE_CELL).pixels[..4],
+            grid.pixels[(64 * grid.width + 64) * 4..][..4]
+        );
     }
 
     #[test]
