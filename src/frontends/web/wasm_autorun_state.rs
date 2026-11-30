@@ -1,8 +1,7 @@
 use crate::platform::autorun::AutorunMode;
 use crate::platform::autorun::{
-    AUTORUN_VERSION, AutorunCheckpoint, AutorunFile, AutorunFileV2, AutorunFileV3OnDisk,
-    AutorunFileV3Ser, AutorunFrame, CHECKPOINT_INTERVAL_FRAMES, decode_rle_frames,
-    encode_rle_frames,
+    AUTORUN_VERSION, AutorunCheckpoint, AutorunFile, AutorunFormat, AutorunFrame,
+    CHECKPOINT_INTERVAL_FRAMES, autorun_from_bytes, autorun_to_bytes,
 };
 
 /// In-memory autorun state for the WASM frontend.
@@ -47,7 +46,7 @@ impl WasmAutorunState {
     /// extend mode).
     ///
     /// # Parameters
-    /// * `bytes` – JSON-serialized [`AutorunFile`].
+    /// * `bytes` – a run's file: the binary form, or the JSON a web run was saved as before.
     /// * `checkpoint_idx` – If `Some(idx)`, start playback from that checkpoint (0-based).
     /// * `extend` – If `true`, play back and then continue recording (extend mode).
     pub fn new_playback(
@@ -175,21 +174,18 @@ impl WasmAutorunState {
         });
     }
 
-    /// Append a final checkpoint and return the recording as serialized JSON bytes.
+    /// Append a final checkpoint and return the recording as the bytes of its file.
     ///
-    /// The output uses v3 RLE-encoded frames, matching the native save format.
+    /// The file is the desktop's binary form ([`AutorunFormat::Binary`]), so a run recorded in
+    /// the browser plays on the desktop and in the headless tools (nr-ybmc; it was pretty JSON,
+    /// about eight times the size).
     pub fn finalize_recording(&mut self, screen_crc: u32, state_bytes: Vec<u8>) -> Vec<u8> {
         self.autorun.checkpoints.push(AutorunCheckpoint {
             frame_index: self.frame_index.saturating_sub(1) as u32,
             screen_crc,
             state_bytes,
         });
-        let v3 = AutorunFileV3Ser {
-            version: AUTORUN_VERSION,
-            frames: encode_rle_frames(&self.autorun.frames),
-            checkpoints: &self.autorun.checkpoints,
-        };
-        serde_json::to_vec_pretty(&v3).unwrap_or_default()
+        autorun_to_bytes(&self.autorun, AutorunFormat::Binary, None).unwrap_or_default()
     }
 
     /// Whether the frame just played has a checkpoint still to verify: the one frame in a
@@ -279,41 +275,15 @@ impl WasmAutorunState {
     }
 }
 
+/// A run read from its file's bytes, in either form: the same reader as the desktop's.
 pub(crate) fn parse_autorun_bytes(bytes: &[u8]) -> Result<AutorunFile, String> {
-    let json_value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|e| format!("Failed to parse autorun file: {e}"))?;
-
-    let version = json_value["version"]
-        .as_u64()
-        .and_then(|v| u32::try_from(v).ok())
-        .ok_or_else(|| "Missing or invalid version field in autorun file".to_string())?;
-
-    match version {
-        2 => {
-            let v2: AutorunFileV2 = serde_json::from_value(json_value)
-                .map_err(|e| format!("Failed to deserialize autorun v2 file: {e}"))?;
-            Ok(AutorunFile {
-                version: AUTORUN_VERSION,
-                frames: v2.frames,
-                checkpoints: v2.checkpoints,
-            })
-        }
-        3 => {
-            let v3: AutorunFileV3OnDisk = serde_json::from_value(json_value)
-                .map_err(|e| format!("Failed to deserialize autorun v3 file: {e}"))?;
-            Ok(AutorunFile {
-                version: AUTORUN_VERSION,
-                frames: decode_rle_frames(&v3.frames)?,
-                checkpoints: v3.checkpoints,
-            })
-        }
-        _ => Err(format!("Unsupported autorun version: {version}")),
-    }
+    autorun_from_bytes(bytes, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::autorun::{AutorunFileV3Ser, encode_rle_frames};
 
     fn make_autorun_bytes(num_frames: usize, num_checkpoints: usize) -> Vec<u8> {
         let checkpoints: Vec<AutorunCheckpoint> = (0..num_checkpoints)
@@ -413,14 +383,38 @@ mod tests {
     // ── record_checkpoint + finalize_recording ───────────────────────────────
 
     #[test]
-    fn finalize_recording_returns_valid_bytes() {
+    fn finalize_recording_writes_the_desktop_binary_form() {
+        // The web saves runs as the desktop does, not as pretty JSON (nr-ybmc).
         let mut state = WasmAutorunState::new_recording();
         state.record_frame(1, 0);
         let bytes = state.finalize_recording(0xDEAD, b"end".to_vec());
-        let file: AutorunFile = serde_json::from_slice(&bytes).expect("bytes must be valid JSON");
+        assert!(bytes.starts_with(crate::platform::autorun::BINARY_MAGIC));
+        let file = crate::platform::autorun::autorun_from_bytes(&bytes, None).expect("a run");
         assert_eq!(file.version, AUTORUN_VERSION);
         assert_eq!(file.frames.len(), 1);
-        assert_eq!(file.checkpoints.last().unwrap().screen_crc, 0xDEAD);
+        let last = file.checkpoints.last().unwrap();
+        assert_eq!(
+            (last.screen_crc, last.state_bytes.as_slice()),
+            (0xDEAD, &b"end"[..])
+        );
+    }
+
+    #[test]
+    fn an_old_json_run_and_its_binary_form_play_the_same() {
+        let json = make_autorun_bytes(600, 2);
+        let file = parse_autorun_bytes(&json).expect("an old run still parses");
+        let binary = crate::platform::autorun::autorun_to_bytes(
+            &file,
+            crate::platform::autorun::AutorunFormat::Binary,
+            None,
+        )
+        .unwrap();
+        assert_eq!(parse_autorun_bytes(&binary).unwrap(), file);
+        let (old, old_restore) = WasmAutorunState::new_playback(&json, Some(0), false).unwrap();
+        let (new, new_restore) = WasmAutorunState::new_playback(&binary, Some(0), false).unwrap();
+        assert_eq!(old_restore, new_restore);
+        assert_eq!(old.total_frames(), new.total_frames());
+        assert_eq!(old.current_frame_index(), new.current_frame_index());
     }
 
     #[test]
@@ -789,29 +783,16 @@ mod tests {
     }
 
     #[test]
-    fn finalize_recording_produces_v3_rle_json() {
-        // finalize_recording should produce v3 JSON with RLE-encoded frames,
-        // matching the native save format.
+    fn finalize_recording_run_length_encodes_its_frames() {
+        // Three identical frames and one different: two RLE entries in the file.
         let mut state = WasmAutorunState::new_recording();
-        // Record 3 identical frames + 1 different frame
         state.record_frame(0, 0);
         state.record_frame(0, 0);
         state.record_frame(0, 0);
         state.record_frame(1, 0);
-
-        let bytes = state.finalize_recording(0xDEAD, b"end".to_vec());
-        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-
-        // The frames array should use RLE encoding (2 entries, not 4)
-        let frames = json["frames"].as_array().unwrap();
-        assert_eq!(
-            frames.len(),
-            2,
-            "should have 2 RLE entries, not 4 per-frame entries"
-        );
-        assert_eq!(frames[0]["repeat"], 3);
-        assert_eq!(frames[0]["player1"], 0);
-        assert_eq!(frames[1]["repeat"], 1);
-        assert_eq!(frames[1]["player1"], 1);
+        let bytes = state.finalize_recording(0xDEAD, Vec::new());
+        // Magic, then the RLE list's length and its entries {player1, player2, repeat}.
+        assert_eq!(&bytes[6..13], &[2, 0, 0, 3, 1, 0, 1]);
+        assert_eq!(parse_autorun_bytes(&bytes).unwrap().frames.len(), 4);
     }
 }

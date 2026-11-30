@@ -4,13 +4,14 @@ const MAX_LOGICAL_FRAMES = 10_000_000;
 /**
  * Parse an autorun file's bytes and return metadata about the recording.
  *
- * Accepts both v2 (per-frame entries) and v3 (RLE-encoded frames with `repeat` field).
- * For v3, the logical frame count is the sum of all `repeat` values.
+ * Accepts the binary form the web and the desktop save (`NESRA3`, nr-ybmc), and the JSON a web run
+ * was saved as before: v2 (per-frame entries) and v3 (RLE-encoded frames with `repeat` field).
+ * For RLE frames, the logical frame count is the sum of all `repeat` values.
  *
- * @param {Uint8Array} bytes - Raw bytes of a JSON-serialized AutorunFile.
+ * @param {Uint8Array} bytes - Raw bytes of a run's file.
  * @returns The version, the run's length in frames, and each checkpoint's frame (the Record
  *          window's Start at list, nr-5qo5).
- * Rejects with an Error if the bytes are not valid JSON or the version is unsupported.
+ * Rejects with an Error if the bytes are not a run or the version is unsupported.
  */
 export type AutorunFileInfo = {
     version: number;
@@ -47,11 +48,9 @@ async function inflate(deflated: Uint8Array): Promise<Uint8Array> {
  * before the Game Boy could record included, is an NES run. The file format carries no system of
  * its own.
  */
-async function runSystem(checkpoints: unknown[]): Promise<RunSystem> {
-    const last = checkpoints[checkpoints.length - 1] as { state_bytes?: unknown } | undefined;
-    const stored = last?.state_bytes;
-    if (!Array.isArray(stored) || stored.length === 0) return "nes";
-    let bytes: Uint8Array = Uint8Array.from(stored as number[]);
+async function runSystem(lastState: Uint8Array | undefined): Promise<RunSystem> {
+    if (lastState === undefined || lastState.length === 0) return "nes";
+    let bytes: Uint8Array = lastState;
     if (PACKED_STATE_MAGIC.every((b, i) => bytes[i] === b)) {
         try {
             bytes = await inflate(bytes.subarray(PACKED_STATE_MAGIC.length));
@@ -75,7 +74,68 @@ async function runSystem(checkpoints: unknown[]): Promise<RunSystem> {
     return "nes";
 }
 
+/** The magic a run's file starts with in the binary form (`platform::autorun::BINARY_MAGIC`). */
+const BINARY_MAGIC = [..."NESRA3"].map((c) => c.charCodeAt(0));
+
+/** Adds `repeat` to a run's frame count, refusing what the Rust reader refuses. */
+function addFrames(frameCount: number, repeat: number): number {
+    if (!Number.isFinite(repeat) || repeat < 1 || repeat !== Math.floor(repeat)) {
+        throw new Error(`Invalid repeat value in autorun frame: ${repeat}`);
+    }
+    const total = frameCount + repeat;
+    if (total > MAX_LOGICAL_FRAMES) {
+        throw new Error(`Autorun file exceeds maximum of ${MAX_LOGICAL_FRAMES} logical frames`);
+    }
+    return total;
+}
+
+/**
+ * A run in the binary form: the magic, then the postcard encoding of `AutorunFileBinaryBody`
+ * (`src/platform/autorun/utils.rs`): the RLE frames `{player1: u8, player2: u8, repeat: u32}` and
+ * the checkpoints `{frame_index: u32, screen_crc: u32, state_bytes: [u8]}`, every u32 and length
+ * a LEB128 varint.
+ */
+async function parseBinaryRun(bytes: Uint8Array): Promise<AutorunFileInfo> {
+    let at = BINARY_MAGIC.length;
+    const byte = (): number => {
+        if (at >= bytes.length) throw new Error("Autorun file ends early");
+        return bytes[at++];
+    };
+    const u32 = (): number => {
+        let value = 0;
+        for (let shift = 0; shift < 35; shift += 7) {
+            const b = byte();
+            value += (b & 0x7f) * 2 ** shift;
+            if ((b & 0x80) === 0) {
+                if (value > 0xffff_ffff) break;
+                return value;
+            }
+        }
+        throw new Error("Invalid number in autorun file");
+    };
+    let frameCount = 0;
+    const frames = u32();
+    for (let i = 0; i < frames; i++) {
+        byte();
+        byte();
+        frameCount = addFrames(frameCount, u32());
+    }
+    const checkpointFrames: number[] = [];
+    let lastState: Uint8Array | undefined;
+    const checkpoints = u32();
+    for (let i = 0; i < checkpoints; i++) {
+        checkpointFrames.push(u32());
+        u32();
+        const length = u32();
+        if (length > bytes.length - at) throw new Error("Autorun file ends early");
+        lastState = bytes.subarray(at, at + length);
+        at += length;
+    }
+    return { version: 3, frameCount, checkpointCount: checkpoints, checkpointFrames, system: await runSystem(lastState) };
+}
+
 export async function parseAutorunFile(bytes: Uint8Array): Promise<AutorunFileInfo> {
+    if (BINARY_MAGIC.every((b, i) => bytes[i] === b)) return parseBinaryRun(bytes);
     let obj: Record<string, unknown>;
     try {
         const text = new TextDecoder().decode(bytes);
@@ -110,11 +170,12 @@ export async function parseAutorunFile(bytes: Uint8Array): Promise<AutorunFileIn
     }
     const checkpoints: unknown[] = Array.isArray(obj.checkpoints) ? obj.checkpoints : [];
     const checkpointFrames = checkpoints.map((c) => Number((c as { frame_index?: unknown }).frame_index ?? 0));
+    const stored = (checkpoints[checkpoints.length - 1] as { state_bytes?: unknown } | undefined)?.state_bytes;
     return {
         version,
         frameCount,
         checkpointCount: checkpoints.length,
         checkpointFrames,
-        system: await runSystem(checkpoints)
+        system: await runSystem(Array.isArray(stored) ? Uint8Array.from(stored as number[]) : undefined)
     };
 }

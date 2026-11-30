@@ -202,3 +202,77 @@ it("Given a packed Super Nintendo state, Then the run is a Super Nintendo run", 
 it("Given a packed Game Boy Advance state, Then the run is still a Game Boy Advance run", async () => {
     expect((await parseAutorunFile(runWithStateBytes(packedState({ version: 1, cpu: {}, bus: { ewram: [0], iwram: [] } })))).system).toBe("gba");
 });
+
+// ── the binary form the web and the desktop save (nr-ybmc) ────────────────────
+
+/**
+ * A run of three frames and one checkpoint in the binary form: the literal
+ * `GOLDEN_RUN_BYTES` in `src/platform/autorun/utils.rs`, which pins that Rust writes exactly these.
+ */
+const GOLDEN_RUN = Uint8Array.from([
+    ..."NESRA3".split("").map((c) => c.charCodeAt(0)),
+    0x02, 0x01, 0x02, 0x02, 0x03, 0x00, 0x01,
+    0x01, 0x02, 0xf8, 0xac, 0xd1, 0x91, 0x01, 0x02, 0x7b, 0x7d
+]);
+
+/** LEB128, as postcard writes a u32 or a length. */
+function varint(value: number): number[] {
+    const out: number[] = [];
+    do {
+        let byte = value & 0x7f;
+        value = Math.floor(value / 128);
+        if (value > 0) byte |= 0x80;
+        out.push(byte);
+    } while (value > 0);
+    return out;
+}
+
+/** A binary run of RLE `frames` and checkpoints holding the given states. */
+function binaryRun(frames: [number, number, number][], checkpoints: [number, number[]][]): Uint8Array {
+    const bytes = [..."NESRA3".split("").map((c) => c.charCodeAt(0)), ...varint(frames.length)];
+    for (const [p1, p2, repeat] of frames) bytes.push(p1, p2, ...varint(repeat));
+    bytes.push(...varint(checkpoints.length));
+    for (const [frameIndex, state] of checkpoints) bytes.push(...varint(frameIndex), ...varint(0), ...varint(state.length), ...state);
+    return Uint8Array.from(bytes);
+}
+
+const json = (state: object) => [...new TextEncoder().encode(JSON.stringify(state))];
+
+it("Given a run in the binary form, Then its length and checkpoints are read", async () => {
+    const info = await parseAutorunFile(GOLDEN_RUN);
+    expect(info).toEqual({ version: 3, frameCount: 3, checkpointCount: 1, checkpointFrames: [2], system: "nes" });
+});
+
+it("Given a binary run of several checkpoints, Then each one's frame is listed for Start at", async () => {
+    const run = binaryRun([[0, 0, 900]], [[299, []], [599, []], [899, []]]);
+    const info = await parseAutorunFile(run);
+    expect(info.frameCount).toBe(900);
+    expect(info.checkpointFrames).toEqual([299, 599, 899]);
+});
+
+it("Given a binary run, Then its console is read from its last state as for an old one", async () => {
+    expect((await parseAutorunFile(binaryRun([[0, 0, 60]], [[59, json({ bus: { bus_type: "Dmg" } })]]))).system).toBe("gb");
+    expect((await parseAutorunFile(binaryRun([[0, 0, 60]], [[59, json({ bus: { bus_type: "Cgb" } })]]))).system).toBe("cgb");
+    expect((await parseAutorunFile(binaryRun([[0, 0, 60]], [[59, packedState(SNES_STATE)]]))).system).toBe("snes");
+    expect((await parseAutorunFile(binaryRun([[0, 0, 60]], [[59, packedState({ bus: { ewram: [0] } })]]))).system).toBe("gba");
+    expect((await parseAutorunFile(binaryRun([[0, 0, 60]], [[59, json({ cpu: {}, ppu: {}, bus: {} })]]))).system).toBe("nes");
+});
+
+it("Given a binary run cut short, Then it is not a run", async () => {
+    for (let end = 6; end < GOLDEN_RUN.length; end++) {
+        await expect(parseAutorunFile(GOLDEN_RUN.subarray(0, end))).rejects.toThrow();
+    }
+});
+
+it("Given a binary run with a zero repeat, Then it is not a run", async () => {
+    await expect(parseAutorunFile(binaryRun([[0, 0, 0]], []))).rejects.toThrow(/repeat/i);
+});
+
+it("Given a binary run longer than the maximum, Then it is not a run", async () => {
+    await expect(parseAutorunFile(binaryRun([[0, 0, 10_000_000], [1, 0, 1]], []))).rejects.toThrow(/exceeds maximum/i);
+});
+
+it("Given a binary run with a varint longer than a u32, Then it is not a run", async () => {
+    const run = Uint8Array.from([..."NESRA3".split("").map((c) => c.charCodeAt(0)), 0x80, 0x80, 0x80, 0x80, 0x80, 0x01]);
+    await expect(parseAutorunFile(run)).rejects.toThrow();
+});

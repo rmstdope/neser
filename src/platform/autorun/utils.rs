@@ -204,26 +204,35 @@ pub fn save_autorun_file(
     format: AutorunFormat,
     state_converter: Option<&dyn StateConverter>,
 ) -> Result<(), String> {
+    write_autorun_bytes(path, autorun_to_bytes(file, format, state_converter)?)
+}
+
+/// The bytes of a run's file in `format`: exactly what [`save_autorun_file`] writes. The web,
+/// which has no file system, downloads these bytes (nr-ybmc).
+pub fn autorun_to_bytes(
+    file: &AutorunFile,
+    format: AutorunFormat,
+    state_converter: Option<&dyn StateConverter>,
+) -> Result<Vec<u8>, String> {
     if file.version != AUTORUN_VERSION {
         return Err(format!("Unsupported autorun version: {}", file.version));
     }
 
     match format {
-        AutorunFormat::Json => save_autorun_file_json(path, file),
-        AutorunFormat::Binary => save_autorun_file_binary(path, file, state_converter),
+        AutorunFormat::Json => autorun_to_json(file),
+        AutorunFormat::Binary => autorun_to_binary(file, state_converter),
     }
 }
 
-fn save_autorun_file_json(path: &Path, file: &AutorunFile) -> Result<(), String> {
+fn autorun_to_json(file: &AutorunFile) -> Result<Vec<u8>, String> {
     let encoded_file = AutorunFileV3Ser {
         version: AUTORUN_VERSION,
         frames: encode_rle_frames(&file.frames),
         checkpoints: &file.checkpoints,
     };
 
-    let data = serde_json::to_vec_pretty(&encoded_file)
-        .map_err(|e| format!("Failed to serialize autorun file: {e}"))?;
-    write_autorun_bytes(path, data)
+    serde_json::to_vec_pretty(&encoded_file)
+        .map_err(|e| format!("Failed to serialize autorun file: {e}"))
 }
 
 fn encode_checkpoint_to_binary(
@@ -245,11 +254,10 @@ fn encode_checkpoint_to_binary(
     })
 }
 
-fn save_autorun_file_binary(
-    path: &Path,
+fn autorun_to_binary(
     file: &AutorunFile,
     state_converter: Option<&dyn StateConverter>,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let checkpoints = file
         .checkpoints
         .iter()
@@ -267,8 +275,7 @@ fn save_autorun_file_binary(
     let mut data = Vec::with_capacity(BINARY_MAGIC.len() + payload.len());
     data.extend_from_slice(BINARY_MAGIC);
     data.extend_from_slice(&payload);
-
-    write_autorun_bytes(path, data)
+    Ok(data)
 }
 
 fn write_autorun_bytes(path: &Path, data: Vec<u8>) -> Result<(), String> {
@@ -286,12 +293,20 @@ pub fn load_autorun_file(
 ) -> Result<AutorunFile, String> {
     let data = std::fs::read(path)
         .map_err(|e| format!("Failed to read autorun file {}: {e}", path.display()))?;
+    autorun_from_bytes(&data, state_converter)
+}
 
+/// A run read from its file's bytes, the binary form ([`BINARY_MAGIC`]) or JSON v2/v3: exactly
+/// what [`load_autorun_file`] reads, so a run loads the same on the web and the desktop (nr-ybmc).
+pub fn autorun_from_bytes(
+    data: &[u8],
+    state_converter: Option<&dyn StateConverter>,
+) -> Result<AutorunFile, String> {
     if data.starts_with(BINARY_MAGIC) {
-        return load_autorun_file_binary(&data, state_converter);
+        return load_autorun_file_binary(data, state_converter);
     }
 
-    load_autorun_file_json(&data)
+    load_autorun_file_json(data)
 }
 
 fn decode_checkpoint_from_binary(
@@ -431,6 +446,77 @@ mod tests {
                 state_bytes: vec![],
             }],
         }
+    }
+
+    /// The small run whose binary form both the Rust and the web reader pin (nr-ybmc).
+    fn golden_run() -> AutorunFile {
+        AutorunFile {
+            version: AUTORUN_VERSION,
+            frames: vec![
+                AutorunFrame {
+                    player1: 1,
+                    player2: 2,
+                },
+                AutorunFrame {
+                    player1: 1,
+                    player2: 2,
+                },
+                AutorunFrame {
+                    player1: 3,
+                    player2: 0,
+                },
+            ],
+            checkpoints: vec![AutorunCheckpoint {
+                frame_index: 2,
+                screen_crc: 0x1234_5678,
+                state_bytes: b"{}".to_vec(),
+            }],
+        }
+    }
+
+    /// The same bytes are a literal in `web/src/rom/autorun_file.test.ts`: change both or neither.
+    const GOLDEN_RUN_BYTES: &[u8] = &[
+        b'N', b'E', b'S', b'R', b'A', b'3', // magic
+        0x02, 0x01, 0x02, 0x02, 0x03, 0x00, 0x01, // two RLE frames
+        0x01, 0x02, 0xF8, 0xAC, 0xD1, 0x91, 0x01, 0x02, b'{', b'}', // one checkpoint
+    ];
+
+    #[test]
+    fn the_binary_form_of_a_small_run_is_pinned() {
+        let bytes = autorun_to_bytes(&golden_run(), AutorunFormat::Binary, None).expect("encodes");
+        assert_eq!(bytes, GOLDEN_RUN_BYTES);
+    }
+
+    #[test]
+    fn autorun_from_bytes_reads_what_autorun_to_bytes_wrote() {
+        for format in [AutorunFormat::Binary, AutorunFormat::Json] {
+            let bytes = autorun_to_bytes(&golden_run(), format, None).expect("encodes");
+            assert_eq!(
+                autorun_from_bytes(&bytes, None).expect("decodes"),
+                golden_run(),
+                "{format}"
+            );
+        }
+    }
+
+    #[test]
+    fn autorun_to_bytes_is_what_save_autorun_file_writes() {
+        for format in [AutorunFormat::Binary, AutorunFormat::Json] {
+            let temp = NamedTempFile::new().expect("create temp file");
+            save_autorun_file(temp.path(), &sample_file_with_checkpoints(), format, None)
+                .expect("save");
+            assert_eq!(
+                std::fs::read(temp.path()).expect("read"),
+                autorun_to_bytes(&sample_file_with_checkpoints(), format, None).expect("encodes"),
+                "{format}"
+            );
+        }
+    }
+
+    #[test]
+    fn autorun_from_bytes_rejects_what_is_not_a_run() {
+        assert!(autorun_from_bytes(b"not a run", None).is_err());
+        assert!(autorun_from_bytes(&GOLDEN_RUN_BYTES[..12], None).is_err());
     }
 
     #[test]
