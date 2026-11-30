@@ -2806,3 +2806,16 @@ fn a_snes_run_recorded_on_the_page_packs_its_checkpoint_states() {
         "the checkpoint's state is packed"
     );
 }
+
+#[wasm_bindgen_test]
+fn wasm_gb_ppu_viewer_gives_pictures_of_their_sizes_and_info() {
+    let mut gb = WasmGb::new();
+    gb.load_rom(&minimal_gb_rom(), "test.gb")
+        .expect("valid rom");
+    let info: serde_json::Value = serde_json::from_str(&gb.debugger_ppu_info_json()).expect("json");
+    assert_eq!(info["color"], false);
+    assert_eq!(info["sprites"].as_array().map(Vec::len), Some(40));
+    assert_eq!(gb.debugger_ppu_tiles_rgba(0, 0).len(), 128 * 192 * 4);
+    assert_eq!(gb.debugger_ppu_map_rgba(1).len(), 256 * 256 * 4);
+    assert_eq!(gb.debugger_ppu_sprite_rgba(39).len(), 8 * 8 * 4);
+}

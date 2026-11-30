@@ -1092,7 +1092,7 @@ mod web_viewer_tests {
         mark_tile(&mut snap.vram, 0x1A);
         snap.obp1 = 0x1B; // colours 0..3 -> shades 3, 2, 1, 0
         let pixels = render_tile_bank_rgba(&snap, 0, 2);
-        let (x, y) = ((0x1A % 16) * 8, (0x1A / 16) * 8);
+        let (x, y) = (10 * 8, 8); // tile 1A: column 10 of row 1
         assert_eq!(
             pixel(&pixels, 128, x, y),
             [0xFF, 0xFF, 0xFF, 0xFF],
