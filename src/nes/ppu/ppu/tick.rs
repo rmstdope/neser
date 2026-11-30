@@ -284,8 +284,15 @@ fn tick_background(ppu: &mut Ppu) {
         }
     }
 
-    // Each reload is followed by the coarse X increment, on the delayed rendering flag.
-    if is_scroll_enabled && is_rendering_scanline && is_shift_reload_pixel {
+    // Coarse X increments on the last dot of each fetch, the dot before the reload: 8, 16, ...,
+    // 256, then 328 and 336 (NESDev PPU frame timing, "Inc. hori(v)"; Mesen2 NesPpu.cpp). A
+    // delayed $2006 copy landing at the end of such a dot replaces the increment (nr-h7w3).
+    // On the delayed rendering flag.
+    let is_coarse_x_increment_pixel = pixel.is_multiple_of(8)
+        && pixel > FIRST_DOT
+        && (pixel <= FINE_Y_INCREMENT_PIXEL
+            || (BG_PREFETCH_START..=BG_PREFETCH_END).contains(&pixel));
+    if is_scroll_enabled && is_rendering_scanline && is_coarse_x_increment_pixel {
         ppu.registers.increment_coarse_x();
     }
 
@@ -303,7 +310,7 @@ fn tick_background(ppu: &mut Ppu) {
         if pixel == DUMMY_NT_FETCH_1 || pixel == DUMMY_NT_FETCH_2 {
             // Two dummy nametable fetches at pixels 337 and 339
             // (The NES PPU does these but they're not used). Driven here rather than in
-            // `tick_bus`: the coarse X increment just above (dot 337) comes first.
+            // `tick_bus`, from v after the prefetch's coarse X increments.
             let v = ppu.registers.v();
             ppu.drive_bus(0x2000 | (v & 0x0FFF), PpuBusAccess::NametableFetch);
             let cartridge = &ppu.cartridge;
