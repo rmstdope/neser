@@ -20,8 +20,10 @@ export interface GbaPpuInfo {
     layer_off: string | null;
     layer_info: string | null;
     layer_size: [number, number] | null;
-    /** The yellow outline's segments, x0 y0 x1 y1 in map pixels. */
+    /** The yellow outline's segments, x0 y0 x1 y1 in map pixels; empty on the bitmap frame not on screen. */
     outline: [number, number, number, number][];
+    /** The line under the picture: the outline's caption, or the frame-not-on-screen line. */
+    caption: string;
     palette_name: string;
     /** Width and height of the two Tiles halves. */
     tiles_sizes: [number, number][];
@@ -130,7 +132,7 @@ function backgroundsHtml(info: GbaPpuInfo, ui: GbaPpuViewerUi): string {
             `<svg class="gppu-outline" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${lines}</svg>` +
             `</div>`;
     }
-    return html + `<div class="gppu-caption">Yellow outline: the part on screen now.</div>`;
+    return html + `<div class="gppu-caption">${esc(info.caption)}</div>`;
 }
 
 function spritesHtml(info: GbaPpuInfo, ui: GbaPpuViewerUi): string {

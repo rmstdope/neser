@@ -3,12 +3,12 @@
 //! [`GbaPpuViewerState`].
 
 use super::ppu_viewer::{
-    GbaPpuViewerSnapshot, GbaPpuViewerState, OUTLINE_CAPTION, PaletteBank, RgbaImage,
-    SPRITE_COLUMNS, SPRITE_COUNT, Tab, TileHalf, format_colour_readout, format_frame_label,
+    GbaPpuViewerSnapshot, GbaPpuViewerState, PaletteBank, RgbaImage, SPRITE_COLUMNS, SPRITE_COUNT,
+    Tab, TileHalf, backgrounds_caption, format_colour_readout, format_frame_label,
     format_layer_info, format_layer_missing, format_layer_off, format_mode, format_sprite_details,
-    format_sprite_header, format_tile_readout, has_frames, layer_kind, layer_name, layer_size,
-    palette_colour, palette_name, render_layer, render_sprite_grid, render_tiles, screen_outline,
-    shown_layer, tile_at,
+    format_sprite_header, format_tile_readout, frame_shown, has_frames, layer_kind, layer_name,
+    layer_size, palette_colour, palette_name, render_layer, render_sprite_grid, render_tiles,
+    screen_outline, shown_layer, tile_at,
 };
 
 pub const WINDOW_TITLE: &str = "GBA PPU Viewer";
@@ -235,7 +235,12 @@ fn backgrounds_tab(
         let rect = response.rect;
         let scale = rect.width() / w as f32;
         let painter = ui.painter_at(rect);
-        for [a, b] in screen_outline(snap, bg) {
+        let outline = if frame_shown(snap, bg, state.frame) {
+            screen_outline(snap, bg)
+        } else {
+            Vec::new()
+        };
+        for [a, b] in outline {
             painter.line_segment(
                 [
                     rect.min + egui::vec2(a.0, a.1) * scale,
@@ -245,7 +250,7 @@ fn backgrounds_tab(
             );
         }
     }
-    ui.label(OUTLINE_CAPTION);
+    ui.label(backgrounds_caption(snap, bg, state.frame));
 }
 
 fn sprites_tab(
@@ -739,6 +744,36 @@ mod tests {
         assert_eq!(state.frame, 1);
         h.click(&snap, &mut state, "0");
         assert_eq!(state.frame, 0);
+    }
+
+    #[test]
+    fn the_frame_not_on_screen_has_no_outline_caption_and_says_so() {
+        let mut h = Harness::new();
+        let mut state = visible();
+        state.tab = Tab::Backgrounds;
+        let mut snap = mode0();
+        snap.dispcnt = 0x0404; // mode 4, frame 0 shown
+        h.draw(&snap, &mut state);
+        assert!(
+            h.has("Yellow outline: the part on screen now."),
+            "{:?}",
+            h.texts()
+        );
+        assert!(!h.has("This frame is not on screen now."));
+        h.click(&snap, &mut state, "1");
+        assert_eq!(state.frame, 1);
+        assert!(h.has("This frame is not on screen now."), "{:?}", h.texts());
+        assert!(!h.has("Yellow outline: the part on screen now."));
+        // The game flips frames: the pick stays and the line follows.
+        snap.dispcnt |= 0x10;
+        h.draw(&snap, &mut state);
+        assert_eq!(state.frame, 1);
+        assert!(
+            h.has("Yellow outline: the part on screen now."),
+            "{:?}",
+            h.texts()
+        );
+        assert!(!h.has("This frame is not on screen now."));
     }
 
     #[test]

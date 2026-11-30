@@ -469,6 +469,25 @@ pub fn format_frame_label(frame: u8, on_screen: u8) -> String {
 
 pub const OUTLINE_CAPTION: &str = "Yellow outline: the part on screen now.";
 
+/// The caption's place on the bitmap frame that is not on screen.
+pub const HIDDEN_FRAME_CAPTION: &str = "This frame is not on screen now.";
+
+/// Whether the picture of layer `bg`, at the picked bitmap `frame`, is what
+/// the screen shows: false only for the frame of modes 4 and 5 that DISPCNT
+/// bit 4 does not select. That frame has no outline.
+pub fn frame_shown(snap: &GbaPpuViewerSnapshot, bg: usize, frame: u8) -> bool {
+    !(bg == 2 && has_frames(snap.mode()) && frame != snap.frame_on_screen())
+}
+
+/// The line under the Backgrounds picture.
+pub fn backgrounds_caption(snap: &GbaPpuViewerSnapshot, bg: usize, frame: u8) -> &'static str {
+    if frame_shown(snap, bg, frame) {
+        OUTLINE_CAPTION
+    } else {
+        HIDDEN_FRAME_CAPTION
+    }
+}
+
 const SCREEN_W: usize = 240;
 const SCREEN_H: usize = 160;
 /// Where frame 1 of a mode 4 or 5 bitmap starts.
@@ -1456,6 +1475,34 @@ mod layer_tests {
         assert_eq!(format_frame_label(1, 1), "1 (on screen)");
         assert!(!has_frames(3) && has_frames(4) && has_frames(5) && !has_frames(0));
         assert_eq!(OUTLINE_CAPTION, "Yellow outline: the part on screen now.");
+        assert_eq!(HIDDEN_FRAME_CAPTION, "This frame is not on screen now.");
+    }
+
+    #[test]
+    fn only_the_frame_on_screen_has_the_outline() {
+        let mut snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0404, // mode 4, frame 0 shown
+            ..Default::default()
+        };
+        assert!(frame_shown(&snap, 2, 0));
+        assert!(!frame_shown(&snap, 2, 1));
+        assert_eq!(backgrounds_caption(&snap, 2, 0), OUTLINE_CAPTION);
+        assert_eq!(backgrounds_caption(&snap, 2, 1), HIDDEN_FRAME_CAPTION);
+        // The game flips frames: the same pick follows the marker.
+        snap.dispcnt |= 0x10;
+        assert!(!frame_shown(&snap, 2, 0) && frame_shown(&snap, 2, 1));
+        assert_eq!(backgrounds_caption(&snap, 2, 0), HIDDEN_FRAME_CAPTION);
+        // Mode 5 likewise.
+        snap.dispcnt = 0x0405;
+        assert!(!frame_shown(&snap, 2, 1));
+        // Modes without frames are unchanged, whatever frame was picked before.
+        for dispcnt in [0x0403, 0x0100] {
+            snap.dispcnt = dispcnt;
+            for bg in 0..4 {
+                assert!(frame_shown(&snap, bg, 1), "dispcnt {dispcnt:#x} bg {bg}");
+                assert_eq!(backgrounds_caption(&snap, bg, 1), OUTLINE_CAPTION);
+            }
+        }
     }
 }
 
