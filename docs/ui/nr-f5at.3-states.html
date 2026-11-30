@@ -1,0 +1,160 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The states — browser GBA debugger · Debugging a GBA game in the browser</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{background:rgba(9,15,25,.96);border:1px solid rgba(127,176,227,.35);border-radius:14px;color:#b9dcff;font:11.5px/1.45 "JetBrains Mono",ui-monospace,Menlo,monospace;padding:8px 10px;width:600px;flex:none;box-sizing:border-box}
+.wrap{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;background:#0b1220;padding:12px;border-radius:10px;overflow-x:auto;max-width:100%;box-sizing:border-box}
+.game{width:240px;height:160px;background:linear-gradient(135deg,#2b4a7a,#6b8f3a);border-radius:6px;color:#fff;font:12px system-ui;display:flex;align-items:flex-end;padding:6px;box-sizing:border-box}
+.row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:4px}
+.b{background:rgba(30,50,78,.9);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:2px 7px;border-radius:4px}
+.b.off{opacity:.38}
+.sp{flex:1}
+.in{width:76px;background:rgba(9,15,25,.96);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:2px 4px;border-radius:4px}
+.sel{background:rgba(9,15,25,.96);border:1px solid rgba(127,176,227,.5);color:#b9dcff;font:inherit;padding:1px 2px;border-radius:4px}
+.t{color:#e6f2ff;border-bottom:1px solid rgba(127,176,227,.25);margin-bottom:2px;display:block}
+.fold{color:#e6f2ff;display:block;cursor:pointer}
+.body{display:flex;gap:10px;white-space:pre}
+.l{flex:35;min-width:0;overflow:hidden}.r{flex:65;min-width:0;overflow:hidden}
+.cur{background:rgba(185,220,255,.18);color:#fff;display:block}
+.dim{color:#7d8fa6}
+.dv{border-top:1px solid rgba(127,176,227,.25);margin:4px 0;display:block}
+.err{color:#f2718a;display:block}
+.bp{border:1px solid rgba(127,176,227,.25);border-radius:6px;padding:4px 6px;margin-bottom:6px;white-space:normal}
+.bpl{display:flex;gap:6px;align-items:center}
+.hl{outline:2px dashed #ffd43b;outline-offset:2px}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Debugging a GBA game in the browser</div>
+<h1 class="ux-heading">The states — browser GBA debugger</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="1" id="ux-tab-1" aria-controls="ux-panel-1" aria-selected="true" tabindex="0">Just opened</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="2" id="ux-tab-2" aria-controls="ux-panel-2" aria-selected="false" tabindex="-1">Stopped at a breakpoint</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="3" id="ux-tab-3" aria-controls="ux-panel-3" aria-selected="false" tabindex="-1">No breakpoints, list open</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="4" id="ux-tab-4" aria-controls="ux-panel-4" aria-selected="false" tabindex="-1">A bad value typed</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="5" id="ux-tab-5" aria-controls="ux-panel-5" aria-selected="false" tabindex="-1">Nothing at that address</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-1" aria-labelledby="ux-tab-1">
+<div class="ux-intro">
+<h2 class="ux-name">Just opened</h2>
+<p class="ux-cost">F5 or the bug button pauses the game. The trace starts now. No breakpoints set yet.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div class="game">Advance Wars — paused</div><div class="pn"><div class=""><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b off">PPU Viewer</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button><button class="b">Run to Timer</button></div></div><div class="bp"><span class="fold">▸ Breakpoints (0)</span></div><div class="body"><div class="l"><span class="t">Disassembly — Thumb</span><span class="" style="display:block">T 08000120: 2000      movs r0, #0</span><span class="" style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span><span class="cur" style="display:block">T 08000124: 4802      ldr r0, [pc, #8]</span><span class="" style="display:block">T 08000126: 4700      bx r0</span><span class="" style="display:block">T 08000128: 46C0      nop</span><span class="" style="display:block">T 0800012A: 46C0      nop</span><span class="" style="display:block">T 0800012C: 0000      movs r0, r0</span><span class="" style="display:block">T 0800012E: 0300      lsls r0, r0, #12</span><span class="dv"></span><span class="t">CPU Trace</span><span class="dim">No instructions traced yet</span></div><div class="r"><span class="t">Registers</span><span style="display:block">r0  00000000 r1  03007F00 r2  04000200 r3  00000001</span><span style="display:block">r4  00000000 r5  00000000 r6  00000000 r7  00000000</span><span style="display:block">r8  00000000 r9  00000000 r10 00000000 r11 00000000</span><span style="display:block">r12 00000000 sp  03007F00 lr  0800011D pc  08000128</span><span style="display:block">CPSR: 6000003F  Flags: nZCv  I F T</span><span style="display:block">Mode: System  State: Thumb</span><span style="display:block">SPSR: — (System has none)</span><span style="display:block">Cycles: 1823344  Frame: 61</span><span style="display:block">Scanline: 112  Dot: 840</span><span style="display:block">IME: 1  IE: 0001  IF: 0000  State: Running</span><span class="fold">▸ Banked registers</span><span class="dv"></span><span class="t">Memory</span><div class="row"><select class="sel"><option>IWRAM</option></select><input class="in" value="03000000"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><span class="dim" style="display:block">03000000: 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69</span><span class="dim" style="display:block">03000010: 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79</span><span class="dim" style="display:block">03000020: 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 82 89</span><span class="dv"></span><span class="t">Memory Watch</span><div class="row"><input class="in" value="03007FF0"><select class="sel"><option>32</option></select><span>= 0000001F</span><button class="b">X</button></div><div class="row"><input class="in" value="04000130"><select class="sel"><option>16</option></select><span>= 03FF</span><button class="b">X</button></div><div class="row"><input class="in" value=""><select class="sel"><option>8</option></select><button class="b">Add</button></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-2" aria-labelledby="ux-tab-2" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Stopped at a breakpoint</h2>
+<p class="ux-cost">The game stops before the instruction runs. The panel opens if it was closed. The line is highlighted and scrolled into view.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div class="game">Advance Wars — paused</div><div class="pn"><div class="hl" style="background:rgba(255,212,59,.14);color:#ffe9a8;border-radius:4px;padding:2px 6px;margin-bottom:5px">Paused at breakpoint: PC 08000124</div><div class=""><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b off">PPU Viewer</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button><button class="b">Run to Timer</button></div></div><div class="bp"><span class="fold">▸ Breakpoints (2)</span></div><div class="body"><div class="l"><span class="t">Disassembly — Thumb</span><span class="" style="display:block">T 08000120: 2000      movs r0, #0</span><span class="" style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span><span class="cur" style="display:block">T 08000124: 4802      ldr r0, [pc, #8]</span><span class="" style="display:block">T 08000126: 4700      bx r0</span><span class="" style="display:block">T 08000128: 46C0      nop</span><span class="" style="display:block">T 0800012A: 46C0      nop</span><span class="" style="display:block">T 0800012C: 0000      movs r0, r0</span><span class="" style="display:block">T 0800012E: 0300      lsls r0, r0, #12</span><span class="dv"></span><span class="t">CPU Trace</span><span style="display:block">A 080000C4: E12FFF11  bx r1</span><span style="display:block">T 08000118: B500      push {lr}</span><span style="display:block">T 0800011A: F000F801  bl 08000120</span><span style="display:block">T 08000120: 2000      movs r0, #0</span><span style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span></div><div class="r"><span class="t">Registers</span><span style="display:block">r0  00000000 r1  03007F00 r2  04000200 r3  00000001</span><span style="display:block">r4  00000000 r5  00000000 r6  00000000 r7  00000000</span><span style="display:block">r8  00000000 r9  00000000 r10 00000000 r11 00000000</span><span style="display:block">r12 00000000 sp  03007F00 lr  0800011D pc  08000128</span><span style="display:block">CPSR: 6000003F  Flags: nZCv  I F T</span><span style="display:block">Mode: System  State: Thumb</span><span style="display:block">SPSR: — (System has none)</span><span style="display:block">Cycles: 1823344  Frame: 61</span><span style="display:block">Scanline: 112  Dot: 840</span><span style="display:block">IME: 1  IE: 0001  IF: 0000  State: Running</span><span class="fold">▸ Banked registers</span><span class="dv"></span><span class="t">Memory</span><div class="row"><select class="sel"><option>IWRAM</option></select><input class="in" value="03000000"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><span class="dim" style="display:block">03000000: 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69</span><span class="dim" style="display:block">03000010: 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79</span><span class="dim" style="display:block">03000020: 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 82 89</span><span class="dv"></span><span class="t">Memory Watch</span><div class="row"><input class="in" value="03007FF0"><select class="sel"><option>32</option></select><span>= 0000001F</span><button class="b">X</button></div><div class="row"><input class="in" value="04000130"><select class="sel"><option>16</option></select><span>= 03FF</span><button class="b">X</button></div><div class="row"><input class="in" value=""><select class="sel"><option>8</option></select><button class="b">Add</button></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-3" aria-labelledby="ux-tab-3" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">No breakpoints, list open</h2>
+<p class="ux-cost">The open list says so above the Add row.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div class="game">Advance Wars — paused</div><div class="pn"><div class=""><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b off">PPU Viewer</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button><button class="b">Run to Timer</button></div></div><div class="bp"><span class="fold">▾ Breakpoints (0)</span><span class="dim">No breakpoints</span><div class="row" style="margin:3px 0 0"><select class="sel"><option>PC</option></select><input class="in" value=""><button class="b">Add</button></div></div><div class="body"><div class="l"><span class="t">Disassembly — Thumb</span><span class="" style="display:block">T 08000120: 2000      movs r0, #0</span><span class="" style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span><span class="cur" style="display:block">T 08000124: 4802      ldr r0, [pc, #8]</span><span class="" style="display:block">T 08000126: 4700      bx r0</span><span class="" style="display:block">T 08000128: 46C0      nop</span><span class="" style="display:block">T 0800012A: 46C0      nop</span><span class="" style="display:block">T 0800012C: 0000      movs r0, r0</span><span class="" style="display:block">T 0800012E: 0300      lsls r0, r0, #12</span><span class="dv"></span><span class="t">CPU Trace</span><span style="display:block">A 080000C4: E12FFF11  bx r1</span><span style="display:block">T 08000118: B500      push {lr}</span><span style="display:block">T 0800011A: F000F801  bl 08000120</span><span style="display:block">T 08000120: 2000      movs r0, #0</span><span style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span></div><div class="r"><span class="t">Registers</span><span style="display:block">r0  00000000 r1  03007F00 r2  04000200 r3  00000001</span><span style="display:block">r4  00000000 r5  00000000 r6  00000000 r7  00000000</span><span style="display:block">r8  00000000 r9  00000000 r10 00000000 r11 00000000</span><span style="display:block">r12 00000000 sp  03007F00 lr  0800011D pc  08000128</span><span style="display:block">CPSR: 6000003F  Flags: nZCv  I F T</span><span style="display:block">Mode: System  State: Thumb</span><span style="display:block">SPSR: — (System has none)</span><span style="display:block">Cycles: 1823344  Frame: 61</span><span style="display:block">Scanline: 112  Dot: 840</span><span style="display:block">IME: 1  IE: 0001  IF: 0000  State: Running</span><span class="fold">▸ Banked registers</span><span class="dv"></span><span class="t">Memory</span><div class="row"><select class="sel"><option>IWRAM</option></select><input class="in" value="03000000"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><span class="dim" style="display:block">03000000: 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69</span><span class="dim" style="display:block">03000010: 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79</span><span class="dim" style="display:block">03000020: 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 82 89</span><span class="dv"></span><span class="t">Memory Watch</span><div class="row"><input class="in" value="03007FF0"><select class="sel"><option>32</option></select><span>= 0000001F</span><button class="b">X</button></div><div class="row"><input class="in" value="04000130"><select class="sel"><option>16</option></select><span>= 03FF</span><button class="b">X</button></div><div class="row"><input class="in" value=""><select class="sel"><option>8</option></select><button class="b">Add</button></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-4" aria-labelledby="ux-tab-4" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A bad value typed</h2>
+<p class="ux-cost">Red text under the box. The bad value stays in the box so it can be fixed. Enter submits, the same as Add or Go.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div class="game">Advance Wars — paused</div><div class="pn"><div class=""><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b off">PPU Viewer</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button><button class="b">Run to Timer</button></div></div><div class="bp"><span class="fold">▾ Breakpoints (2)</span><div class="bpl"><input type="checkbox" checked> PC 08000124 <button class="b">X</button></div><div class="bpl"><input type="checkbox"> Write 03007FF0 <button class="b">X</button></div><div class="row" style="margin:3px 0 0"><select class="sel"><option>PC</option></select><input class="in" value="0800ZZ"><button class="b">Add</button></div><span class="err">Invalid value</span></div><div class="body"><div class="l"><span class="t">Disassembly — Thumb</span><span class="" style="display:block">T 08000120: 2000      movs r0, #0</span><span class="" style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span><span class="cur" style="display:block">T 08000124: 4802      ldr r0, [pc, #8]</span><span class="" style="display:block">T 08000126: 4700      bx r0</span><span class="" style="display:block">T 08000128: 46C0      nop</span><span class="" style="display:block">T 0800012A: 46C0      nop</span><span class="" style="display:block">T 0800012C: 0000      movs r0, r0</span><span class="" style="display:block">T 0800012E: 0300      lsls r0, r0, #12</span><span class="dv"></span><span class="t">CPU Trace</span><span style="display:block">A 080000C4: E12FFF11  bx r1</span><span style="display:block">T 08000118: B500      push {lr}</span><span style="display:block">T 0800011A: F000F801  bl 08000120</span><span style="display:block">T 08000120: 2000      movs r0, #0</span><span style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span></div><div class="r"><span class="t">Registers</span><span style="display:block">r0  00000000 r1  03007F00 r2  04000200 r3  00000001</span><span style="display:block">r4  00000000 r5  00000000 r6  00000000 r7  00000000</span><span style="display:block">r8  00000000 r9  00000000 r10 00000000 r11 00000000</span><span style="display:block">r12 00000000 sp  03007F00 lr  0800011D pc  08000128</span><span style="display:block">CPSR: 6000003F  Flags: nZCv  I F T</span><span style="display:block">Mode: System  State: Thumb</span><span style="display:block">SPSR: — (System has none)</span><span style="display:block">Cycles: 1823344  Frame: 61</span><span style="display:block">Scanline: 112  Dot: 840</span><span style="display:block">IME: 1  IE: 0001  IF: 0000  State: Running</span><span class="fold">▸ Banked registers</span><span class="dv"></span><span class="t">Memory</span><div class="row"><select class="sel"><option>IWRAM</option></select><input class="in" value="0300XYZ"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><span class="err">Invalid</span><span class="dim" style="display:block">03000000: 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69</span><span class="dim" style="display:block">03000010: 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79</span><span class="dim" style="display:block">03000020: 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 82 89</span><span class="dv"></span><span class="t">Memory Watch</span><div class="row"><input class="in" value="03007FF0"><select class="sel"><option>32</option></select><span>= 0000001F</span><button class="b">X</button></div><div class="row"><input class="in" value="04000130"><select class="sel"><option>16</option></select><span>= 03FF</span><button class="b">X</button></div><div class="row"><input class="in" value="G400"><select class="sel"><option>8</option></select><button class="b">Add</button></div><span class="err">Invalid</span></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-5" aria-labelledby="ux-tab-5" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Nothing at that address</h2>
+<p class="ux-cost">Where the GBA has no memory, e.g. 00004000–01FFFFFF, each byte shows --.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div class="game">Advance Wars — paused</div><div class="pn"><div class=""><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b off">PPU Viewer</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button><button class="b">Run to Timer</button></div></div><div class="bp"><span class="fold">▸ Breakpoints (2)</span></div><div class="body"><div class="l"><span class="t">Disassembly — Thumb</span><span class="" style="display:block">T 08000120: 2000      movs r0, #0</span><span class="" style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span><span class="cur" style="display:block">T 08000124: 4802      ldr r0, [pc, #8]</span><span class="" style="display:block">T 08000126: 4700      bx r0</span><span class="" style="display:block">T 08000128: 46C0      nop</span><span class="" style="display:block">T 0800012A: 46C0      nop</span><span class="" style="display:block">T 0800012C: 0000      movs r0, r0</span><span class="" style="display:block">T 0800012E: 0300      lsls r0, r0, #12</span><span class="dv"></span><span class="t">CPU Trace</span><span style="display:block">A 080000C4: E12FFF11  bx r1</span><span style="display:block">T 08000118: B500      push {lr}</span><span style="display:block">T 0800011A: F000F801  bl 08000120</span><span style="display:block">T 08000120: 2000      movs r0, #0</span><span style="display:block">T 08000122: 4902      ldr r1, [pc, #8]</span></div><div class="r"><span class="t">Registers</span><span style="display:block">r0  00000000 r1  03007F00 r2  04000200 r3  00000001</span><span style="display:block">r4  00000000 r5  00000000 r6  00000000 r7  00000000</span><span style="display:block">r8  00000000 r9  00000000 r10 00000000 r11 00000000</span><span style="display:block">r12 00000000 sp  03007F00 lr  0800011D pc  08000128</span><span style="display:block">CPSR: 6000003F  Flags: nZCv  I F T</span><span style="display:block">Mode: System  State: Thumb</span><span style="display:block">SPSR: — (System has none)</span><span style="display:block">Cycles: 1823344  Frame: 61</span><span style="display:block">Scanline: 112  Dot: 840</span><span style="display:block">IME: 1  IE: 0001  IF: 0000  State: Running</span><span class="fold">▸ Banked registers</span><span class="dv"></span><span class="t">Memory</span><div class="row"><select class="sel"><option>BIOS</option></select><input class="in" value="00004000"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><span class="dim" style="display:block">00004000: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --</span><span class="dim" style="display:block">00004010: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --</span><span class="dim" style="display:block">00004020: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --</span><span class="dv"></span><span class="t">Memory Watch</span><div class="row"><input class="in" value="03007FF0"><select class="sel"><option>32</option></select><span>= 0000001F</span><button class="b">X</button></div><div class="row"><input class="in" value="04000130"><select class="sel"><option>16</option></select><span>= 03FF</span><button class="b">X</button></div><div class="row"><input class="in" value=""><select class="sel"><option>8</option></select><button class="b">Add</button></div></div></div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
