@@ -51,8 +51,6 @@ pub struct GbaPpuViewerSnapshot {
     pub bg_scroll: [(u16, u16); 4],
     /// BG2, BG3.
     pub bg_affine: [AffineParams; 2],
-    /// The CPU's cycle count when copied: the viewer redraws when it moves.
-    pub cycles: u64,
 }
 
 impl Default for GbaPpuViewerSnapshot {
@@ -65,7 +63,6 @@ impl Default for GbaPpuViewerSnapshot {
             bg_cnt: [0; 4],
             bg_scroll: [(0, 0); 4],
             bg_affine: [AffineParams::default(); 2],
-            cycles: 0,
         }
     }
 }
@@ -101,7 +98,6 @@ impl GbaPpuViewerSnapshot {
             bg_cnt: std::array::from_fn(|n| ppu.read_bg_cnt(n)),
             bg_scroll: std::array::from_fn(|n| (ppu.read_bg_hofs(n), ppu.read_bg_vofs(n))),
             bg_affine: [affine(0), affine(1)],
-            cycles: gba.cpu().cycles,
         }
     }
 
@@ -988,7 +984,6 @@ mod tests {
         assert_eq!(snap.bg_affine[0].pb, 0x40);
         assert_eq!(snap.bg_affine[0].pa, 0x100, "power-on identity kept");
         assert_eq!(snap.bg_affine[0].x, 0x300);
-        assert_eq!(snap.cycles, gba.cpu().cycles);
     }
 
     #[test]
