@@ -3256,6 +3256,86 @@ mod tests {
         assert_eq!(calls.borrow().last(), Some(&0x1330));
     }
 
+    /// nr-9b0x: Beauty and the Beast's rendering pause. Sprites 0-5 are on lines 183-190
+    /// (Y $B6, tile 1 solid): sprite 0 at x 48, sprites 1-4 at x 100, sprite 5 at x 150.
+    /// Rendering (sprites only) goes off at dot 231 of line 184 and comes back at
+    /// `reenable_dot` of line 185. Returns the PPU at dot 100 of line 186 and the sprite's
+    /// colour as line 183 drew it.
+    fn run_rendering_pause_over_line_185(reenable_dot: u16) -> (Ppu, (u8, u8, u8)) {
+        // Tile 1 is solid colour 1: low plane $FF, high plane 0.
+        let mut chr = vec![0u8; 0x2000];
+        chr[0x10..0x18].fill(0xFF);
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        ppu.set_cartridge(Rc::new(RefCell::new(Cartridge::from_parts(
+            vec![0; 0x4000],
+            chr,
+            crate::nes::cartridge::NametableLayout::Horizontal,
+        ))));
+        ppu.memory.write_palette(0x3F11, 0x16);
+        ppu.write_oam_address(0);
+        for x in [48, 100, 100, 100, 100, 150] {
+            for byte in [0xB6, 1, 0, x] {
+                ppu.write_oam_data(byte);
+            }
+        }
+        for _ in 24..256 {
+            ppu.write_oam_data(0xFF);
+        }
+        ppu.write_mask(0x14); // sprites only, no left clip
+        run_to_dot(&mut ppu, 183, 160);
+        let sprite_colour = ppu.screen_buffer().get_pixel(48, 183);
+        assert_ne!(
+            sprite_colour,
+            ppu.screen_buffer().get_pixel(40, 183),
+            "line 183 draws sprite 0"
+        );
+        assert_eq!(ppu.screen_buffer().get_pixel(150, 183), sprite_colour);
+
+        run_to_dot(&mut ppu, 184, 231);
+        ppu.write_mask(0x00);
+        run_to_dot(&mut ppu, 185, reenable_dot);
+        ppu.write_mask(0x14);
+        run_to_dot(&mut ppu, 186, 160);
+        (ppu, sprite_colour)
+    }
+
+    // nr-9b0x: Beauty and the Beast turns rendering off at dot 231 of line 184 and back on at
+    // dot 292 of line 185, after the fetches of sprite slots 0-3 (dots 257-288). Those slots
+    // were drawn and shifted out on line 184 and are not reloaded, so the console draws
+    // nothing from them on line 186 (NESdev PPU sprite priority: the output units are loaded
+    // only by the 257-320 fetches; MesenCE #141). NESER copied line 184's pattern bytes back.
+    // Slot 5 is fetched at dots 297-304, after the re-enable, and still draws.
+    #[test]
+    fn test_sprite_slot_not_refetched_after_a_rendering_pause_draws_nothing() {
+        let (ppu, sprite_colour) = run_rendering_pause_over_line_185(292);
+
+        assert_ne!(
+            ppu.screen_buffer().get_pixel(48, 186),
+            sprite_colour,
+            "slot 0 was not refetched on line 185, so line 186 draws nothing from it"
+        );
+        assert_eq!(
+            ppu.screen_buffer().get_pixel(150, 186),
+            sprite_colour,
+            "slot 5 was refetched after the re-enable, so line 186 draws it"
+        );
+    }
+
+    // nr-9b0x review: rendering back on after dot 321 of line 185 skips the hand-over too, so
+    // the slots still hold line 184's set, which line 184 already drew and shifted out.
+    #[test]
+    fn test_sprites_drawn_before_a_pause_ending_after_dot_321_are_not_drawn_again() {
+        let (ppu, sprite_colour) = run_rendering_pause_over_line_185(330);
+
+        for x in [48, 150] {
+            assert_ne!(
+                ppu.screen_buffer().get_pixel(x, 186),
+                sprite_colour,
+                "line 184 drew the sprite at x {x}, so line 186 draws nothing from it"
+            );
+        }
+    }
+
     // nr-3jh: Rad Racer writes $2006 mid-scanline so that the delayed v=t update lands at the
     // end of dot 233, between the two dots of a nametable fetch. The fetch puts its address
     // on the bus in its first dot (NESdev PPU rendering: each access takes two dots; Mesen2
