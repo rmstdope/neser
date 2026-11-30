@@ -1,0 +1,164 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The states — waiting card · Showing a Run to that is still waiting</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{background:#0f1a2a;border:1px solid #2b4466;border-radius:6px;padding:10px;font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:12px;color:#c9d6e6;max-width:640px}
+.pn.narrow{max-width:340px}
+.pn .row{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
+.pn .b{background:rgba(30,50,78,.9);border:1px solid rgba(127,176,227,.5);color:#b9dcff;padding:2px 7px;border-radius:3px;font-size:11px}
+.pn .body{position:relative;display:flex;gap:8px;margin-top:6px}
+.pn .col{flex:1;border:1px solid #2b4466;padding:6px;min-height:150px}
+.pn .dim{opacity:.35}
+.pn .card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,88%);background:#14243a;border:1px solid #7fb0e3;border-radius:6px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.5);z-index:2}
+.pn .card h4{margin:0 0 6px;color:#b9dcff;font-size:14px}
+.pn .card p{margin:4px 0;line-height:1.4}
+.pn .hit{margin-bottom:6px;padding:2px 7px;border-radius:4px;background:rgba(233,182,95,.22);border:1px solid rgba(233,182,95,.6);color:#f5d49a}
+.pn .cur{color:#e9b65f;font-weight:bold;background:rgba(233,182,95,.18);display:block}
+.pn .ppu{position:absolute;inset:0;background:#0b1422;border:1px solid #2b4466;padding:6px;opacity:.5}
+.paused{display:inline-block;margin-bottom:6px;padding:1px 6px;border-radius:3px;background:rgba(233,182,95,.22);border:1px solid rgba(233,182,95,.6);color:#f5d49a;font-size:11px}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Showing a Run to that is still waiting</div>
+<h1 class="ux-heading">The states — waiting card</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="1" id="ux-tab-1" aria-controls="ux-panel-1" aria-selected="true" tabindex="0">Waiting</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="2" id="ux-tab-2" aria-controls="ux-panel-2" aria-selected="false" tabindex="-1">Stopped</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="3" id="ux-tab-3" aria-controls="ux-panel-3" aria-selected="false" tabindex="-1">Breakpoint first (GBA)</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="4" id="ux-tab-4" aria-controls="ux-panel-4" aria-selected="false" tabindex="-1">PPU viewer open</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="5" id="ux-tab-5" aria-controls="ux-panel-5" aria-selected="false" tabindex="-1">Narrow window</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="6" id="ux-tab-6" aria-controls="ux-panel-6" aria-selected="false" tabindex="-1">Other events</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-1" aria-labelledby="ux-tab-1">
+<div class="ux-intro">
+<h2 class="ux-name">Waiting</h2>
+<p class="ux-cost">Shown once a Run to hasn&#39;t stopped within half a second. The old stop is dimmed under it. The buttons above stay usable.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div><div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><div class="dim" style="margin-top:6px">Frame 209  Line 160</div><div class="body"><div class="col dim">0150 ld a,(ff44)<br>0152 cp 90<br>0154 jr nz,0150</div><div class="col dim">AF 0180 BC 0013<br>DE 00d8 HL 014d</div><div class="card"><h4>Running to Timer…</h4><p>The game runs on until the next Timer event or a breakpoint.</p><p>Continue (F5) lets it run freely.</p></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-2" aria-labelledby="ux-tab-2" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Stopped</h2>
+<p class="ux-cost">The event comes (or a breakpoint comes first): the card goes away and the panel shows the new stop, as it does today.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div><div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><div style="margin-top:6px">Frame 214  Line 37</div><div class="body"><div class="col "><span class="cur">0398 push af</span>0152 cp 90<br>0154 jr nz,0150</div><div class="col ">AF 0180 BC 0013<br>DE 00d8 HL 014d</div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-3" aria-labelledby="ux-tab-3" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Breakpoint first (GBA)</h2>
+<p class="ux-cost">On the GBA, a breakpoint that comes first shows its usual line. The card is gone.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="hit">Paused at breakpoint: PC 08000400</div><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div><div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><div style="margin-top:6px">Frame 214  Line 37</div><div class="body"><div class="col ">0150 ld a,(ff44)<br>0152 cp 90<br>0154 jr nz,0150</div><div class="col ">AF 0180 BC 0013<br>DE 00d8 HL 014d</div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-4" aria-labelledby="ux-tab-4" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">PPU viewer open</h2>
+<p class="ux-cost">The card sits on top of the open PPU viewer as well.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div><div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><div class="dim" style="margin-top:6px">Frame 209  Line 160</div><div class="body"><div class="col dim">0150 ld a,(ff44)<br>0152 cp 90<br>0154 jr nz,0150</div><div class="col dim">AF 0180 BC 0013<br>DE 00d8 HL 014d</div><div class="ppu">PPU Viewer — tiles, maps, sprites</div><div class="card"><h4>Running to Timer…</h4><p>The game runs on until the next Timer event or a breakpoint.</p><p>Continue (F5) lets it run freely.</p></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-5" aria-labelledby="ux-tab-5" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Narrow window</h2>
+<p class="ux-cost">The card narrows with the panel and its words wrap. It never gets wider than the panel.</p>
+</div>
+<div class="ux-draw">
+<div class="pn narrow"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div><div class="row"><span class="b">Run to next frame</span><span class="b">Run to VBlank</span><span class="b">Run to STAT</span><span class="b">Run to Timer</span></div><div class="dim" style="margin-top:6px">Frame 209  Line 160</div><div class="body"><div class="col dim">0150 ld a,(ff44)<br>0152 cp 90<br>0154 jr nz,0150</div><div class="col dim">AF 0180 BC 0013<br>DE 00d8 HL 014d</div><div class="card"><h4>Running to Timer…</h4><p>The game runs on until the next Timer event or a breakpoint.</p><p>Continue (F5) lets it run freely.</p></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-6" aria-labelledby="ux-tab-6" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Other events</h2>
+<p class="ux-cost">The same card for every Run to. Only the event&#39;s name changes.</p>
+</div>
+<div class="ux-draw">
+<div class="pn" style="padding:14px"><p>Run to next frame → “Running to next frame…” / “…until the next frame or a breakpoint.”</p><p>Run to VBlank → “Running to VBlank…” / “…until the next VBlank event or a breakpoint.”</p><p>Run to STAT → “Running to STAT…” / “…until the next STAT event or a breakpoint.”</p><p>GBA Run to HBlank → “Running to HBlank…” / “…until the next HBlank event or a breakpoint.”</p><p>GBA Run to Timer → “Running to Timer…” / “…until the next Timer event or a breakpoint.”</p></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
