@@ -501,6 +501,70 @@ mod tests {
         );
     }
 
+    /// The loop game on its way to a Run to Timer that never lands: its timer is off.
+    fn waiting_for_a_timer(debugger: &mut GbWebDebugger, gb: &mut GameBoy) {
+        stop_at(debugger, gb, LOOP_START);
+        debugger.run_to_interrupt(gb, GbInterruptKind::Timer);
+        for _ in 0..3 {
+            debugger.run_frame(gb);
+        }
+        assert!(!debugger.is_open(), "the run to Timer is still on its way");
+    }
+
+    #[test]
+    fn a_step_into_during_a_run_to_stops_there_and_runs_one_instruction() {
+        let mut gb = loop_game();
+        let mut debugger = GbWebDebugger::new();
+        waiting_for_a_timer(&mut debugger, &mut gb);
+        let before = cycles(&gb);
+        debugger.step_into(&mut gb);
+        assert!(debugger.is_open(), "the step took over");
+        assert!(cycles(&gb) > before, "and ran an instruction");
+        assert_eq!(debugger.saved_breakpoints(), "", "the run to Timer is gone");
+        debugger.continue_run(&mut gb);
+        for _ in 0..5 {
+            debugger.run_frame(&mut gb);
+        }
+        assert!(!debugger.is_open(), "nothing is left to stop the game");
+    }
+
+    #[test]
+    fn a_step_over_during_a_run_to_takes_over() {
+        let mut gb = loop_game();
+        let mut debugger = GbWebDebugger::new();
+        waiting_for_a_timer(&mut debugger, &mut gb);
+        debugger.step_over(&mut gb);
+        // Over a CALL the step runs on to its return; anything else stops at once.
+        run_until_stopped(&mut debugger, &mut gb);
+        assert_eq!(debugger.saved_breakpoints(), "", "the run to Timer is gone");
+    }
+
+    #[test]
+    fn a_run_to_during_a_run_to_replaces_it() {
+        let mut gb = loop_game();
+        let mut debugger = GbWebDebugger::new();
+        waiting_for_a_timer(&mut debugger, &mut gb);
+        let frame = snapshot(&mut debugger, &gb)["regs"]["frame"]
+            .as_u64()
+            .unwrap();
+        debugger.run_to_next_frame(&mut gb);
+        assert!(!debugger.is_open(), "the new run-to is on its way");
+        run_until_stopped(&mut debugger, &mut gb);
+        assert_eq!(snapshot(&mut debugger, &gb)["regs"]["frame"], frame + 1);
+        assert_eq!(debugger.saved_breakpoints(), "", "neither run-to is left");
+    }
+
+    #[test]
+    fn a_step_while_the_game_runs_freely_does_nothing() {
+        let mut gb = loop_game();
+        let mut debugger = GbWebDebugger::new();
+        debugger.run_frame(&mut gb);
+        debugger.step_into(&mut gb);
+        debugger.run_to_next_frame(&mut gb);
+        assert!(!debugger.is_open());
+        assert_eq!(debugger.saved_breakpoints(), "");
+    }
+
     #[test]
     fn run_to_vblank_stops_as_the_interrupt_is_about_to_be_taken() {
         // 0150: LD A,1; LDH ($FF),A; EI; JR self      0040: RETI
