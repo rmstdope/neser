@@ -13,9 +13,11 @@ import {
     type GbaDebuggerSnapshot,
     type GbaPanelUi,
 } from "./gba_debugger_panel";
+import { buildGbaPpuViewerHtml, newGbaPpuViewerUi, type GbaPpuViewerUi } from "./gba_ppu_viewer";
+import { drawGbaPpuViewer, readGbaPpuInfo, type GbaPpuViewerCore } from "./gba_ppu_viewer_view";
 
 /** What the panel asks of `WasmGba`. */
-export type GbaDebuggerCore = {
+export type GbaDebuggerCore = GbaPpuViewerCore & {
     debugger_snapshot_json(): string;
     debugger_step_into(): void;
     debugger_step_over(): void;
@@ -48,6 +50,8 @@ export class GbaDebuggerView {
         private readonly romName: string,
         private readonly storage: PanelStorage,
         private readonly continueRun: () => void,
+        /** The PPU viewer's choices; the page keeps one for every GBA game until it reloads. */
+        readonly viewer: GbaPpuViewerUi = newGbaPpuViewerUi(),
     ) {
         this.ui = newGbaPanelUi(readBreakpointsOpen(storage));
     }
@@ -70,9 +74,16 @@ export class GbaDebuggerView {
         } catch {
             return;
         }
+        const info = this.viewer.open ? readGbaPpuInfo(this.core, this.viewer) : null;
         const focused = this.focusedSelector();
-        this.panel.innerHTML = buildGbaDebuggerHtml(snap, this.ui);
+        const viewerScroll = this.panel.querySelector(".gppu-body")?.scrollTop ?? 0;
+        this.panel.innerHTML = buildGbaDebuggerHtml(snap, this.ui, info ? buildGbaPpuViewerHtml(info, this.viewer) : null);
         this.wire();
+        if (info) {
+            const body = this.panel.querySelector(".gppu-body");
+            if (body) body.scrollTop = viewerScroll;
+            drawGbaPpuViewer(this.panel, this.core, this.viewer, info, () => this.render());
+        }
         if (focused) (this.panel.querySelector(focused) as HTMLElement | null)?.focus();
         this.scrollToCurrent();
     }
@@ -130,6 +141,7 @@ export class GbaDebuggerView {
         click("#gdbg-step-over", () => this.core.debugger_step_over());
         click("#gdbg-step-into", () => this.core.debugger_step_into());
         click("[data-gdbg-run]", (el) => this.core.debugger_run_to(index(el, "data-gdbg-run")));
+        click("#gdbg-ppu", () => (this.viewer.open = !this.viewer.open));
 
         // Breakpoints
         click("#gdbg-bp-toggle", () => {

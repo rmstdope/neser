@@ -1594,6 +1594,45 @@ fn wasm_gba_debugger_keeps_breakpoints_and_watches_as_text() {
 }
 
 #[wasm_bindgen_test]
+fn wasm_gba_ppu_viewer_gives_pictures_of_their_sizes_and_words() {
+    let gba = gba_running_header();
+    let info: serde_json::Value =
+        serde_json::from_str(&gba.debugger_ppu_json(0, 0, 0, false, 0)).expect("json");
+    assert_eq!(info["palette_name"], "BG 0");
+    assert_eq!(
+        info["sprites_on_screen"].as_array().map(Vec::len),
+        Some(128)
+    );
+    for half in 0..2u8 {
+        let [w, h] =
+            [0, 1].map(|k| info["tiles_sizes"][half as usize][k].as_u64().unwrap() as usize);
+        assert_eq!(gba.debugger_ppu_tiles_rgba(half, false, 0).len(), w * h * 4);
+    }
+    let layer = gba.debugger_ppu_layer_rgba(0, 0);
+    match info["layer_size"].as_array() {
+        Some(size) => {
+            let (w, h) = (size[0].as_u64().unwrap(), size[1].as_u64().unwrap());
+            assert_eq!(layer.len() as u64, w * h * 4);
+        }
+        None => assert!(layer.is_empty()),
+    }
+    let cell = info["sprite_cell"].as_u64().unwrap() as usize;
+    let columns = info["sprite_columns"].as_u64().unwrap() as usize;
+    assert_eq!(
+        gba.debugger_ppu_sprites_rgba().len(),
+        columns * cell * (128 / columns) * cell * 4
+    );
+    assert_eq!(
+        gba.debugger_ppu_tile_readout(false, 0, 26 * 8, 0),
+        "Tile 01A · block 0 · 06000340"
+    );
+    assert!(
+        gba.debugger_ppu_colour_readout(0, 2, 5)
+            .starts_with("Backgrounds palette 2, colour 5 · ")
+    );
+}
+
+#[wasm_bindgen_test]
 fn wasm_gba_debugger_opens_paused_and_a_new_game_forgets_it() {
     let mut gba = gba_running_header();
     gba.debugger_open();

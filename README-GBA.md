@@ -125,8 +125,12 @@ In the browser, F5 (or the bug button, once the settings switch shows it) opens 
 docked beside the picture, laid out as the NES panel: Continue, Step over and Step into, the run-to
 buttons, a folding Breakpoints row, the disassembly and CPU Trace, then Registers, Memory and
 Memory Watch. A breakpoint stop opens the panel with "Paused at breakpoint: …" at its top. The
-breakpoints and watches are kept for each game in this browser. PPU Viewer is greyed out there
-until the video viewers come to the browser too.
+breakpoints and watches are kept for each game in this browser. Its PPU Viewer button lays the same
+"GBA PPU Viewer" over the code and registers, with the desktop's four tabs scaled to the panel's
+width; the button stays lit while it is open, and the two button rows above it keep working, so
+every step or stop refreshes it. Tapping a tile or a colour reads it out as hovering does. The
+viewer, its tab and every choice in it come back when the panel opens again or another GBA game is
+loaded, until the page reloads; nothing is kept in the browser.
 
 ## Diagnostics
 

@@ -33,7 +33,7 @@ test.describe("The debugger with a GBA game", () => {
 
         await expect(panel.locator("#gdbg-bp-toggle")).toHaveText("▸ Breakpoints (0)");
         await expect(panel.locator("#gdbg-trace")).toContainText("No instructions traced yet");
-        await expect(panel.locator("#gdbg-ppu")).toBeDisabled();
+        await expect(panel.locator("#gdbg-ppu")).toBeEnabled();
         await expect(panel.locator(".disasm-current")).toHaveCount(1);
 
         await page.keyboard.press("F11");

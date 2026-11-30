@@ -82,7 +82,7 @@ function options(labels: (string | number)[], selected: number, valueOf: (i: num
         .join("");
 }
 
-function buttonsHtml(): string {
+function buttonsHtml(viewerOpen: boolean): string {
     const runs = RUN_TO_BUTTONS.map(
         (label, i) => `<button class="dbg-btn" data-gdbg-run="${i}">${label}</button>`,
     ).join("");
@@ -93,7 +93,7 @@ function buttonsHtml(): string {
         `<button class="dbg-btn" id="gdbg-step-over">Step over (F10)</button>` +
         `<button class="dbg-btn" id="gdbg-step-into">Step into (F11)</button>` +
         `<span class="dbg-spacer"></span>` +
-        `<button class="dbg-btn" id="gdbg-ppu" disabled>PPU Viewer</button>` +
+        `<button class="dbg-btn" id="gdbg-ppu" aria-pressed="${viewerOpen}">PPU Viewer</button>` +
         `</div>` +
         `<div class="debugger-controls-lower">${runs}</div>` +
         `</div>`
@@ -217,12 +217,16 @@ function watchHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi): string {
     );
 }
 
-/** The whole panel: the hit line, the buttons, the Breakpoints row and the two columns. */
-export function buildGbaDebuggerHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi): string {
+/**
+ * The whole panel: the hit line, the buttons, the Breakpoints row and the two columns. `ppuViewer`
+ * is the open PPU viewer's markup, laid over everything under the button rows, or null while closed.
+ */
+export function buildGbaDebuggerHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi, ppuViewer: string | null = null): string {
     const hit = snap.hit === null ? "" : `<div class="gba-dbg-hit">Paused at breakpoint: ${esc(snap.hit)}</div>`;
     return (
         hit +
-        buttonsHtml() +
+        buttonsHtml(ppuViewer !== null) +
+        `<div class="gba-dbg-below">` +
         breakpointsHtml(snap, ui) +
         `<div class="debugger-body gba-dbg-body">` +
         codeColumnHtml(snap) +
@@ -233,6 +237,8 @@ export function buildGbaDebuggerHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi):
         `<span class="debugger-hexdump-divider"></span>` +
         watchHtml(snap, ui) +
         `</div></div>` +
+        `</div>` +
+        (ppuViewer ?? "") +
         `</div>`
     );
 }

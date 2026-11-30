@@ -1,7 +1,9 @@
 use crate::gba::Gba;
+use crate::gba::debugging::ppu_viewer::GbaPpuViewerSnapshot;
 use crate::platform::app_context::{AppContext, SharedAppContext};
 use crate::platform::emulator::Emulator;
 use crate::wasm_gba_debugger::{GbaWebDebugger, RunToButton};
+use crate::wasm_gba_ppu_viewer::{self as ppu_viewer, PpuChoices};
 use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -334,5 +336,68 @@ impl WasmGba {
     #[wasm_bindgen]
     pub fn debugger_restore_text(&mut self, text: &str) {
         self.debugger.restore_text(text);
+    }
+
+    // ── The PPU Viewer (nr-f5at.4): the page keeps its choices ─────────
+
+    fn ppu_snapshot(&self) -> GbaPpuViewerSnapshot {
+        GbaPpuViewerSnapshot::capture(self.web.core())
+    }
+
+    /// Everything the viewer's four tabs read, as JSON in the desktop's words.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_json(
+        &self,
+        layer: usize,
+        frame: u8,
+        sprite: usize,
+        colours_256: bool,
+        palette: u8,
+    ) -> String {
+        let choices = PpuChoices {
+            layer,
+            frame,
+            sprite,
+            colours_256,
+            palette,
+        };
+        ppu_viewer::viewer_json(&self.ppu_snapshot(), &choices)
+    }
+
+    /// One half of the Tiles tab (0 = blocks 0–3, 1 = blocks 4–5), RGBA, of
+    /// the size `debugger_ppu_json` names.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_tiles_rgba(&self, half: u8, colours_256: bool, palette: u8) -> Vec<u8> {
+        ppu_viewer::tiles_rgba(&self.ppu_snapshot(), half, colours_256, palette)
+    }
+
+    /// The layer Backgrounds shows, RGBA; empty where the mode has none.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_layer_rgba(&self, layer: usize, frame: u8) -> Vec<u8> {
+        ppu_viewer::layer_rgba(&self.ppu_snapshot(), layer, frame)
+    }
+
+    /// The 16 × 8 sprite squares, 1024×512 RGBA.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_sprites_rgba(&self) -> Vec<u8> {
+        ppu_viewer::sprite_grid_rgba(&self.ppu_snapshot())
+    }
+
+    /// The Tiles read-out for pixel (x, y) of a half's picture.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_tile_readout(
+        &self,
+        colours_256: bool,
+        half: u8,
+        x: usize,
+        y: usize,
+    ) -> String {
+        ppu_viewer::tile_readout(colours_256, half, x, y)
+    }
+
+    /// The Palettes read-out for a square (bank 0 = Backgrounds, 1 = Sprites).
+    #[wasm_bindgen]
+    pub fn debugger_ppu_colour_readout(&self, bank: u8, palette: usize, colour: usize) -> String {
+        ppu_viewer::colour_readout(&self.ppu_snapshot(), bank, palette, colour)
     }
 }

@@ -62,9 +62,19 @@ describe("the GBA debugger panel's buttons", () => {
         ]);
     });
 
-    it("greys out PPU Viewer", () => {
+    it("has PPU Viewer pressable, looking like the others while the viewer is closed", () => {
         const ppu = render(snapshot()).querySelector("#gdbg-ppu") as HTMLButtonElement;
-        expect(ppu.disabled).toBe(true);
+        expect(ppu.disabled).toBe(false);
+        expect(ppu.getAttribute("aria-pressed")).toBe("false");
+        expect(ppu.textContent).toBe("PPU Viewer");
+    });
+
+    it("lights PPU Viewer while the viewer is open, with the same words", () => {
+        const root = document.createElement("div");
+        root.innerHTML = buildGbaDebuggerHtml(snapshot(), newGbaPanelUi(), `<div class="gppu-overlay"></div>`);
+        const ppu = root.querySelector("#gdbg-ppu") as HTMLButtonElement;
+        expect(ppu.getAttribute("aria-pressed")).toBe("true");
+        expect(ppu.textContent).toBe("PPU Viewer");
     });
 
     it("numbers the run-to buttons in their order", () => {
@@ -253,5 +263,33 @@ describe("what the browser remembers", () => {
         expect(readGbaDebugText(refusing, "a.gba")).toBe("");
         expect(() => writeGbaDebugText(refusing, "a.gba", "x")).not.toThrow();
         expect(readGbaDebugText(null, "a.gba")).toBe("");
+    });
+});
+
+describe("the PPU viewer in the panel", () => {
+    const open = (hit: string | null) => {
+        const root = document.createElement("div");
+        root.innerHTML = buildGbaDebuggerHtml(snapshot({ hit }), newGbaPanelUi(), `<div class="gppu-overlay"></div>`);
+        return root;
+    };
+
+    it("lies over the Breakpoints row and the code and registers, below both button rows", () => {
+        const root = open(null);
+        const below = root.querySelector(".gba-dbg-below")!;
+        expect(below.querySelector(".gppu-overlay")).not.toBeNull();
+        expect(below.querySelector(".gba-dbg-breakpoints")).not.toBeNull();
+        expect(below.querySelector(".gba-dbg-body")).not.toBeNull();
+        expect(below.querySelector(".debugger-controls")).toBeNull();
+    });
+
+    it("leaves the breakpoint line at the top of the panel", () => {
+        const root = open("PC 08000124");
+        expect(root.firstElementChild!.classList.contains("gba-dbg-hit")).toBe(true);
+        expect(root.querySelector(".gba-dbg-below .gba-dbg-hit")).toBeNull();
+    });
+
+    it("is not there while closed", () => {
+        expect(render(snapshot()).querySelector(".gppu-overlay")).toBeNull();
+        expect(render(snapshot()).querySelector(".gba-dbg-below")).not.toBeNull();
     });
 });
