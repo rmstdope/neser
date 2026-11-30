@@ -63,4 +63,38 @@ test.describe("The debugger with a GBA game", () => {
         expect(pageErrors).toEqual([]);
         expect(consoleErrors).toEqual([]);
     });
+
+    test("Given a 1512-px-wide window, when the GBA debugger opens with Banked registers unfolded, then every register cell and every Banked line is fully visible without scrolling sideways (nr-ljut)", async ({ page }) => {
+        await page.setViewportSize({ width: 1512, height: 860 });
+        await openApp(page);
+        const panel = await openGbaDebugger(page);
+        await panel.locator("#gdbg-banked-toggle").click();
+        await expect(panel.locator(".gba-dbg-banked")).toHaveCount(5);
+
+        const cut = await panel.locator(".debugger-regs-scroll").evaluate((column) => {
+            const edge = column.getBoundingClientRect().right;
+            // The text's own extent: a block line's box is the column's width even when its text runs past it.
+            const shown = (el: Element) => {
+                const text = document.createRange();
+                text.selectNodeContents(el);
+                return text.getBoundingClientRect().right <= edge + 0.5;
+            };
+            return {
+                cells: [...column.querySelectorAll(".gba-dbg-reg-cell")].filter((el) => !shown(el)).map((el) => el.textContent),
+                lines: [...column.querySelectorAll(".gba-dbg-reg-line")].filter((el) => !shown(el)).map((el) => el.textContent),
+                banked: [...column.querySelectorAll(".gba-dbg-banked")].filter((el) => !shown(el)).map((el) => el.textContent)
+            };
+        });
+        expect(cut).toEqual({ cells: [], lines: [], banked: [] });
+    });
+
+    test("Given an 880-px window, where the debugger docks full width under the picture, then the registers keep four to a row, r0 to r3 across (nr-ljut)", async ({ page }) => {
+        await page.setViewportSize({ width: 880, height: 900 });
+        await openApp(page);
+        const panel = await openGbaDebugger(page);
+        const columns = await panel
+            .locator(".gba-dbg-reg-grid")
+            .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+        expect(columns).toBe(4);
+    });
 });
