@@ -15,6 +15,7 @@ import {
 } from "./gba_debugger_panel";
 import { buildGbaPpuViewerHtml, newGbaPpuViewerUi, type GbaPpuViewerUi } from "./gba_ppu_viewer";
 import { drawGbaPpuViewer, readGbaPpuInfo, type GbaPpuViewerCore } from "./gba_ppu_viewer_view";
+import type { RunToEvent, RunToWait } from "./run_to_wait";
 
 /** What the panel asks of `WasmGba`. */
 export type GbaDebuggerCore = GbaPpuViewerCore & {
@@ -41,6 +42,9 @@ type PanelStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 /** The data attributes a control is found by again after a redraw. */
 const KEYED = ["data-gdbg-watch-addr", "data-gdbg-watch-size", "data-gdbg-bp-enable"];
 
+/** What each run-to button (by its index) waits for; Run to next scanline gets no card. */
+const RUN_TO_EVENTS: (RunToEvent | null)[] = ["frame", null, "vblank", "hblank", "timer"];
+
 export class GbaDebuggerView {
     readonly ui: GbaPanelUi;
 
@@ -52,6 +56,8 @@ export class GbaDebuggerView {
         private readonly continueRun: () => void,
         /** The PPU viewer's choices; the page keeps one for every GBA game until it reloads. */
         readonly viewer: GbaPpuViewerUi = newGbaPpuViewerUi(),
+        /** The page's waiting card: a run-to starts it, a step ends it (nr-8q1n). */
+        private readonly runToWait: RunToWait | null = null,
     ) {
         this.ui = newGbaPanelUi(readBreakpointsOpen(storage));
     }
@@ -86,6 +92,15 @@ export class GbaDebuggerView {
         }
         if (focused) (this.panel.querySelector(focused) as HTMLElement | null)?.focus();
         this.scrollToCurrent();
+        this.runToWait?.decorate();
+    }
+
+    /** A run-to button pressed: its card, if it gets one, shows after its own half second. */
+    private runTo(index: number): void {
+        this.core.debugger_run_to(index);
+        const event = RUN_TO_EVENTS[index] ?? null;
+        if (event === null) this.runToWait?.end();
+        else this.runToWait?.start(event);
     }
 
     private focusedSelector(): string | null {
@@ -138,9 +153,16 @@ export class GbaDebuggerView {
         const value = (el: HTMLElement) => (el as HTMLInputElement).value;
 
         on("#gdbg-continue", "click", () => this.continueRun());
-        click("#gdbg-step-over", () => this.core.debugger_step_over());
-        click("#gdbg-step-into", () => this.core.debugger_step_into());
-        click("[data-gdbg-run]", (el) => this.core.debugger_run_to(index(el, "data-gdbg-run")));
+        // A step or run-to pressed while a run-to is on its way takes over from it.
+        click("#gdbg-step-over", () => {
+            this.runToWait?.end();
+            this.core.debugger_step_over();
+        });
+        click("#gdbg-step-into", () => {
+            this.runToWait?.end();
+            this.core.debugger_step_into();
+        });
+        click("[data-gdbg-run]", (el) => this.runTo(index(el, "data-gdbg-run")));
         click("#gdbg-ppu", () => (this.viewer.open = !this.viewer.open));
 
         // Breakpoints
