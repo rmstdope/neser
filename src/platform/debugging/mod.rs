@@ -1,5 +1,4 @@
 pub mod breakpoints;
-#[cfg(feature = "native")]
 pub mod controller;
 #[cfg(feature = "native")]
 pub mod disasm;
