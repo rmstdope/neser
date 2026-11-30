@@ -718,12 +718,19 @@ body.handheld .app-topbar {
 
 /* ── The running game in the top bar ─────────────────────── */
 
+/* No gap between the badge, the name and the file: the space before the name and the file is
+   inside them, so it goes with them when they give way (nr-mykq). */
 .game-title {
   display: flex;
   align-items: center;
-  gap: 10px;
   min-width: 0;
   font-weight: 500;
+}
+
+.game-name::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
 }
 
 .game-title.hidden {
@@ -746,6 +753,7 @@ body.handheld .app-topbar {
 
 .game-file::before {
   content: "· ";
+  padding-left: 10px;
 }
 
 .sys-badge {
@@ -819,6 +827,78 @@ body.handheld .app-topbar {
   .app-topbar #netplay-open[data-tip]:focus-visible::after {
     left: 0;
     right: auto;
+  }
+}
+
+/* The speed counter (nr-mykq) never wraps. Wide it is today's full counter, with no hint; below
+   about 1000 px it is the short "60 fps" with the full counter as its hint. The game's name gives
+   way first; once it has no room left the short counter hides whole rather than being cut. */
+/* The slot also pushes the buttons to the right edge (it replaced an empty spacer whose gap the
+   bar could not spare). */
+.fps-slot {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+#fps-counter {
+  position: relative;
+  white-space: nowrap;
+}
+
+.fps-short {
+  display: none;
+}
+
+.app-topbar #fps-counter[data-tip]:hover::after {
+  content: none;
+}
+
+.app-topbar > .game-title {
+  flex-shrink: 10000;
+}
+
+@media (max-width: 1000px) {
+  /* The narrow bar's 8 px gaps, so the words, the Debugger icon and both chips fit down to 760 px. */
+  body:not(.handheld) .app-topbar {
+    gap: 8px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  body:not(.handheld) .fps-full {
+    display: none;
+  }
+
+  body:not(.handheld) .fps-short {
+    display: inline;
+  }
+
+  /* The hint opens to the right of the counter, so it stays inside the window. */
+  body:not(.handheld) .app-topbar #fps-counter[data-tip]:hover::after {
+    content: attr(data-tip);
+    left: 0;
+    right: auto;
+  }
+
+  /* Contained, the slot's width is its own: as wide as the short counter until the name has given
+     all its room. Only on a desktop: on a phone the chip is fixed to the window. */
+  body:not(.handheld) .fps-slot {
+    flex: 0 1 var(--fps-short-width);
+    container: fps-slot / inline-size;
+  }
+}
+
+:root {
+  /* The widest short counter ("144 fps") in the badge's type, with its padding. */
+  --fps-short-width: 4.5rem;
+}
+
+@container fps-slot (max-width: 4.4rem) {
+  #fps-counter {
+    visibility: hidden;
   }
 }
 
