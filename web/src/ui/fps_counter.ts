@@ -29,3 +29,20 @@ export function drawFpsCounter(el: HTMLElement, fps: number, emuMs: number, glMs
     el.replaceChildren(fullEl, shortEl);
     el.dataset.tip = full;
 }
+
+/**
+ * Shows the chip only when its slot has room for all of it. The slot gives way after the game's
+ * name (main.css), so once the name is gone the counter hides whole rather than being cut or
+ * painting over the name. On a phone the chip is fixed outside its slot and always shows.
+ */
+export function fitFpsCounter(slot: HTMLElement, chip: HTMLElement, handheld: boolean): void {
+    chip.style.visibility = !handheld && slot.clientWidth < chip.offsetWidth ? "hidden" : "";
+}
+
+/** Fits the chip again whenever its slot or its own text changes size. Hidden, it keeps its width. */
+export function watchFpsCounterFit(slot: HTMLElement, chip: HTMLElement): void {
+    const fit = () => fitFpsCounter(slot, chip, document.body.classList.contains("handheld"));
+    const observer = new ResizeObserver(fit);
+    observer.observe(slot);
+    observer.observe(chip);
+}

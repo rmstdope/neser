@@ -832,12 +832,13 @@ body.handheld .app-topbar {
 
 /* The speed counter (nr-mykq) never wraps. Wide it is today's full counter, with no hint; below
    about 1000 px it is the short "60 fps" with the full counter as its hint. The game's name gives
-   way first; once it has no room left the short counter hides whole rather than being cut. */
+   way first (its flex-shrink is far larger); once it has no room left the slot shrinks, and
+   fps_counter.ts hides the counter whole, short or full, rather than letting it be cut. */
 /* The slot also pushes the buttons to the right edge (it replaced an empty spacer whose gap the
    bar could not spare). */
 .fps-slot {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
   margin-left: auto;
   justify-content: flex-end;
@@ -856,8 +857,26 @@ body.handheld .app-topbar {
   content: none;
 }
 
-.app-topbar > .game-title {
-  flex-shrink: 10000;
+/* On a desktop the title takes the bar's free space, and the badge is its floor: the name and the
+   file start from nothing and grow to their own width, the name first. So the name gives way
+   first, and once it is gone only the counter's slot can shrink (phone layout unchanged). */
+body:not(.handheld) .app-topbar > .game-title {
+  flex: 1 1 auto;
+  min-width: auto;
+}
+
+body:not(.handheld) .game-name,
+body:not(.handheld) .game-file {
+  width: 0;
+  max-width: max-content;
+}
+
+body:not(.handheld) .game-name {
+  flex: 1000 1 auto;
+}
+
+body:not(.handheld) .game-file {
+  flex: 1 1 auto;
 }
 
 @media (max-width: 1000px) {
@@ -882,13 +901,6 @@ body.handheld .app-topbar {
     left: 0;
     right: auto;
   }
-
-  /* Contained, the slot's width is its own: as wide as the short counter until the name has given
-     all its room. Only on a desktop: on a phone the chip is fixed to the window. */
-  body:not(.handheld) .fps-slot {
-    flex: 0 1 var(--fps-short-width);
-    container: fps-slot / inline-size;
-  }
 }
 
 /* The NESER word has its own switch (nr-mykq): below about 800 px only the N mark shows, by window
@@ -896,17 +908,6 @@ body.handheld .app-topbar {
 @media (max-width: 800px) {
   body:not(.handheld) .neser-logo-word {
     display: none;
-  }
-}
-
-:root {
-  /* The widest short counter ("144 fps") in the badge's type, with its padding. */
-  --fps-short-width: 4.5rem;
-}
-
-@container fps-slot (max-width: 4.4rem) {
-  #fps-counter {
-    visibility: hidden;
   }
 }
 

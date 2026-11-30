@@ -54,6 +54,16 @@ async function expectWords(page: Page) {
     for (const selector of SHRINKING) expect(await widthOf(page, selector), selector).toBeGreaterThan(icon + 20);
 }
 
+/** The shown counter is whole: it starts after the badge and the name end, never painted over them. */
+async function expectCounterClearOfTitle(page: Page) {
+    const r = await page.evaluate(() => {
+        const right = (id: string) => document.getElementById(id)!.getBoundingClientRect().right;
+        return { counter: document.getElementById("fps-counter")!.getBoundingClientRect().left, badge: right("game-system"), name: right("game-name") };
+    });
+    expect(r.counter, "the counter starts after the badge").toBeGreaterThanOrEqual(r.badge);
+    expect(r.counter, "the counter starts after the name").toBeGreaterThanOrEqual(r.name);
+}
+
 /** The speed counter, once a game has run long enough to fill it in. */
 async function counterShown(page: Page) {
     const counter = page.locator("#fps-counter");
@@ -241,7 +251,20 @@ test.describe("The top bar in a narrow window", () => {
         await expectCounterOneLineInBar(page);
         expect(await shownCounterText(page)).toMatch(/^\d+ fps$/);
         expect(await widthOf(page, "#game-name"), "the game's name has room").toBeGreaterThan(10);
+        await expectCounterClearOfTitle(page);
         await expectBarFits(page);
+    });
+
+    test("Given a three-digit rate in a 500 px window, then the short counter is still clear of the badge and the name", async ({ page }) => {
+        await page.setViewportSize({ width: 500, height: 700 });
+        await runGame(page);
+        await counterShown(page);
+        await page.locator("#fps-counter .fps-short").evaluate((el) => (el.textContent = "144 fps"));
+
+        await expect.poll(() => page.locator("#fps-counter").evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThanOrEqual(
+            await page.locator("#game-name").evaluate((el) => el.getBoundingClientRect().right),
+        );
+        await expectCounterClearOfTitle(page);
     });
 
     test("Given the short counter, when it is pointed at, then its hint is the full counter, inside the window", async ({ page }) => {
@@ -295,14 +318,13 @@ test.describe("The top bar in a narrow window", () => {
         const name = await page.locator("#game-name").evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, width: el.clientWidth }));
         expect(name.cut, "the name is cut short").toBe(true);
         expect(name.width, "some of the name still shows").toBeGreaterThan(10);
-        const counter = await page.locator("#fps-counter").evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, hidden: getComputedStyle(el).visibility }));
-        expect(counter.hidden).toBe("visible");
-        expect(counter.scroll, "the counter is whole").toBeLessThanOrEqual(counter.client);
+        expect(await page.locator("#fps-counter").evaluate((el) => getComputedStyle(el).visibility)).toBe("visible");
+        await expectCounterClearOfTitle(page);
         await expectCounterOneLineInBar(page);
         await expectBarFits(page);
     });
 
-    for (const width of [761, 900]) {
+    for (const width of [761, 900, 1001, 1040]) {
         test(`Given the Debugger button, a relayed Play together chip and a recording in a ${width} px window, then nothing runs past the window`, async ({ page }) => {
             await page.setViewportSize({ width, height: 700 });
             await openApp(page);
@@ -325,7 +347,7 @@ test.describe("The top bar in a narrow window", () => {
             expect(badge.x + badge.width, "the badge ends before the first button").toBeLessThanOrEqual(bug.x);
             const counter = await page.locator("#fps-counter").evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, visibility: getComputedStyle(el).visibility, right: el.getBoundingClientRect().right }));
             if (counter.visibility === "visible") {
-                expect(counter.scroll, "a shown counter is whole").toBeLessThanOrEqual(counter.client);
+                await expectCounterClearOfTitle(page);
                 expect(counter.right, "a shown counter ends before the first button").toBeLessThanOrEqual(bug.x);
             }
         });
