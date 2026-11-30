@@ -6,9 +6,9 @@ use super::ppu_viewer::{
     GbaPpuViewerSnapshot, GbaPpuViewerState, PaletteBank, RgbaImage, SPRITE_COLUMNS, SPRITE_COUNT,
     Tab, TileHalf, backgrounds_caption, format_colour_readout, format_frame_label,
     format_layer_info, format_layer_missing, format_layer_off, format_mode, format_sprite_details,
-    format_sprite_header, format_tile_readout, frame_shown, has_frames, layer_kind, layer_name,
-    layer_size, palette_colour, palette_name, render_layer, render_sprite_grid, render_tiles,
-    screen_outline, shown_layer, tile_at,
+    format_sprite_header, format_tile_readout, has_frames, layer_kind, layer_name, layer_size,
+    palette_colour, palette_name, render_layer, render_sprite_grid, render_tiles, shown_layer,
+    tile_at, visible_outline,
 };
 
 pub const WINDOW_TITLE: &str = "GBA PPU Viewer";
@@ -235,12 +235,7 @@ fn backgrounds_tab(
         let rect = response.rect;
         let scale = rect.width() / w as f32;
         let painter = ui.painter_at(rect);
-        let outline = if frame_shown(snap, bg, state.frame) {
-            screen_outline(snap, bg)
-        } else {
-            Vec::new()
-        };
-        for [a, b] in outline {
+        for [a, b] in visible_outline(snap, bg, state.frame) {
             painter.line_segment(
                 [
                     rect.min + egui::vec2(a.0, a.1) * scale,

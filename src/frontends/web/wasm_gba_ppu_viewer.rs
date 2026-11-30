@@ -8,9 +8,9 @@ use crate::gba::debugging::ppu_viewer::{
     GbaPpuViewerSnapshot, PALETTE_CHOICES, PaletteBank, RgbaImage, SPRITE_CELL, SPRITE_COLUMNS,
     SPRITE_COUNT, TileHalf, backgrounds_caption, format_colour_readout, format_frame_label,
     format_layer_info, format_layer_missing, format_layer_off, format_mode, format_sprite_details,
-    format_sprite_header, format_tile_readout, frame_shown, has_frames, layer_kind, layer_name,
-    layer_size, palette_colour, palette_name, render_layer, render_sprite_grid, render_tile_half,
-    screen_outline, shown_layer, sprite_on_screen, tile_at, tile_half_size,
+    format_sprite_header, format_tile_readout, has_frames, layer_kind, layer_name, layer_size,
+    palette_colour, palette_name, render_layer, render_sprite_grid, render_tile_half,
+    screen_outline, shown_layer, sprite_on_screen, tile_at, tile_half_size, visible_outline,
 };
 use serde_json::json;
 
@@ -74,8 +74,7 @@ pub fn viewer_json(snap: &GbaPpuViewerSnapshot, choices: &PpuChoices) -> String 
             .collect::<Vec<_>>()
     });
     let outline: Vec<[f32; 4]> = shown
-        .filter(|&bg| frame_shown(snap, bg, c.frame))
-        .map(|bg| screen_outline(snap, bg))
+        .map(|bg| visible_outline(snap, bg, c.frame))
         .unwrap_or_default()
         .into_iter()
         .map(|[a, b]| [a.0, a.1, b.0, b.1])

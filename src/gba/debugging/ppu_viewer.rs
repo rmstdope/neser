@@ -479,6 +479,16 @@ pub fn frame_shown(snap: &GbaPpuViewerSnapshot, bg: usize, frame: u8) -> bool {
     !(bg == 2 && has_frames(snap.mode()) && frame != snap.frame_on_screen())
 }
 
+/// The yellow outline as drawn over layer `bg` at the picked `frame`: the
+/// screen's outline, or nothing on the bitmap frame that is not on screen.
+pub fn visible_outline(snap: &GbaPpuViewerSnapshot, bg: usize, frame: u8) -> Vec<[(f32, f32); 2]> {
+    if frame_shown(snap, bg, frame) {
+        screen_outline(snap, bg)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The line under the Backgrounds picture.
 pub fn backgrounds_caption(snap: &GbaPpuViewerSnapshot, bg: usize, frame: u8) -> &'static str {
     if frame_shown(snap, bg, frame) {
@@ -1488,6 +1498,11 @@ mod layer_tests {
         assert!(!frame_shown(&snap, 2, 1));
         assert_eq!(backgrounds_caption(&snap, 2, 0), OUTLINE_CAPTION);
         assert_eq!(backgrounds_caption(&snap, 2, 1), HIDDEN_FRAME_CAPTION);
+        snap.bg_affine[0].pa = 0x100;
+        snap.bg_affine[0].pd = 0x100;
+        assert_eq!(visible_outline(&snap, 2, 0), screen_outline(&snap, 2));
+        assert!(!visible_outline(&snap, 2, 0).is_empty());
+        assert!(visible_outline(&snap, 2, 1).is_empty());
         // The game flips frames: the same pick follows the marker.
         snap.dispcnt |= 0x10;
         assert!(!frame_shown(&snap, 2, 0) && frame_shown(&snap, 2, 1));
