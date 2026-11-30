@@ -88,6 +88,27 @@ test.describe("The debugger with a GBA game", () => {
         expect(cut).toEqual({ cells: [], lines: [], banked: [] });
     });
 
+    test("Given a 1512-px-wide window, when the GBA debugger opens, then all 16 bytes of every Memory row are fully visible without scrolling sideways (nr-yyph)", async ({ page }) => {
+        await page.setViewportSize({ width: 1512, height: 860 });
+        await openApp(page);
+        const panel = await openGbaDebugger(page);
+        await expect(panel.locator(".gba-dbg-mem-line")).toHaveCount(16);
+
+        const cut = await panel.locator(".debugger-regs-scroll").evaluate((column) => {
+            // The column's inner edge: a classic scrollbar would otherwise count as room.
+            const edge = column.getBoundingClientRect().left + column.clientLeft + column.clientWidth;
+            // The text's own extent: a block line's box is the column's width even when its text runs past it.
+            const text = document.createRange();
+            return [...column.querySelectorAll(".gba-dbg-mem-line")]
+                .filter((el) => {
+                    text.selectNodeContents(el);
+                    return text.getBoundingClientRect().right > edge + 0.5;
+                })
+                .map((el) => el.textContent);
+        });
+        expect(cut).toEqual([]);
+    });
+
     test("Given an 880-px window, where the debugger docks full width under the picture, then the registers keep four to a row, r0 to r3 across (nr-ljut)", async ({ page }) => {
         await page.setViewportSize({ width: 880, height: 900 });
         await openApp(page);

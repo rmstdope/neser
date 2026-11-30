@@ -726,6 +726,20 @@
   text-indent: -5ch;
 }
 
+/* A Memory row is 57 characters; where the column is narrower it wraps between its two halves of
+   eight bytes, the second indented ten characters so its bytes sit under the first half's (nr-yyph). */
+.gba-dbg-mem-line {
+  white-space: pre-wrap;
+  padding-left: 10ch;
+  text-indent: -10ch;
+}
+
+.gba-dbg-mem-half {
+  display: inline-block;
+  text-indent: 0;
+  white-space: pre;
+}
+
 /* ── The GBA PPU viewer (nr-f5at.4), over everything under the button rows ── */
 
 /* PPU Viewer lit while the viewer is open (docs/ui/nr-f5at.4-button.html, A). */

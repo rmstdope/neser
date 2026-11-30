@@ -184,6 +184,16 @@ describe("the right column", () => {
         expect(texts(root, ".gba-dbg-mem-line")).toEqual(["03000000: 00 -- <b>"]);
     });
 
+    it("splits a Memory row after its eighth byte, so a narrow column wraps it there and nowhere else (nr-yyph)", () => {
+        const bytes = Array.from({ length: 16 }, (_, i) => i.toString(16).toUpperCase().padStart(2, "0"));
+        const root = render(snapshot({ memory: { region: 2, base: "03000000", lines: [`03000000: ${bytes.join(" ")}`] } }));
+        expect(texts(root, ".gba-dbg-mem-line .gba-dbg-mem-half")).toEqual([
+            "03000000: 00 01 02 03 04 05 06 07",
+            "08 09 0A 0B 0C 0D 0E 0F",
+        ]);
+        expect(texts(root, ".gba-dbg-mem-line")).toEqual([`03000000: ${bytes.join(" ")}`]);
+    });
+
     it("keeps a bad memory address with Invalid under it", () => {
         const root = render(snapshot(), { memInput: "zz", memError: true });
         expect((root.querySelector("#gdbg-mem-addr") as HTMLInputElement).value).toBe("zz");

@@ -172,9 +172,26 @@ function registersHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi): string {
     );
 }
 
+/**
+ * The address and the first eight bytes ("03000000: 00 … 07"): ten characters, then eight of three.
+ * Follows the row `format_memory_line` (src/gba/debugging/snapshot.rs) writes; change both together.
+ */
+const MEM_FIRST_HALF = 10 + 8 * 3 - 1;
+
+/**
+ * A Memory row as two halves, eight bytes each (nr-yyph): a column too narrow for all sixteen wraps
+ * the row between them, the second half indented under the first's bytes, never mid-row.
+ */
+function memoryLineHtml(line: string): string {
+    const half = (text: string) => `<span class="gba-dbg-mem-half">${esc(text)}</span>`;
+    const rest = line.slice(MEM_FIRST_HALF + 1);
+    const halves = rest === "" ? half(line) : `${half(line.slice(0, MEM_FIRST_HALF))} ${half(rest)}`;
+    return `<span class="gba-dbg-mem-line">${halves}</span>`;
+}
+
 function memoryHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi): string {
     const address = ui.memInput ?? snap.memory.base;
-    const lines = snap.memory.lines.map((line) => `<span class="gba-dbg-mem-line">${esc(line)}</span>`).join("");
+    const lines = snap.memory.lines.map(memoryLineHtml).join("");
     return (
         `<span class="debugger-regs-title">Memory</span>` +
         `<div class="debugger-hexdump-controls">` +
