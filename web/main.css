@@ -980,11 +980,31 @@ body.handheld .app-topbar {
 }
 
 /* The control bar takes the picture's width rather than setting the column's: where its buttons
-   need more, it wraps, as it does in a narrow window (nr-k631). */
+   need more even with icons only (a Game Boy picture in a small window), it wraps (nr-k631). */
 @media (min-width: 901px) {
   .game-view:has(#debugger-panel:not(.hidden)) .control-bar {
     width: 0;
     min-width: 100%;
+  }
+
+  /* To keep that bar on one row, the transport controls show only their icons, exactly as they do
+     in a narrow window (the @container rule above); their names and tips stay. */
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #pause,
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #reset,
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #save-state,
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #load-state,
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar #stop {
+    width: 2.25rem;
+    min-width: 0;
+    padding: 0;
+    font-size: 0;
+    justify-content: center;
+  }
+
+  /* The separators go too, as in a narrow window: with them the bar is ~25 px wider than a GBA
+     picture at 1700 x 780. */
+  .game-view:has(#debugger-panel:not(.hidden)) .control-bar-sep {
+    display: none;
   }
 }
 

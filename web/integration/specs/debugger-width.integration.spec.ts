@@ -161,6 +161,42 @@ test.describe("The web debugger uses the width of a wide window (nr-k631)", () =
         });
     }
 
+    const TRANSPORT = ["#pause", "#reset", "#save-state", "#load-state", "#stop"];
+
+    test("Given a 1700-px window and a GBA game, when the debugger opens, then the controls under the picture keep one row as wide as the picture, and Pause, Reset, Save, Load and Eject show only their icons, keeping their names and hover tips", async ({ page }) => {
+        const panel = await openGba(page, 1700);
+        const bar = page.locator(".control-bar");
+        const picture = await box(page.locator("#screen-wrap"));
+        const barBox = await box(bar);
+        expect(Math.abs(barBox.width - picture.width)).toBeLessThanOrEqual(1);
+
+        // One row: every visible control in the bar starts on the same line.
+        const tops = await bar.locator("button:visible, input:visible").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2));
+        expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(4);
+
+        const names = { "#pause": "Pause or resume emulation", "#reset": "Reset emulation", "#save-state": "Save", "#load-state": "Load", "#stop": "Eject game" };
+        for (const id of TRANSPORT) {
+            const button = page.locator(id);
+            expect(await button.evaluate((el) => getComputedStyle(el).fontSize)).toBe("0px");
+            await expect(button).toHaveAccessibleName(names[id as keyof typeof names]);
+            await expect(button).toHaveAttribute("data-tip", /\S/);
+        }
+
+        // The debugger still starts right beside the picture.
+        const dbg = await box(panel);
+        expect(Math.abs(dbg.x - (picture.x + picture.width) - 20)).toBeLessThanOrEqual(1);
+    });
+
+    test("Given a 1700-px window and a GBA game with the debugger closed, then Pause, Reset, Save, Load and Eject keep their words", async ({ page }) => {
+        await page.setViewportSize({ width: 1700, height: 780 });
+        await openApp(page);
+        await loadFile(page, GBA_ROM);
+        await expect(page.locator("#debugger-panel")).toBeHidden();
+        for (const id of TRANSPORT) {
+            expect(await page.locator(id).evaluate((el) => getComputedStyle(el).fontSize)).not.toBe("0px");
+        }
+    });
+
     test("Given a 1280-px window, when the debugger opens, then it is at least as wide as today, min(600 px, 48 % of the window)", async ({ page }) => {
         const panel = await openGba(page, 1280);
         const dbg = await box(panel);

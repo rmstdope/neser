@@ -45,6 +45,18 @@ it("docked beside the picture, the control bar takes the picture's width instead
     expect(rule).toContain("min-width: 100%;");
 });
 
+it("docked beside the picture, Pause, Reset, Save, Load and Eject show only their icons, as in a narrow window (nr-k631)", () => {
+    const wide = mainCss.slice(mainCss.indexOf("@media (min-width: 901px)"));
+    const docked = ".game-view:has(#debugger-panel:not(.hidden)) .control-bar";
+    const selector = ["#pause", "#reset", "#save-state", "#load-state", "#stop"].map((id) => `${docked} ${id}`).join(",\n  ");
+    const rule = extractRule(wide, selector);
+    expect(rule).not.toBeNull();
+    expect(rule).toContain("font-size: 0;");
+    expect(rule).toContain("width: 2.25rem;");
+    expect(rule).toContain("min-width: 0;");
+    expect(extractRule(wide, `${docked}-sep`)).toMatch(/display:\s*none;/);
+});
+
 it("docked under the picture on a narrow window, neither the panel nor the stage flexes (nr-k631)", () => {
     const narrow = mainCss.slice(mainCss.indexOf("@media (max-width: 900px)"));
     expect(extractRule(narrow, ".game-view:has(#debugger-panel:not(.hidden)) .debugger-panel")).toMatch(/\bflex\s*:\s*none\s*;/);
