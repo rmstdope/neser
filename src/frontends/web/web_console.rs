@@ -1338,6 +1338,58 @@ mod tests {
         assert_eq!(desktop.checkpoints.len(), 2);
     }
 
+    /// The NES config both sides of a web-to-desktop replay use: RAM powers on zeroed, as the
+    /// headless autorun checks run it, so the two consoles start from the same machine.
+    fn deterministic_nes_config() -> crate::nes::console::Config {
+        let mut config = crate::nes::console::Config::default();
+        config.frontend.ram_init_mode = crate::nes::console::RamInitMode::Zero;
+        config
+    }
+
+    #[test]
+    fn a_web_run_of_a_real_game_replays_on_the_desktop_with_every_checkpoint_matching() {
+        // Review of PR #3464: proves the replay, not just the load. allpads draws what it reads
+        // from the pads, so the held buttons change the screen the CRCs compare.
+        let rom = std::fs::read("roms/nes/automated_tests/allpads-r9/allpads.nes").expect("rom");
+        let app_context = Rc::new(RefCell::new(AppContext::new_with_config(
+            deterministic_nes_config(),
+        )));
+        let mut web = WebConsole::new(crate::nes::console::Nes::new(app_context));
+        web.start_autorun_recording();
+        web.load_rom(&rom, "allpads.nes").expect("loads");
+        for frame in 0..(2 * CHECKPOINT_INTERVAL_FRAMES as usize + 10) {
+            web.core_mut()
+                .set_joypad_button_states(1, if (100..400).contains(&frame) { 0x81 } else { 0 });
+            web.run_until_frame_ready();
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("allpads.autorun");
+        std::fs::write(&path, web.stop_autorun()).expect("download");
+
+        let run = crate::platform::autorun::load_autorun_file(&path, None).expect("loads");
+        assert_eq!(
+            run.checkpoints.len(),
+            3,
+            "two interval checkpoints and a last one"
+        );
+        let mut desktop = crate::platform::emulator::Console::new_nes(AppContext::new_with_config(
+            deterministic_nes_config(),
+        ));
+        desktop.load_rom(&rom, "allpads.nes").expect("loads");
+        let mut crcs = Vec::new();
+        let verified =
+            crate::platform::autorun::replay_checkpoint_crcs(&mut desktop, &run, |_, crc| {
+                crcs.push(crc)
+            });
+        assert_eq!(verified, 3);
+        let recorded: Vec<u32> = run.checkpoints.iter().map(|cp| cp.screen_crc).collect();
+        assert_eq!(crcs, recorded);
+        assert_ne!(
+            recorded[0], recorded[2],
+            "the held buttons changed the screen"
+        );
+    }
+
     #[test]
     fn a_run_the_desktop_saved_replays_on_the_web() {
         let file = run_file(&record(CHECKPOINT_INTERVAL_FRAMES as usize + 3));
