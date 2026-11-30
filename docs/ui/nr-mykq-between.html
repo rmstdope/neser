@@ -1,0 +1,144 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Between about 760 and 1000 px, when does the counter shorten? · The top bar in a narrow window</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.fr{width:880px;border:1px solid #2a3a50;border-radius:8px;overflow:hidden;background:#070b12;color:#dbe6f3;font:14px Inter,system-ui,sans-serif;margin:4px 0 6px}
+.fr.x{width:1040px;zoom:.88}
+.bar{display:flex;align-items:center;gap:10px;padding:8px 20px;min-height:54px;box-sizing:border-box;background:#0b1220;border-bottom:1px solid #22324a}
+.mk{width:28px;height:28px;border-radius:7px;background:#3b6fd8;display:grid;place-items:center;font-weight:800;color:#fff;flex:none}
+.wd{font-weight:800;letter-spacing:.2em;flex:none}
+.tt{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
+.sb{font-size:11px;font-weight:700;padding:2px 6px;border-radius:5px;background:#1d2d45;color:#9fc3ff;flex:none}
+.nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;min-width:0}
+.fl{color:#6f849e;white-space:nowrap;font-size:12px;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.b{height:34px;min-width:34px;box-sizing:border-box;border:1px solid #34476a;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;white-space:nowrap;flex:none;font-size:13px}
+.b.i{padding:0;width:34px}.b.g{border-color:transparent}
+.fps{flex:none;white-space:nowrap;font-size:12px;padding:3px 8px;border-radius:999px;background:#16233a;color:#9fb3cc;font-variant-numeric:tabular-nums}
+.game{height:60px;display:grid;place-items:center;color:#4a5d78}
+.cap{font:12px system-ui;color:#555;margin:10px 0 0}
+@media (max-width:1100px){.fr{zoom:.8}}
+@media (max-width:600px){.fr{zoom:.38}.fr.x{zoom:.32}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">The top bar in a narrow window</div>
+<h1 class="ux-heading">Between about 760 and 1000 px, when does the counter shorten?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Fixed second switch<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Shorten only when needed</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — Move the one switch up</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Fixed second switch<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Between 760 and 1000 px the counter is always short, even when the full one would have fitted next to a short name.</p>
+<p class="ux-why">Recommended: Like the one switch point we agreed for the buttons, it is predictable: the counter&#39;s look depends on the width only, never on the game&#39;s name.</p>
+</div>
+<div class="ux-draw">
+<p class="cap">880 px: buttons keep their words; the counter is short, so the name and file fit.</p>
+<div class="fr"><div class="bar"><span class="mk">N</span><span class="wd">NESER</span><span class="tt"><span class="sb">SNES</span><span class="nm">Super Metroid</span><span class="fl">· super_metroid.sfc</span></span><span class="fps">60 fps</span><span class="b">👥 Play together</span><span class="b">● Record</span><span class="b">▤ Library</span><span class="b g i">⚙</span><span class="b g i">?</span></div><div class="game">the game</div></div>
+<p class="cap">Wider than about 1000 px: the full counter, exactly as today.</p>
+<div class="fr x"><div class="bar"><span class="mk">N</span><span class="wd">NESER</span><span class="tt"><span class="sb">SNES</span><span class="nm">Super Metroid</span><span class="fl">· super_metroid.sfc</span></span><span class="fps">60.1 fps | emu 4.0ms | gl 0.1ms</span><span class="b">👥 Play together</span><span class="b">● Record</span><span class="b">▤ Library</span><span class="b g i">⚙</span><span class="b g i">?</span></div><div class="game">the game</div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Shorten only when needed</h2>
+<p class="ux-cost">Two windows of the same width can show different counters, depending on how long the game&#39;s name is.</p>
+</div>
+<div class="ux-draw">
+<p class="cap">880 px, short name: the full counter fits, so it shows.</p>
+<div class="fr"><div class="bar"><span class="mk">N</span><span class="wd">NESER</span><span class="tt"><span class="sb">GB</span><span class="nm">Tetris</span></span><span class="fps">60.1 fps | emu 4.0ms | gl 0.1ms</span><span class="b">👥 Play together</span><span class="b">● Record</span><span class="b">▤ Library</span><span class="b g i">⚙</span><span class="b g i">?</span></div><div class="game">the game</div></div>
+<p class="cap">880 px, longer name: no room for both, so the counter shortens.</p>
+<div class="fr"><div class="bar"><span class="mk">N</span><span class="wd">NESER</span><span class="tt"><span class="sb">SNES</span><span class="nm">Super Metroid</span><span class="fl">· super_metroid.sfc</span></span><span class="fps">60 fps</span><span class="b">👥 Play together</span><span class="b">● Record</span><span class="b">▤ Library</span><span class="b g i">⚙</span><span class="b g i">?</span></div><div class="game">the game</div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — Move the one switch up</h2>
+<p class="ux-cost">Below about 1000 px the buttons also lose their words, so a medium-sized window shows icons where it shows words today.</p>
+</div>
+<div class="ux-draw">
+<p class="cap">880 px: everything switches together at about 1000 px; icon buttons and the short counter.</p>
+<div class="fr"><div class="bar"><span class="mk">N</span><span class="tt"><span class="sb">SNES</span><span class="nm">Super Metroid</span></span><span class="fps">60 fps</span><span class="b i">👥</span><span class="b i">●</span><span class="b i">▤</span><span class="b g i">⚙</span><span class="b g i">?</span></div><div class="game">the game</div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
