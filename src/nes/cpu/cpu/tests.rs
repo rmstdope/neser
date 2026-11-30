@@ -14480,6 +14480,52 @@ fn mapper_capability_flags_expansion_audio_true_for_vrc6() {
     );
 }
 
+// nr-hzgo: a CPU-cycle mapper hook runs at the start of each CPU cycle, before that cycle's
+// bus access (Mesen2 NesCpu::StartCpuCycle). The write that enables a VRC IRQ therefore
+// takes effect after its own cycle's clock, and the counter is first clocked on the next
+// cycle. NESER clocked after the access, so every VRC IRQ after a control write came one CPU
+// cycle early: Akumajou Densetsu took its raster IRQ an instruction before Mesen2 at frame 600.
+#[test]
+fn vrc_irq_enable_write_is_not_clocked_in_its_own_cpu_cycle() {
+    let (ppu, apu, memory) = create_test_memory();
+    let mut cpu = Cpu::new(
+        TimingMode::Ntsc,
+        Rc::clone(&memory),
+        Rc::clone(&ppu),
+        Rc::clone(&apu),
+    );
+
+    let mut rom = make_ines_rom_for_mapper(24);
+    // The last 8 KiB PRG bank is fixed at $E000; the program starts there.
+    let e000 = 16 + 0x6000;
+    let program = [
+        0xA9, 0xFF, // LDA #$FF
+        0x8D, 0x00, 0xF0, // STA $F000 (IRQ latch = $FF)
+        0xA9, 0x06, // LDA #$06
+        0x8D, 0x01, 0xF0, // STA $F001 (enable, CPU-cycle mode)
+        0xEA, // NOP
+    ];
+    rom[e000..e000 + program.len()].copy_from_slice(&program);
+    rom[16 + 0x7FFC] = 0x00;
+    rom[16 + 0x7FFD] = 0xE0;
+    let cart = Cartridge::load_from_file(&rom, "vrc6-irq-test.nes", None).expect("Load VRC6 cart");
+    memory.borrow_mut().map_cartridge(cart);
+    cpu.update_mapper_capability_flags();
+    cpu.reset(true); // I stays set, so the IRQ is never taken and only the line is observed
+
+    for _ in 0..3 {
+        cpu.execute(); // LDA, STA $F000, LDA
+    }
+    cpu.execute(); // STA $F001: the counter is loaded with $FF in the write's cycle
+    assert!(
+        !memory.borrow().mapper_irq_pending(),
+        "the counter must not be clocked in the cycle that enabled it"
+    );
+
+    cpu.execute(); // NOP: its first cycle clocks $FF and asserts the IRQ
+    assert!(memory.borrow().mapper_irq_pending());
+}
+
 #[test]
 fn mapper_capability_flags_irq_false_for_nrom() {
     // NROM (mapper 0) has no IRQ — flag must be false after insert.

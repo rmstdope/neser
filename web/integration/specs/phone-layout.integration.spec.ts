@@ -27,6 +27,25 @@ test.describe("Phone, held upright", () => {
         await waitForRunningState(page);
     });
 
+    test("Given a running game with a long name, then the frame-rate chip sits clear of the name, which ends in an ellipsis", async ({ page }) => {
+        await openApp(page);
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+        await page.waitForFunction(() => document.getElementById("fps-counter")!.style.display === "");
+        await page.locator("#game-name").evaluate((el) => (el.textContent = "The Legend of Zelda: A Link to the Past and Four Swords"));
+
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const chip = document.getElementById("fps-counter")!.getBoundingClientRect();
+                    const name = document.getElementById("game-name")!.getBoundingClientRect();
+                    return chip.left - name.right;
+                }),
+            )
+            .toBeGreaterThanOrEqual(0);
+        expect(await page.locator("#game-name").evaluate((el) => el.scrollWidth > el.clientWidth), "the name is cut short").toBe(true);
+    });
+
     test("Given a running game, when ⋯ is tapped, then the sheet opens with the game paused, and Eject returns to the library", async ({ page }) => {
         await openApp(page);
         await loadRomFromFileInput(page);

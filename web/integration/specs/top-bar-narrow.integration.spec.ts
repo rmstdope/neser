@@ -54,6 +54,64 @@ async function expectWords(page: Page) {
     for (const selector of SHRINKING) expect(await widthOf(page, selector), selector).toBeGreaterThan(icon + 20);
 }
 
+/** The shown counter is whole: it starts after the badge and the name end, never painted over them. */
+async function expectCounterClearOfTitle(page: Page) {
+    const r = await page.evaluate(() => {
+        const right = (id: string) => document.getElementById(id)!.getBoundingClientRect().right;
+        return { counter: document.getElementById("fps-counter")!.getBoundingClientRect().left, badge: right("game-system"), name: right("game-name") };
+    });
+    expect(r.counter, "the counter starts after the badge").toBeGreaterThanOrEqual(r.badge);
+    expect(r.counter, "the counter starts after the name").toBeGreaterThanOrEqual(r.name);
+}
+
+/** The speed counter, once a game has run long enough to fill it in. */
+async function counterShown(page: Page) {
+    const counter = page.locator("#fps-counter");
+    await expect(counter).toBeVisible({ timeout: 5000 });
+    return counter;
+}
+
+/** The counter's chip is one line tall and lies within the top bar. */
+async function expectCounterOneLineInBar(page: Page) {
+    const counter = await counterShown(page);
+    const { chip, bar, lineHeight } = await counter.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const b = el.closest("header")!.getBoundingClientRect();
+        return {
+            chip: { top: r.top, bottom: r.bottom, height: r.height, scroll: el.scrollHeight },
+            bar: { top: b.top, bottom: b.bottom },
+            lineHeight: parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.5,
+        };
+    });
+    expect(chip.top, "the counter starts inside the bar").toBeGreaterThanOrEqual(bar.top);
+    expect(chip.bottom, "the counter ends inside the bar").toBeLessThanOrEqual(bar.bottom);
+    expect(chip.scroll, "the counter's text is one line").toBeLessThan(lineHeight * 2);
+}
+
+/** The text a person sees on the counter (only the shown one of its two texts). */
+async function shownCounterText(page: Page) {
+    return page.locator("#fps-counter").evaluate((el) =>
+        [...el.children].filter((c) => getComputedStyle(c).display !== "none").map((c) => c.textContent).join("")
+    );
+}
+
+/** Fakes a relayed Play together chip, as play_together.ts draws one. */
+async function fakeRelayedChip(page: Page) {
+    await page.locator("#netplay-open").evaluate((button) => {
+        const span = (cls: string, text = "") => {
+            const s = document.createElement("span");
+            s.className = cls;
+            s.textContent = text;
+            return s;
+        };
+        const dot = span("netplay-dot");
+        dot.dataset.tone = "good";
+        button.removeAttribute("data-icon");
+        (button as HTMLElement).dataset.tone = "good";
+        button.replaceChildren(dot, span("netplay-chip-long", "Connected · Relayed · "), span("netplay-chip-short", "↪ "), "120 ms");
+    });
+}
+
 test.describe("The top bar in a narrow window", () => {
     test("Given a running game in a 500 px window, then every button is on screen as an icon the size of Settings, and the page does not scroll sideways", async ({ page }) => {
         await page.setViewportSize({ width: 500, height: 700 });
@@ -108,6 +166,28 @@ test.describe("The top bar in a narrow window", () => {
         await expectWords(page);
     });
 
+    test("Given a window between 760 and 800 px, then the NESER word is hidden while the N mark, the file name and the buttons' words stay", async ({ page }) => {
+        await page.setViewportSize({ width: 790, height: 700 });
+        await runGame(page);
+
+        await expect(page.locator(".neser-logo-word")).toBeHidden();
+        await expect(page.locator(".neser-logo-mark")).toBeVisible();
+        await expect(page.locator("#game-file")).toBeVisible();
+        await expectWords(page);
+    });
+
+    test("Given a running game, when the window is resized across 800 px, then the NESER word switches at once, both ways", async ({ page }) => {
+        await page.setViewportSize({ width: 810, height: 700 });
+        await runGame(page);
+        await expect(page.locator(".neser-logo-word")).toBeVisible();
+
+        await page.setViewportSize({ width: 790, height: 700 });
+        await expect(page.locator(".neser-logo-word")).toBeHidden();
+
+        await page.setViewportSize({ width: 810, height: 700 });
+        await expect(page.locator(".neser-logo-word")).toBeVisible();
+    });
+
     test("Given no game in a 500 px window, then the buttons are icons on screen and Record is greyed with its reason", async ({ page }) => {
         await page.setViewportSize({ width: 500, height: 700 });
         await openApp(page);
@@ -160,7 +240,124 @@ test.describe("The top bar in a narrow window", () => {
         const first = (await page.locator("#netplay-open").boundingBox())!;
         expect(badgeBox.x + badgeBox.width, "the badge ends before the first button").toBeLessThanOrEqual(first.x);
         expect(badgeBox.width, "the badge is whole").toBeGreaterThan(20);
+        await page.waitForFunction(() => document.getElementById("fps-counter")!.style.display === "");
+        await expect(page.locator("#fps-counter"), "the counter has no room and hides whole").toBeHidden();
     });
+
+    test("Given a running game in a 500 px window, then the speed counter is the short counter on one line inside the bar, and the game's name shows", async ({ page }) => {
+        await page.setViewportSize({ width: 500, height: 700 });
+        await runGame(page);
+
+        await expectCounterOneLineInBar(page);
+        expect(await shownCounterText(page)).toMatch(/^\d+ fps$/);
+        expect(await widthOf(page, "#game-name"), "the game's name has room").toBeGreaterThan(10);
+        await expectCounterClearOfTitle(page);
+        await expectBarFits(page);
+    });
+
+    test("Given a three-digit rate in a 500 px window, then the short counter is still clear of the badge and the name", async ({ page }) => {
+        await page.setViewportSize({ width: 500, height: 700 });
+        await runGame(page);
+        await counterShown(page);
+
+        // The chip is redrawn every second, so inject and measure in one go, after the bar has fitted it.
+        const r = await page.evaluate(async () => {
+            document.querySelector("#fps-counter .fps-short")!.textContent = "144 fps";
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const chip = document.getElementById("fps-counter")!;
+            const right = (id: string) => document.getElementById(id)!.getBoundingClientRect().right;
+            return { text: chip.querySelector(".fps-short")!.textContent, left: chip.getBoundingClientRect().left, badge: right("game-system"), name: right("game-name") };
+        });
+        expect(r.text, "the three-digit rate is what was measured").toBe("144 fps");
+        expect(r.left, "the counter starts after the badge").toBeGreaterThanOrEqual(r.badge);
+        expect(r.left, "the counter starts after the name").toBeGreaterThanOrEqual(r.name);
+    });
+
+    test("Given the short counter, when it is pointed at, then its hint is the full counter, inside the window", async ({ page }) => {
+        await page.setViewportSize({ width: 500, height: 700 });
+        await runGame(page);
+        const counter = await counterShown(page);
+
+        await expect(counter).toHaveAttribute("data-tip", /^\d+\.\d fps \| emu \d+\.\dms \| gl \d+\.\dms$/);
+        await counter.hover();
+        const tip = await counter.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            const after = getComputedStyle(el, "::after");
+            const left = box.left + parseFloat(after.left);
+            return { content: after.content, left, right: left + parseFloat(after.width) };
+        });
+        expect(tip.content, "the hint is the full counter").toMatch(/fps \| emu .*ms \| gl .*ms/);
+        expect(tip.left, "the hint starts inside the window").toBeGreaterThanOrEqual(0);
+        expect(tip.right, "the hint ends inside the window").toBeLessThanOrEqual(500);
+    });
+
+    test("Given a window wider than 1000 px, then the counter is today's full counter on one line, with no hint", async ({ page }) => {
+        await page.setViewportSize({ width: 1100, height: 700 });
+        await runGame(page);
+
+        await expectCounterOneLineInBar(page);
+        expect(await shownCounterText(page)).toMatch(/^\d+\.\d fps \| emu \d+\.\dms \| gl \d+\.\dms$/);
+        const counter = page.locator("#fps-counter");
+        await counter.hover();
+        expect(await counter.evaluate((el) => getComputedStyle(el, "::after").content)).toBe("none");
+    });
+
+    test("Given a running game, when the window is resized across 1000 px, then the counter switches at once, both ways", async ({ page }) => {
+        await page.setViewportSize({ width: 1020, height: 700 });
+        await runGame(page);
+        await counterShown(page);
+        expect(await shownCounterText(page)).toContain("|");
+
+        await page.setViewportSize({ width: 980, height: 700 });
+        expect(await shownCounterText(page)).toMatch(/^\d+ fps$/);
+
+        await page.setViewportSize({ width: 1020, height: 700 });
+        expect(await shownCounterText(page)).toContain("|");
+    });
+
+    test("Given a long game name in a 500 px window, then the name ends in an ellipsis and the counter stays whole", async ({ page }) => {
+        await page.setViewportSize({ width: 500, height: 700 });
+        await runGame(page);
+        await counterShown(page);
+        await page.locator("#game-name").evaluate((el) => (el.textContent = "The Legend of Zelda: A Link to the Past and Four Swords"));
+
+        const name = await page.locator("#game-name").evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, width: el.clientWidth }));
+        expect(name.cut, "the name is cut short").toBe(true);
+        expect(name.width, "some of the name still shows").toBeGreaterThan(10);
+        expect(await page.locator("#fps-counter").evaluate((el) => getComputedStyle(el).visibility)).toBe("visible");
+        await expectCounterClearOfTitle(page);
+        await expectCounterOneLineInBar(page);
+        await expectBarFits(page);
+    });
+
+    for (const width of [761, 900, 1001, 1040]) {
+        test(`Given the Debugger button, a relayed Play together chip and a recording in a ${width} px window, then nothing runs past the window`, async ({ page }) => {
+            await page.setViewportSize({ width, height: 700 });
+            await openApp(page);
+            await openSettings(page, "Developer");
+            await page.getByLabel("Show debugger button").check();
+            await closeSettings(page);
+            await loadRomFromFileInput(page);
+            await waitForRunningState(page);
+            await releaseCapturedMouse(page);
+            await page.locator("#record-open").click();
+            await page.getByRole("button", { name: "● Start recording" }).click();
+            await expect(page.locator("#record-open")).toHaveAttribute("data-tone", "rec");
+            await fakeRelayedChip(page);
+            // Filled in, but with every chip on it may have no room left and be hidden whole.
+            await page.waitForFunction(() => document.getElementById("fps-counter")!.style.display === "");
+
+            await expectBarFits(page, ["#debugger-open", ...BUTTONS]);
+            const badge = (await page.locator("#game-system").boundingBox())!;
+            const bug = (await page.locator("#debugger-open").boundingBox())!;
+            expect(badge.x + badge.width, "the badge ends before the first button").toBeLessThanOrEqual(bug.x);
+            const counter = await page.locator("#fps-counter").evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, visibility: getComputedStyle(el).visibility, right: el.getBoundingClientRect().right }));
+            if (counter.visibility === "visible") {
+                await expectCounterClearOfTitle(page);
+                expect(counter.right, "a shown counter ends before the first button").toBeLessThanOrEqual(bug.x);
+            }
+        });
+    }
 
     for (const width of [340, 500]) {
         test(`Given a ${width} px window, when each button is pointed at, then its whole hint shows inside the window`, async ({ page }) => {

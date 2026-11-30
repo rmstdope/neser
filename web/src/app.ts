@@ -71,6 +71,7 @@ import { BROWSER_CANNOT_DRAW, errorPlace, libraryAlert, showLibraryAlert, unsupp
 import { readDebuggerButton, writeDebuggerButton } from "./debugger/debugger_dock";
 import { closeOpenChoiceMenus, createChoiceMenu } from "./ui/choice_menu";
 import { phoneFpsChip, sheetDragCloses } from "./ui/handheld";
+import { drawFpsCounter, fpsCounterTexts, watchFpsCounterFit } from "./ui/fps_counter";
 import { DEFAULT_VOLUME, parseStoredVolume, readStoredVolume, volumeIconState, volumeToGain, writeStoredVolume } from "./ui/volume";
 import { filterLibrary, groupLibrary, renderLibrary, renderNewsWave, type LibraryGroup, type LibrarySystem } from "./ui/library";
 import { applyPendingThumbnail, createRecentGamesStore, keepThumbnail, renderRecentGames, type RecentGame } from "./rom/recent_games";
@@ -208,6 +209,8 @@ import gbPass4FragGlsl from "./shaders/gb-pass4.frag.glsl?raw";
 
 const statusEl = document.getElementById("status");
 const fpsCounterEl = document.getElementById("fps-counter");
+// The counter hides whole when the bar has no room left for it (nr-mykq).
+if (fpsCounterEl?.parentElement) watchFpsCounterFit(fpsCounterEl.parentElement, fpsCounterEl);
 
 // Screen Wake Lock and AudioWorklet CPU keepalive were tried but did not
 // improve idle-state FPS on Android (S21 FE). The idle/touch FPS gap is caused
@@ -1489,6 +1492,7 @@ function updateEmulationButtons() {
     // On a phone the frame-rate chip says Paused while the game waits (the drawn sheet's top bar).
     if (fpsCounterEl && document.body.classList.contains("handheld") && running && paused) {
         fpsCounterEl.textContent = phoneFpsChip(0, true);
+        fpsCounterEl.removeAttribute("data-tip");
         (fpsCounterEl as HTMLElement).style.display = "";
     }
     if (stopBtn) {
@@ -3515,12 +3519,11 @@ function step(timestamp: number) {
             const fps = (fpsFrames * 1000) / fpsElapsed;
             const avgWasm = fpsWasmTimeAccMs / fpsFrames;
             const avgRender = fpsRenderTimeAccMs / fpsFrames;
-            const msg = `${fps.toFixed(1)} fps | emu ${avgWasm.toFixed(1)}ms | gl ${avgRender.toFixed(1)}ms`;
-            console.log(msg);
+            console.log(fpsCounterTexts(fps, avgWasm, avgRender).full);
             if (fpsCounterEl) {
                 // A phone's chip is small, as drawn: the whole number only.
-                fpsCounterEl.textContent = document.body.classList.contains("handheld") ? phoneFpsChip(fps, false) : msg;
-                (fpsCounterEl as HTMLElement).style.display = "";
+                drawFpsCounter(fpsCounterEl, fps, avgWasm, avgRender, document.body.classList.contains("handheld"));
+                fpsCounterEl.style.display = "";
             }
             fpsFrames = 0;
             fpsLastTime = timestamp;
