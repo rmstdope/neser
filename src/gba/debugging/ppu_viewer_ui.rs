@@ -294,12 +294,8 @@ fn sprites_tab(
             egui::vec2(square, square),
         )
     };
-    let index_at = |p: egui::Pos2| {
-        let rel = (p - grid.min) / square;
-        (grid.contains(p)).then(|| (rel.y as usize) * SPRITE_COLUMNS + rel.x as usize)
-    };
     let painter = ui.painter_at(grid.expand(2.0));
-    if let Some(i) = response.hover_pos().and_then(index_at)
+    if let Some(i) = response.hover_pos().and_then(|p| sprite_at(grid, p))
         && i < SPRITE_COUNT
     {
         let r = cell_rect(i).shrink(1.0);
@@ -351,6 +347,22 @@ fn sprites_tab(
             }
         });
     });
+}
+
+/// The sprite whose square in the 16 × 8 grid is under `p`; the grid's
+/// right and bottom edges belong to the last column and row.
+fn sprite_at(grid: egui::Rect, p: egui::Pos2) -> Option<usize> {
+    if !grid.contains(p) {
+        return None;
+    }
+    let rows = SPRITE_COUNT / SPRITE_COLUMNS;
+    let square = grid.width() / SPRITE_COLUMNS as f32;
+    let rel = (p - grid.min) / square;
+    let (col, row) = (
+        (rel.x as usize).min(SPRITE_COLUMNS - 1),
+        (rel.y as usize).min(rows - 1),
+    );
+    Some(row * SPRITE_COLUMNS + col)
 }
 
 fn palettes_tab(ui: &mut egui::Ui, snap: &GbaPpuViewerSnapshot) {
@@ -435,6 +447,8 @@ mod tests {
         ctx: egui::Context,
         textures: GbaPpuViewerTextures,
         drawn: Vec<Drawn>,
+        /// Textures uploaded in the last frame.
+        uploads: usize,
     }
 
     impl Harness {
@@ -448,6 +462,7 @@ mod tests {
                 ctx,
                 textures: GbaPpuViewerTextures::default(),
                 drawn: Vec::new(),
+                uploads: 0,
             }
         }
 
@@ -469,6 +484,7 @@ mod tests {
             let out = self
                 .ctx
                 .run_ui(input, |ui| render(ui, snap, state, textures));
+            self.uploads = out.textures_delta.set.len();
             self.drawn.clear();
             for clipped in &out.shapes {
                 collect(&clipped.shape, &mut self.drawn);
@@ -796,6 +812,40 @@ mod tests {
             "{:?}",
             h.texts()
         );
+    }
+
+    #[test]
+    fn pictures_are_redrawn_when_the_game_moves_and_only_then() {
+        let mut h = Harness::new();
+        let mut state = visible();
+        let mut snap = mode0();
+        for tab in [Tab::Tiles, Tab::Backgrounds, Tab::Sprites] {
+            state.tab = tab;
+            h.draw(&snap, &mut state);
+            h.frame(&snap, &mut state, vec![]);
+            assert_eq!(h.uploads, 0, "{tab:?}: a paused game re-uploads nothing");
+            snap.vram[0] ^= 0x11; // a step changed video memory
+            h.frame(&snap, &mut state, vec![]);
+            assert!(h.uploads > 0, "{tab:?}: the picture follows the new state");
+        }
+    }
+
+    #[test]
+    fn sprite_squares_map_the_grid_edge_to_the_last_column() {
+        let grid = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(160.0, 80.0));
+        assert_eq!(sprite_at(grid, egui::pos2(10.0, 20.0)), Some(0));
+        assert_eq!(sprite_at(grid, egui::pos2(25.0, 25.0)), Some(1));
+        assert_eq!(
+            sprite_at(grid, egui::pos2(170.0, 25.0)),
+            Some(15),
+            "right edge"
+        );
+        assert_eq!(
+            sprite_at(grid, egui::pos2(170.0, 100.0)),
+            Some(127),
+            "bottom-right corner"
+        );
+        assert_eq!(sprite_at(grid, egui::pos2(171.0, 25.0)), None);
     }
 
     #[test]

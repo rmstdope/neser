@@ -855,7 +855,14 @@ pub fn render_sprite(snap: &GbaPpuViewerSnapshot, index: usize) -> RgbaImage {
             } else {
                 cy * 32 * 32
             };
-            let offset = (s.tile * 32 + row + cx * bytes) % (2 * BLOCK_BYTES);
+            // In 2D mapping a 256-colour sprite ignores the tile number's
+            // low bit (GBATek; the renderer's `tile_id & !1` in `ppu::obj`).
+            let tile = if s.colours_256 && !snap.obj_1d() {
+                s.tile & !1
+            } else {
+                s.tile
+            };
+            let offset = (tile * 32 + row + cx * bytes) % (2 * BLOCK_BYTES);
             let index = tile_pixel(snap, OBJ_VRAM + offset, s.colours_256, x % 8, y % 8)
                 .unwrap_or(0) as usize;
             let rgba = match index {
@@ -1661,6 +1668,22 @@ mod sprite_tests {
         set_sprite(&mut snap, 1, [0x2000, 0, 2]);
         snap.vram[OBJ_VRAM + 2 * 32 + 8 + 3] = 9; // pixel (3, 1)
         assert_eq!(pixel(&render_sprite(&snap, 1), 3, 1), GREEN);
+    }
+
+    #[test]
+    fn a_256_colour_sprite_in_2d_mapping_ignores_the_tiles_low_bit() {
+        let mut snap = all_hidden();
+        set_colour(&mut snap, 256 + 9, 0x03E0);
+        snap.dispcnt = 0; // 2D
+        set_sprite(&mut snap, 0, [0x2000, 0, 3]); // 8×8, 256 colours, tile 3
+        snap.vram[OBJ_VRAM + 2 * 32] = 9; // tile 2's first pixel
+        assert_eq!(
+            pixel(&render_sprite(&snap, 0), 0, 0),
+            GREEN,
+            "drawn from tile 2"
+        );
+        snap.dispcnt = 0x40; // 1D keeps the number as written
+        assert_ne!(pixel(&render_sprite(&snap, 0), 0, 0), GREEN);
     }
 
     #[test]
