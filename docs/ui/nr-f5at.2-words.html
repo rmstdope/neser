@@ -1,0 +1,161 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The words, exactly · Seeing a GBA game&#39;s video in the desktop debugger</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Seeing a GBA game&#39;s video in the desktop debugger</div>
+<h1 class="ux-heading">The words, exactly</h1>
+</header>
+<div class="ux-intro">
+<h2 class="ux-name">Every word on each tab, as it would ship. Numbers are examples.</h2>
+</div>
+<div class="ux-draw">
+
+<style>
+.w *{box-sizing:border-box;min-width:0}
+.w *{box-sizing:border-box;min-width:0}
+.w{background:#1b1b1b;color:#ddd;font:13px/1.4 system-ui,sans-serif;border:1px solid #444;border-radius:6px;max-width:560px;overflow:hidden}
+.w .t{background:#2a2a2a;padding:6px 10px;font-weight:600;border-bottom:1px solid #444}
+.w .tabs{display:flex;gap:4px;padding:6px 8px 0;border-bottom:1px solid #444;flex-wrap:wrap}
+.w .tabs span{padding:4px 10px;border:1px solid #444;border-bottom:none;border-radius:4px 4px 0 0;color:#aaa}
+.w .tabs span.on{background:#3a3a3a;color:#fff}
+.w .b{padding:8px 10px}
+.w .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0}
+.w .btn{border:1px solid #555;background:#2d2d2d;padding:2px 8px;border-radius:3px}
+.w .btn.on{background:#3d5f8a;border-color:#5b86bb;color:#fff}
+.w .dim{color:#888}
+.w .mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.w .pic{background:repeating-linear-gradient(90deg,#0000 0 7px,#0006 7px 8px),repeating-linear-gradient(0deg,#0000 0 7px,#0006 7px 8px),linear-gradient(135deg,#2b6a4a,#6a8f3a 30%,#3a5f9a 55%,#a05a3a 80%,#333);border:1px solid #555;width:100%}
+.w .scr{position:absolute;border:2px solid #ffd43b}
+.w table{border-collapse:collapse;width:100%}
+.w td,.w th{padding:2px 6px;text-align:left;border-bottom:1px solid #333;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.w th{color:#aaa;font-weight:600}
+.sw{display:grid;grid-template-columns:repeat(16,1fr);gap:1px;background:#000;border:1px solid #555}
+.sw i{display:block;aspect-ratio:1}
+.w{margin-bottom:14px} h3{font:600 14px system-ui;margin:14px 0 6px}
+</style>
+<h3>Tiles</h3>
+<div class="w"><div class="t">GBA PPU Viewer</div><div class="tabs"><span class="on">Tiles</span><span>Backgrounds</span><span>Sprites</span><span>Palettes</span></div><div class="b">
+<div class="row"><span>Colours:</span><span class="btn on">16</span><span class="btn">256</span><span style="margin-left:10px">Palette:</span><span class="btn">◀</span><span class="mono">BG 0</span><span class="btn">▶</span></div>
+<div class="row mono dim"><span style="flex:2">Backgrounds (blocks 0–3)</span><span style="flex:1">Sprites (blocks 4–5)</span></div>
+<div style="display:flex;gap:4px"><div class="pic" style="flex:2;aspect-ratio:2/1"></div><div class="pic" style="flex:1;aspect-ratio:1/1;filter:hue-rotate(120deg)"></div></div>
+<div class="row mono">Tile 01A · block 0 · 06000340</div>
+<div class="row mono dim">Nothing under the mouse: "Point at a tile to read its address."</div>
+<div class="row mono dim">Palette steps BG 0 … BG 15, Sprites 0 … Sprites 15. With 256 colours the palette picker is greyed out.</div>
+</div></div>
+
+<h3>Backgrounds — a tile layer</h3>
+<div class="w"><div class="t">GBA PPU Viewer</div><div class="tabs"><span>Tiles</span><span class="on">Backgrounds</span><span>Sprites</span><span>Palettes</span></div><div class="b">
+<div class="row"><span class="btn">BG0</span><span class="btn on">BG1</span><span class="btn">BG2</span><span class="btn">BG3</span><span class="dim">· Mode 0</span></div>
+<div class="row mono dim">BG1: 512×256 · 16 colours · priority 1 · scroll X=120 Y=0</div>
+<div style="position:relative"><div class="pic" style="aspect-ratio:2/1"></div><div class="scr" style="left:23%;top:0;width:47%;height:62%"></div></div>
+<div class="row dim">Yellow outline: the part on screen now.</div>
+<div class="row mono dim">Turned off: "BG3 is turned off: not on screen." (orange, above the info line)<br>Greyed button, on hover: "Mode 1 has no BG3"<br>Rotated: "BG2: 512×512 · rotated/scaled · priority 0 · wraps" (or "· doesn't wrap")</div>
+</div></div>
+
+<h3>Backgrounds — a bitmap</h3>
+<div class="w"><div class="t">GBA PPU Viewer</div><div class="tabs"><span>Tiles</span><span class="on">Backgrounds</span><span>Sprites</span><span>Palettes</span></div><div class="b">
+<div class="row"><span class="btn" style="opacity:.35">BG0</span><span class="btn" style="opacity:.35">BG1</span><span class="btn on">BG2</span><span class="btn" style="opacity:.35">BG3</span><span class="dim">· Mode 4</span></div>
+<div class="row"><span>Frame:</span><span class="btn on">0 (on screen)</span><span class="btn">1</span></div>
+<div class="row mono dim">BG2: bitmap 240×160 · 256 colours</div>
+<div class="pic" style="aspect-ratio:240/160;max-width:300px;background-image:linear-gradient(160deg,#4a7fbf,#9ac56a 60%,#5a3a2a)"></div>
+<div class="row mono dim">Mode 3: "BG2: bitmap 240×160 · 32768 colours", with no Frame buttons<br>Mode 5: "BG2: bitmap 160×128 · 32768 colours"</div>
+</div></div>
+
+<h3>Sprites</h3>
+<div class="w"><div class="t">GBA PPU Viewer</div><div class="tabs"><span>Tiles</span><span>Backgrounds</span><span class="on">Sprites</span><span>Palettes</span></div><div class="b">
+<div class="row dim">128 sprites · 23 on screen</div>
+<div style="display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:2px"><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1;outline:2px solid #ffd43b"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div class="pic" style="aspect-ratio:1"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div><div style="aspect-ratio:1;background:#262626;border:1px solid #333"></div></div>
+<div class="dim">… 6 more rows</div>
+<div style="display:flex;gap:10px;margin-top:8px"><div class="pic" style="width:64px;height:64px"></div>
+<div class="mono">Sprite 3 · X=88 Y=96<br>16×16 · tile 02C · palette 2<br>priority 1 · flipped H<br>normal</div></div>
+<div class="row mono dim">Line 2 with 256 colours: "16×16 · tile 02C · 256 colours"<br>Line 3: "not flipped" · "flipped H" · "flipped V" · "flipped H+V"<br>Line 4: "normal" · "rotated/scaled · matrix 3" · "rotated/scaled, double size · matrix 3", then "· semi-transparent" or "· window" when set<br>A hidden sprite: "Sprite 40 · hidden" and nothing more</div>
+</div></div>
+
+<h3>Palettes</h3>
+<div class="w"><div class="t">GBA PPU Viewer</div><div class="tabs"><span>Tiles</span><span>Backgrounds</span><span>Sprites</span><span class="on">Palettes</span></div><div class="b">
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+<div><div class="dim">Backgrounds</div><div class="sw"><i style="background:hsl(0,55%,25%)"></i><i style="background:hsl(37,55%,28%)"></i><i style="background:hsl(74,55%,31%)"></i><i style="background:hsl(111,55%,34%)"></i><i style="background:hsl(148,55%,37%)"></i><i style="background:hsl(185,55%,40%)"></i><i style="background:hsl(222,55%,43%)"></i><i style="background:hsl(259,55%,46%)"></i><i style="background:hsl(296,55%,49%)"></i><i style="background:hsl(333,55%,52%)"></i><i style="background:hsl(10,55%,55%)"></i><i style="background:hsl(47,55%,58%)"></i><i style="background:hsl(84,55%,61%)"></i><i style="background:hsl(121,55%,64%)"></i><i style="background:hsl(158,55%,67%)"></i><i style="background:hsl(195,55%,70%)"></i><i style="background:hsl(232,55%,25%)"></i><i style="background:hsl(269,55%,28%)"></i><i style="background:hsl(306,55%,31%)"></i><i style="background:hsl(343,55%,34%)"></i><i style="background:hsl(20,55%,37%)"></i><i style="background:hsl(57,55%,40%)"></i><i style="background:hsl(94,55%,43%)"></i><i style="background:hsl(131,55%,46%)"></i><i style="background:hsl(168,55%,49%)"></i><i style="background:hsl(205,55%,52%)"></i><i style="background:hsl(242,55%,55%)"></i><i style="background:hsl(279,55%,58%)"></i><i style="background:hsl(316,55%,61%)"></i><i style="background:hsl(353,55%,64%)"></i><i style="background:hsl(30,55%,67%)"></i><i style="background:hsl(67,55%,70%)"></i><i style="background:hsl(104,55%,25%)"></i><i style="background:hsl(141,55%,28%)"></i><i style="background:hsl(178,55%,31%)"></i><i style="background:hsl(215,55%,34%)"></i><i style="background:hsl(252,55%,37%)"></i><i style="background:hsl(289,55%,40%)"></i><i style="background:hsl(326,55%,43%)"></i><i style="background:hsl(3,55%,46%)"></i><i style="background:hsl(40,55%,49%)"></i><i style="background:hsl(77,55%,52%)"></i><i style="background:hsl(114,55%,55%)"></i><i style="background:hsl(151,55%,58%)"></i><i style="background:hsl(188,55%,61%)"></i><i style="background:hsl(225,55%,64%)"></i><i style="background:hsl(262,55%,67%)"></i><i style="background:hsl(299,55%,70%)"></i><i style="background:hsl(336,55%,25%)"></i><i style="background:hsl(13,55%,28%)"></i><i style="background:hsl(50,55%,31%)"></i><i style="background:hsl(87,55%,34%)"></i><i style="background:hsl(124,55%,37%)"></i><i style="background:hsl(161,55%,40%)"></i><i style="background:hsl(198,55%,43%)"></i><i style="background:hsl(235,55%,46%)"></i><i style="background:hsl(272,55%,49%)"></i><i style="background:hsl(309,55%,52%)"></i><i style="background:hsl(346,55%,55%)"></i><i style="background:hsl(23,55%,58%)"></i><i style="background:hsl(60,55%,61%)"></i><i style="background:hsl(97,55%,64%)"></i><i style="background:hsl(134,55%,67%)"></i><i style="background:hsl(171,55%,70%)"></i></div></div>
+<div><div class="dim">Sprites</div><div class="sw"><i style="background:hsl(0,60%,30%)"></i><i style="background:hsl(53,60%,33%)"></i><i style="background:hsl(106,60%,36%)"></i><i style="background:hsl(159,60%,39%)"></i><i style="background:hsl(212,60%,42%)"></i><i style="background:hsl(265,60%,45%)"></i><i style="background:hsl(318,60%,48%)"></i><i style="background:hsl(11,60%,51%)"></i><i style="background:hsl(64,60%,54%)"></i><i style="background:hsl(117,60%,57%)"></i><i style="background:hsl(170,60%,60%)"></i><i style="background:hsl(223,60%,63%)"></i><i style="background:hsl(276,60%,66%)"></i><i style="background:hsl(329,60%,69%)"></i><i style="background:hsl(22,60%,72%)"></i><i style="background:hsl(75,60%,75%)"></i><i style="background:hsl(128,60%,30%)"></i><i style="background:hsl(181,60%,33%)"></i><i style="background:hsl(234,60%,36%)"></i><i style="background:hsl(287,60%,39%)"></i><i style="background:hsl(340,60%,42%)"></i><i style="background:hsl(33,60%,45%)"></i><i style="background:hsl(86,60%,48%)"></i><i style="background:hsl(139,60%,51%)"></i><i style="background:hsl(192,60%,54%)"></i><i style="background:hsl(245,60%,57%)"></i><i style="background:hsl(298,60%,60%)"></i><i style="background:hsl(351,60%,63%)"></i><i style="background:hsl(44,60%,66%)"></i><i style="background:hsl(97,60%,69%)"></i><i style="background:hsl(150,60%,72%)"></i><i style="background:hsl(203,60%,75%)"></i><i style="background:hsl(256,60%,30%)"></i><i style="background:hsl(309,60%,33%)"></i><i style="background:hsl(2,60%,36%)"></i><i style="background:hsl(55,60%,39%)"></i><i style="background:hsl(108,60%,42%)"></i><i style="background:hsl(161,60%,45%)"></i><i style="background:hsl(214,60%,48%)"></i><i style="background:hsl(267,60%,51%)"></i><i style="background:hsl(320,60%,54%)"></i><i style="background:hsl(13,60%,57%)"></i><i style="background:hsl(66,60%,60%)"></i><i style="background:hsl(119,60%,63%)"></i><i style="background:hsl(172,60%,66%)"></i><i style="background:hsl(225,60%,69%)"></i><i style="background:hsl(278,60%,72%)"></i><i style="background:hsl(331,60%,75%)"></i><i style="background:hsl(24,60%,30%)"></i><i style="background:hsl(77,60%,33%)"></i><i style="background:hsl(130,60%,36%)"></i><i style="background:hsl(183,60%,39%)"></i><i style="background:hsl(236,60%,42%)"></i><i style="background:hsl(289,60%,45%)"></i><i style="background:hsl(342,60%,48%)"></i><i style="background:hsl(35,60%,51%)"></i><i style="background:hsl(88,60%,54%)"></i><i style="background:hsl(141,60%,57%)"></i><i style="background:hsl(194,60%,60%)"></i><i style="background:hsl(247,60%,63%)"></i><i style="background:hsl(300,60%,66%)"></i><i style="background:hsl(353,60%,69%)"></i><i style="background:hsl(46,60%,72%)"></i><i style="background:hsl(99,60%,75%)"></i></div></div>
+</div>
+<div class="row mono">Backgrounds palette 2, colour 5 · 7FE0 · R=0 G=31 B=31</div>
+<div class="row mono dim">Nothing under the mouse: "Point at a colour to read its value."</div>
+</div></div>
+</div>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

@@ -1,0 +1,155 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How does the Backgrounds tab show the four layers? · Seeing a GBA game&#39;s video in the desktop debugger</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.w *{box-sizing:border-box;min-width:0}
+.w *{box-sizing:border-box;min-width:0}
+.w{background:#1b1b1b;color:#ddd;font:13px/1.4 system-ui,sans-serif;border:1px solid #444;border-radius:6px;max-width:560px;overflow:hidden}
+.w .t{background:#2a2a2a;padding:6px 10px;font-weight:600;border-bottom:1px solid #444}
+.w .tabs{display:flex;gap:4px;padding:6px 8px 0;border-bottom:1px solid #444;flex-wrap:wrap}
+.w .tabs span{padding:4px 10px;border:1px solid #444;border-bottom:none;border-radius:4px 4px 0 0;color:#aaa}
+.w .tabs span.on{background:#3a3a3a;color:#fff}
+.w .b{padding:8px 10px}
+.w .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0}
+.w .btn{border:1px solid #555;background:#2d2d2d;padding:2px 8px;border-radius:3px}
+.w .btn.on{background:#3d5f8a;border-color:#5b86bb;color:#fff}
+.w .dim{color:#888}
+.w .mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.w .pic{background:repeating-linear-gradient(90deg,#0000 0 7px,#0006 7px 8px),repeating-linear-gradient(0deg,#0000 0 7px,#0006 7px 8px),linear-gradient(135deg,#2b6a4a,#6a8f3a 30%,#3a5f9a 55%,#a05a3a 80%,#333);border:1px solid #555;width:100%}
+.w .scr{position:absolute;border:2px solid #ffd43b}
+.w table{border-collapse:collapse;width:100%}
+.w td,.w th{padding:2px 6px;text-align:left;border-bottom:1px solid #333;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.w th{color:#aaa;font-weight:600}
+.sw{display:grid;grid-template-columns:repeat(16,1fr);gap:1px;background:#000;border:1px solid #555}
+.sw i{display:block;aspect-ratio:1}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Seeing a GBA game&#39;s video in the desktop debugger</div>
+<h1 class="ux-heading">How does the Backgrounds tab show the four layers?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — One layer at a time<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — All four at once</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — The screen&#39;s picture, layers ticked on or off</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — One layer at a time<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Only one layer is visible at a time; you switch layers with buttons.</p>
+<p class="ux-why">Recommended: Each layer gets the full width, so a 512×512 map stays readable. This is the usual pattern in GBA debuggers.</p>
+</div>
+<div class="ux-draw">
+<div class="w"><div class="t">GBA PPU Viewer</div><div class="tabs"><span>Tiles</span><span class="on">Backgrounds</span><span>Sprites</span><span>Palettes</span></div><div class="b">
+<div class="row"><span class="btn">BG0</span><span class="btn on">BG1</span><span class="btn">BG2</span><span class="btn">BG3</span><span class="dim">· Mode 0</span></div>
+<div class="row mono dim">BG1: 512×256 · 16 colours · priority 1 · scroll X=120 Y=0</div>
+<div style="position:relative"><div class="pic" style="aspect-ratio:2/1"></div><div class="scr" style="left:23%;top:0;width:47%;height:62%"></div></div>
+<div class="dim" style="margin-top:4px">Yellow box: the part on screen now.</div>
+</div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — All four at once</h2>
+<p class="ux-cost">Each layer is a quarter of the window, too small to read tiles in a big map.</p>
+</div>
+<div class="ux-draw">
+<div class="w"><div class="t">GBA PPU Viewer</div><div class="tabs"><span>Tiles</span><span class="on">Backgrounds</span><span>Sprites</span><span>Palettes</span></div><div class="b">
+<div class="row dim">Mode 0</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+<div><div class="mono dim">BG0 · 256×256</div><div style="position:relative"><div class="pic" style="aspect-ratio:1"></div><div class="scr" style="left:10%;top:10%;width:50%;height:45%"></div></div></div><div><div class="mono dim">BG1 · 256×256</div><div style="position:relative"><div class="pic" style="aspect-ratio:1"></div><div class="scr" style="left:10%;top:10%;width:50%;height:45%"></div></div></div><div><div class="mono dim">BG2 · 256×256</div><div style="position:relative"><div class="pic" style="aspect-ratio:1"></div><div class="scr" style="left:10%;top:10%;width:50%;height:45%"></div></div></div><div><div class="mono dim">BG3 · 256×256</div><div style="position:relative"><div class="pic" style="aspect-ratio:1"></div><div class="scr" style="left:10%;top:10%;width:50%;height:45%"></div></div></div>
+</div>
+</div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — The screen&#39;s picture, layers ticked on or off</h2>
+<p class="ux-cost">You see the layers mixed together as on screen, not each layer&#39;s whole map.</p>
+</div>
+<div class="ux-draw">
+<div class="w"><div class="t">GBA PPU Viewer</div><div class="tabs"><span>Tiles</span><span class="on">Backgrounds</span><span>Sprites</span><span>Palettes</span></div><div class="b">
+<div class="row"><label>☑ BG0</label><label>☑ BG1</label><label>☐ BG2</label><label>☑ BG3</label><label>☐ Sprites</label><span class="dim">· Mode 0</span></div>
+<div class="pic" style="aspect-ratio:240/160"></div>
+<div class="dim" style="margin-top:4px">Only the 240×160 screen area is shown.</div>
+</div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
