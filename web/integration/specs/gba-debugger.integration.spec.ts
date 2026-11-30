@@ -95,7 +95,8 @@ test.describe("The debugger with a GBA game", () => {
         await expect(panel.locator(".gba-dbg-mem-line")).toHaveCount(16);
 
         const cut = await panel.locator(".debugger-regs-scroll").evaluate((column) => {
-            const edge = column.getBoundingClientRect().right;
+            // The column's inner edge: a classic scrollbar would otherwise count as room.
+            const edge = column.getBoundingClientRect().left + column.clientLeft + column.clientWidth;
             // The text's own extent: a block line's box is the column's width even when its text runs past it.
             const text = document.createRange();
             return [...column.querySelectorAll(".gba-dbg-mem-line")]

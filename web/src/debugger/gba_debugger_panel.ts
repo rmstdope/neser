@@ -172,7 +172,10 @@ function registersHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi): string {
     );
 }
 
-/** The address and the first eight bytes ("03000000: 00 … 07"): ten characters, then eight of three. */
+/**
+ * The address and the first eight bytes ("03000000: 00 … 07"): ten characters, then eight of three.
+ * Follows the row `format_memory_line` (src/gba/debugging/snapshot.rs) writes; change both together.
+ */
 const MEM_FIRST_HALF = 10 + 8 * 3 - 1;
 
 /**
