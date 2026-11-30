@@ -1,330 +1,711 @@
-//! GBA debugger controller — glues breakpoints, the trace ring buffer and the
-//! disassembler to the [`Arm7tdmi`] CPU.
+//! GBA debugger controller: pause and continue, step into and over,
+//! breakpoints and the run-to buttons, driving a [`Gba`] one instruction at
+//! a time while any of them is armed.
 //!
-//! The controller is intentionally bus-generic: it accepts any
-//! [`crate::gba::cpu::Bus`] implementation, which makes it usable both with
-//! the production [`crate::gba::GbaBus`] and with the [`RamBus`] used in the
-//! CPU unit tests. Frontends drive emulation via [`run_until_breakpoint`] /
-//! [`step`], and consume captured [`TraceEntry`] values via
-//! [`GbaDebuggerController::trace`].
-//!
-//! Optional file-trace logging is provided via
-//! [`GbaDebuggerController::set_trace_file`]: every retired instruction is
-//! appended to the file as a single line of disassembly when set. Errors
-//! while writing are silently ignored — the debugger never aborts the
-//! emulation if the log device disappears.
-//!
-//! [`Arm7tdmi`]: crate::gba::cpu::Arm7tdmi
-//! [`RamBus`]: crate::gba::cpu::RamBus
-//! [`run_until_breakpoint`]: GbaDebuggerController::run_until_breakpoint
-//! [`step`]: GbaDebuggerController::step
+//! A breakpoint on the PC stops *before* the instruction runs (checked at the
+//! instruction boundary); Cycle, Frame and Write breakpoints are judged after
+//! each instruction. With nothing armed, [`GbaDebuggerController::run_frame`]
+//! runs the plain emulation loop, so a closed debugger costs nothing.
 
-// Test literals deliberately mirror Thumb instruction-encoding bit fields.
-#![allow(clippy::unusual_byte_groupings)]
-
-use std::fs::File;
-use std::io::{BufWriter, Write};
-use std::path::Path;
-
-use super::disasm::{disasm_arm, disasm_thumb};
+use super::disasm::{disasm_arm, disasm_thumb_with_next};
 use super::trace::{CpuTrace, TraceEntry};
-use crate::gba::cpu::{Arm7tdmi, Bus};
-use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList};
+use crate::gba::Gba;
+use crate::gba::bus::interrupt::bits as irq_bits;
+use crate::gba::cpu::registers::FLAG_I;
+use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList, EvalContext};
+use crate::platform::emulator::Emulator;
 
-/// Result of attempting to advance emulation under debugger control.
+/// What the debugger asked for from its window this frame. View-only
+/// requests (memory view, watches, transparency) are the frontend's and
+/// [`GbaDebuggerController::apply_ui_action`] ignores them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GbaDebuggerUiAction {
+    pub step_over: bool,
+    pub step_into: bool,
+    pub continue_run: bool,
+    pub run_to_next_frame: bool,
+    pub run_to_next_scanline: bool,
+    pub run_to_vblank: bool,
+    pub run_to_hblank: bool,
+    pub run_to_timer: bool,
+    pub increase_opacity: bool,
+    pub decrease_opacity: bool,
+    pub add_breakpoint: Option<BreakpointKind<u32>>,
+    pub remove_breakpoint: Option<usize>,
+    pub enable_breakpoint: Option<usize>,
+    pub disable_breakpoint: Option<usize>,
+}
+
+/// A one-shot stop armed by a run-to button. It lives here, not in the
+/// breakpoint list, so it never shows there or in the `.debug` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BreakpointHit {
-    /// No breakpoint was hit during the requested run.
-    None,
-    /// Execution halted because the program counter reached `addr`.
-    At(u32),
+enum RunTo {
+    /// Stop once the PPU's frame count reaches this value.
+    Frame(u64),
+    /// Stop once VCOUNT differs from this value.
+    Scanline(u16),
+    /// Stop where an IRQ among these IF bits is about to be taken.
+    Interrupt(u16),
 }
 
-/// Combined breakpoint + trace state for the GBA debugger.
+const TIMER_IRQS: u16 = irq_bits::TIMER0 | irq_bits::TIMER1 | irq_bits::TIMER2 | irq_bits::TIMER3;
+/// Longest a halted CPU is stepped while waiting for it to execute: a frame.
+const HALTED_STEP_LIMIT: u32 = 280_896;
+
+/// Debugger state for one GBA game, owned by the desktop event loop.
 pub struct GbaDebuggerController {
+    paused: bool,
+    debugger_open: bool,
     breakpoints: BreakpointList<u32>,
+    /// Return address a step over is running to.
+    step_over_target: Option<u32>,
+    /// PC whose breakpoint is skipped on the first check after continuing.
+    ignore_once_at_pc: Option<u32>,
+    run_to: Option<RunTo>,
     trace: CpuTrace,
-    trace_file: Option<BufWriter<File>>,
-}
-
-impl Default for GbaDebuggerController {
-    fn default() -> Self {
-        Self::new()
-    }
+    last_cycles: u64,
+    last_frame: u64,
 }
 
 impl GbaDebuggerController {
-    /// Create a new controller with default trace capacity and no breakpoints.
-    pub fn new() -> Self {
+    /// A controller with no breakpoints; open and paused when
+    /// `debugger_enabled` (the `--debugger` start-up option).
+    pub fn new(debugger_enabled: bool) -> Self {
+        let mut trace = CpuTrace::default();
+        trace.set_enabled(debugger_enabled);
         Self {
+            paused: debugger_enabled,
+            debugger_open: debugger_enabled,
             breakpoints: BreakpointList::new(),
-            trace: CpuTrace::default(),
-            trace_file: None,
+            step_over_target: None,
+            ignore_once_at_pc: None,
+            run_to: None,
+            trace,
+            last_cycles: 0,
+            last_frame: 0,
         }
     }
 
-    // ── Breakpoints ────────────────────────────────────────────────────────
-
-    /// Mutable access to the breakpoint set.
-    pub fn breakpoints_mut(&mut self) -> &mut BreakpointList<u32> {
-        &mut self.breakpoints
+    pub fn is_paused(&self) -> bool {
+        self.paused
     }
 
-    /// Read-only access to the breakpoint set.
+    pub fn is_debugger_open(&self) -> bool {
+        self.debugger_open
+    }
+
     pub fn breakpoints(&self) -> &BreakpointList<u32> {
         &self.breakpoints
     }
 
-    /// Convenience: set a PC breakpoint at `addr`. Returns `true` if it was
-    /// newly added, `false` if one already existed there.
-    ///
-    /// If a breakpoint already exists at `addr` it is (re-)enabled: the previous
-    /// `BTreeSet`-based set had no disabled state, so an existing GBA breakpoint
-    /// must remain active even if it had been disabled via the shared list APIs
-    /// or loaded disabled from a `.debug` file.
-    pub fn add_breakpoint(&mut self, addr: u32) -> bool {
-        if self.breakpoints.has_pc_breakpoint_at(addr) {
-            self.breakpoints.set_pc_breakpoint_enabled(addr, true);
-            return false;
-        }
-        self.breakpoints.add(BreakpointKind::Pc(addr));
-        true
+    pub fn breakpoints_mut(&mut self) -> &mut BreakpointList<u32> {
+        &mut self.breakpoints
     }
 
-    /// Convenience: clear the PC breakpoint at `addr`. Returns `true` if one
-    /// was present.
-    pub fn remove_breakpoint(&mut self, addr: u32) -> bool {
-        if !self.breakpoints.has_pc_breakpoint_at(addr) {
-            return false;
-        }
-        self.breakpoints
-            .remove_first_matching(&BreakpointKind::Pc(addr));
-        true
-    }
-
-    // ── Trace buffer ──────────────────────────────────────────────────────
-
-    /// Mutable access to the trace ring buffer (capacity, enable, ...).
-    pub fn trace_mut(&mut self) -> &mut CpuTrace {
-        &mut self.trace
-    }
-
-    /// Read-only access to the trace ring buffer.
+    /// Instructions executed since the debugger last opened.
     pub fn trace(&self) -> &CpuTrace {
         &self.trace
     }
 
-    /// Enable trace capture.
-    pub fn enable_trace(&mut self, enabled: bool) {
-        self.trace.set_enabled(enabled);
+    // ── Open and close ─────────────────────────────────────────────────
+
+    /// Open the debugger and pause. Any step over or run-to in flight ends,
+    /// and the trace starts recording afresh.
+    pub fn enter_debugger(&mut self, _gba: &Gba) {
+        self.step_over_target = None;
+        self.run_to = None;
+        self.trace.clear();
+        self.trace.set_enabled(true);
+        self.paused = true;
+        self.debugger_open = true;
     }
 
-    /// Begin appending every retired instruction (as disassembly) to a file.
-    /// Replaces any previous trace file.
-    pub fn set_trace_file<P: AsRef<Path>>(&mut self, path: P) -> std::io::Result<()> {
-        let file = File::create(path)?;
-        self.trace_file = Some(BufWriter::new(file));
-        Ok(())
+    /// Close the debugger and let the game run on. A breakpoint under the PC
+    /// is skipped once, so Continue leaves the instruction it stopped at.
+    pub fn continue_from_debugger(&mut self, gba: &Gba) {
+        let pc = gba.cpu().regs.r[15];
+        if self.breakpoints.has_enabled_pc_breakpoint_at(pc) {
+            self.ignore_once_at_pc = Some(pc);
+        }
+        self.last_cycles = gba.cpu().cycles;
+        self.last_frame = gba.bus().ppu.frame_count();
+        self.trace.set_enabled(false);
+        self.paused = false;
+        self.debugger_open = false;
     }
 
-    /// Stop file logging. Flushes the writer best-effort before dropping it
-    /// so that buffered lines are persisted; flush errors are ignored
-    /// because trace logging is non-critical.
-    pub fn clear_trace_file(&mut self) {
-        if let Some(mut w) = self.trace_file.take() {
-            let _ = w.flush();
+    /// F5: open and pause when closed, continue when open.
+    pub fn toggle_debugger(&mut self, gba: &Gba) {
+        if self.debugger_open {
+            self.continue_from_debugger(gba);
+        } else {
+            self.enter_debugger(gba);
         }
     }
 
-    // ── Execution ─────────────────────────────────────────────────────────
+    // ── Stepping ───────────────────────────────────────────────────────
 
-    /// Execute exactly one instruction, capturing it into the trace and the
-    /// optional file logger. Returns the new PC.
-    pub fn step<B: Bus>(&mut self, cpu: &mut Arm7tdmi, bus: &mut B) -> u32 {
-        let pc = cpu.regs.r[15];
-        let thumb = cpu.thumb();
-        let raw_instr = if thumb {
-            bus.read16(pc & !1) as u32
-        } else {
-            bus.read32(pc & !3)
-        };
-        let disasm = if thumb {
-            disasm_thumb(raw_instr as u16, pc)
-        } else {
-            disasm_arm(raw_instr, pc)
-        };
-
-        cpu.step(bus);
-
-        let new_pc = cpu.regs.r[15];
-        let entry = TraceEntry {
-            pc,
-            instr: raw_instr,
-            thumb,
-            disasm,
-            regs: cpu.regs.r,
-            cpsr: cpu.regs.cpsr,
-            cycles: cpu.cycles,
-        };
-        if let Some(w) = self.trace_file.as_mut() {
-            // Best-effort logging; ignore I/O errors so the emulator keeps running.
-            let _ = writeln!(
-                w,
-                "{:08X}: {:08X} {}{}",
-                entry.pc,
-                entry.instr,
-                if entry.thumb { "T " } else { "" },
-                entry.disasm
-            );
+    /// Execute one instruction and stay paused. A halted CPU is run until it
+    /// executes again (an interrupt wakes it), at most for one frame.
+    pub fn step_into(&mut self, gba: &mut Gba) {
+        if !self.paused {
+            return;
         }
-        self.trace.push(entry);
-        new_pc
-    }
-
-    /// Run up to `max_steps` instructions, halting early if PC matches an
-    /// active breakpoint after a step.
-    pub fn run_until_breakpoint<B: Bus>(
-        &mut self,
-        cpu: &mut Arm7tdmi,
-        bus: &mut B,
-        max_steps: u32,
-    ) -> BreakpointHit {
-        for _ in 0..max_steps {
-            let new_pc = self.step(cpu, bus);
-            if self.breakpoints.has_enabled_pc_breakpoint_at(new_pc) {
-                return BreakpointHit::At(new_pc);
+        for _ in 0..HALTED_STEP_LIMIT {
+            if self.run_one_instruction(gba) {
+                return;
             }
         }
-        BreakpointHit::None
+    }
+
+    /// Step past a call: for ARM `BL`/`SWI` and Thumb `BL` pair/`SWI`, run
+    /// until the instruction after it; anything else is a step into.
+    pub fn step_over(&mut self, gba: &mut Gba) {
+        if !self.paused {
+            return;
+        }
+        match call_return_address(gba) {
+            Some(return_addr) => {
+                self.continue_from_debugger(gba);
+                self.ignore_once_at_pc = Some(gba.cpu().regs.r[15]);
+                self.step_over_target = Some(return_addr);
+            }
+            None => self.step_into(gba),
+        }
+    }
+
+    fn run_to(&mut self, gba: &Gba, target: RunTo) {
+        self.continue_from_debugger(gba);
+        self.run_to = Some(target);
+    }
+
+    /// Apply what the debugger window asked for this frame.
+    pub fn apply_ui_action(&mut self, gba: &mut Gba, action: GbaDebuggerUiAction) {
+        if !self.debugger_open {
+            return;
+        }
+        if action.step_over {
+            self.step_over(gba);
+        } else if action.step_into {
+            self.step_into(gba);
+        } else if action.run_to_next_frame {
+            let next = gba.bus().ppu.frame_count() + 1;
+            self.run_to(gba, RunTo::Frame(next));
+        } else if action.run_to_next_scanline {
+            self.run_to(gba, RunTo::Scanline(gba.bus().ppu.read_vcount()));
+        } else if action.run_to_vblank {
+            self.run_to(gba, RunTo::Interrupt(irq_bits::VBLANK));
+        } else if action.run_to_hblank {
+            self.run_to(gba, RunTo::Interrupt(irq_bits::HBLANK));
+        } else if action.run_to_timer {
+            self.run_to(gba, RunTo::Interrupt(TIMER_IRQS));
+        } else if action.continue_run {
+            self.continue_from_debugger(gba);
+        }
+
+        if let Some(kind) = action.add_breakpoint {
+            self.breakpoints.add(kind);
+        }
+        if let Some(index) = action.remove_breakpoint {
+            self.breakpoints.remove(index);
+        }
+        if let Some(index) = action.enable_breakpoint {
+            self.breakpoints.enable(index);
+        }
+        if let Some(index) = action.disable_breakpoint {
+            self.breakpoints.disable(index);
+        }
+    }
+
+    // ── Running ────────────────────────────────────────────────────────
+
+    /// Run until the frame is ready or something stops the game. With no
+    /// breakpoint and nothing armed, this is the plain emulation loop.
+    pub fn run_frame<F: FnMut(&mut Gba)>(&mut self, gba: &mut Gba, audio_drain: &mut F) {
+        if self.paused {
+            return;
+        }
+        let armed = !self.breakpoints.is_empty()
+            || self.step_over_target.is_some()
+            || self.run_to.is_some();
+        while !gba.is_ready_to_render() {
+            if armed && self.stops_before_instruction(gba) {
+                self.enter_debugger(gba);
+                return;
+            }
+            if armed {
+                self.run_one_instruction(gba);
+            } else {
+                let _ = gba.run_tick();
+            }
+            audio_drain(gba);
+            if armed && self.stops_after_instruction(gba) {
+                self.enter_debugger(gba);
+                return;
+            }
+        }
+    }
+
+    /// One emulation tick, traced while the debugger is open. Returns whether
+    /// an instruction executed (not an idle halted tick or an IRQ entry).
+    fn run_one_instruction(&mut self, gba: &mut Gba) -> bool {
+        let executes = !gba.cpu().is_halted() && !irq_about_to_be_taken(gba, u16::MAX);
+        let traced = (executes && self.trace.is_enabled()).then(|| decode_at_pc(gba));
+        let _ = gba.run_tick();
+        if let Some((pc, instr, thumb, disasm)) = traced {
+            let cpu = gba.cpu();
+            self.trace.push(TraceEntry {
+                pc,
+                instr,
+                thumb,
+                disasm,
+                regs: cpu.regs.r,
+                cpsr: cpu.regs.cpsr,
+                cycles: cpu.cycles,
+            });
+        }
+        executes || !gba.cpu().is_halted()
+    }
+
+    fn stops_before_instruction(&mut self, gba: &Gba) -> bool {
+        let pc = gba.cpu().regs.r[15];
+        let halted = gba.cpu().is_halted();
+        let ignored = self.ignore_once_at_pc.take() == Some(pc);
+        if self.step_over_target == Some(pc) && !halted {
+            return true;
+        }
+        if let Some(RunTo::Interrupt(mask)) = self.run_to
+            && irq_about_to_be_taken(gba, mask)
+        {
+            return true;
+        }
+        !ignored && !halted && self.breakpoints.has_enabled_pc_breakpoint_at(pc)
+    }
+
+    fn stops_after_instruction(&mut self, gba: &Gba) -> bool {
+        let cycles = gba.cpu().cycles;
+        let frame = gba.bus().ppu.frame_count();
+        let ctx = EvalContext::<u32> {
+            pc: gba.cpu().regs.r[15],
+            prev_cpu_cycles: self.last_cycles,
+            cpu_cycles: cycles,
+            prev_frame: self.last_frame,
+            frame,
+            ..Default::default()
+        };
+        self.last_cycles = cycles;
+        self.last_frame = frame;
+
+        let write = gba.bus().last_cpu_write();
+        let hit = self.breakpoints.iter().any(|bp| {
+            bp.enabled
+                && match bp.kind {
+                    BreakpointKind::Pc(_) => false,
+                    BreakpointKind::WriteAddress(addr) => {
+                        write.is_some_and(|(start, len)| addr.wrapping_sub(start) < u32::from(len))
+                    }
+                    _ => bp.is_hit(&ctx),
+                }
+        });
+        let run_to_hit = match self.run_to {
+            Some(RunTo::Frame(target)) => frame >= target,
+            Some(RunTo::Scanline(from)) => gba.bus().ppu.read_vcount() != from,
+            _ => false,
+        };
+        hit || run_to_hit
+    }
+}
+
+/// Whether the next tick enters the IRQ handler for a source in `mask`.
+fn irq_about_to_be_taken(gba: &Gba, mask: u16) -> bool {
+    let bus = gba.bus();
+    bus.cpu_irq_line()
+        && gba.cpu().regs.cpsr & FLAG_I == 0
+        && bus.ic.ie & bus.ic.if_flags & mask != 0
+}
+
+/// The instruction at the PC: (address, raw word, Thumb?, disassembly).
+fn decode_at_pc(gba: &mut Gba) -> (u32, u32, bool, String) {
+    let pc = gba.cpu().regs.r[15];
+    let thumb = gba.cpu().thumb();
+    let bus = gba.bus_mut();
+    if thumb {
+        let instr = bus.peek16(pc & !1);
+        let next = bus.peek16((pc & !1).wrapping_add(2));
+        (
+            pc,
+            u32::from(instr),
+            true,
+            disasm_thumb_with_next(instr, next, pc),
+        )
+    } else {
+        let instr = bus.peek32(pc & !3);
+        (pc, instr, false, disasm_arm(instr, pc))
+    }
+}
+
+/// Where a step over the instruction at the PC stops, if it is a call:
+/// ARM `BL` and `SWI`, a Thumb `BL` pair and Thumb `SWI`.
+fn call_return_address(gba: &mut Gba) -> Option<u32> {
+    let (pc, instr, thumb, _) = decode_at_pc(gba);
+    if thumb {
+        let next = gba.bus_mut().peek16((pc & !1).wrapping_add(2));
+        let bl_pair = instr & 0xF800 == 0xF000 && next & 0xF800 == 0xF800;
+        let swi = instr & 0xFF00 == 0xDF00;
+        match (bl_pair, swi) {
+            (true, _) => Some(pc.wrapping_add(4)),
+            (_, true) => Some(pc.wrapping_add(2)),
+            _ => None,
+        }
+    } else {
+        let never = instr >> 28 == 0xF;
+        let bl = instr & 0x0F00_0000 == 0x0B00_0000;
+        let swi = instr & 0x0F00_0000 == 0x0F00_0000;
+        (!never && (bl || swi)).then(|| pc.wrapping_add(4))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gba::cpu::registers::CpuMode;
-    use crate::gba::cpu::{Arm7tdmi, RamBus};
+    use crate::gba::cartridge::header::{
+        COMPLEMENT_CHECK_OFFSET, FIXED_BYTE_OFFSET, FIXED_BYTE_VALUE, compute_complement_check,
+    };
+    use crate::gba::cpu::CpuMode;
+    use crate::gba::cpu::registers::FLAG_I;
+    use crate::platform::app_context::AppContext;
+    use crate::platform::config::Config;
+    use crate::platform::emulator::Emulator;
 
-    /// Build a CPU and RAM ready to execute Thumb code at PC=0.
-    fn make_thumb_cpu(words: &[u16]) -> (Arm7tdmi, RamBus) {
-        let mut cpu = Arm7tdmi::new();
-        // Drop privileges so we don't perturb banked SP/LR during stepping
-        // (mirrors how the executor unit tests construct their CPU).
-        cpu.regs.switch_mode(CpuMode::User);
-        cpu.regs.set_thumb(true);
-        cpu.regs.cpsr &= !crate::gba::cpu::registers::FLAG_I;
-        cpu.regs.cpsr &= !crate::gba::cpu::registers::FLAG_F;
-        cpu.regs.r[15] = 0;
+    const CODE: u32 = 0x0800_00C0;
+    const LOOP: u16 = 0xE7FE; // b . (Thumb)
+    const MOV_R0_0: u16 = 0x2000;
 
-        let mut bus = RamBus::new(0x1000);
-        for (i, w) in words.iter().enumerate() {
-            bus.write16(i as u32 * 2, *w);
+    /// A GBA with the embedded BIOS whose CPU sits at `CODE` in Thumb state,
+    /// System mode, interrupts masked, about to run `code`.
+    fn gba_running_thumb(code: &[u16]) -> Gba {
+        let mut config = Config::default();
+        config.gba.bios_path = Some("embedded".to_string());
+        let mut gba = Gba::new(AppContext::new_with_config(config));
+        let mut rom = vec![0u8; 0x400];
+        rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
+        rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
+        for (i, hw) in code.iter().enumerate() {
+            rom[0xC0 + i * 2..0xC2 + i * 2].copy_from_slice(&hw.to_le_bytes());
         }
-        (cpu, bus)
+        gba.load_rom(&rom, "test.gba").expect("valid ROM");
+        let cpu = gba.cpu_mut();
+        cpu.regs.switch_mode(CpuMode::System);
+        cpu.regs.set_thumb(true);
+        cpu.regs.r[15] = CODE;
+        gba
+    }
+
+    fn pc(gba: &Gba) -> u32 {
+        gba.cpu().regs.r[15]
+    }
+
+    /// Run frames until the debugger pauses, up to `max_frames`.
+    fn run_until_paused(dbg: &mut GbaDebuggerController, gba: &mut Gba, max_frames: u32) {
+        for _ in 0..max_frames {
+            dbg.run_frame(gba, &mut |_| {});
+            gba.clear_ready_to_render();
+            if dbg.is_paused() {
+                return;
+            }
+        }
+    }
+
+    fn enable_irq(gba: &mut Gba, ie: u16) {
+        use crate::gba::cpu::Bus;
+        gba.bus_mut().write16(0x0400_0200, ie);
+        gba.bus_mut().write16(0x0400_0208, 1);
+        gba.cpu_mut().regs.cpsr &= !FLAG_I;
     }
 
     #[test]
-    fn step_records_disassembly_and_register_snapshot() {
-        // MOV R0, #42 (Thumb format 3)
-        let (mut cpu, mut bus) = make_thumb_cpu(&[0b00100_000_00101010u16]);
-        let mut dbg = GbaDebuggerController::new();
-        dbg.enable_trace(true);
-
-        dbg.step(&mut cpu, &mut bus);
-
-        let last = dbg.trace().last().expect("trace entry recorded");
-        assert_eq!(last.pc, 0);
-        assert_eq!(last.disasm, "MOV R0, #42");
-        assert!(last.thumb);
-        assert_eq!(last.regs[0], 42);
+    fn new_controller_is_open_and_paused_only_when_asked() {
+        let closed = GbaDebuggerController::new(false);
+        assert!(!closed.is_paused() && !closed.is_debugger_open());
+        let open = GbaDebuggerController::new(true);
+        assert!(open.is_paused() && open.is_debugger_open());
     }
 
     #[test]
-    fn run_until_breakpoint_halts_at_breakpoint_address() {
-        // 4 × MOV R0, #0  (each is 2 bytes; PC advances 0,2,4,6,...).
-        let (mut cpu, mut bus) =
-            make_thumb_cpu(&[0x2000u16, 0x2000u16, 0x2000u16, 0x2000u16, 0x2000u16]);
-        let mut dbg = GbaDebuggerController::new();
-        dbg.add_breakpoint(0x4);
-
-        let hit = dbg.run_until_breakpoint(&mut cpu, &mut bus, 16);
-
-        assert_eq!(hit, BreakpointHit::At(0x4));
-        assert_eq!(cpu.regs.r[15], 0x4);
+    fn toggle_opens_paused_then_continues_closed() {
+        let gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.toggle_debugger(&gba);
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        dbg.toggle_debugger(&gba);
+        assert!(!dbg.is_paused() && !dbg.is_debugger_open());
     }
 
     #[test]
-    fn run_until_breakpoint_returns_none_when_no_breakpoint_hit() {
-        let (mut cpu, mut bus) = make_thumb_cpu(&[0x2000u16; 4]);
-        let mut dbg = GbaDebuggerController::new();
-        // No breakpoints; just run a small number of steps.
-        let hit = dbg.run_until_breakpoint(&mut cpu, &mut bus, 3);
-        assert_eq!(hit, BreakpointHit::None);
-        assert_eq!(cpu.regs.r[15], 6);
-    }
-
-    #[test]
-    fn run_until_breakpoint_ignores_a_disabled_breakpoint() {
-        let (mut cpu, mut bus) =
-            make_thumb_cpu(&[0x2000u16, 0x2000u16, 0x2000u16, 0x2000u16, 0x2000u16]);
-        let mut dbg = GbaDebuggerController::new();
-        dbg.add_breakpoint(0x4);
-        // Disabling it via the shared list API must prevent the run loop from
-        // halting (it only stops on active breakpoints).
-        dbg.breakpoints_mut().set_pc_breakpoint_enabled(0x4, false);
-        let hit = dbg.run_until_breakpoint(&mut cpu, &mut bus, 3);
-        assert_eq!(hit, BreakpointHit::None);
-        assert_eq!(cpu.regs.r[15], 6);
-    }
-
-    #[test]
-    fn add_breakpoint_re_enables_an_existing_disabled_breakpoint() {
-        let mut dbg = GbaDebuggerController::new();
-        assert!(dbg.add_breakpoint(0x100));
-        dbg.breakpoints_mut()
-            .set_pc_breakpoint_enabled(0x100, false);
-        assert!(!dbg.breakpoints().has_enabled_pc_breakpoint_at(0x100));
-        // Re-adding does not insert a duplicate, but must re-enable it so the
-        // breakpoint stays active (matching the old set's present == active).
-        assert!(!dbg.add_breakpoint(0x100));
-        assert!(dbg.breakpoints().has_enabled_pc_breakpoint_at(0x100));
-    }
-
-    #[test]
-    fn trace_disabled_by_default_so_step_does_not_record() {
-        let (mut cpu, mut bus) = make_thumb_cpu(&[0x2000u16]);
-        let mut dbg = GbaDebuggerController::new();
-        dbg.step(&mut cpu, &mut bus);
+    fn opening_starts_an_empty_trace_and_a_step_fills_it() {
+        let mut gba = gba_running_thumb(&[MOV_R0_0, MOV_R0_0, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
         assert!(dbg.trace().is_empty());
+        dbg.step_into(&mut gba);
+        assert_eq!(pc(&gba), CODE + 2);
+        let entry = dbg.trace().last().expect("one traced instruction");
+        assert_eq!(entry.pc, CODE);
+        assert!(entry.thumb);
+        assert_eq!(entry.disasm, "MOV R0, #0");
+        dbg.continue_from_debugger(&gba);
+        dbg.enter_debugger(&gba);
+        assert!(dbg.trace().is_empty(), "reopening starts the trace afresh");
     }
 
     #[test]
-    fn breakpoint_helpers_delegate_to_set() {
-        let mut dbg = GbaDebuggerController::new();
-        assert!(dbg.add_breakpoint(0x100));
-        assert!(dbg.breakpoints().has_pc_breakpoint_at(0x100));
-        assert!(dbg.remove_breakpoint(0x100));
-        assert!(!dbg.breakpoints().has_pc_breakpoint_at(0x100));
+    fn pc_breakpoint_stops_before_the_instruction_runs() {
+        // MOV R0,#0 ; MOV R1,#1 ; b .
+        let mut gba = gba_running_thumb(&[MOV_R0_0, 0x2101, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE + 2));
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        assert_eq!(pc(&gba), CODE + 2);
+        assert_eq!(gba.cpu().regs.r[1], 0, "MOV R1,#1 has not run yet");
     }
 
     #[test]
-    fn trace_file_logging_writes_one_line_per_step() {
-        let (mut cpu, mut bus) = make_thumb_cpu(&[0x2000u16, 0x2000u16]);
-        let dir = std::env::temp_dir();
-        let path = dir.join(format!("neser-gba-trace-{}.log", std::process::id()));
-        let mut dbg = GbaDebuggerController::new();
-        dbg.set_trace_file(&path).unwrap();
-        // Note: file logging works regardless of whether the in-memory ring
-        // buffer is enabled.
-        dbg.step(&mut cpu, &mut bus);
-        dbg.step(&mut cpu, &mut bus);
-        dbg.clear_trace_file();
+    fn continue_ignores_the_breakpoint_under_the_pc_once() {
+        let mut gba = gba_running_thumb(&[MOV_R0_0, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE + 2));
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert_eq!(pc(&gba), CODE + 2);
+        dbg.continue_from_debugger(&gba);
+        // The loop comes straight back to the same address and stops again.
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert!(dbg.is_paused());
+        assert_eq!(pc(&gba), CODE + 2);
+        assert!(gba.cpu().cycles > 0);
+    }
 
-        let contents = std::fs::read_to_string(&path).unwrap();
-        let lines: Vec<&str> = contents.lines().collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("MOV R0, #0"));
-        assert!(lines[1].contains("MOV R0, #0"));
-        let _ = std::fs::remove_file(&path);
+    #[test]
+    fn disabled_breakpoints_do_not_stop() {
+        let mut gba = gba_running_thumb(&[MOV_R0_0, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE + 2));
+        dbg.breakpoints_mut().disable(0);
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert!(!dbg.is_paused());
+    }
+
+    #[test]
+    fn pc_breakpoint_does_not_fire_while_the_cpu_is_halted_on_it() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        gba.cpu_mut().halt();
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE));
+        run_until_paused(&mut dbg, &mut gba, 1);
+        assert!(!dbg.is_paused());
+    }
+
+    #[test]
+    fn step_over_a_thumb_bl_stops_at_the_return_address() {
+        // C0: BL C4+0x0C=D0 ; C4: MOV R1,#1 ; ... D0: MOV R2,#2 ; BX LR
+        let mut code = vec![0xF000, 0xF806, 0x2101, LOOP, 0, 0, 0, 0];
+        code.extend_from_slice(&[0x2202, 0x4770]);
+        let mut gba = gba_running_thumb(&code);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        dbg.step_over(&mut gba);
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        assert_eq!(pc(&gba), CODE + 4);
+        assert_eq!(gba.cpu().regs.r[2], 2, "the subroutine ran");
+        assert_eq!(gba.cpu().regs.r[1], 0, "the return instruction has not");
+    }
+
+    #[test]
+    fn step_over_a_plain_instruction_is_a_step_into() {
+        let mut gba = gba_running_thumb(&[MOV_R0_0, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        dbg.step_over(&mut gba);
+        assert!(dbg.is_paused());
+        assert_eq!(pc(&gba), CODE + 2);
+    }
+
+    #[test]
+    fn write_breakpoint_stops_after_a_store_covering_its_address() {
+        // MOV R0,#3 ; LSL R0,R0,#24 ; MOV R1,#7 ; STR R1,[R0] ; MOV R2,#1 ; b .
+        let mut gba = gba_running_thumb(&[0x2003, 0x0600, 0x2107, 0x6001, 0x2201, LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut()
+            .add(BreakpointKind::WriteAddress(0x0300_0002));
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert!(dbg.is_paused());
+        assert_eq!(pc(&gba), CODE + 8, "stopped after the STR");
+        assert_eq!(gba.cpu().regs.r[2], 0);
+    }
+
+    #[test]
+    fn cycle_breakpoint_stops_once_the_count_is_reached() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        let target = gba.cpu().cycles + 1000;
+        dbg.breakpoints_mut().add(BreakpointKind::Cycle(target));
+        run_until_paused(&mut dbg, &mut gba, 2);
+        assert!(dbg.is_paused());
+        assert!(gba.cpu().cycles >= target);
+        assert!(gba.cpu().cycles < target + 10);
+    }
+
+    #[test]
+    fn frame_breakpoint_stops_when_that_frame_is_reached() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Frame(2));
+        run_until_paused(&mut dbg, &mut gba, 4);
+        assert!(dbg.is_paused());
+        assert_eq!(gba.bus().ppu.frame_count(), 2);
+    }
+
+    #[test]
+    fn run_to_next_scanline_stops_when_vcount_changes() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        let before = gba.bus().ppu.read_vcount();
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                run_to_next_scanline: true,
+                ..Default::default()
+            },
+        );
+        assert!(!dbg.is_debugger_open());
+        run_until_paused(&mut dbg, &mut gba, 1);
+        assert!(dbg.is_paused());
+        assert_eq!(gba.bus().ppu.read_vcount(), before + 1);
+        assert!(dbg.breakpoints().is_empty(), "run-to leaves the list alone");
+    }
+
+    #[test]
+    fn run_to_next_frame_stops_when_the_frame_count_advances() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        let before = gba.bus().ppu.frame_count();
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                run_to_next_frame: true,
+                ..Default::default()
+            },
+        );
+        run_until_paused(&mut dbg, &mut gba, 3);
+        assert!(dbg.is_paused());
+        assert_eq!(gba.bus().ppu.frame_count(), before + 1);
+    }
+
+    fn run_to_interrupt_stops_before_dispatch(
+        action: GbaDebuggerUiAction,
+        setup: fn(&mut Gba),
+        bit: u16,
+    ) {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        setup(&mut gba);
+        enable_irq(&mut gba, bit);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        dbg.apply_ui_action(&mut gba, action);
+        run_until_paused(&mut dbg, &mut gba, 3);
+        assert!(dbg.is_paused());
+        assert_eq!(pc(&gba), CODE, "stopped in the game, before the IRQ vector");
+        assert_ne!(gba.bus().ic.if_flags & bit, 0);
+    }
+
+    #[test]
+    fn run_to_vblank_stops_where_the_vblank_irq_is_about_to_be_taken() {
+        use crate::gba::cpu::Bus;
+        run_to_interrupt_stops_before_dispatch(
+            GbaDebuggerUiAction {
+                run_to_vblank: true,
+                ..Default::default()
+            },
+            |gba| gba.bus_mut().write16(0x0400_0004, 1 << 3),
+            1 << 0,
+        );
+    }
+
+    #[test]
+    fn run_to_hblank_stops_where_the_hblank_irq_is_about_to_be_taken() {
+        use crate::gba::cpu::Bus;
+        run_to_interrupt_stops_before_dispatch(
+            GbaDebuggerUiAction {
+                run_to_hblank: true,
+                ..Default::default()
+            },
+            |gba| gba.bus_mut().write16(0x0400_0004, 1 << 4),
+            1 << 1,
+        );
+    }
+
+    #[test]
+    fn run_to_timer_stops_where_a_timer_irq_is_about_to_be_taken() {
+        use crate::gba::cpu::Bus;
+        run_to_interrupt_stops_before_dispatch(
+            GbaDebuggerUiAction {
+                run_to_timer: true,
+                ..Default::default()
+            },
+            |gba| {
+                gba.bus_mut().write16(0x0400_0104, 0xFF00);
+                gba.bus_mut().write16(0x0400_0106, 0x00C0); // timer 1: enable + IRQ
+            },
+            1 << 4,
+        );
+    }
+
+    #[test]
+    fn ui_actions_add_toggle_and_remove_breakpoints() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(true);
+        let add = |kind| GbaDebuggerUiAction {
+            add_breakpoint: Some(kind),
+            ..Default::default()
+        };
+        dbg.apply_ui_action(&mut gba, add(BreakpointKind::Pc(0x0800_0124)));
+        dbg.apply_ui_action(&mut gba, add(BreakpointKind::WriteAddress(0x0300_0000)));
+        assert_eq!(dbg.breakpoints().len(), 2);
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                disable_breakpoint: Some(0),
+                ..Default::default()
+            },
+        );
+        assert!(!dbg.breakpoints().iter().next().unwrap().enabled);
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                enable_breakpoint: Some(0),
+                ..Default::default()
+            },
+        );
+        assert!(dbg.breakpoints().iter().next().unwrap().enabled);
+        dbg.apply_ui_action(
+            &mut gba,
+            GbaDebuggerUiAction {
+                remove_breakpoint: Some(0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(dbg.breakpoints().len(), 1);
+    }
+
+    #[test]
+    fn closed_debugger_with_nothing_armed_runs_a_whole_frame() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.run_frame(&mut gba, &mut |_| {});
+        assert!(gba.is_ready_to_render());
+        assert!(!dbg.is_paused());
     }
 }

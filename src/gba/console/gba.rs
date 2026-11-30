@@ -242,6 +242,22 @@ impl Gba {
         &mut self.bus
     }
 
+    /// The ARM7TDMI, for the debugger's register and state reads.
+    pub(crate) fn cpu(&self) -> &Arm7tdmi {
+        &self.cpu
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cpu_mut(&mut self) -> &mut Arm7tdmi {
+        &mut self.cpu
+    }
+
+    /// The debugger's file beside the game (`{rom_path}.debug`): its
+    /// breakpoints and memory watches. `None` until a ROM is loaded.
+    pub fn debug_path(&self) -> Option<PathBuf> {
+        self.rom_path.as_ref().map(|p| p.with_extension("debug"))
+    }
+
     /// Returns the save-state file path (`{rom_path}.state`), or `None`
     /// if no ROM is loaded.
     pub fn state_path(&self) -> Option<PathBuf> {
