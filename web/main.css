@@ -784,6 +784,44 @@ body.handheld .app-topbar {
   transform: none;
 }
 
+/* The buttons always keep their room; the game's name is what gives way (nr-mykq). */
+.app-topbar > .neser-logo,
+.app-topbar > button {
+  flex: none;
+}
+
+/* A narrow window (nr-mykq): Play together, Record and Library lose their words together, at the
+   width where the Play together and Record chips shorten, and the left side keeps to the N mark,
+   the system badge and the game's name, as a phone does. The chips keep their own look. */
+@media (max-width: 760px) {
+  .app-topbar {
+    gap: 8px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .neser-logo-word,
+  .game-file {
+    display: none;
+  }
+
+  #netplay-open:not([data-tone]),
+  #record-open:not([data-tone]),
+  #library-open {
+    width: 2.25rem;
+    padding: 0;
+    font-size: 0;
+    gap: 0;
+  }
+
+  /* Play together's long hint opens to the right, or it would run past the window's left edge. */
+  .app-topbar #netplay-open[data-tip]:hover::after,
+  .app-topbar #netplay-open[data-tip]:focus-visible::after {
+    left: 0;
+    right: auto;
+  }
+}
+
 /* ── Settings: a sheet from the right ────────────────────── */
 
 /* The sheet opens below the top bar, as drawn, so the game's name stays in view. */

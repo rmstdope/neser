@@ -393,8 +393,9 @@ export function createRecordRun({
             openButton.setAttribute("aria-disabled", "true");
             openButton.dataset.tip = reason;
         } else {
+            // Every top-bar button has a tip, at every width and in every state (nr-mykq).
             openButton.removeAttribute("aria-disabled");
-            delete openButton.dataset.tip;
+            openButton.dataset.tip = "Record";
         }
     }
 

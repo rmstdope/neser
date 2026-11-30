@@ -176,11 +176,11 @@ async function choose(name: string, bytes: Uint8Array) {
 describe("the Record button", () => {
     beforeEach(() => document.body.replaceChildren());
 
-    it("Given nothing running, Then it reads Record with no tip", () => {
+    it("Given nothing running, Then it reads Record with the tip Record, as every top-bar button has a tip", () => {
         setup();
         const open = document.getElementById("record-open")!;
         expect(open.textContent).toBe("Record");
-        expect(open.hasAttribute("data-tip")).toBe(false);
+        expect(open.dataset.tip).toBe("Record");
         expect(open.getAttribute("aria-disabled")).toBeNull();
     });
 
@@ -213,6 +213,23 @@ describe("the Record button", () => {
         expect(open.textContent).toBe("▶ Replaying 01:02 / 2:14");
         const short = [...open.childNodes].filter((n) => !(n instanceof HTMLElement && n.classList.contains("netplay-chip-long")));
         expect(short.map((n) => n.textContent).join("")).toBe("▶ 01:02");
+    });
+
+    it("Given a recording or a replay, Then the chip keeps the tip Record", () => {
+        const { setStatus } = setup();
+        const open = document.getElementById("record-open")!;
+        setStatus({ kind: "recording", seconds: 3 });
+        expect(open.dataset.tip).toBe("Record");
+        setStatus({ kind: "replaying", seconds: 1, lengthSeconds: 9 });
+        expect(open.dataset.tip).toBe("Record");
+    });
+
+    it("Given the game can be recorded again after it could not, Then the reason gives way to the tip Record", () => {
+        const { setUnavailable } = setup();
+        const open = document.getElementById("record-open")!;
+        setUnavailable("Not while playing together.");
+        setUnavailable(null);
+        expect(open.dataset.tip).toBe("Record");
     });
 
     it("Given a run going while the game cannot be recorded any more, Then the chip still shows and opens", () => {
