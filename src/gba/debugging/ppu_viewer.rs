@@ -181,6 +181,243 @@ pub fn shown_layer(mode: u8, chosen: usize) -> Option<usize> {
     (0..4).find(|&bg| layer_kind(mode, bg).is_some())
 }
 
+/// The viewer's tabs, in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Tiles,
+    Backgrounds,
+    Sprites,
+    Palettes,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 4] = [Tab::Tiles, Tab::Backgrounds, Tab::Sprites, Tab::Palettes];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tab::Tiles => "Tiles",
+            Tab::Backgrounds => "Backgrounds",
+            Tab::Sprites => "Sprites",
+            Tab::Palettes => "Palettes",
+        }
+    }
+}
+
+/// What the viewer remembers while the app runs: whether it is open, and
+/// every choice made in it. Nothing is saved to disk.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GbaPpuViewerState {
+    visible: bool,
+    pub tab: Tab,
+    /// The layer chosen on the Backgrounds tab, 0–3.
+    pub layer: usize,
+    /// The bitmap frame chosen in modes 4 and 5, 0 or 1.
+    pub frame: u8,
+    /// The sprite picked on the Sprites tab, 0–127.
+    pub picked_sprite: usize,
+    /// Tiles drawn with 256 colours instead of 16.
+    pub colours_256: bool,
+    /// The Tiles tab's palette: 0–15 are BG 0–15, 16–31 Sprites 0–15.
+    pub palette: u8,
+}
+
+/// BG 0–15 and Sprites 0–15.
+pub const PALETTE_CHOICES: u8 = 32;
+
+impl GbaPpuViewerState {
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// The PPU Viewer button: open it, or close it.
+    pub fn toggle(&mut self) {
+        self.visible = !self.visible;
+    }
+
+    /// ◀ (−1) or ▶ (+1), wrapping from Sprites 15 back to BG 0.
+    pub fn step_palette(&mut self, delta: i8) {
+        self.palette =
+            (self.palette as i16 + delta as i16).rem_euclid(PALETTE_CHOICES as i16) as u8;
+    }
+}
+
+/// "BG 0" … "BG 15", "Sprites 0" … "Sprites 15".
+pub fn palette_name(palette: u8) -> String {
+    if palette < 16 {
+        format!("BG {palette}")
+    } else {
+        format!("Sprites {}", palette - 16)
+    }
+}
+
+/// A picture, 4 bytes (RGBA) per pixel, row by row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RgbaImage {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+}
+
+impl RgbaImage {
+    pub fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            pixels: vec![0; width * height * 4],
+        }
+    }
+
+    pub fn filled(width: usize, height: usize, rgba: [u8; 4]) -> Self {
+        Self {
+            width,
+            height,
+            pixels: rgba.repeat(width * height),
+        }
+    }
+
+    pub fn put(&mut self, x: usize, y: usize, rgba: [u8; 4]) {
+        if x < self.width && y < self.height {
+            let i = (y * self.width + x) * 4;
+            self.pixels[i..i + 4].copy_from_slice(&rgba);
+        }
+    }
+}
+
+/// A 15-bit colour as opaque RGBA, without LCD colour correction.
+pub fn colour_rgba(bgr555: u16) -> [u8; 4] {
+    let (r, g, b) = crate::gba::ppu::color::bgr555_to_rgb888(bgr555);
+    [r, g, b, 255]
+}
+
+/// Background palette colour 0: what shows through a transparent pixel.
+fn backdrop(snap: &GbaPpuViewerSnapshot) -> [u8; 4] {
+    colour_rgba(snap.pram16(0))
+}
+
+/// Where the sprite half of video memory starts (block 4).
+pub const OBJ_VRAM: usize = 0x1_0000;
+const BLOCK_BYTES: usize = 0x4000;
+const TILES_PER_ROW: usize = 32;
+
+fn tile_bytes(colours_256: bool) -> usize {
+    if colours_256 { 64 } else { 32 }
+}
+
+/// Colour index of pixel (x, y) of the tile at `offset`, 4 or 8 bits per
+/// pixel (GBATek "LCD VRAM Character Data"). `None` past video memory.
+fn tile_pixel(
+    snap: &GbaPpuViewerSnapshot,
+    offset: usize,
+    colours_256: bool,
+    x: usize,
+    y: usize,
+) -> Option<u8> {
+    if colours_256 {
+        snap.vram8(offset + y * 8 + x)
+    } else {
+        let byte = snap.vram8(offset + y * 4 + x / 2)?;
+        Some(if x % 2 == 0 { byte & 0xF } else { byte >> 4 })
+    }
+}
+
+/// The two halves of the Tiles tab's picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileHalf {
+    /// Blocks 0–3, 06000000–0600FFFF.
+    Backgrounds,
+    /// Blocks 4–5, 06010000–06017FFF.
+    Sprites,
+}
+
+impl TileHalf {
+    fn range(self) -> (usize, usize) {
+        match self {
+            TileHalf::Backgrounds => (0, OBJ_VRAM),
+            TileHalf::Sprites => (OBJ_VRAM, OBJ_VRAM + 2 * BLOCK_BYTES),
+        }
+    }
+}
+
+/// Blocks 0–3 and blocks 4–5, 32 tiles to a row. With 16 colours every tile
+/// uses `palette` (0–15 BG, 16–31 Sprites); with 256 colours the background
+/// blocks use the background palette and the sprite blocks the sprite
+/// palette. Colour 0 is the backdrop.
+pub fn render_tiles(snap: &GbaPpuViewerSnapshot, colours_256: bool, palette: u8) -> [RgbaImage; 2] {
+    let bytes = tile_bytes(colours_256);
+    let backdrop = backdrop(snap);
+    [TileHalf::Backgrounds, TileHalf::Sprites].map(|half| {
+        let (start, end) = half.range();
+        let tiles = (end - start) / bytes;
+        let mut image = RgbaImage::new(TILES_PER_ROW * 8, tiles / TILES_PER_ROW * 8);
+        let base = if colours_256 {
+            if half == TileHalf::Sprites { 256 } else { 0 }
+        } else {
+            palette as usize * 16
+        };
+        for tile in 0..tiles {
+            let (tx, ty) = (tile % TILES_PER_ROW * 8, tile / TILES_PER_ROW * 8);
+            for y in 0..8 {
+                for x in 0..8 {
+                    let index =
+                        tile_pixel(snap, start + tile * bytes, colours_256, x, y).unwrap_or(0);
+                    let rgba = if index == 0 {
+                        backdrop
+                    } else {
+                        colour_rgba(snap.pram16(base + index as usize))
+                    };
+                    image.put(tx + x, ty + y, rgba);
+                }
+            }
+        }
+        image
+    })
+}
+
+/// A tile under the mouse on the Tiles tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileRef {
+    /// For a background block, the number a map would use with that block
+    /// as its tile base; for a sprite block, the sprite tile number.
+    pub number: usize,
+    pub block: usize,
+    pub address: u32,
+}
+
+/// The tile at pixel (x, y) of a half of the Tiles picture.
+pub fn tile_at(colours_256: bool, half: TileHalf, x: usize, y: usize) -> Option<TileRef> {
+    let bytes = tile_bytes(colours_256);
+    let (start, end) = half.range();
+    if x >= TILES_PER_ROW * 8 {
+        return None;
+    }
+    let rel = ((y / 8) * TILES_PER_ROW + x / 8) * bytes;
+    let offset = start + rel;
+    if offset >= end {
+        return None;
+    }
+    let number = match half {
+        TileHalf::Backgrounds => (offset % BLOCK_BYTES) / bytes,
+        TileHalf::Sprites => rel / 32,
+    };
+    Some(TileRef {
+        number,
+        block: offset / BLOCK_BYTES,
+        address: 0x0600_0000 + offset as u32,
+    })
+}
+
+/// The Tiles tab's read-out line.
+pub fn format_tile_readout(tile: Option<TileRef>) -> String {
+    match tile {
+        Some(t) => format!(
+            "Tile {:03X} · block {} · {:08X}",
+            t.number, t.block, t.address
+        ),
+        None => "Point at a tile to read its address.".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +488,184 @@ mod tests {
         assert_eq!(snap.frame_on_screen(), 1);
         assert!(!snap.layer_on(0) && snap.layer_on(1) && !snap.layer_on(2) && snap.layer_on(3));
         assert!(!snap.obj_1d());
+    }
+}
+
+#[cfg(test)]
+mod tiles_tests {
+    use super::*;
+
+    /// A snapshot whose BG palette 2 colour 5 is red, sprite palette 1
+    /// colour 5 is green, and backdrop blue.
+    fn palette_snapshot() -> GbaPpuViewerSnapshot {
+        let mut snap = GbaPpuViewerSnapshot::default();
+        let mut set = |index: usize, colour: u16| {
+            snap.pram[index * 2..index * 2 + 2].copy_from_slice(&colour.to_le_bytes());
+        };
+        set(0, 0x7C00); // backdrop: blue
+        set(2 * 16 + 5, 0x001F); // BG 2 colour 5: red
+        set(5, 0x03E0); // BG 256-colour index 5: green
+        set(256 + 16 + 5, 0x7FFF); // Sprites 1 colour 5: white
+        set(256 + 5, 0x7FE0); // sprite 256-colour index 5: cyan
+        snap
+    }
+
+    fn pixel(image: &RgbaImage, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * image.width + x) * 4;
+        image.pixels[i..i + 4].try_into().unwrap()
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    const CYAN: [u8; 4] = [0, 255, 255, 255];
+
+    #[test]
+    fn tiles_16_colours_use_the_chosen_palette() {
+        let mut snap = palette_snapshot();
+        // Tile 0x1A of block 0, row 0: pixel 0 = 5, pixel 1 = 0 (4bpp, low nibble first).
+        snap.vram[0x340] = 0x05;
+        // First tile of block 4, pixel 0 = 5.
+        snap.vram[0x10000] = 0x05;
+
+        let [bg, obj] = render_tiles(&snap, false, 2);
+        assert_eq!((bg.width, bg.height), (256, 512));
+        assert_eq!((obj.width, obj.height), (256, 256));
+        // Tile 0x1A sits at column 26 of row 0.
+        assert_eq!(pixel(&bg, 26 * 8, 0), RED);
+        assert_eq!(pixel(&bg, 26 * 8 + 1, 0), BLUE, "colour 0 is the backdrop");
+        assert_eq!(pixel(&obj, 0, 0), RED, "one palette for the whole picture");
+
+        let [_, obj] = render_tiles(&snap, false, 16 + 1);
+        assert_eq!(pixel(&obj, 0, 0), WHITE, "Sprites 1");
+    }
+
+    #[test]
+    fn tiles_256_colours_use_each_halfs_full_palette() {
+        let mut snap = palette_snapshot();
+        // 8bpp tile 1 of block 0 (offset 64), pixel (1, 0) = 5.
+        snap.vram[64 + 1] = 5;
+        snap.vram[0x10000] = 5;
+
+        let [bg, obj] = render_tiles(&snap, true, 2);
+        assert_eq!((bg.width, bg.height), (256, 256));
+        assert_eq!((obj.width, obj.height), (256, 128));
+        assert_eq!(pixel(&bg, 9, 0), GREEN);
+        assert_eq!(pixel(&bg, 8, 0), BLUE);
+        assert_eq!(
+            pixel(&obj, 0, 0),
+            CYAN,
+            "sprite tiles use the sprite palette"
+        );
+    }
+
+    #[test]
+    fn tile_at_reads_number_block_and_address() {
+        use TileHalf::*;
+        let at = |c256, half, x, y| tile_at(c256, half, x, y);
+        assert_eq!(
+            at(false, Backgrounds, 26 * 8 + 3, 5),
+            Some(TileRef {
+                number: 0x1A,
+                block: 0,
+                address: 0x0600_0340
+            })
+        );
+        // Row 16 of the left picture starts block 1.
+        assert_eq!(
+            at(false, Backgrounds, 8, 16 * 8),
+            Some(TileRef {
+                number: 1,
+                block: 1,
+                address: 0x0600_4020
+            })
+        );
+        // Sprite tiles are numbered from 06010000 in 32-byte units across both blocks.
+        assert_eq!(
+            at(false, Sprites, 0, 16 * 8),
+            Some(TileRef {
+                number: 0x200,
+                block: 5,
+                address: 0x0601_4000
+            })
+        );
+        // 256 colours: background numbers count 64-byte tiles, sprite numbers stay 32-byte.
+        assert_eq!(
+            at(true, Backgrounds, 8, 0),
+            Some(TileRef {
+                number: 1,
+                block: 0,
+                address: 0x0600_0040
+            })
+        );
+        assert_eq!(
+            at(true, Sprites, 8, 0),
+            Some(TileRef {
+                number: 2,
+                block: 4,
+                address: 0x0601_0040
+            })
+        );
+        assert_eq!(at(false, Backgrounds, 256, 0), None);
+        assert_eq!(at(false, Sprites, 0, 256), None);
+        assert_eq!(at(true, Backgrounds, 0, 256), None);
+    }
+
+    #[test]
+    fn tile_readout_words() {
+        assert_eq!(
+            format_tile_readout(Some(TileRef {
+                number: 0x1A,
+                block: 0,
+                address: 0x0600_0340
+            })),
+            "Tile 01A · block 0 · 06000340"
+        );
+        assert_eq!(
+            format_tile_readout(None),
+            "Point at a tile to read its address."
+        );
+    }
+
+    #[test]
+    fn palette_names_and_steps() {
+        assert_eq!(palette_name(0), "BG 0");
+        assert_eq!(palette_name(15), "BG 15");
+        assert_eq!(palette_name(16), "Sprites 0");
+        assert_eq!(palette_name(31), "Sprites 15");
+        let mut state = GbaPpuViewerState::default();
+        state.step_palette(-1);
+        assert_eq!(state.palette, 31, "◀ from BG 0 wraps to Sprites 15");
+        state.step_palette(1);
+        assert_eq!(state.palette, 0);
+        for _ in 0..16 {
+            state.step_palette(1);
+        }
+        assert_eq!(palette_name(state.palette), "Sprites 0");
+    }
+
+    #[test]
+    fn a_fresh_viewer_opens_on_the_agreed_defaults() {
+        let mut state = GbaPpuViewerState::default();
+        assert!(!state.is_visible());
+        assert_eq!(state.tab, Tab::Tiles);
+        assert_eq!(state.layer, 0);
+        assert_eq!(state.frame, 0);
+        assert_eq!(state.picked_sprite, 0);
+        assert!(!state.colours_256);
+        assert_eq!(palette_name(state.palette), "BG 0");
+        state.toggle();
+        assert!(state.is_visible());
+        state.toggle();
+        assert!(!state.is_visible());
+    }
+
+    #[test]
+    fn tab_names_in_order() {
+        assert_eq!(
+            Tab::ALL.map(Tab::name),
+            ["Tiles", "Backgrounds", "Sprites", "Palettes"]
+        );
     }
 }
