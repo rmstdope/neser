@@ -156,6 +156,28 @@ test.describe("The top bar in a narrow window", () => {
         await expectWords(page);
     });
 
+    test("Given a window between 760 and 800 px, then the NESER word is hidden while the N mark, the file name and the buttons' words stay", async ({ page }) => {
+        await page.setViewportSize({ width: 790, height: 700 });
+        await runGame(page);
+
+        await expect(page.locator(".neser-logo-word")).toBeHidden();
+        await expect(page.locator(".neser-logo-mark")).toBeVisible();
+        await expect(page.locator("#game-file")).toBeVisible();
+        await expectWords(page);
+    });
+
+    test("Given a running game, when the window is resized across 800 px, then the NESER word switches at once, both ways", async ({ page }) => {
+        await page.setViewportSize({ width: 810, height: 700 });
+        await runGame(page);
+        await expect(page.locator(".neser-logo-word")).toBeVisible();
+
+        await page.setViewportSize({ width: 790, height: 700 });
+        await expect(page.locator(".neser-logo-word")).toBeHidden();
+
+        await page.setViewportSize({ width: 810, height: 700 });
+        await expect(page.locator(".neser-logo-word")).toBeVisible();
+    });
+
     test("Given no game in a 500 px window, then the buttons are icons on screen and Record is greyed with its reason", async ({ page }) => {
         await page.setViewportSize({ width: 500, height: 700 });
         await openApp(page);

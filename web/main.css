@@ -891,6 +891,14 @@ body.handheld .app-topbar {
   }
 }
 
+/* The NESER word has its own switch (nr-mykq): below about 800 px only the N mark shows, by window
+   width alone, so the words and full chips fit between 760 and 800 px. */
+@media (max-width: 800px) {
+  body:not(.handheld) .neser-logo-word {
+    display: none;
+  }
+}
+
 :root {
   /* The widest short counter ("144 fps") in the badge's type, with its padding. */
   --fps-short-width: 4.5rem;
