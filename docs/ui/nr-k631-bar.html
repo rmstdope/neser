@@ -1,0 +1,148 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which game controls do we put under the picture while the debugger is beside it? · The debugger widens with a wide browser window</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.win{background:#0f1620;color:#dbe6f3;font:12px system-ui;border:1px solid #2a3646;border-radius:8px;overflow:hidden}
+.top{padding:6px 10px;background:#162130;border-bottom:1px solid #2a3646}
+.main{display:flex;gap:1.2%;padding:10px;align-items:flex-start}
+.gamecol{flex:none;display:flex;flex-direction:column;gap:6px}
+.pic{aspect-ratio:3/2;background:repeating-linear-gradient(45deg,#2d4f7a 0 6px,#264365 6px 12px);display:flex;align-items:center;justify-content:center;text-align:center;border-radius:4px}
+.bar{display:flex;flex-wrap:wrap;gap:3px;align-items:center;justify-content:center;background:#121c28;border:1px solid #2a3646;border-radius:6px;padding:4px}
+.bar.one{flex-wrap:nowrap}
+.b{border:1px solid #33465c;border-radius:4px;padding:2px 5px;white-space:nowrap;font-size:11px}
+.sep{width:1px;height:16px;background:#33465c}
+.dbg{flex:1;min-width:0;background:#121c28;border:1px solid #2a3646;border-radius:6px;padding:6px;min-height:220px}
+.dh{font-weight:600;margin-bottom:6px;display:flex;gap:6px;align-items:center}
+.dbtn{font-weight:400;border:1px solid #33465c;border-radius:4px;padding:1px 5px;font-size:10px}
+.cols{display:flex;gap:6px}.lc{flex:0 0 40%;min-width:0}.rc{flex:1;min-width:0}
+.pt{color:#8fb3ff;font-size:11px;margin:4px 0 2px}
+.lines{font:9px ui-monospace,monospace;background:#0b1118;padding:4px;border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:clip}
+.gap{flex:none;align-self:stretch;border:2px dashed #e06c6c;border-radius:6px;color:#e06c6c;display:flex;align-items:center;justify-content:center;text-align:center;font-size:11px}
+.note{max-width:940px;font:13px system-ui;color:inherit;margin:10px 2px}
+.win{width:940px}@media (max-width:1000px){.win{zoom:.33}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">The debugger widens with a wide browser window</div>
+<h1 class="ux-heading">Which game controls do we put under the picture while the debugger is beside it?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="false" tabindex="-1">A — The bar wraps</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="true" tabindex="0">B — Icons only<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — The bar keeps its width</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A — The bar wraps</h2>
+<p class="ux-cost">Two rows of buttons under the picture (three for a Game Boy game in a smaller window).</p>
+</div>
+<div class="ux-draw">
+<div class="win"><div class="top">NESER &nbsp;·&nbsp; Window about 1700 px wide</div>
+<div class="main"><div class="gamecol" style="width:45%"><div class="pic" style="width:100.0%">Game picture<br><small>~760 px</small></div><div class="bar "><span class="b">▶ Pause</span><span class="b">↻ Reset</span><span class="b">▾</span><span class="sep"></span><span class="b">💾 Save</span><span class="b">📂 Load</span><span class="sep"></span><span class="b">⏏ Eject</span><span class="sep"></span><span class="b">−</span><span class="b">3×</span><span class="b">+</span><span class="b">◐ Filter</span><span class="b">🔊 ━━━</span><span class="b">⛶</span></div></div><div class="dbg"><div class="dh">Debugger <span class="dbtn">Step</span><span class="dbtn">Run</span><span class="dbtn">PPU Viewer</span></div>
+<div class="cols"><div class="lc"><div class="pt">Disassembly</div><div class="lines">08000F2C  E3A00301  mov r0, #0x4000000<br>08000F30  E5901000  ldr r1, [r0]<br>08000F34  E3510000  cmp r1, #0x0<br>08000F38  1AFFFFFB  bne 0x08000F2C</div><div class="pt">CPU Trace</div><div class="lines">08000F2C mov r0, #0x4000000<br>08000F30 ldr r1, [r0]</div></div>
+<div class="rc"><div class="pt">Registers</div><div class="lines">r0 04000000 r1 00000000 r2 03007F00<br>cpsr 6000001F</div><div class="pt">Memory</div><div class="lines">03000000 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF ."3DUfw........</div></div></div></div></div></div><p class="note">The bar keeps its words and wraps onto a second row under the picture (a third for a Game Boy game in a 1280 px window). The debugger starts right beside the picture.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B">
+<div class="ux-intro">
+<h2 class="ux-name">B — Icons only<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Pause, Reset, Save, Load and Eject lose their words; you read the icon or hover for the tip.</p>
+<p class="ux-why">Recommended: The bar already does exactly this in a narrow window, so it is a look players know, and it keeps one row and no gap.</p>
+</div>
+<div class="ux-draw">
+<div class="win"><div class="top">NESER &nbsp;·&nbsp; Window about 1700 px wide</div>
+<div class="main"><div class="gamecol" style="width:45%"><div class="pic" style="width:100.0%">Game picture<br><small>~760 px</small></div><div class="bar one"><span class="b">▶</span><span class="b">↻</span><span class="b">▾</span><span class="sep"></span><span class="b">💾</span><span class="b">📂</span><span class="sep"></span><span class="b">⏏</span><span class="sep"></span><span class="b">−</span><span class="b">3×</span><span class="b">+</span><span class="b">◐ Filter</span><span class="b">🔊 ━━━</span><span class="b">⛶</span></div></div><div class="dbg"><div class="dh">Debugger <span class="dbtn">Step</span><span class="dbtn">Run</span><span class="dbtn">PPU Viewer</span></div>
+<div class="cols"><div class="lc"><div class="pt">Disassembly</div><div class="lines">08000F2C  E3A00301  mov r0, #0x4000000<br>08000F30  E5901000  ldr r1, [r0]<br>08000F34  E3510000  cmp r1, #0x0<br>08000F38  1AFFFFFB  bne 0x08000F2C</div><div class="pt">CPU Trace</div><div class="lines">08000F2C mov r0, #0x4000000<br>08000F30 ldr r1, [r0]</div></div>
+<div class="rc"><div class="pt">Registers</div><div class="lines">r0 04000000 r1 00000000 r2 03007F00<br>cpsr 6000001F</div><div class="pt">Memory</div><div class="lines">03000000 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF ."3DUfw........</div></div></div></div></div></div><p class="note">Pause, Reset, Save, Load and Eject show only their icons, as the bar already does in a narrow window; each keeps its hover tip. One row, right under the picture. Filter and Colors keep their words. A Game Boy game in a 1280 px window may still wrap, since its picture is smaller.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — The bar keeps its width</h2>
+<p class="ux-cost">An empty strip beside the picture comes back, and the debugger gets ~310 px less.</p>
+</div>
+<div class="ux-draw">
+<div class="win"><div class="top">NESER &nbsp;·&nbsp; Window about 1700 px wide</div>
+<div class="main"><div class="gamecol" style="width:63%"><div style="display:flex;gap:1%"><div class="pic" style="width:71%">Game picture<br><small>~760 px</small></div><div class="gap" style="width:28%">empty<br>~310 px</div></div><div class="bar one"><span class="b">▶ Pause</span><span class="b">↻ Reset</span><span class="b">▾</span><span class="sep"></span><span class="b">💾 Save</span><span class="b">📂 Load</span><span class="sep"></span><span class="b">⏏ Eject</span><span class="sep"></span><span class="b">−</span><span class="b">3×</span><span class="b">+</span><span class="b">◐ Filter</span><span class="b">🔊 ━━━</span><span class="b">⛶</span></div></div><div class="dbg"><div class="dh">Debugger <span class="dbtn">Step</span><span class="dbtn">Run</span><span class="dbtn">PPU Viewer</span></div>
+<div class="cols"><div class="lc"><div class="pt">Disassembly</div><div class="lines">08000F2C  E3A00301  mov r0, #0x4000000<br>08000F30  E5901000  ldr r1, [r0]<br>08000F34  E3510000  cmp r1, #0x0<br>08000F38  1AFFFFFB  bne 0x08000F2C</div><div class="pt">CPU Trace</div><div class="lines">08000F2C mov r0, #0x4000000<br>08000F30 ldr r1, [r0]</div></div>
+<div class="rc"><div class="pt">Registers</div><div class="lines">r0 04000000 r1 00000000 r2 03007F00<br>cpsr 6000001F</div><div class="pt">Memory</div><div class="lines">03000000 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF ."3DUfw........</div></div></div></div></div></div><p class="note">The bar keeps one row with its words, about 1070 px wide. The debugger starts beside the bar, so an empty strip stays beside the picture, and the debugger is about 310 px narrower than in A or B.</p>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
