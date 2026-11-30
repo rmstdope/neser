@@ -2603,6 +2603,9 @@ function hideDebuggerPanel() {
     if (debuggerPanel) {
         debuggerPanel.classList.add("hidden");
     }
+    // A hidden panel shows no stop, so a breakpoint the game reaches again within the very next
+    // frame (before a frame ever sees it running) still brings the panel back.
+    gbDebuggerDrawnStopped = false;
     // Closing the debugger closes the Game Boy PPU viewer with it.
     gbPpuViewerOpen = false;
     updateZoomButtonState();
