@@ -13,9 +13,9 @@ verdict, the report written onto the bead before asking, *The navigator's window
 adds: choosing the witness, batching, a private origin, loading ROMs by script, reading the
 emulator's state, the desktop, human checks, and exploration.
 
-Every question below is the verifier's three-action sandwich: `asking --bead <id> --phase verify`,
-the question, then `working --bead <id> --phase verify` before anything else. In a batch, `--bead`
-is the first bead of the batch.
+Every question follows the verifier's state contract (*Telling the fleet view what you are doing*):
+the question tool's hook writes `asking` and `working` for you, and only a prose question or a
+"say when" wait takes the three actions. In a batch, `--bead` is the first bead of the batch.
 
 ## Choose the witness
 
@@ -50,7 +50,9 @@ share it. After the candidate lists and the epic sweeps, group the ordinary cand
 - **At most four beads per batch**, because the verdict call asks one question per bead.
 
 Say each batch and its reason in one line before launching ("batch A: nr-abc, nr-def, both SNES
-save states, one run at `<short sha>`"). Then per batch: prepare each bead (verify-bead's
+save states, one run at `<short sha>`"). One `prepare-worktree` and its one sha cover the whole
+batch: never reset or rebuild the tree between its beads, and never under a running server. Then
+per batch: clear the private origin's storage (below), prepare each bead (verify-bead's
 *Prepare*, one checklist per bead), launch once, walk the beads in the cheapest order keeping one
 evidence log per bead (a shared screenshot is named in both logs), make **one** human hand-off,
 explore once, write **one report per bead**, and ask the batch's verdicts in **one** call. Each bead
@@ -71,13 +73,22 @@ origin of your own instead:
    `NESER_WEB_PORT=<port> pnpm start` (the conf's comment names `NESER_WEB_PORT` as the override).
    A build that fails is a finding at that sha, not a reason to try another command.
 3. Open `http://localhost:<port>/` in a tab of your own (verify-bead's *The navigator's window*).
-   Before the first bead, give the origin a known empty state; it is yours, so clearing it is safe:
+   Before each batch, give the origin a known empty state; it is yours, so clearing it is safe.
+   The app holds its databases open, so the deletes finish only once the page has gone: clear,
+   reload, then confirm.
 
    ```js
-   localStorage.clear(); sessionStorage.clear();
-   for (const db of await indexedDB.databases()) indexedDB.deleteDatabase(db.name);
-   location.reload();
+   { localStorage.clear(); sessionStorage.clear();
+     for (const db of await indexedDB.databases()) indexedDB.deleteDatabase(db.name);
+     location.reload(); }
    ```
+
+   ```js
+   ({ dbs: (await indexedDB.databases()).map((d) => d.name), keys: localStorage.length })
+   ```
+
+   Both must come back empty (the app may recreate a database at start-up; an empty one is fine,
+   one holding records is not: run the clear again).
 
    A bead about state that carries between visits (recent games, saves, settings, firmware) builds
    that state on this origin during the look. Name the port in the report: "verified on
@@ -85,11 +96,13 @@ origin of your own instead:
 
 **A file server for everything else.** The bundled library serves only the NES test ROMs
 (`web/roms` links `roms/nes/automated_tests` and `manual_tests`). For Game Boy, GBA and SNES test
-ROMs, SNES firmware, a mockup under `docs/ui/`, or a headless capture, start this skill's read-only
-CORS server on the first free port from **8095 to 8099**:
+ROMs, a mockup under `docs/ui/`, a headless capture, or a file the navigator pointed you to,
+start the read-only CORS server `scripts/serve_cors.py` on the first free port from **8095 to 8099**, from the
+verification tree (the main checkout may be on another branch):
 
 ```bash
-python3 -I .claude/skills/verify-neser/serve_files.py <fport> <directory>   # e.g. .../psylocke/roms
+cd .cerebro/worktrees/psylocke
+python3 -I scripts/serve_cors.py <fport> <directory>   # e.g. roms/gb/automated_tests
 ```
 
 Serve the narrowest directory that holds what you need, and stop only the servers you started.
@@ -104,27 +117,39 @@ Clicking `#library-choose` or the file input opens a native picker you cannot dr
   or a pick would. The file name's extension chooses the console, so keep it.
 
   ```js
-  const url = "http://localhost:<fport>/<path/to/rom.gb>";
-  const file = new File([await (await fetch(url)).arrayBuffer()], url.split("/").pop());
-  const dt = new DataTransfer(); dt.items.add(file);
-  const input = document.getElementById("rom"); input.files = dt.files;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+  { const url = "http://localhost:<fport>/<path/to/rom.gb>";
+    const file = new File([await (await fetch(url)).arrayBuffer()], url.split("/").pop());
+    const dt = new DataTransfer(); dt.items.add(file);
+    const input = document.getElementById("rom"); input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true })); }
   ```
+
+  Every snippet here is wrapped in a block so it can run again in the same page.
 
   The same works for any other file input the bead touches (SNES firmware in Settings, a recorded
   run in Record): find its id with `read_page` or `find`, then set and dispatch as above.
 
-- **A commercial game** the bead names is not in the repository. Ask the navigator for its path on
-  this machine (question tool, free text), then serve its folder. Never download a ROM.
+- **A commercial game, or SNES coprocessor firmware** (`dsp1b.rom` and the like), is not in the
+  repository. Ask the navigator for its path on this machine (question tool, free text), then
+  serve its folder. Never download a ROM or firmware.
 
 For a GBA ROM whose bead is not about the boot, set `window.__neserSkipGbaBiosIntro = true` before
-loading to skip the BIOS intro, and say so in the log.
+loading to skip the BIOS intro. Players always get the intro (the flag exists for the integration
+tests), so log that you skipped it and that the intro went unseen.
 
 **Give the mouse back at once.** Loading a game, and clicking the canvas, asks for pointer lock on
 `#screen`, which in the navigator's own Chrome can capture *their* mouse. Press Escape right after
 every load and every canvas click, and confirm `document.pointerLockElement === null`. Only a bead
 about the Zapper, Super Scope or SNES mouse keeps the lock, briefly, and releases it before you move
-on. To send game input, focus the canvas with `document.getElementById("screen").focus()` and press
+on.
+
+**The rest of the navigator's browser.** Mute the game (`#mute`) right after the first load, so it
+does not play through their speakers, and unmute only for a sound check you hand them. Go
+fullscreen (the button, Ctrl+F) only in a window that is yours: it takes over the whole window. A
+look that exports something (a recording, a save) downloads into their Downloads folder; note each
+file's name and delete it when the look is over.
+
+To send game input, focus the canvas with `document.getElementById("screen").focus()` and press
 keys through the Chrome integration; the bindings for each console are in the app's own *Keys and
 controls* panel (`H`), which is the source to read, not this file.
 
@@ -133,26 +158,31 @@ controls* panel (`H`), which is the source to read, not this file.
 The page reports its own state; poll it with the JavaScript tool instead of guessing from timing:
 
 ```js
-const $ = (id) => document.getElementById(id);
-({ state: $("emulation-controls").dataset.emulationState,          // idle | running | paused
-   game: $("game-name").textContent, system: $("game-system").textContent,
-   status: $("status").textContent,
-   error: $("game-error").hidden ? null : $("game-error-text").textContent,
-   pointerLocked: document.pointerLockElement !== null })
+{ const $ = (id) => document.getElementById(id);
+  ({ state: $("emulation-controls").dataset.emulationState,          // idle | running | paused
+     game: $("game-name").textContent, system: $("game-system").textContent,
+     status: $("status").textContent,
+     error: $("game-error").hidden ? null : $("game-error-text").textContent,
+     pointerLocked: document.pointerLockElement !== null }) }
 ```
 
 Test ROMs print their verdict on screen after a few seconds (blargg's "Passed", a failing test's
-number, an acid test's face). Wait with `await new Promise(r => setTimeout(r, 3000))` and screenshot
-once the screen settles; to tell whether it has settled, compare two hashes of
-`$("screen").toDataURL()` a second apart. The hash only says when to look; the **screenshot** is
-the evidence, as verify-bead says.
+number, an acid test's face). Wait with `await new Promise(r => setTimeout(r, 3000))`, screenshot,
+and screenshot again a few seconds later; the result has settled when two screenshots agree. The
+canvas is WebGL without a preserved drawing buffer, so reading it from script
+(`toDataURL`, `getImageData`) returns a blank frame: always look through screenshots. The
+**screenshot** is the evidence, as verify-bead says.
 
 **A regression sweep for core beads.** When a bead changes a core, also run the bead's ROM's
-siblings in the same suite folder (the rest of `blargg_ppu_tests`, the other `mts` acceptance
-ROMs) and screenshot each result. For a sibling that fails, find out whether it failed before:
-`git worktree add --detach <scratchpad>/parent <bead's commit>^`, a headless capture there (below),
-then `git worktree remove` it. Failing now and passing at the parent is a regression this bead
-caused; failing at both is a follow-up.
+siblings in the same suite folder (for instance the rest of
+`roms/nes/automated_tests/blargg_ppu_tests_2005.09.15b`, or the other acceptance ROMs in
+`roms/gb/automated_tests/mts-20240926-1737-443f6e1`) and screenshot each result. For a sibling that
+fails, find out whether it failed before: `git worktree add --detach <scratchpad>/parent <bead's
+commit>^`, then a headless capture there (below) of the ROM by its path in the psylocke tree, so
+the parent needs no submodules. Its cold release build takes minutes; sharing the psylocke tree's
+`CARGO_TARGET_DIR=.cerebro/worktrees/psylocke/target` avoids most of it. `git worktree remove` it
+afterwards. Failing now and passing at the parent is a regression this bead caused; failing at both
+is a follow-up.
 
 ## The desktop
 
@@ -196,8 +226,8 @@ On top of verify-bead's *Look*, check what the acceptance touches:
 These go to the navigator, prepared so their part takes a minute:
 
 - **Sound**: music, effects and their timing; that the audio is clean, not crackling or out of
-  step. You can show that the game runs at speed (`#fps-counter`, if the bead enables it); only
-  they can hear it.
+  step. You can show that the game runs at speed (`#fps-counter` in the top bar); only they can
+  hear it.
 - **Feel**: input latency, a real gamepad, touch controls on a real phone, whether an animation or
   layout feels right, whether wording reads well.
 - **The desktop window**, when no computer-use tool exists.
@@ -205,11 +235,11 @@ These go to the navigator, prepared so their part takes a minute:
 - **Anything you could not reach.**
 
 Once per batch, after your own checks: leave the game **in the exact state** to judge, in a tab or
-window you name, sound unmuted where sound is judged. Write `asking`, then ask in one call, one
+window you name, unmuted only where sound is judged. Ask in one call of the question tool, one
 question per check (at most four per call), each giving the URL or window, what is on screen now,
 what to judge in player terms quoting the acceptance or `## Outcome`, and a few steps to try.
 Options: **Good**, **Concern** (works, worth a follow-up), **Fail** (does not meet what was agreed).
-Write `working` the instant they answer and copy each answer into the bead's log verbatim,
+Copy each answer into the bead's log verbatim,
 attributed to the navigator. An unanswered check is a gap, not a pass.
 
 ## Explore near the change
@@ -245,5 +275,5 @@ and follow-ups in as few calls of four as fit. Record only what they answered.
 
 Clear the private origin's storage (the snippet above), close your tabs and any window you opened,
 switch off device emulation, release the pointer, and stop every process you started (the web
-server, the file servers, a desktop run), and only those. Delete scratch configs and captures that
-are not named in a report.
+server, the file servers, a desktop run), and only those. Delete the files the look downloaded,
+and scratch configs and captures that are not named in a report.

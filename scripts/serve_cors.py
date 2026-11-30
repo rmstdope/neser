@@ -1,9 +1,10 @@
 """Serve one directory read-only on 127.0.0.1 with CORS, so a NESER page on another port can fetch from it.
 
-Used by the verify-neser skill to hand the web frontend ROMs, firmware, mockups and headless
-captures that the bundled library does not serve. Stop it with Ctrl-C or by killing its pid.
+Used by the verify-neser skill (.claude/skills/verify-neser) to hand the web frontend the ROMs,
+firmware, mockups and headless captures that the bundled library does not serve (nr-yh9y). Stop it
+with Ctrl-C or by killing its pid.
 
-    python3 -I .claude/skills/verify-neser/serve_files.py <port> <directory>
+    python3 -I scripts/serve_cors.py <port> <directory>
 """
 
 import functools
@@ -27,7 +28,7 @@ class CorsHandler(http.server.SimpleHTTPRequestHandler):
 
 def main() -> None:
     if len(sys.argv) != 3:
-        sys.exit("usage: serve_files.py <port> <directory>")
+        sys.exit("usage: serve_cors.py <port> <directory>")
     port, directory = int(sys.argv[1]), sys.argv[2]
     handler = functools.partial(CorsHandler, directory=directory)
     with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
