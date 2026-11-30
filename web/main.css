@@ -813,6 +813,13 @@ body.handheld .app-topbar {
     font-size: 0;
     gap: 0;
   }
+
+  /* Play together's long hint opens to the right, or it would run past the window's left edge. */
+  .app-topbar #netplay-open[data-tip]:hover::after,
+  .app-topbar #netplay-open[data-tip]:focus-visible::after {
+    left: 0;
+    right: auto;
+  }
 }
 
 /* ── Settings: a sheet from the right ────────────────────── */

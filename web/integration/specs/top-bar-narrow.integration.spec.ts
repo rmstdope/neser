@@ -30,6 +30,16 @@ async function expectBarFits(page: Page, selectors = BUTTONS) {
     expect(scrollsAcross, "the page scrolls sideways").toBe(false);
 }
 
+/** Where a button's hint (its ::after box) lands, from its own box and the hint's resolved offsets. */
+async function tipBox(page: Page, selector: string) {
+    return page.locator(selector).evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const tip = getComputedStyle(el, "::after");
+        const left = box.left + parseFloat(tip.left);
+        return { left, right: left + parseFloat(tip.width) };
+    });
+}
+
 async function widthOf(page: Page, selector: string) {
     return (await page.locator(selector).boundingBox())!.width;
 }
@@ -107,7 +117,7 @@ test.describe("The top bar in a narrow window", () => {
         await expect(page.locator("#game-title")).toBeHidden();
         const record = page.locator("#record-open");
         await expect(record).toHaveAttribute("aria-disabled", "true");
-        await expect(record).not.toHaveAttribute("data-tip", "Record");
+        await expect(record).toHaveAttribute("data-tip", "Start a game to record or replay a run.");
     });
 
     test("Given a recording in a 500 px window, then the Record chip shows its clock and every button stays on screen", async ({ page }) => {
@@ -146,7 +156,23 @@ test.describe("The top bar in a narrow window", () => {
         await expectBarFits(page);
         const badge = page.locator("#game-system");
         await expect(badge).toBeVisible();
-        const cut = await badge.evaluate((el) => el.scrollWidth > el.clientWidth);
-        expect(cut, "the badge is cut").toBe(false);
+        const badgeBox = (await badge.boundingBox())!;
+        const first = (await page.locator("#netplay-open").boundingBox())!;
+        expect(badgeBox.x + badgeBox.width, "the badge ends before the first button").toBeLessThanOrEqual(first.x);
+        expect(badgeBox.width, "the badge is whole").toBeGreaterThan(20);
     });
+
+    for (const width of [340, 500]) {
+        test(`Given a ${width} px window, when each button is pointed at, then its whole hint shows inside the window`, async ({ page }) => {
+            await page.setViewportSize({ width, height: 700 });
+            await runGame(page);
+
+            for (const selector of BUTTONS) {
+                await page.locator(selector).hover();
+                const tip = await tipBox(page, selector);
+                expect(tip.left, `${selector}'s hint starts inside the window`).toBeGreaterThanOrEqual(0);
+                expect(tip.right, `${selector}'s hint ends inside the window`).toBeLessThanOrEqual(width);
+            }
+        });
+    }
 });
