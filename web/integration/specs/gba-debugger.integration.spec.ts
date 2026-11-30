@@ -81,10 +81,11 @@ test.describe("The debugger with a GBA game", () => {
             };
             return {
                 cells: [...column.querySelectorAll(".gba-dbg-reg-cell")].filter((el) => !shown(el)).map((el) => el.textContent),
+                lines: [...column.querySelectorAll(".gba-dbg-reg-line")].filter((el) => !shown(el)).map((el) => el.textContent),
                 banked: [...column.querySelectorAll(".gba-dbg-banked")].filter((el) => !shown(el)).map((el) => el.textContent)
             };
         });
-        expect(cut).toEqual({ cells: [], banked: [] });
+        expect(cut).toEqual({ cells: [], lines: [], banked: [] });
     });
 
     test("Given an 880-px window, where the debugger docks full width under the picture, then the registers keep four to a row, r0 to r3 across (nr-ljut)", async ({ page }) => {
