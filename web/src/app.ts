@@ -2020,11 +2020,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
         emulator!.inst.load_rom(romBytes, romName);
         restoreGbDebugger(romName);
-        const gba = gbaCore();
-        if (gba && debuggerPanel) {
-            gbaDebugger = new GbaDebuggerView(debuggerPanel, gba, romName, browserStorage(), debuggerClose);
-            gbaDebugger.restore();
-        }
+        attachGbaDebugger(romName);
         gbaPipeline.restartHistory();
         filterUntouched = false;
         superScopeSession = createSuperScopeSession();
@@ -2633,6 +2629,15 @@ function debuggerHoldsGame(): boolean {
     return !!debuggerCore()?.is_debugger_open() || ((!!gbCore() || !!gbaDebugger) && debuggerPanelShown());
 }
 
+/** A GBA game just loaded gets its debugger panel, with the breakpoints and watches kept for it. */
+function attachGbaDebugger(romName: string) {
+    const gba = gbaCore();
+    gbaDebugger = gba && debuggerPanel
+        ? new GbaDebuggerView(debuggerPanel, gba, romName, browserStorage(), debuggerClose)
+        : null;
+    gbaDebugger?.restore();
+}
+
 /** Leaving the game, or sharing it: its debugger closes and the core lets the game run. */
 function closeDebuggerForGame() {
     const core = debuggerCore();
@@ -2690,8 +2695,10 @@ function gbaDebuggerStep(step: (gba: WasmGba) => void): boolean {
     const gba = gbaCore();
     if (!gba || !gbaDebugger) return false;
     if (!gba.is_debugger_open()) {
+        // Mid step over or run-to the panel is up but the game runs: the keys wait, as its buttons do.
+        if (debuggerPanelShown()) return true;
         gba.debugger_open();
-        if (!debuggerPanelShown()) gbaDebugger.opened();
+        gbaDebugger.opened();
     }
     step(gba);
     showDebuggerPanel();
@@ -5118,6 +5125,8 @@ async function restartGbaSession(status: string) {
     try {
         createEmulatorInstance("gba");
         emulator!.inst.load_rom(romBytes, romMetadata.name);
+        // Reset makes a new core: its debugger starts closed, with the game's kept breakpoints.
+        attachGbaDebugger(romMetadata.name);
         gbaPipeline.restartHistory();
         drainNesToasts(emulator?.inst ?? null, toastOverlay);
         frameLimiter.setTargetFps(emulator!.inst.frame_rate_hz());

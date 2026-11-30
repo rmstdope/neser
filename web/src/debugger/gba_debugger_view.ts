@@ -192,15 +192,19 @@ export class GbaDebuggerView {
             moved();
         }));
 
-        // Memory Watch
-        on("[data-gdbg-watch-addr]", "change", (el) => {
+        // Memory Watch. A row's address is kept as typed and acts on Enter, as the NES panel's
+        // does: acting when the box loses focus would redraw the panel under a button mid-click.
+        on("[data-gdbg-watch-addr]", "input", (el) => {
+            this.ui.watchRowInputs.set(index(el, "data-gdbg-watch-addr"), value(el));
+        });
+        on("[data-gdbg-watch-addr]", "keydown", (el, e) => {
+            if ((e as KeyboardEvent).key !== "Enter") return;
             const i = index(el, "data-gdbg-watch-addr");
             if (this.core.debugger_watch_update(i, value(el))) {
                 this.ui.watchRowInputs.delete(i);
                 this.ui.watchRowErrors.delete(i);
                 this.save();
             } else {
-                this.ui.watchRowInputs.set(i, value(el));
                 this.ui.watchRowErrors.add(i);
             }
             this.render();

@@ -209,15 +209,30 @@ describe("the GBA debugger view", () => {
         expect((panel.querySelector("#gdbg-watch-addr") as HTMLInputElement).value).toBe("x");
         expect(panel.querySelector(".gba-dbg-error")!.textContent).toBe("Invalid");
 
-        choose("[data-gdbg-watch-addr='0']", "q");
+        type("[data-gdbg-watch-addr='0']", "q");
+        enter("[data-gdbg-watch-addr='0']");
         expect((panel.querySelector("[data-gdbg-watch-addr='0']") as HTMLInputElement).value).toBe("q");
         expect(panel.querySelectorAll(".gba-dbg-error")).toHaveLength(2);
-        choose("[data-gdbg-watch-addr='0']", "3000004");
+        type("[data-gdbg-watch-addr='0']", "3000004");
+        enter("[data-gdbg-watch-addr='0']");
         expect(core.watches[0].address).toBe("3000004");
         choose("[data-gdbg-watch-size='0']", "16");
         expect(core.watches[0].size).toBe(16);
         click("[data-gdbg-watch-remove='0']");
         expect(core.watches).toEqual([]);
+    });
+
+    it("leaves a watch row's typed address alone until Enter, so a click elsewhere still lands", () => {
+        core.watches = [{ address: "03000000", size: 8, value: "= 00" }];
+        view.render();
+        const row = panel.querySelector("[data-gdbg-watch-addr='0']") as HTMLInputElement;
+        type("[data-gdbg-watch-addr='0']", "3000004");
+        row.dispatchEvent(new Event("change", { bubbles: true }));
+        expect(panel.querySelector("[data-gdbg-watch-addr='0']")).toBe(row);
+        expect(core.watches[0].address).toBe("03000000");
+        click("#gdbg-step-into");
+        expect(core.calls).toEqual(["step_into"]);
+        expect((panel.querySelector("[data-gdbg-watch-addr='0']") as HTMLInputElement).value).toBe("3000004");
     });
 
     it("keeps typing in the box it was in when the panel redraws", () => {
