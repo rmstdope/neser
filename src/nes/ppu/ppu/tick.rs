@@ -700,6 +700,8 @@ fn tick_pixel_output(ppu: &mut Ppu) {
                     }
                 }
             }
+
+            ppu.sprites.retire_slots_drawn_through(screen_x as u8);
         } else {
             // When rendering is disabled, if v points into palette space ($3F00-$3FFF),
             // output that palette entry; otherwise output universal backdrop ($3F00).

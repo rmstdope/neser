@@ -626,14 +626,29 @@ impl Sprites {
             // The sprite count comes from the last evaluation, so a line that skips
             // evaluation (rendering off) keeps that set, never an older one (nr-3jh). The
             // pattern bytes are handed over and the fetch buffer emptied: an output unit is
-            // loaded only by its 257-320 fetch and shifts out while it is drawn, so a slot
-            // whose fetch was skipped draws nothing on the next line (nr-9b0x; MesenCE #141).
+            // loaded only by its 257-320 fetch, so a slot whose fetch was skipped draws
+            // nothing on the next line (nr-9b0x; MesenCE #141). This is approximate for a
+            // slot a rendering pause cut off before it was drawn: the console keeps its
+            // part-shifted bits and a part-counted X, which NESER does not model.
             self.sprite_pattern_shift_lo = std::mem::take(&mut self.next_sprite_pattern_shift_lo);
             self.sprite_pattern_shift_hi = std::mem::take(&mut self.next_sprite_pattern_shift_hi);
             self.sprite_x_positions = self.next_sprite_x_positions;
             self.sprite_attributes = self.next_sprite_attributes;
             self.sprite_count = self.next_sprite_count;
             self.sprite_0_index = self.next_sprite_0_index;
+        }
+    }
+
+    /// An output unit shifts out as it is drawn: once the dot drawing screen x `screen_x`
+    /// has run with rendering on, any slot whose last pixel that was holds nothing more, so
+    /// a line that gets no new set (no dot-321 hand-over) does not draw it again (nr-9b0x).
+    /// A sprite at x 249 or more is not finished by the end of the line and keeps its bytes.
+    pub fn retire_slots_drawn_through(&mut self, screen_x: u8) {
+        for slot in 0..8 {
+            if self.sprite_x_positions[slot] as u16 + 7 == screen_x as u16 {
+                self.sprite_pattern_shift_lo[slot] = 0;
+                self.sprite_pattern_shift_hi[slot] = 0;
+            }
         }
     }
 
