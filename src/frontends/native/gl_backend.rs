@@ -945,23 +945,20 @@ impl GlBackend {
         } else {
             None
         };
+        // A waiting run-to draws the stop held from the last open frame; whatever is drawn is
+        // held again at the end of this render, moved rather than copied.
         let gb_debugger_snapshot = if show_debugger {
-            console.as_gameboy().map(|gb| {
-                let snapshot = gb.create_debugger_snapshot(&mut self.gb_debugger_view_state);
-                self.held_gb_debugger_snapshot = Some(snapshot.clone());
-                snapshot
-            })
+            console
+                .as_gameboy()
+                .map(|gb| gb.create_debugger_snapshot(&mut self.gb_debugger_view_state))
         } else if waiting && console.as_gameboy().is_some() {
-            self.held_gb_debugger_snapshot.clone()
+            self.held_gb_debugger_snapshot.take()
         } else {
             None
         };
         let gba_debugger_snapshot = match self.gba_debugger_snapshot.take() {
-            Some(snapshot) if show_debugger => {
-                self.held_gba_debugger_snapshot = Some(snapshot.clone());
-                Some(snapshot)
-            }
-            _ if waiting && console.as_gba().is_some() => self.held_gba_debugger_snapshot.clone(),
+            Some(snapshot) if show_debugger => Some(snapshot),
+            _ if waiting && console.as_gba().is_some() => self.held_gba_debugger_snapshot.take(),
             _ => None,
         };
         let gba_ppu_viewer_snapshot = self.gba_ppu_viewer_snapshot.take().filter(|_| window_up);
@@ -1200,6 +1197,12 @@ impl GlBackend {
 
         self.render_target.swap_buffers();
 
+        if gb_debugger_snapshot.is_some() {
+            self.held_gb_debugger_snapshot = gb_debugger_snapshot;
+        }
+        if gba_debugger_snapshot.is_some() {
+            self.held_gba_debugger_snapshot = gba_debugger_snapshot;
+        }
         action
     }
 

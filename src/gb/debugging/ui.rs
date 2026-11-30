@@ -7,7 +7,6 @@
 use super::GbDebuggerSnapshot;
 use super::breakpoint_input::parse_breakpoint_kind;
 use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList};
-#[cfg(feature = "native")]
 use crate::platform::debugging::run_to_wait::{RunToEvent, WaitCard, draw_wait_card};
 
 pub(crate) const DEBUGGER_OUTER_MARGIN: f32 = 10.0;
@@ -123,7 +122,6 @@ pub struct WatchlistUiState {
 }
 
 /// What the Run to button pressed this frame waits for (nr-8q1n).
-#[cfg(feature = "native")]
 pub fn run_to_event(action: &GbDebuggerUiAction) -> Option<RunToEvent> {
     if action.run_to_next_frame {
         Some(RunToEvent::NextFrame)
@@ -849,7 +847,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "native"))]
+#[cfg(test)]
 mod wait_card_tests {
     use super::*;
     use crate::platform::debugging::run_to_wait::wait_card_words;

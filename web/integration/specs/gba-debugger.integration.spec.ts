@@ -126,7 +126,7 @@ test.describe("The debugger with a GBA game", () => {
         await panel.locator("[data-gdbg-run='4']").click();
         await expect(card.locator(".dbg-wait-title")).toHaveText("Running to Timer…");
         await expect(card.locator("p").first()).toHaveText("The game runs on until the next Timer event or a breakpoint.");
-        await page.waitForTimeout(1000);
+        await page.waitForTimeout(600);
         await expect(card).toBeVisible();
 
         await panel.locator("#gdbg-continue").click();
@@ -136,5 +136,16 @@ test.describe("The debugger with a GBA game", () => {
         await expect(panel).toBeHidden();
         expect(consoleErrors).toEqual([]);
         expect(pageErrors).toEqual([]);
+    });
+    test("Given a Run to next frame, when it lands within half a second, then no waiting card ever shows over the new stop", async ({ page }) => {
+        await openApp(page);
+        const panel = await openGbaDebugger(page);
+        const frame = () => panel.textContent().then((text) => Number(/Frame: (\d+)/.exec(text ?? "")![1]));
+        const before = await frame();
+        await panel.locator("[data-gdbg-run='0']").click();
+        await expect.poll(frame).toBe(before + 1);
+        await page.waitForTimeout(700);
+        await expect(panel.locator(".dbg-wait-card")).toHaveCount(0);
+        await expect(panel.locator(".gba-dbg-below")).not.toHaveClass(/dbg-waiting/);
     });
 });
