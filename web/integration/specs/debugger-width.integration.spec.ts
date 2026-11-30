@@ -214,11 +214,13 @@ test.describe("The web debugger uses the width of a wide window (nr-k631)", () =
         });
     }
 
+    // Guards, not proof of the floor: NES and Game Boy Registers columns at 1280 px are far wider
+    // than their floor; only the GBA tests above fail without the scroll bar's 17 px.
     for (const [console_, open] of [
         ["an NES game", (page: Page) => openNes(page, 1280)],
         ["a Game Boy game", (page: Page) => openGb(page, 1280, "dmg-acid2.gb")],
     ] as const) {
-        test(`Given a 1280-px window, ${console_} and a classic scroll bar beside Registers, when the debugger opens, then no Registers line is cut`, async ({ page }) => {
+        test(`Given a 1280-px window, ${console_} and a classic scroll bar beside Registers, when the debugger opens, then no Registers line is cut, as before`, async ({ page }) => {
             const panel = await open(page);
             await page.addStyleTag({ content: ".debugger-regs-scroll { border-right: 17px solid transparent; }" });
 
