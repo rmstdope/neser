@@ -628,6 +628,86 @@ pub fn format_layer_info(snap: &GbaPpuViewerSnapshot, bg: usize) -> Option<Strin
     })
 }
 
+/// The yellow outline: the screen's four edges as line segments in the
+/// layer's map pixels. A text layer is the 240×160 screen at its scroll
+/// offset; a rotated/scaled layer or bitmap maps each screen pixel through
+/// PA–PD from the reference point (GBATek "LCD I/O BG Rotation/Scaling").
+/// Edges are cut where they cross the map's border; on a layer that wraps
+/// each piece is moved back onto the map, on one that doesn't the pieces
+/// off it are dropped. Empty where the mode has no such layer.
+pub fn screen_outline(snap: &GbaPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32); 2]> {
+    let Some(kind) = layer_kind(snap.mode(), bg) else {
+        return Vec::new();
+    };
+    let Some((w, h)) = layer_size(snap, bg) else {
+        return Vec::new();
+    };
+    let (origin, dx, dy, wraps) = match kind {
+        LayerKind::Text => {
+            let (x, y) = snap.bg_scroll[bg];
+            ((x as f32, y as f32), (1.0, 0.0), (0.0, 1.0), true)
+        }
+        LayerKind::Affine | LayerKind::Bitmap => {
+            let a = snap.bg_affine[bg - 2];
+            let f = |v: i32| v as f32 / 256.0;
+            let wraps = kind == LayerKind::Affine && BgControl::of(snap.bg_cnt[bg]).wraps;
+            (
+                (f(a.x), f(a.y)),
+                (f(a.pa as i32), f(a.pc as i32)),
+                (f(a.pb as i32), f(a.pd as i32)),
+                wraps,
+            )
+        }
+    };
+    let at = |sx: f32, sy: f32| {
+        (
+            origin.0 + dx.0 * sx + dy.0 * sy,
+            origin.1 + dx.1 * sx + dy.1 * sy,
+        )
+    };
+    let (sw, sh) = (SCREEN_W as f32, SCREEN_H as f32);
+    let corners = [at(0.0, 0.0), at(sw, 0.0), at(sw, sh), at(0.0, sh)];
+    let (w, h) = (w as f32, h as f32);
+    let mut segments = Vec::new();
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        let mut cuts = vec![0.0, 1.0];
+        for (from, to, size) in [(a.0, b.0, w), (a.1, b.1, h)] {
+            if from == to {
+                continue;
+            }
+            let (lo, hi) = (from.min(to), from.max(to));
+            let mut k = (lo / size).ceil();
+            while k * size <= hi {
+                let t = (k * size - from) / (to - from);
+                if t > 0.0 && t < 1.0 {
+                    cuts.push(t);
+                }
+                k += 1.0;
+            }
+        }
+        cuts.sort_by(f32::total_cmp);
+        let lerp = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        for pair in cuts.windows(2) {
+            let (p, q) = (lerp(pair[0]), lerp(pair[1]));
+            if (q.0 - p.0).abs() < 1e-4 && (q.1 - p.1).abs() < 1e-4 {
+                continue;
+            }
+            let mid = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+            if wraps {
+                let shift = ((mid.0 / w).floor() * w, (mid.1 / h).floor() * h);
+                segments.push([
+                    (p.0 - shift.0, p.1 - shift.1),
+                    (q.0 - shift.0, q.1 - shift.1),
+                ]);
+            } else if (0.0..=w).contains(&mid.0) && (0.0..=h).contains(&mid.1) {
+                segments.push([p, q]);
+            }
+        }
+    }
+    segments
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1065,5 +1145,138 @@ mod layer_tests {
         assert_eq!(format_frame_label(1, 1), "1 (on screen)");
         assert!(!has_frames(3) && has_frames(4) && has_frames(5) && !has_frames(0));
         assert_eq!(OUTLINE_CAPTION, "Yellow outline: the part on screen now.");
+    }
+}
+
+#[cfg(test)]
+mod outline_tests {
+    use super::*;
+
+    type Seg = [(f32, f32); 2];
+
+    fn close(a: Seg, b: Seg) -> bool {
+        a.iter()
+            .zip(b.iter())
+            .all(|(p, q)| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01)
+    }
+
+    fn has(segments: &[Seg], want: Seg) -> bool {
+        segments.iter().any(|s| close(*s, want))
+    }
+
+    fn mode0_bg0(hofs: u16, vofs: u16) -> GbaPpuViewerSnapshot {
+        let mut snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0100,
+            ..Default::default()
+        };
+        snap.bg_scroll[0] = (hofs, vofs);
+        snap
+    }
+
+    #[test]
+    fn outline_of_an_unscrolled_text_layer_is_the_screen() {
+        let segments = screen_outline(&mode0_bg0(0, 0), 0);
+        assert_eq!(segments.len(), 4, "{segments:?}");
+        for want in [
+            [(0.0, 0.0), (240.0, 0.0)],
+            [(240.0, 0.0), (240.0, 160.0)],
+            [(240.0, 160.0), (0.0, 160.0)],
+            [(0.0, 160.0), (0.0, 0.0)],
+        ] {
+            assert!(has(&segments, want), "{want:?} in {segments:?}");
+        }
+    }
+
+    #[test]
+    fn outline_wraps_a_scrolled_text_layer() {
+        let segments = screen_outline(&mode0_bg0(200, 150), 0);
+        // The top edge runs from x=200 past the right edge and on from 0.
+        assert!(
+            has(&segments, [(200.0, 150.0), (256.0, 150.0)]),
+            "{segments:?}"
+        );
+        assert!(
+            has(&segments, [(0.0, 150.0), (184.0, 150.0)]),
+            "{segments:?}"
+        );
+        // The right edge starts at y=150 and wraps to the top.
+        assert!(
+            has(&segments, [(184.0, 150.0), (184.0, 256.0)]),
+            "{segments:?}"
+        );
+        assert!(
+            has(&segments, [(184.0, 0.0), (184.0, 54.0)]),
+            "{segments:?}"
+        );
+        for s in &segments {
+            for p in s {
+                assert!((0.0..=256.0).contains(&p.0) && (0.0..=256.0).contains(&p.1));
+            }
+        }
+    }
+
+    #[test]
+    fn outline_of_a_rotated_layer_is_tilted() {
+        let mut snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0402, // mode 2, BG2 on
+            ..Default::default()
+        };
+        snap.bg_cnt[2] = 0x4000 | 0x2000; // 256×256, wraps
+        // A quarter turn: texture x = 200 − screen y, texture y = screen x.
+        snap.bg_affine[0] = AffineParams {
+            pa: 0,
+            pb: -256,
+            pc: 256,
+            pd: 0,
+            x: 200 * 256,
+            y: 0,
+        };
+        let segments = screen_outline(&snap, 2);
+        assert_eq!(segments.len(), 4, "{segments:?}");
+        assert!(has(&segments, [(200.0, 0.0), (200.0, 240.0)]));
+        assert!(has(&segments, [(200.0, 240.0), (40.0, 240.0)]));
+        assert!(has(&segments, [(40.0, 240.0), (40.0, 0.0)]));
+        assert!(has(&segments, [(40.0, 0.0), (200.0, 0.0)]));
+    }
+
+    #[test]
+    fn outline_of_a_non_wrapping_affine_layer_is_clipped() {
+        let mut snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0402,
+            ..Default::default()
+        };
+        snap.bg_cnt[2] = 0x4000; // 256×256, doesn't wrap
+        snap.bg_affine[0].x = -16 * 256;
+        let segments = screen_outline(&snap, 2);
+        assert!(has(&segments, [(0.0, 0.0), (224.0, 0.0)]), "{segments:?}");
+        assert!(!segments.iter().any(|s| s.iter().any(|p| p.0 < 0.0)));
+        assert_eq!(
+            segments.len(),
+            3,
+            "the left edge is off the map: {segments:?}"
+        );
+    }
+
+    #[test]
+    fn a_mode_5_bitmap_shows_the_screen_clipped_to_it() {
+        let snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0405,
+            ..Default::default()
+        };
+        let segments = screen_outline(&snap, 2);
+        // Only the top and left edges lie on the 160×128 bitmap.
+        assert!(has(&segments, [(0.0, 0.0), (160.0, 0.0)]), "{segments:?}");
+        assert!(has(&segments, [(0.0, 128.0), (0.0, 0.0)]), "{segments:?}");
+        assert_eq!(segments.len(), 2, "{segments:?}");
+    }
+
+    #[test]
+    fn a_layer_the_mode_lacks_has_no_outline() {
+        assert!(screen_outline(&mode0_bg0(0, 0), 3).len() == 4);
+        let snap = GbaPpuViewerSnapshot {
+            dispcnt: 0x0001,
+            ..Default::default()
+        };
+        assert!(screen_outline(&snap, 3).is_empty());
     }
 }
