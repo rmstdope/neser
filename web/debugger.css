@@ -400,3 +400,207 @@
     max-height: 22em;
   }
 }
+
+/* ── The Game Boy PPU viewer, over everything under the button rows ── */
+
+.gb-dbg-below {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Opaque: the code and registers under it would otherwise show through the pictures. */
+.gb-ppu-overlay {
+  white-space: normal;
+  background: #090f19;
+}
+
+.gb-ppu-body {
+  gap: 4px;
+}
+
+.gb-ppu-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid rgba(127, 176, 227, 0.35);
+}
+
+.gb-ppu-tab {
+  background: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  color: #a9c8ea;
+  font: inherit;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.gb-ppu-tab[aria-selected="true"] {
+  border-color: rgba(127, 176, 227, 0.35);
+  background: rgba(30, 50, 78, 0.9);
+  color: #fff;
+}
+
+.gb-ppu-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.gb-ppu-map-btn[aria-pressed="true"] {
+  background: rgba(42, 90, 140, 0.95);
+  border-color: #b9dcff;
+  color: #fff;
+}
+
+.gb-ppu-palette-name {
+  min-width: 6em;
+  text-align: center;
+  color: #e6f2ff;
+}
+
+.gb-ppu-pic {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
+  border: 1px solid rgba(127, 176, 227, 0.35);
+  border-radius: 3px;
+  background: rgba(5, 10, 18, 0.95);
+}
+
+/* Both banks stay side by side, also on a narrow window. */
+.gb-ppu-banks {
+  display: flex;
+  gap: 6px;
+}
+
+.gb-ppu-bank {
+  flex: 1;
+  min-width: 0;
+}
+
+.gb-ppu-bank-title,
+.gb-ppu-grid-title {
+  color: #a9c8ea;
+  margin-bottom: 2px;
+}
+
+.gb-ppu-readout,
+.gb-ppu-info,
+.gb-ppu-caption,
+.gb-ppu-sprite-header,
+.gb-ppu-detail-line {
+  color: #e6f2ff;
+}
+
+.gb-ppu-note {
+  color: #ffb057;
+}
+
+.gb-ppu-map-wrap {
+  position: relative;
+}
+
+.gb-ppu-outline {
+  position: absolute;
+  border: 2px solid #ffd43b;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.gb-ppu-sprite-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+}
+
+.gb-ppu-sprite {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: #16202e;
+  border: 1px solid #2c4560;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.gb-ppu-sprite:hover {
+  outline: 1px dashed #ffd43b;
+}
+
+.gb-ppu-sprite.gb-ppu-hidden {
+  background: #070b12;
+}
+
+.gb-ppu-sprite.gb-ppu-picked {
+  border: 2px solid #ffd43b;
+  outline: none;
+}
+
+.gb-ppu-sprite-pic {
+  height: 85%;
+  aspect-ratio: 1 / 1;
+  image-rendering: pixelated;
+}
+
+.gb-ppu-sprite-pic.gb-ppu-tall {
+  aspect-ratio: 1 / 2;
+}
+
+.gb-ppu-detail {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 4px;
+}
+
+.gb-ppu-detail-pic {
+  width: 40px;
+  aspect-ratio: 1 / 1;
+  image-rendering: pixelated;
+  border: 1px solid #2c4560;
+  background: #16202e;
+}
+
+.gb-ppu-detail-pic.gb-ppu-tall {
+  aspect-ratio: 1 / 2;
+}
+
+.gb-ppu-grids {
+  display: flex;
+  gap: 10px;
+}
+
+.gb-ppu-grid-block {
+  flex: 1;
+  min-width: 0;
+}
+
+.gb-ppu-grid {
+  display: grid;
+  grid-template-columns: auto repeat(4, 1fr);
+  gap: 3px;
+  align-items: center;
+}
+
+.gb-ppu-row-name {
+  color: #a9c8ea;
+}
+
+.gb-ppu-swatch {
+  display: block;
+  height: 20px;
+  border: 1px solid #2c4560;
+  border-radius: 2px;
+}
+
+.gb-ppu-swatch:hover {
+  outline: 2px solid #ffd43b;
+}

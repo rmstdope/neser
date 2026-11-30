@@ -1,4 +1,5 @@
 use crate::gb::console::gameboy::GameBoy;
+use crate::gb::debugging::ppu_viewer;
 use crate::gb::debugging::web_session::GbWebDebugger;
 use crate::platform::app_context::{AppContext, SharedAppContext};
 use crate::platform::debugging::breakpoints::GbInterruptKind;
@@ -314,6 +315,31 @@ impl WasmGb {
     #[wasm_bindgen]
     pub fn debugger_snapshot_json(&mut self) -> String {
         self.debugger.snapshot_json(self.web.core())
+    }
+
+    /// What the PPU viewer reads besides its pictures (layers, maps, sprites, palettes), as JSON.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_info_json(&self) -> String {
+        ppu_viewer::viewer_info_json(&self.gb().create_ppu_viewer_snapshot())
+    }
+
+    /// The tiles of VRAM `bank` in the viewer's palette number `palette`, 128×192 RGBA.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_tiles_rgba(&self, bank: u8, palette: u8) -> Vec<u8> {
+        let snap = self.gb().create_ppu_viewer_snapshot();
+        ppu_viewer::render_tile_bank_rgba(&snap, bank.into(), palette.into())
+    }
+
+    /// Background map `map` (0 = 9800, 1 = 9C00), 256×256 RGBA.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_map_rgba(&self, map: u8) -> Vec<u8> {
+        ppu_viewer::render_map_rgba(&self.gb().create_ppu_viewer_snapshot(), map.into())
+    }
+
+    /// Sprite `index` on its own, 8×8 or 8×16 RGBA, colour 0 clear.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_sprite_rgba(&self, index: u8) -> Vec<u8> {
+        ppu_viewer::render_sprite_rgba(&self.gb().create_ppu_viewer_snapshot(), index.into())
     }
 
     /// The breakpoints as text the page remembers for this game.

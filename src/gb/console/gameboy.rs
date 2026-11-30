@@ -776,7 +776,6 @@ impl GameBoy {
         )
     }
 
-    #[cfg(feature = "native")]
     /// Create a GB PPU viewer snapshot from the current state.
     pub fn create_ppu_viewer_snapshot(
         &self,
@@ -794,10 +793,13 @@ impl GameBoy {
                     lcdc: 0,
                     scx: 0,
                     scy: 0,
+                    wx: 0,
+                    wy: 0,
                     bgp: 0,
                     obp0: 0,
                     obp1: 0,
                     cgb_mode: false,
+                    dmg_compat: false,
                 }
             },
             |gb_console| match gb_console {

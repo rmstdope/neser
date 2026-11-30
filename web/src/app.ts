@@ -148,9 +148,25 @@ import {
 import {
     readGbDebuggerFolds,
     readGbDebuggerGame,
+    readGbPpuViewerUi,
     writeGbDebuggerFolds,
     writeGbDebuggerGame,
+    writeGbPpuViewerUi,
 } from "./debugger/gb_debugger_storage";
+import {
+    GB_MAP_SIZE,
+    GB_TILE_BANK_HEIGHT,
+    GB_TILE_BANK_WIDTH,
+    type GbPpuInfo,
+    type GbPpuTab,
+    type GbSwatch,
+    buildGbPpuViewerHtml,
+    gbPaletteReadout,
+    gbTileAt,
+    gbTileReadout,
+    resolveGbViewerPalette,
+    stepGbViewerPalette,
+} from "./debugger/gb_ppu_viewer";
 import { computeMouseCursorStyle } from "./display/cursor_visibility";
 import {
     shouldForwardArkanoidMouseInput,
@@ -2572,6 +2588,8 @@ function hideDebuggerPanel() {
     if (debuggerPanel) {
         debuggerPanel.classList.add("hidden");
     }
+    // Closing the debugger closes the Game Boy PPU viewer with it.
+    gbPpuViewerOpen = false;
     updateZoomButtonState();
     updateDebuggerButton();
 }
@@ -2736,6 +2754,10 @@ function debuggerHexdumpGoToAddress() {
 let gbPanelUi = newGbPanelUi(readGbDebuggerFolds(browserStorage()));
 /** Whether the panel last drew the Game Boy stopped, so a stop the game reaches by itself is seen. */
 let gbDebuggerDrawnStopped = false;
+/** Whether the PPU viewer covers the panel; it opens only when asked, never after a reload. */
+let gbPpuViewerOpen = false;
+/** The PPU viewer's tab, map, sprite and palette, remembered in this browser. */
+let gbPpuViewerUi = readGbPpuViewerUi(browserStorage());
 
 /** A Game Boy game that has just loaded: a fresh panel, and the breakpoints and watches kept for it. */
 function restoreGbDebugger(game: string) {
@@ -2743,6 +2765,7 @@ function restoreGbDebugger(game: string) {
     if (!gb) return;
     gbPanelUi = newGbPanelUi(readGbDebuggerFolds(browserStorage()));
     gbDebuggerDrawnStopped = false;
+    gbPpuViewerOpen = false;
     const saved = readGbDebuggerGame(browserStorage(), game);
     if (saved) gb.debugger_restore(saved.breakpoints, saved.watches);
 }
@@ -2777,11 +2800,25 @@ function updateGbDebuggerPanel(gb: WasmGb) {
         return;
     }
     const memory = Array.from(gb.debugger_memory(gbPanelUi.memoryBase, GB_MEMORY_ROWS * 16));
-    const rightColumn = debuggerPanel.querySelector(".debugger-regs-scroll");
-    const rightScroll = rightColumn?.scrollTop ?? 0;
-    debuggerPanel.innerHTML = buildGbDebuggerPanelHtml(snap, memory, gbPanelUi);
-    const newRightColumn = debuggerPanel.querySelector(".debugger-regs-scroll");
-    if (newRightColumn) newRightColumn.scrollTop = rightScroll;
+    let ppuInfo: GbPpuInfo | null = null;
+    if (gbPpuViewerOpen) {
+        try {
+            ppuInfo = JSON.parse(gb.debugger_ppu_info_json());
+        } catch {
+            ppuInfo = null;
+        }
+    }
+    const kept = (selector: string) => debuggerPanel!.querySelector(selector)?.scrollTop ?? 0;
+    const rightScroll = kept(".debugger-regs-scroll");
+    const viewerScroll = kept(".gb-ppu-body");
+    const viewerHtml = ppuInfo ? buildGbPpuViewerHtml(ppuInfo, gbPpuViewerUi) : null;
+    debuggerPanel.innerHTML = buildGbDebuggerPanelHtml(snap, memory, gbPanelUi, viewerHtml);
+    const restore = (selector: string, top: number) => {
+        const el = debuggerPanel!.querySelector(selector);
+        if (el) el.scrollTop = top;
+    };
+    restore(".debugger-regs-scroll", rightScroll);
+    restore(".gb-ppu-body", viewerScroll);
     // The current instruction is scrolled into view inside the Disassembly, never the page.
     const code = debuggerPanel.querySelector<HTMLElement>("#dbg-gb-disasm");
     const current = debuggerPanel.querySelector<HTMLElement>("#dbg-gb-disasm .disasm-current");
@@ -2790,6 +2827,66 @@ function updateGbDebuggerPanel(gb: WasmGb) {
     }
     gbDebuggerDrawnStopped = gb.is_debugger_open();
     wireGbDebuggerPanel(gb);
+    if (ppuInfo) drawGbPpuViewer(gb, ppuInfo);
+}
+
+/** Draws the open PPU viewer's pictures and wires its tabs, buttons and read-outs. */
+function drawGbPpuViewer(gb: WasmGb, info: GbPpuInfo) {
+    const panel = debuggerPanel!;
+    const ui = gbPpuViewerUi;
+    const choose = (change: () => void) => () => {
+        change();
+        writeGbPpuViewerUi(browserStorage(), gbPpuViewerUi);
+        updateGbDebuggerPanel(gb);
+    };
+    const onClick = (id: string, handler: () => void) => panel.querySelector(`#${id}`)?.addEventListener("click", handler);
+    const readout = (text: string) => {
+        const line = panel.querySelector("#dbg-gb-ppu-readout");
+        if (line) line.textContent = text;
+    };
+    for (const tab of ["tiles", "backgrounds", "sprites", "palettes"] as GbPpuTab[]) {
+        onClick(`dbg-gb-ppu-tab-${tab}`, choose(() => { ui.tab = tab; }));
+    }
+
+    if (ui.tab === "tiles") {
+        const palette = resolveGbViewerPalette(ui.palette, info.color).index;
+        panel.querySelectorAll<HTMLCanvasElement>("canvas.gb-ppu-tiles").forEach((canvas) => {
+            const bank = Number(canvas.dataset.bank);
+            drawRgbaToCanvas(canvas.id, gb.debugger_ppu_tiles_rgba(bank, palette), GB_TILE_BANK_WIDTH, GB_TILE_BANK_HEIGHT);
+            canvas.addEventListener("mousemove", (event) => {
+                const x = (event.offsetX / canvas.clientWidth) * GB_TILE_BANK_WIDTH;
+                const y = (event.offsetY / canvas.clientHeight) * GB_TILE_BANK_HEIGHT;
+                readout(gbTileReadout(gbTileAt(x, y), bank, info.color));
+            });
+            canvas.addEventListener("mouseleave", () => readout(gbTileReadout(null, bank, info.color)));
+        });
+        onClick("dbg-gb-ppu-pal-prev", choose(() => { ui.palette = stepGbViewerPalette(ui.palette, info.color, -1); }));
+        onClick("dbg-gb-ppu-pal-next", choose(() => { ui.palette = stepGbViewerPalette(ui.palette, info.color, 1); }));
+    } else if (ui.tab === "backgrounds") {
+        drawRgbaToCanvas("dbg-gb-ppu-map", gb.debugger_ppu_map_rgba(ui.map), GB_MAP_SIZE, GB_MAP_SIZE);
+        onClick("dbg-gb-ppu-map-0", choose(() => { ui.map = 0; }));
+        onClick("dbg-gb-ppu-map-1", choose(() => { ui.map = 1; }));
+    } else if (ui.tab === "sprites") {
+        const height = info.tall_sprites ? 16 : 8;
+        info.sprites.forEach((sprite, index) => {
+            if (sprite.on_screen) {
+                const pixels = gb.debugger_ppu_sprite_rgba(index);
+                drawRgbaToCanvas(`dbg-gb-ppu-sprite-pic-${index}`, pixels, 8, height);
+                if (index === ui.sprite) drawRgbaToCanvas("dbg-gb-ppu-sprite-detail", pixels, 8, height);
+            }
+            onClick(`dbg-gb-ppu-sprite-${index}`, choose(() => { ui.sprite = index; }));
+        });
+    } else {
+        panel.querySelectorAll<HTMLElement>(".gb-ppu-swatch").forEach((square) => {
+            const swatch: GbSwatch = {
+                kind: square.dataset.kind as GbSwatch["kind"],
+                palette: Number(square.dataset.palette),
+                colour: Number(square.dataset.colour),
+            };
+            square.addEventListener("mouseenter", () => readout(gbPaletteReadout(info, swatch)));
+            square.addEventListener("mouseleave", () => readout(gbPaletteReadout(info, null)));
+        });
+    }
 }
 
 function wireGbDebuggerPanel(gb: WasmGb) {
@@ -2820,6 +2917,10 @@ function wireGbDebuggerPanel(gb: WasmGb) {
     onClick("dbg-continue", debuggerClose);
     onClick("dbg-step-over", debuggerStepOver);
     onClick("dbg-step-into", debuggerStepInto);
+    onClick("dbg-toggle-ppu-viewer", () => {
+        gbPpuViewerOpen = !gbPpuViewerOpen;
+        redraw();
+    });
     onClick("dbg-run-next-frame", runTo(() => gb.debugger_run_to_next_frame()));
     onClick("dbg-gb-run-to-vblank", runTo(() => gb.debugger_run_to_interrupt("vblank")));
     onClick("dbg-gb-run-to-stat", runTo(() => gb.debugger_run_to_interrupt("stat")));

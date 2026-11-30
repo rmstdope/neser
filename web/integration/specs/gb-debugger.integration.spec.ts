@@ -41,7 +41,7 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(page.locator("#debugger-open")).toBeVisible();
         await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "true");
 
-        await expect(panel.locator(".debugger-controls-upper button")).toHaveText(["Continue (F5)", "Step over (F10)", "Step into (F11)"]);
+        await expect(panel.locator(".debugger-controls-upper button")).toHaveText(["Continue (F5)", "Step over (F10)", "Step into (F11)", "Show PPU Viewer"]);
         await expect(panel.locator(".debugger-controls-lower button")).toHaveText(["Run to next frame", "Run to VBlank", "Run to STAT", "Run to Timer"]);
         await expect(panel.locator(".gb-dbg-section-title")).toHaveText(["Breakpoints", "Disassembly", "CPU Trace", "Registers", "Memory Watch", "Memory"]);
         await expect(panel.locator(".debugger-regs-block")).toContainText("AF: ");

@@ -5,6 +5,8 @@ import {
     readGbDebuggerGame,
     writeGbDebuggerFolds,
     writeGbDebuggerGame,
+    readGbPpuViewerUi,
+    writeGbPpuViewerUi,
 } from "./gb_debugger_storage";
 
 function memoryStorage(): Pick<Storage, "getItem" | "setItem"> {
@@ -52,5 +54,31 @@ describe("the folds", () => {
         expect(readGbDebuggerFolds(null)).toEqual({ breakpoints: true, memory: true });
         expect(readGbDebuggerFolds(refusing)).toEqual({ breakpoints: true, memory: true });
         expect(() => writeGbDebuggerFolds(refusing, { breakpoints: true, memory: true })).not.toThrow();
+    });
+});
+
+describe("the PPU viewer's choices", () => {
+    it("are Tiles, 9800, sprite 0 and the first palette the very first time", () => {
+        expect(readGbPpuViewerUi(memoryStorage())).toEqual({ tab: "tiles", map: 0, sprite: 0, palette: "BG 0" });
+        expect(readGbPpuViewerUi(null)).toEqual({ tab: "tiles", map: 0, sprite: 0, palette: "BG 0" });
+    });
+
+    it("come back after a reload", () => {
+        const storage = memoryStorage();
+        writeGbPpuViewerUi(storage, { tab: "sprites", map: 1, sprite: 14, palette: "Sprites 3" });
+        expect(readGbPpuViewerUi(storage)).toEqual({ tab: "sprites", map: 1, sprite: 14, palette: "Sprites 3" });
+    });
+
+    it("drop what cannot be a choice", () => {
+        const storage = memoryStorage();
+        storage.setItem("neser.gbDebugger.ppuViewer", JSON.stringify({ tab: "oam", map: 7, sprite: 99, palette: 3 }));
+        expect(readGbPpuViewerUi(storage)).toEqual({ tab: "tiles", map: 0, sprite: 0, palette: "BG 0" });
+        storage.setItem("neser.gbDebugger.ppuViewer", "{not json");
+        expect(readGbPpuViewerUi(storage).tab).toBe("tiles");
+    });
+
+    it("are forgotten quietly by a browser that refuses storage", () => {
+        expect(() => writeGbPpuViewerUi(refusing, { tab: "palettes", map: 0, sprite: 0, palette: "BGP" })).not.toThrow();
+        expect(readGbPpuViewerUi(refusing).tab).toBe("tiles");
     });
 });
