@@ -132,8 +132,8 @@ test.describe("The web debugger uses the width of a wide window (nr-k631)", () =
         expect(await sidewaysOverflow(panel)).toEqual([]);
     });
 
-    test("Given a 1500-px window and a GBA game, when the debugger opens, then Disassembly and CPU Trace are whole first, while Memory rows still wrap between their halves for want of room", async ({ page }) => {
-        const panel = await openGba(page, 1500);
+    test("Given a 1560-px window and a GBA game, when the debugger opens, then Disassembly and CPU Trace are whole first, while Memory rows still wrap between their halves for want of room", async ({ page }) => {
+        const panel = await openGba(page, 1560);
 
         expect(await cutLines(panel, ".debugger-disasm", ".disasm-line, .disasm-current, .debugger-trace-row")).toEqual([]);
         expect(await cutLines(panel, ".debugger-regs-scroll", ".gba-dbg-reg-cell, .gba-dbg-reg-line, .gba-dbg-mem-half")).toEqual([]);
@@ -196,6 +196,35 @@ test.describe("The web debugger uses the width of a wide window (nr-k631)", () =
             expect(await page.locator(id).evaluate((el) => getComputedStyle(el).fontSize)).not.toBe("0px");
         }
     });
+
+    // Rule 1, "never takes so much that the Registers lines get cut", also where the Registers pane's
+    // vertical scroll bar takes room: classic scroll bars (Windows 17 px; macOS with a mouse, and Linux,
+    // 15). Headless Chrome draws none that take room, so a transparent 17 px right border, which takes
+    // the same room at the pane's inner edge, stands in for one.
+    for (const [width, height] of [
+        [1280, 800],
+        [1512, 860],
+    ]) {
+        test(`Given a ${width}x${height} window, a GBA game and a classic scroll bar beside Registers, when the debugger opens, then no Registers line is cut`, async ({ page }) => {
+            const panel = await openGba(page, width, height);
+            await page.addStyleTag({ content: ".debugger-regs-scroll { border-right: 17px solid transparent; }" });
+
+            expect(await cutLines(panel, ".debugger-regs-scroll", ".gba-dbg-reg-cell, .gba-dbg-reg-line")).toEqual([]);
+            expect(await panel.locator(".debugger-regs-scroll").evaluate((el) => el.scrollWidth > el.clientWidth + 1)).toBe(false);
+        });
+    }
+
+    for (const [console_, open] of [
+        ["an NES game", (page: Page) => openNes(page, 1280)],
+        ["a Game Boy game", (page: Page) => openGb(page, 1280, "dmg-acid2.gb")],
+    ] as const) {
+        test(`Given a 1280-px window, ${console_} and a classic scroll bar beside Registers, when the debugger opens, then no Registers line is cut`, async ({ page }) => {
+            const panel = await open(page);
+            await page.addStyleTag({ content: ".debugger-regs-scroll { border-right: 17px solid transparent; }" });
+
+            expect(await cutLines(panel, ".debugger-regs-scroll", ".debugger-regs-block")).toEqual([]);
+        });
+    }
 
     test("Given a 1280-px window, when the debugger opens, then it is at least as wide as today, min(600 px, 48 % of the window)", async ({ page }) => {
         const panel = await openGba(page, 1280);

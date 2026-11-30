@@ -94,9 +94,12 @@
   margin-bottom: 2px;
 }
 
+/* The floor is the widest Registers line plus room for the pane's vertical scroll bar where it takes
+   room (classic scroll bars: 17 px on Windows, 15 on macOS with a mouse and on Linux); overlay
+   scroll bars take none, and the code column is then 17 px narrower than it could be (nr-k631). */
 .debugger-regs {
   flex: 1 1 0;
-  min-width: min(100%, var(--dbg-regs-min));
+  min-width: min(100%, calc(var(--dbg-regs-min) + 17px));
   display: flex;
   flex-direction: column;
   min-height: 0;
