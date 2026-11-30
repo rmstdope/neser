@@ -912,6 +912,24 @@ body.handheld .app-topbar > .game-title {
   }
 }
 
+/* fps_counter.ts turns the counter short when the full one would leave the game's name no room,
+   and hides it with no width left behind when not even the short one fits, so the name takes the
+   room (nr-836u). The short counter's hint is the full counter, at any width. */
+body:not(.handheld) #fps-counter.fps-short-only .fps-full,
+body:not(.handheld) #fps-counter.fps-gone {
+  display: none;
+}
+
+body:not(.handheld) #fps-counter.fps-short-only .fps-short {
+  display: inline;
+}
+
+body:not(.handheld) .app-topbar #fps-counter.fps-short-only[data-tip]:hover::after {
+  content: attr(data-tip);
+  left: 0;
+  right: auto;
+}
+
 /* The NESER word has its own switch (nr-mykq): below about 800 px only the N mark shows, by window
    width alone, so the words and full chips fit between 760 and 800 px. */
 @media (max-width: 800px) {

@@ -324,7 +324,7 @@ test.describe("The top bar in a narrow window", () => {
         const name = await page.locator("#game-name").evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, width: el.clientWidth }));
         expect(name.cut, "the name is cut short").toBe(true);
         expect(name.width, "some of the name still shows").toBeGreaterThan(10);
-        expect(await page.locator("#fps-counter").evaluate((el) => getComputedStyle(el).visibility)).toBe("visible");
+        await expect(page.locator("#fps-counter"), "the counter is not hidden whole").not.toHaveClass(/fps-gone/);
         await expectCounterClearOfTitle(page);
         await expectCounterOneLineInBar(page);
         await expectBarFits(page);
@@ -346,16 +346,61 @@ test.describe("The top bar in a narrow window", () => {
             await fakeRelayedChip(page);
             // Filled in, but with every chip on it may have no room left and be hidden whole.
             await page.waitForFunction(() => document.getElementById("fps-counter")!.style.display === "");
+            // The counter is fitted to the bar once it has settled, a frame after the chips change.
+            await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
             await expectBarFits(page, ["#debugger-open", ...BUTTONS]);
             const badge = (await page.locator("#game-system").boundingBox())!;
             const bug = (await page.locator("#debugger-open").boundingBox())!;
             expect(badge.x + badge.width, "the badge ends before the first button").toBeLessThanOrEqual(bug.x);
-            const counter = await page.locator("#fps-counter").evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, visibility: getComputedStyle(el).visibility, right: el.getBoundingClientRect().right }));
-            if (counter.visibility === "visible") {
-                await expectCounterClearOfTitle(page);
+            // One read, so the counter's redraw every second cannot land between the check and the measure.
+            const counter = await page.locator("#fps-counter").evaluate((el) => {
+                const right = (id: string) => document.getElementById(id)!.getBoundingClientRect().right;
+                const box = el.getBoundingClientRect();
+                return { shown: getComputedStyle(el).display !== "none", left: box.left, right: box.right, badge: right("game-system"), name: right("game-name") };
+            });
+            if (counter.shown) {
+                expect(counter.left, "the counter starts after the badge").toBeGreaterThanOrEqual(counter.badge);
+                expect(counter.left, "the counter starts after the name").toBeGreaterThanOrEqual(counter.name);
                 expect(counter.right, "a shown counter ends before the first button").toBeLessThanOrEqual(bug.x);
             }
+        });
+    }
+
+    // nr-836u: just above 1000 px the full counter did not fit, was hidden keeping its slot's width,
+    // and the name never got that room, so the bar showed neither name nor counter.
+    for (const { width, relayed } of [
+        { width: 1001, relayed: false },
+        { width: 1001, relayed: true },
+        { width: 1050, relayed: true },
+        { width: 1100, relayed: true },
+    ]) {
+        test(`Given the Debugger button and a recording${relayed ? " and a relayed Play together chip" : ""} in a ${width} px window, then the game's name shows and a speed counter shows`, async ({ page }) => {
+            await page.setViewportSize({ width, height: 700 });
+            await openApp(page);
+            await openSettings(page, "Developer");
+            await page.getByLabel("Show debugger button").check();
+            await closeSettings(page);
+            await loadRomFromFileInput(page);
+            await waitForRunningState(page);
+            await releaseCapturedMouse(page);
+            await page.locator("#record-open").click();
+            await page.getByRole("button", { name: "● Start recording" }).click();
+            await expect(page.locator("#record-open")).toHaveAttribute("data-tone", "rec");
+            if (relayed) await fakeRelayedChip(page);
+            await page.waitForFunction(() => document.getElementById("fps-counter")!.style.display === "");
+            await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+            expect(await widthOf(page, "#game-name"), "the game's name has room").toBeGreaterThan(20);
+            const counter = page.locator("#fps-counter");
+            await expect(counter, "a speed counter shows").toBeVisible();
+            await expect(counter, "the counter is not hidden whole").not.toHaveClass(/fps-gone/);
+            expect(await shownCounterText(page)).toMatch(/^(\d+ fps|\d+\.\d fps \| emu \d+\.\dms \| gl \d+\.\dms)$/);
+            await expectCounterClearOfTitle(page);
+            const bug = (await page.locator("#debugger-open").boundingBox())!;
+            const box = (await counter.boundingBox())!;
+            expect(box.x + box.width, "the counter ends before the first button").toBeLessThanOrEqual(bug.x);
+            await expectBarFits(page, ["#debugger-open", ...BUTTONS]);
         });
     }
 
