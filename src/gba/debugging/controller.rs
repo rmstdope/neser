@@ -254,8 +254,9 @@ impl GbaDebuggerController {
             return;
         }
         let armed = self.is_armed();
-        // A step over or run-to stopping keeps the trace stepped so far; a
-        // breakpoint stop opens the debugger afresh, as F5 does.
+        // While a step over or run-to is in flight, whatever stops it keeps
+        // the trace stepped so far; any other stop opens the debugger afresh,
+        // as F5 does.
         let keep_trace = self.step_over_target.is_some() || self.run_to.is_some();
         while !gba.is_ready_to_render() {
             if armed && self.stops_before_instruction(gba) {
@@ -285,14 +286,14 @@ impl GbaDebuggerController {
     /// One emulation tick, traced while the debugger is open. Returns whether
     /// an instruction executed (not an idle halted tick or an IRQ entry).
     fn run_one_instruction(&mut self, gba: &mut Gba) -> bool {
-        // What `Gba::run_tick` will do, in its order: an IRQ is taken first;
-        // a HALTCNT write from the last instruction halts the CPU, which then
-        // idles; a halted CPU that is woken with the IRQ masked runs on.
+        // What `Gba::run_tick` will do: an IRQ is taken first; otherwise a
+        // CPU that is halted, or halting on a HALTCNT write from the last
+        // instruction, idles unless the halt-exit line wakes it, in which
+        // case it runs the next instruction in this same tick.
         let irq_entry = irq_about_to_be_taken(gba, u16::MAX);
-        let halting = gba.bus().halt_requested();
-        let halted = gba.cpu().is_halted();
-        let wakes = halted && gba.bus().cpu_halt_exit_line();
-        let executes = !irq_entry && !halting && (!halted || wakes);
+        let halting = gba.bus().halt_requested() || gba.cpu().is_halted();
+        let idles = halting && !gba.bus().cpu_halt_exit_line();
+        let executes = !irq_entry && !idles;
         let traced = (executes && self.trace.is_enabled()).then(|| decode_at_pc(gba));
         let _ = gba.run_tick();
         if let Some((pc, instr, thumb, disasm)) = traced {
@@ -603,6 +604,28 @@ mod tests {
             9,
             "only executed instructions are traced"
         );
+        assert_eq!(dbg.trace().last().unwrap().pc, CODE + 16);
+    }
+
+    #[test]
+    fn step_into_a_halt_that_is_already_woken_runs_one_instruction() {
+        use crate::gba::cpu::Bus;
+        let mut gba = gba_running_thumb(&HALT_THEN_MOV_R2);
+        // V-Blank already requested and enabled, IME off: the halt exits at
+        // once and the next instruction runs in the same tick.
+        gba.bus_mut().write16(0x0400_0200, 1);
+        gba.bus_mut().ic.if_flags = 1;
+        let mut dbg = GbaDebuggerController::new(false);
+        dbg.enter_debugger(&gba);
+        for _ in 0..8 {
+            dbg.step_into(&mut gba);
+        }
+        assert_eq!(pc(&gba), CODE + 16);
+
+        dbg.step_into(&mut gba);
+        assert_eq!(gba.cpu().regs.r[2], 1);
+        assert_eq!(pc(&gba), CODE + 18, "one instruction, not two");
+        assert_eq!(dbg.trace().len(), 9);
         assert_eq!(dbg.trace().last().unwrap().pc, CODE + 16);
     }
 
