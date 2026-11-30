@@ -5,13 +5,14 @@
 
 use crate::frontends::native::app_state::NativeAppState;
 use crate::frontends::native::audio::NativeAudio;
-use crate::frontends::native::frame_runner::NativeFrameRunner;
+use crate::frontends::native::frame_runner::{DebuggerControllers, NativeFrameRunner};
 use crate::frontends::native::gamepad::{GamepadChange, GamepadManager};
 use crate::frontends::native::gl_wrapper::NativeGlWrapper;
 use crate::frontends::native::keyboard::{self, KeyOutcome};
 use crate::frontends::native::mouse;
 use crate::frontends::native::sleep_inhibitor::SleepInhibitor;
 use crate::gb::debugging::control::GbDebuggerController;
+use crate::gba::debugging::GbaDebuggerController;
 use crate::nes::debugging::control::DebuggerController;
 use crate::platform::app_context::SharedAppContext;
 use crate::platform::audio::EmulatorAudio;
@@ -40,6 +41,7 @@ pub struct NativeEventLoop {
     state: NativeAppState,
     debugger_controller: DebuggerController,
     gb_debugger_controller: GbDebuggerController,
+    gba_debugger_controller: GbaDebuggerController,
     frame_runner: NativeFrameRunner,
     /// Whether the user had manually paused before the debugger opened,
     /// so we can restore pause state when the debugger closes.
@@ -108,6 +110,8 @@ impl NativeEventLoop {
                 gb_dc,
             )
         };
+        let gba_debugger_controller =
+            GbaDebuggerController::new(app_context.borrow().config().frontend.debugger_enabled);
         let frame_runner = NativeFrameRunner::new();
 
         let (gamepad, gamepad_init_failed) = if gamepads_enabled {
@@ -143,6 +147,7 @@ impl NativeEventLoop {
             },
             debugger_controller,
             gb_debugger_controller,
+            gba_debugger_controller,
             frame_runner,
             paused_before_debugger: false,
             paused_before_cart_switch: false,
@@ -193,20 +198,43 @@ impl NativeEventLoop {
         }
     }
 
+    fn debugger_controllers(&self) -> DebuggerControllers<'_> {
+        DebuggerControllers {
+            nes: &self.debugger_controller,
+            gb: &self.gb_debugger_controller,
+            gba: &self.gba_debugger_controller,
+        }
+    }
+
     fn debugger_paused(&self) -> bool {
-        self.frame_runner.debugger_paused(
-            &self.console,
-            &self.debugger_controller,
-            &self.gb_debugger_controller,
-        )
+        self.frame_runner
+            .debugger_paused(&self.console, &self.debugger_controllers())
     }
 
     fn debugger_open(&self) -> bool {
-        self.frame_runner.debugger_open(
-            &self.console,
-            &self.debugger_controller,
-            &self.gb_debugger_controller,
-        )
+        self.frame_runner
+            .debugger_open(&self.console, &self.debugger_controllers())
+    }
+
+    /// Write the NES and GBA debuggers' `.debug` files beside the game.
+    fn save_debug_files(&self) {
+        if let Some(nes) = self.console.as_nes() {
+            let watches = self
+                .gl_wrapper
+                .as_ref()
+                .map(|gl| gl.watch_addresses())
+                .unwrap_or_default();
+            self.debugger_controller
+                .save_debug_state_to_file(nes, &watches);
+        }
+        if let Some(gba) = self.console.as_gba() {
+            let watches = self
+                .gl_wrapper
+                .as_ref()
+                .map(|gl| gl.gba_watches())
+                .unwrap_or_default();
+            self.gba_debugger_controller.save_debug_state(gba, &watches);
+        }
     }
 
     fn run_frame(&mut self) {
@@ -239,6 +267,7 @@ impl NativeEventLoop {
             &self.tracing,
             &mut self.debugger_controller,
             &mut self.gb_debugger_controller,
+            &mut self.gba_debugger_controller,
             &audio_cell,
         );
         self.audio = audio_cell.into_inner();
@@ -645,6 +674,12 @@ impl ApplicationHandler for NativeEventLoop {
                             gl.set_watch_addresses(watches);
                         }
                     }
+                    if let Some(gba) = self.console.as_gba() {
+                        let watches = self.gba_debugger_controller.load_debug_state(gba);
+                        if let Some(ref mut gl) = self.gl_wrapper {
+                            gl.set_gba_watches(watches);
+                        }
+                    }
                     self.initialized = true;
                 }
             }
@@ -666,15 +701,7 @@ impl ApplicationHandler for NativeEventLoop {
                 if let Err(e) = self.finish_recording() {
                     eprintln!("Failed to finish recording on window close: {e}");
                 }
-                if let Some(nes) = self.console.as_nes() {
-                    let watches = self
-                        .gl_wrapper
-                        .as_ref()
-                        .map(|gl| gl.watch_addresses())
-                        .unwrap_or_default();
-                    self.debugger_controller
-                        .save_debug_state_to_file(nes, &watches);
-                }
+                self.save_debug_files();
                 if let Err(e) = self.console.save_ram() {
                     eprintln!("Failed to save battery-backed RAM on exit: {e}");
                 }
@@ -769,15 +796,7 @@ impl ApplicationHandler for NativeEventLoop {
                             if let Err(e) = self.finish_recording() {
                                 eprintln!("Failed to finish recording on quit: {e}");
                             }
-                            if let Some(nes) = self.console.as_nes() {
-                                let watches = self
-                                    .gl_wrapper
-                                    .as_ref()
-                                    .map(|gl| gl.watch_addresses())
-                                    .unwrap_or_default();
-                                self.debugger_controller
-                                    .save_debug_state_to_file(nes, &watches);
-                            }
+                            self.save_debug_files();
                             if let Err(e) = self.console.save_ram() {
                                 eprintln!("Failed to save battery-backed RAM on quit: {e}");
                             }
@@ -801,6 +820,8 @@ impl ApplicationHandler for NativeEventLoop {
                                 gb.toggle_debugger_with_controller(
                                     &mut self.gb_debugger_controller,
                                 );
+                            } else if let Some(gba) = self.console.as_gba() {
+                                self.gba_debugger_controller.toggle_debugger(gba);
                             }
                             self.sync_from_controller();
                         }
@@ -809,6 +830,8 @@ impl ApplicationHandler for NativeEventLoop {
                                 self.debugger_controller.step_over(nes);
                             } else if let Some(gb) = self.console.as_gameboy_mut() {
                                 gb.step_over_with_controller(&mut self.gb_debugger_controller);
+                            } else if let Some(gba) = self.console.as_gba_mut() {
+                                self.gba_debugger_controller.step_over(gba);
                             }
                             self.sync_from_controller();
                         }
@@ -817,6 +840,8 @@ impl ApplicationHandler for NativeEventLoop {
                                 self.debugger_controller.step_into(nes);
                             } else if let Some(gb) = self.console.as_gameboy_mut() {
                                 gb.step_into_with_controller(&mut self.gb_debugger_controller);
+                            } else if let Some(gba) = self.console.as_gba_mut() {
+                                self.gba_debugger_controller.step_into(gba);
                             }
                             self.sync_from_controller();
                         }
@@ -1040,6 +1065,14 @@ impl ApplicationHandler for NativeEventLoop {
                         gl.update_breakpoints(self.debugger_controller.breakpoints());
                     } else if self.console.as_gameboy().is_some() {
                         gl.update_gb_breakpoints(self.gb_debugger_controller.breakpoints());
+                    } else if let Some(gba) = self.console.as_gba_mut() {
+                        gl.update_gba_breakpoints(self.gba_debugger_controller.breakpoints());
+                        if self.state.debugger_open {
+                            let snapshot = gl
+                                .gba_debugger_view()
+                                .snapshot(gba, self.gba_debugger_controller.trace());
+                            gl.set_gba_debugger_snapshot(snapshot);
+                        }
                     }
                     let crosshair =
                         mouse::zapper_crosshair(&self.console, self.state.last_zapper_position)
@@ -1074,6 +1107,12 @@ impl ApplicationHandler for NativeEventLoop {
                 {
                     let gb_action = gl.take_gb_debugger_action();
                     gb.apply_ui_action_with_controller(&mut self.gb_debugger_controller, gb_action);
+                } else if let Some(gba) = self.console.as_gba_mut()
+                    && let Some(ref mut gl) = self.gl_wrapper
+                {
+                    let gba_action = gl.take_gba_debugger_action();
+                    self.gba_debugger_controller
+                        .apply_ui_action(gba, gba_action);
                 }
                 self.sync_from_controller();
             }
