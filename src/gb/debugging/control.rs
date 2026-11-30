@@ -888,6 +888,7 @@ mod tests {
 
     // ── UI Action tests ────────────────────────────────────────────────
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_run_to_next_scanline() {
         let mut ctrl = default_controller();
@@ -906,6 +907,7 @@ mod tests {
         assert!(ctrl.is_paused());
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_run_to_next_frame() {
         let mut ctrl = default_controller();
@@ -931,6 +933,7 @@ mod tests {
         assert!(!ctrl.is_debugger_open(), "debugger should be closed");
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_run_to_vblank() {
         let mut ctrl = default_controller();
@@ -957,6 +960,7 @@ mod tests {
         assert!(!ctrl.is_debugger_open(), "debugger should be closed");
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_add_breakpoint() {
         let mut ctrl = default_controller();
@@ -980,6 +984,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_remove_breakpoint() {
         let mut ctrl = default_controller();
@@ -1007,6 +1012,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn test_apply_ui_action_enable_disable_breakpoint() {
         let mut ctrl = default_controller();

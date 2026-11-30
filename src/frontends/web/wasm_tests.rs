@@ -1029,6 +1029,50 @@ fn idling_gb_rom(cgb_flag: u8) -> Vec<u8> {
 }
 
 #[wasm_bindgen_test]
+fn wasm_gb_debugger_opens_steps_and_reports_its_snapshot() {
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0xC0), "idle.gbc")
+        .expect("loads");
+    assert!(!gb.is_debugger_open());
+    gb.debugger_open();
+    assert!(gb.is_debugger_open());
+    gb.debugger_step_into();
+    let snap: serde_json::Value =
+        serde_json::from_str(&gb.debugger_snapshot_json()).expect("valid JSON");
+    assert!(snap["regs"]["pc"].is_u64());
+    assert_eq!(snap["trace"].as_array().map(Vec::len), Some(1));
+    assert!(!gb.debugger_breakpoint_add("pc", "zz"));
+    assert!(gb.debugger_breakpoint_add("pc", "0100"));
+    assert_eq!(snap["breakpoints"], serde_json::json!([]));
+    assert_eq!(gb.debugger_memory(0xFFFE, 4).len(), 4);
+    gb.debugger_continue();
+    assert!(!gb.is_debugger_open());
+}
+
+#[wasm_bindgen_test]
+fn wasm_gb_debugger_stops_a_running_game_at_a_breakpoint() {
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0xC0), "idle.gbc")
+        .expect("loads");
+    assert!(gb.debugger_breakpoint_add("pc", "0100"));
+    for _ in 0..400 {
+        gb.render_frame_rgba();
+        if gb.is_debugger_open() {
+            break;
+        }
+    }
+    assert!(gb.is_debugger_open());
+    let saved = gb.debugger_saved_breakpoints();
+    gb.load_rom(&idling_gb_rom(0xC0), "idle.gbc")
+        .expect("loads");
+    assert!(!gb.is_debugger_open(), "a newly loaded game starts closed");
+    assert_eq!(gb.debugger_saved_breakpoints(), "");
+    gb.debugger_restore(&saved, "watch 0xC000");
+    assert_eq!(gb.debugger_saved_breakpoints(), saved);
+    assert_eq!(gb.debugger_saved_watches(), "watch 0xC000");
+}
+
+#[wasm_bindgen_test]
 fn wasm_gb_is_color_is_false_without_a_rom() {
     let gb = WasmGb::new();
     assert!(!gb.is_color());

@@ -1,5 +1,7 @@
 use crate::gb::console::gameboy::GameBoy;
+use crate::gb::debugging::web_session::GbWebDebugger;
 use crate::platform::app_context::{AppContext, SharedAppContext};
+use crate::platform::debugging::breakpoints::GbInterruptKind;
 use crate::web_console::{WebConsole, opaque_black_rgba, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,6 +11,8 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub struct WasmGb {
     web: WebConsole<GameBoy>,
+    /// The debugger panel's state for the game loaded now.
+    debugger: GbWebDebugger,
 }
 
 web_console_bindings!(WasmGb);
@@ -45,6 +49,7 @@ impl WasmGb {
         )));
         WasmGb {
             web: WebConsole::new(GameBoy::new(app_context)),
+            debugger: GbWebDebugger::new(),
         }
     }
 
@@ -54,6 +59,8 @@ impl WasmGb {
         self.web
             .load_rom(rom, rom_name)
             .map_err(|err| JsValue::from_str(&err))?;
+        // The debugger belonged to the game before; this one starts closed and empty.
+        self.debugger.reset();
         web_sys::console::log_1(&JsValue::from_str("GB ROM loaded successfully"));
         Ok(())
     }
@@ -112,7 +119,11 @@ impl WasmGb {
         if !self.web.rom_loaded() {
             return opaque_black_rgba(GameBoy::SCREEN_WIDTH, GameBoy::SCREEN_HEIGHT);
         }
-        self.web.run_until_frame_ready();
+        // Stopped in the debugger, no frame runs and the picture stays as it was.
+        let debugger = &mut self.debugger;
+        if !debugger.is_open() {
+            self.web.run_frame_with(|gb| debugger.run_frame(gb));
+        }
         let rgb = self.gb().screen_snapshot();
         Self::rgb_to_rgba(&rgb)
     }
@@ -209,6 +220,118 @@ impl WasmGb {
     #[wasm_bindgen]
     pub fn save_state_bytes(&self) -> Vec<u8> {
         self.gb().save_state_bytes().unwrap_or_default()
+    }
+
+    /// Returns true while the debugger holds the game.
+    #[wasm_bindgen]
+    pub fn is_debugger_open(&self) -> bool {
+        self.debugger.is_open()
+    }
+
+    /// Pause the game and open the debugger.
+    #[wasm_bindgen]
+    pub fn debugger_open(&mut self) {
+        self.debugger.open(self.web.core_mut());
+    }
+
+    /// Close the debugger and let the game run on.
+    #[wasm_bindgen]
+    pub fn debugger_continue(&mut self) {
+        self.debugger.continue_run(self.web.core_mut());
+    }
+
+    /// Run one instruction.
+    #[wasm_bindgen]
+    pub fn debugger_step_into(&mut self) {
+        self.debugger.step_into(self.web.core_mut());
+    }
+
+    /// Run one instruction, or a whole CALL/RST until it returns.
+    #[wasm_bindgen]
+    pub fn debugger_step_over(&mut self) {
+        self.debugger.step_over(self.web.core_mut());
+    }
+
+    /// Run until the next frame starts.
+    #[wasm_bindgen]
+    pub fn debugger_run_to_next_frame(&mut self) {
+        self.debugger.run_to_next_frame(self.web.core_mut());
+    }
+
+    /// Run until the named interrupt ("vblank", "stat", "timer", …) is about to be taken; an
+    /// unknown name does nothing.
+    #[wasm_bindgen]
+    pub fn debugger_run_to_interrupt(&mut self, name: &str) {
+        if let Some(kind) = GbInterruptKind::parse(name) {
+            self.debugger.run_to_interrupt(self.web.core_mut(), kind);
+        }
+    }
+
+    /// Add a breakpoint of `kind` ("pc", "cycle", "write", "frame") at the typed `value`;
+    /// false, and nothing added, when the value does not fit the kind.
+    #[wasm_bindgen]
+    pub fn debugger_breakpoint_add(&mut self, kind: &str, value: &str) -> bool {
+        self.debugger.add_breakpoint(kind, value)
+    }
+
+    /// Remove the breakpoint in row `index`.
+    #[wasm_bindgen]
+    pub fn debugger_breakpoint_remove(&mut self, index: usize) {
+        self.debugger.remove_breakpoint(index);
+    }
+
+    /// Switch the breakpoint in row `index` on or off.
+    #[wasm_bindgen]
+    pub fn debugger_breakpoint_set_enabled(&mut self, index: usize, enabled: bool) {
+        self.debugger.set_breakpoint_enabled(index, enabled);
+    }
+
+    /// Watch the byte at `address`.
+    #[wasm_bindgen]
+    pub fn debugger_watch_add(&mut self, address: u16) {
+        self.debugger.add_watch(address);
+    }
+
+    /// Stop watching row `index`.
+    #[wasm_bindgen]
+    pub fn debugger_watch_remove(&mut self, index: usize) {
+        self.debugger.remove_watch(index);
+    }
+
+    /// Watch `address` in row `index` instead.
+    #[wasm_bindgen]
+    pub fn debugger_watch_update(&mut self, index: usize, address: u16) {
+        self.debugger.update_watch(index, address);
+    }
+
+    /// `len` bytes from `base` as the game reads them, wrapping past FFFF to 0000.
+    #[wasm_bindgen]
+    pub fn debugger_memory(&self, base: u16, len: u16) -> Vec<u8> {
+        self.debugger.memory(self.gb(), base, len)
+    }
+
+    /// Everything the debugger panel shows, as JSON.
+    #[wasm_bindgen]
+    pub fn debugger_snapshot_json(&mut self) -> String {
+        self.debugger.snapshot_json(self.web.core())
+    }
+
+    /// The breakpoints as text the page remembers for this game.
+    #[wasm_bindgen]
+    pub fn debugger_saved_breakpoints(&self) -> String {
+        self.debugger.saved_breakpoints()
+    }
+
+    /// The watched addresses as text the page remembers for this game.
+    #[wasm_bindgen]
+    pub fn debugger_saved_watches(&mut self) -> String {
+        self.debugger.saved_watches()
+    }
+
+    /// Bring back the breakpoints and watches the page remembered for this game.
+    #[wasm_bindgen]
+    pub fn debugger_restore(&mut self, breakpoints: &str, watches: &str) {
+        self.debugger.restore(breakpoints, watches);
     }
 
     /// Restore emulator state from previously serialized bytes, on the
