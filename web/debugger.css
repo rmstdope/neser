@@ -947,6 +947,16 @@
   opacity: 0.35;
 }
 
+/* The open GBA PPU viewer (nr-ivme) stays one opaque sheet, so the code and registers behind it
+   never show through; only what it shows dims. Same specificity as above, so these come after. */
+.dbg-waiting > .gppu-overlay {
+  opacity: 1;
+}
+
+.dbg-waiting > .gppu-overlay > * {
+  opacity: 0.35;
+}
+
 .dbg-wait-card {
   position: absolute;
   left: 50%;
