@@ -305,11 +305,11 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
         }
     });
 
-    test("Given the rows scrolled right, when Continue closes the debugger and F5 opens it again, then the rows start at the left", async ({ page }) => {
+    test("Given the rows scrolled right, when the × closes the debugger and F5 opens it again, then the rows start at the left", async ({ page }) => {
         const panel = await openNes(page, 1280, 800);
         expect(await scrollRowsRight(panel)).toBeGreaterThan(0);
 
-        await panel.locator("#dbg-continue").click();
+        await panel.locator("#dbg-close").click();
         await expect(panel).toBeHidden();
         await pressF5(page);
 

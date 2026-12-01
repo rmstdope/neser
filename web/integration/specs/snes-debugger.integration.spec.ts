@@ -91,6 +91,8 @@ test.describe("The debugger with an SNES game", () => {
         const lastStop = await panel.locator(".gba-dbg-below").textContent();
         await page.keyboard.press("F10");
         await page.keyboard.press("F11");
+        // A step would stop the game and draw the panel again: give one the time to.
+        await page.waitForTimeout(300);
         await expect(panel.locator("#gdbg-continue")).toHaveText("Pause (F5)");
         expect(await panel.locator(".gba-dbg-below").textContent()).toBe(lastStop);
 

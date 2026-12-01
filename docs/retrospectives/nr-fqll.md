@@ -8,7 +8,7 @@
 
 **Cost:** One red Playwright round and a rewrite of four assertions. The reviewer also raised a finding about a status word that could never be seen.
 
-**Prevent by:** In `skills/agree-experience`, when a mockup or acceptance names status-bar words, check that `setStatus` shows non-error messages before agreeing them. Or file a bead to retire the status-bar lines from acceptances.
+**Prevent by:** In `skills/agree-experience` (in the Cerebro harness, so not changed by this pull request), when a mockup or acceptance names status-bar words, check that `setStatus` shows non-error messages before agreeing them. Or file a bead to retire the status-bar lines from acceptances.
 
 **Seen before:** No.
 
@@ -24,7 +24,7 @@
 
 **Prevent by:**
 - Serve `dist/` with a threaded server in `playwright.config` (`python3 -m http.server` is not threaded on every Python; `ThreadingHTTPServer` or Vite preview is).
-- File a bead for the main-branch failure of `debugger-width.integration.spec.ts:124`.
+- File a bead for the main-branch failure of `debugger-width.integration.spec.ts:124`. Not needed in the end: it passed in the full run after main was merged on 2026-12-01.
 
 **Seen before:** No.
 
@@ -37,5 +37,17 @@
 **Cost:** A red pull request, a second UX round and a second producer pass.
 
 **Prevent by:** When a bead changes what a key or button does, grep the integration specs for that key (`grep -l '"F5"' web/integration/specs`) and list every hit in *Validation*, or run the whole `pnpm run test:integration:web`. In `skills/agree-experience`, when a control is made the only way to do something, ask whether a setting can hide it.
+
+**Seen before:** No.
+
+## A Run to from a running game left the NES CPU Trace empty
+
+**What happened:** The review found that on the NES panel a Run to pressed while the game ran under the panel stopped with an empty CPU Trace that later steps did not fill. The GB, GBA and SNES paths held the game first; the NES one did not.
+
+**Why:** The design said "NES Run to already runs synchronously from any state" without reading what else `debugger_open()` does: it is the only call that turns the NES core's trace on.
+
+**Cost:** One review finding and one more fix round.
+
+**Prevent by:** When a design lets a control be pressed from a state it could not be pressed from before, read every core call that the old state implied, per console, and add a test that presses it from the new state on each console.
 
 **Seen before:** No.

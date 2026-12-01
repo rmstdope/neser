@@ -394,6 +394,21 @@ test.describe("Phase 3 extended UX", () => {
         expect(pageErrors).toHaveLength(0);
     });
 
+    test("Given an NES game running under the open panel, when Run to next frame is pressed, then it stops there and the CPU Trace goes on recording", async ({ page }) => {
+        await startFromBundledRom(page);
+        await page.keyboard.press("F5");
+        const debuggerPanel = page.locator(DEBUGGER_PANEL_SELECTOR);
+        await debuggerPanel.locator("#dbg-continue").click();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Pause (F5)");
+
+        await debuggerPanel.locator("#dbg-run-next-frame").click();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Continue (F5)");
+        const traced = debuggerPanel.locator(".debugger-trace-row");
+        await expect(traced.first()).toBeVisible();
+        await debuggerPanel.locator("#dbg-step-into").click();
+        await expect(traced.first()).toBeVisible();
+    });
+
     for (const { width, gamepad } of [
         { width: 390, gamepad: false },
         { width: 320, gamepad: false },

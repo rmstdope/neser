@@ -2915,7 +2915,6 @@ function debuggerStepOver() {
 }
 
 function debuggerStepInto() {
-    // A game shared by playing together is never held by one side's debugger, as F5 is refused.
     if (refusedWhilePlaying()) return;
     if (!running || debuggerShowsRunning()) return;
     if (cpuDebuggerStep((core) => core.debugger_step_into())) return;
@@ -2944,29 +2943,31 @@ function cyclePaletteAction() {
     updatePaletteButton();
 }
 
-function debuggerRunToNextFrame() {
-    const core = debuggerCore();
-    if (!core || !running) return;
-    core.debugger_run_to_next_frame();
+/**
+ * An NES Run to button. Pressed while the game runs under the panel, the game is held first: only
+ * opening the debugger turns the core's CPU Trace on (nr-fqll).
+ */
+function nesRunTo(run: (core: WasmNes) => void) {
+    if (!nes || !running) return;
+    if (!nes.is_debugger_open()) nes.debugger_open();
+    run(nes);
     showDebuggerPanel();
+}
+
+function debuggerRunToNextFrame() {
+    nesRunTo((core) => core.debugger_run_to_next_frame());
 }
 
 function debuggerRunToNextScanline() {
-    if (!nes || !running) return;
-    nes.debugger_run_to_next_scanline();
-    showDebuggerPanel();
+    nesRunTo((core) => core.debugger_run_to_next_scanline());
 }
 
 function debuggerRunToNmi() {
-    if (!nes || !running) return;
-    nes.debugger_run_to_nmi();
-    showDebuggerPanel();
+    nesRunTo((core) => core.debugger_run_to_nmi());
 }
 
 function debuggerRunToIrq() {
-    if (!nes || !running) return;
-    nes.debugger_run_to_irq();
-    showDebuggerPanel();
+    nesRunTo((core) => core.debugger_run_to_irq());
 }
 
 function debuggerTogglePpuViewer() {

@@ -9,6 +9,7 @@ import {
     decorateDebuggerRun,
     runningLineWords,
 } from "./debugger_run";
+import { debuggerHeaderHtml } from "./debugger_header";
 
 describe("the running state's words (nr-fqll)", () => {
     it("labels the button Continue while stopped and Pause while running", () => {
@@ -87,8 +88,15 @@ describe.each(SHAPES)("decorateDebuggerRun on the $name panel", (shape) => {
 
     beforeEach(() => {
         panel = document.createElement("div");
-        panel.innerHTML = shape.html;
+        panel.innerHTML = debuggerHeaderHtml() + shape.html;
         document.body.replaceChildren(panel);
+    });
+
+    it("leaves the header row and its × alone while running", () => {
+        const header = q(".dbg-header").outerHTML;
+        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false, paused: false });
+        expect(q(".dbg-header").outerHTML).toBe(header);
+        expect(panel.firstElementChild).toBe(q(".dbg-header"));
     });
 
     it("turns the same button into Pause (F5), keeping its focus, and greys the steps while running", () => {
