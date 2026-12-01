@@ -321,6 +321,246 @@ pub fn format_tile_readout(tile: Option<TileRef>) -> String {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Backgrounds.
+
+pub const OUTLINE_CAPTION: &str = "Yellow outline: the part on screen now.";
+
+/// Bits a pixel of layer `bg` (0–3, BG1–BG4) in `mode`, or `None` where the
+/// mode has no such layer (fullsnes "BG Modes"; Mode 7 offers BG1 only).
+pub fn layer_bpp(mode: u8, bg: usize) -> Option<u8> {
+    const TABLE: [[u8; 4]; 8] = [
+        [2, 2, 2, 2],
+        [4, 4, 2, 0],
+        [4, 4, 0, 0],
+        [8, 4, 0, 0],
+        [8, 2, 0, 0],
+        [4, 2, 0, 0],
+        [4, 0, 0, 0],
+        [8, 0, 0, 0],
+    ];
+    let bpp = *TABLE.get(mode as usize)?.get(bg)?;
+    (bpp != 0).then_some(bpp)
+}
+
+/// The layer the Backgrounds tab shows: the chosen one, or the first the
+/// mode has when it has not that one.
+pub fn shown_layer(mode: u8, chosen: usize) -> usize {
+    if layer_bpp(mode, chosen).is_some() {
+        chosen
+    } else {
+        0
+    }
+}
+
+/// "BG1" … "BG4".
+pub fn layer_name(bg: usize) -> String {
+    format!("BG{}", bg + 1)
+}
+
+/// The mode beside the layer buttons.
+pub fn format_mode(mode: u8) -> String {
+    format!("· Mode {mode}")
+}
+
+/// Hovering a greyed layer button.
+pub fn format_layer_missing(mode: u8, bg: usize) -> String {
+    format!("Mode {mode} has no {}", layer_name(bg))
+}
+
+/// Whether the game puts layer `bg` on the main or the sub screen.
+pub fn layer_on(snap: &SnesPpuViewerSnapshot, bg: usize) -> bool {
+    (snap.tm | snap.ts) & (1 << bg) != 0
+}
+
+/// The orange note over a layer on neither screen.
+pub fn format_layer_off(bg: usize) -> String {
+    format!(
+        "{} is turned off: not on the main or sub screen.",
+        layer_name(bg)
+    )
+}
+
+/// Modes 5 and 6 draw 512 dots across.
+pub fn is_hires(mode: u8) -> bool {
+    matches!(mode, 5 | 6)
+}
+
+/// A tile layer's tile width and height in its map's pixels.
+fn tile_dims(snap: &SnesPpuViewerSnapshot, bg: usize) -> (usize, usize) {
+    let big = snap.bg_tile_size_16[bg];
+    let height = if big { 16 } else { 8 };
+    let width = if big || is_hires(snap.bg_mode) { 16 } else { 8 };
+    (width, height)
+}
+
+/// A tile layer's map in tiles: 32 or 64 each way (BGnSC bits 0–1).
+fn map_tiles(snap: &SnesPpuViewerSnapshot, bg: usize) -> (usize, usize) {
+    let size = snap.bg_screen_size[bg];
+    (
+        if size & 1 != 0 { 64 } else { 32 },
+        if size & 2 != 0 { 64 } else { 32 },
+    )
+}
+
+const MODE7_SIZE: usize = 1024;
+
+/// The width and height of a layer's whole map, in its own pixels.
+pub fn layer_size(snap: &SnesPpuViewerSnapshot, bg: usize) -> Option<(usize, usize)> {
+    layer_bpp(snap.bg_mode, bg)?;
+    if snap.bg_mode == 7 {
+        return Some((MODE7_SIZE, MODE7_SIZE));
+    }
+    let (tw, th) = tile_dims(snap, bg);
+    let (cols, rows) = map_tiles(snap, bg);
+    Some((cols * tw, rows * th))
+}
+
+/// The map entry of tile (tx, ty): 32×32 screens laid out left to right,
+/// then top to bottom.
+fn map_entry(snap: &SnesPpuViewerSnapshot, bg: usize, tx: usize, ty: usize) -> u16 {
+    let (cols, _) = map_tiles(snap, bg);
+    let screen = tx / 32 + (ty / 32) * (cols / 32);
+    let word = snap.bg_tilemap_base[bg] as usize + screen * 0x400 + (ty % 32) * 32 + tx % 32;
+    snap.vram_word(word)
+}
+
+/// The first colour memory entry of a map entry's palette on layer `bg`.
+fn layer_palette_base(snap: &SnesPpuViewerSnapshot, bg: usize, bpp: u8, palette: usize) -> usize {
+    match bpp {
+        2 if snap.bg_mode == 0 => bg * 32 + palette * 4,
+        2 => palette * 4,
+        4 => palette * 16,
+        _ => 0,
+    }
+}
+
+/// A layer's whole map, colour 0 the backdrop; `None` where the mode has no
+/// such layer.
+pub fn render_layer(snap: &SnesPpuViewerSnapshot, bg: usize) -> Option<RgbaImage> {
+    let bpp = layer_bpp(snap.bg_mode, bg)?;
+    let (w, h) = layer_size(snap, bg)?;
+    let mut image = RgbaImage::new(w, h);
+    let backdrop = backdrop(snap);
+    if snap.bg_mode == 7 {
+        for y in 0..h {
+            for x in 0..w {
+                let tile = (snap.vram_word((y / 8) * 128 + x / 8) & 0xFF) as usize;
+                let rgba = match mode7_pixel(snap, tile, x, y) {
+                    0 => backdrop,
+                    i => colour_rgba(snap.cgram_word(i as usize)),
+                };
+                image.put(x, y, rgba);
+            }
+        }
+        return Some(image);
+    }
+    let (tw, th) = tile_dims(snap, bg);
+    let char_words = bpp as usize * 4;
+    let char_base = snap.bg_char_base[bg] as usize;
+    for y in 0..h {
+        for x in 0..w {
+            let entry = map_entry(snap, bg, x / tw, y / th);
+            let (hflip, vflip) = (entry & 0x4000 != 0, entry & 0x8000 != 0);
+            let mut fx = x % tw;
+            let mut fy = y % th;
+            if hflip {
+                fx = tw - 1 - fx;
+            }
+            if vflip {
+                fy = th - 1 - fy;
+            }
+            let tile = (entry & 0x3FF) as usize + fx / 8 + (fy / 8) * 16;
+            let word = char_base + (tile & 0x3FF) * char_words;
+            let index = tile_pixel(snap, word, bpp, fx, fy);
+            let rgba = if index == 0 {
+                backdrop
+            } else {
+                let palette = ((entry >> 10) & 7) as usize;
+                let base = layer_palette_base(snap, bg, bpp, palette);
+                colour_rgba(snap.cgram_word(base + index as usize))
+            };
+            image.put(x, y, rgba);
+        }
+    }
+    Some(image)
+}
+
+/// " · main screen", " · sub screen", " · main and sub screen", or nothing.
+fn screens_part(snap: &SnesPpuViewerSnapshot, bit: u8) -> &'static str {
+    match (snap.tm & bit != 0, snap.ts & bit != 0) {
+        (true, true) => " · main and sub screen",
+        (true, false) => " · main screen",
+        (false, true) => " · sub screen",
+        (false, false) => "",
+    }
+}
+
+/// Mode 7 wraps unless M7SEL bit 7 says the plane ends.
+fn mode7_wraps(snap: &SnesPpuViewerSnapshot) -> bool {
+    snap.m7sel & 0x80 == 0
+}
+
+/// The info line under the layer buttons.
+pub fn format_layer_info(snap: &SnesPpuViewerSnapshot, bg: usize) -> Option<String> {
+    let bpp = layer_bpp(snap.bg_mode, bg)?;
+    let (w, h) = layer_size(snap, bg)?;
+    let name = layer_name(bg);
+    let screens = screens_part(snap, 1 << bg);
+    if snap.bg_mode == 7 {
+        let wrap = if mode7_wraps(snap) {
+            "wraps"
+        } else {
+            "doesn't wrap"
+        };
+        return Some(format!(
+            "{name}: {w}×{h} · Mode 7 · rotated/scaled · {wrap}{screens}"
+        ));
+    }
+    let colours = 1u32 << bpp;
+    let (tw, th) = tile_dims(snap, bg);
+    let tiles = if is_hires(snap.bg_mode) {
+        format!("{tw}×{th} tiles (hi-res)")
+    } else {
+        format!("{tw}×{th} tiles")
+    };
+    Some(format!(
+        "{name}: {w}×{h} · {colours} colours · {tiles} · scroll X={} Y={}{screens}",
+        snap.bg_hofs[bg], snap.bg_vofs[bg]
+    ))
+}
+
+/// The yellow outline: the screen's edges as segments in the layer's map
+/// pixels, cut and wrapped (or clipped where Mode 7 does not wrap). A tile
+/// layer's outline is the screen at its scroll (512 dots wide in hi-res,
+/// the scroll counted twice); Mode 7's is each screen corner taken through
+/// the matrix about M7X/M7Y (fullsnes "Rotation/Scaling").
+pub fn screen_outline(snap: &SnesPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32); 2]> {
+    let Some((w, h)) = layer_size(snap, bg) else {
+        return Vec::new();
+    };
+    let sh = snap.screen_height as f32;
+    let size = (w as f32, h as f32);
+    if snap.bg_mode == 7 {
+        let [a, b, c, d] = snap.m7.map(|v| f32::from(v) / 256.0);
+        let (cx, cy) = (f32::from(snap.m7_centre.0), f32::from(snap.m7_centre.1));
+        let (hofs, vofs) = (f32::from(snap.m7_scroll.0), f32::from(snap.m7_scroll.1));
+        let at = |sx: f32, sy: f32| {
+            let sx = if snap.m7sel & 1 != 0 { 256.0 - sx } else { sx };
+            let sy = if snap.m7sel & 2 != 0 { 256.0 - sy } else { sy };
+            let (u, v) = (sx + hofs - cx, sy + vofs - cy);
+            (a * u + b * v + cx, c * u + d * v + cy)
+        };
+        let corners = [at(0.0, 0.0), at(256.0, 0.0), at(256.0, sh), at(0.0, sh)];
+        return crate::gba::debugging::ppu_viewer::wrap_outline(corners, size, mode7_wraps(snap));
+    }
+    let k = if is_hires(snap.bg_mode) { 2.0 } else { 1.0 };
+    let (x, y) = (f32::from(snap.bg_hofs[bg]) * k, f32::from(snap.bg_vofs[bg]));
+    let sw = 256.0 * k;
+    let corners = [(x, y), (x + sw, y), (x + sw, y + sh), (x, y + sh)];
+    crate::gba::debugging::ppu_viewer::wrap_outline(corners, size, true)
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
@@ -537,5 +777,291 @@ mod tiles_tests {
         assert_eq!(colour_rgba_at(0x7FFF, 0), [0, 0, 0, 255]);
         // 31 × 6 / 15 = 12 → (12 << 3) | (12 >> 2) = 99.
         assert_eq!(colour_rgba_at(0x001F, 6), [99, 0, 0, 255]);
+    }
+}
+
+#[cfg(test)]
+mod backgrounds_tests {
+    use super::test_support::*;
+    use super::*;
+
+    type Seg = [(f32, f32); 2];
+
+    fn close(a: Seg, b: Seg) -> bool {
+        let near =
+            |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01;
+        (near(a[0], b[0]) && near(a[1], b[1])) || (near(a[0], b[1]) && near(a[1], b[0]))
+    }
+
+    fn has(segments: &[Seg], want: Seg) -> bool {
+        segments.iter().any(|&s| close(s, want))
+    }
+
+    fn mode(mode: u8) -> SnesPpuViewerSnapshot {
+        let mut snap = blank();
+        snap.bg_mode = mode;
+        snap
+    }
+
+    #[test]
+    fn layers_follow_the_mode() {
+        let row = |m| (0..4).map(|bg| layer_bpp(m, bg)).collect::<Vec<_>>();
+        assert_eq!(row(0), [Some(2); 4]);
+        assert_eq!(row(1), [Some(4), Some(4), Some(2), None]);
+        assert_eq!(row(2), [Some(4), Some(4), None, None]);
+        assert_eq!(row(3), [Some(8), Some(4), None, None]);
+        assert_eq!(row(4), [Some(8), Some(2), None, None]);
+        assert_eq!(row(5), [Some(4), Some(2), None, None]);
+        assert_eq!(row(6), [Some(4), None, None, None]);
+        assert_eq!(row(7), [Some(8), None, None, None]);
+        assert_eq!(shown_layer(0, 3), 3);
+        assert_eq!(shown_layer(1, 3), 0, "Mode 1 has no BG4: BG1 instead");
+        assert_eq!(shown_layer(7, 1), 0);
+    }
+
+    #[test]
+    fn layer_words() {
+        assert_eq!(layer_name(0), "BG1");
+        assert_eq!(layer_name(3), "BG4");
+        assert_eq!(format_mode(1), "· Mode 1");
+        assert_eq!(format_layer_missing(1, 3), "Mode 1 has no BG4");
+        assert_eq!(
+            format_layer_off(2),
+            "BG3 is turned off: not on the main or sub screen."
+        );
+        assert_eq!(OUTLINE_CAPTION, "Yellow outline: the part on screen now.");
+    }
+
+    #[test]
+    fn a_layer_is_on_when_either_screen_has_it() {
+        let mut snap = mode(1);
+        assert!(!layer_on(&snap, 0));
+        snap.ts = 0x01;
+        assert!(layer_on(&snap, 0));
+        snap.ts = 0;
+        snap.tm = 0x04;
+        assert!(layer_on(&snap, 2) && !layer_on(&snap, 0));
+    }
+
+    #[test]
+    fn map_sizes_follow_screen_size_tile_size_and_hires() {
+        let mut snap = mode(1);
+        assert_eq!(layer_size(&snap, 0), Some((256, 256)));
+        snap.bg_screen_size[0] = 1;
+        assert_eq!(layer_size(&snap, 0), Some((512, 256)));
+        snap.bg_screen_size[0] = 3;
+        snap.bg_tile_size_16[0] = true;
+        assert_eq!(layer_size(&snap, 0), Some((1024, 1024)));
+        assert_eq!(layer_size(&snap, 3), None);
+        let mut snap = mode(5);
+        assert!(is_hires(5) && is_hires(6) && !is_hires(1));
+        assert_eq!(layer_size(&snap, 0), Some((512, 256)), "16×8 tiles");
+        snap.bg_tile_size_16[0] = true;
+        assert_eq!(layer_size(&snap, 0), Some((512, 512)));
+        assert_eq!(layer_size(&mode(7), 0), Some((1024, 1024)));
+    }
+
+    #[test]
+    fn info_line_for_a_tile_layer_ends_with_its_screens() {
+        let mut snap = mode(1);
+        snap.bg_screen_size[0] = 1;
+        snap.bg_hofs[0] = 96;
+        snap.tm = 0x01;
+        assert_eq!(
+            format_layer_info(&snap, 0).unwrap(),
+            "BG1: 512×256 · 16 colours · 8×8 tiles · scroll X=96 Y=0 · main screen"
+        );
+        snap.tm = 0;
+        snap.ts = 0x01;
+        assert!(
+            format_layer_info(&snap, 0)
+                .unwrap()
+                .ends_with(" · sub screen")
+        );
+        snap.tm = 0x01;
+        assert!(
+            format_layer_info(&snap, 0)
+                .unwrap()
+                .ends_with(" · main and sub screen")
+        );
+        snap.bg_tile_size_16[2] = true;
+        snap.bg_vofs[2] = 7;
+        assert_eq!(
+            format_layer_info(&snap, 2).unwrap(),
+            "BG3: 512×512 · 4 colours · 16×16 tiles · scroll X=0 Y=7",
+            "on neither screen: no screen part"
+        );
+        let mut snap = mode(3);
+        snap.tm = 0x01;
+        assert!(
+            format_layer_info(&snap, 0)
+                .unwrap()
+                .contains(" · 256 colours · ")
+        );
+        assert_eq!(format_layer_info(&snap, 2), None);
+    }
+
+    #[test]
+    fn info_line_in_hires_and_mode_7() {
+        let mut snap = mode(5);
+        snap.tm = 0x01;
+        snap.ts = 0x01;
+        assert_eq!(
+            format_layer_info(&snap, 0).unwrap(),
+            "BG1: 512×256 · 16 colours · 16×8 tiles (hi-res) · scroll X=0 Y=0 · main and sub screen"
+        );
+        snap.bg_tile_size_16[0] = true;
+        assert!(
+            format_layer_info(&snap, 0)
+                .unwrap()
+                .contains(" · 16×16 tiles (hi-res) · ")
+        );
+        let mut snap = mode(7);
+        snap.tm = 0x01;
+        assert_eq!(
+            format_layer_info(&snap, 0).unwrap(),
+            "BG1: 1024×1024 · Mode 7 · rotated/scaled · wraps · main screen"
+        );
+        snap.m7sel = 0x80;
+        assert!(
+            format_layer_info(&snap, 0)
+                .unwrap()
+                .contains(" · doesn't wrap · ")
+        );
+    }
+
+    /// Mode 1 BG1 at map word 0x1000, characters at word 0: colour 1 of
+    /// palette 2 is red, colour 2 of palette 2 green, backdrop blue.
+    fn painted() -> SnesPpuViewerSnapshot {
+        let mut snap = mode(1);
+        snap.bg_tilemap_base[0] = 0x1000;
+        set_colour(&mut snap, 0, 0x7C00);
+        set_colour(&mut snap, 2 * 16 + 1, 0x001F);
+        set_colour(&mut snap, 2 * 16 + 2, 0x03E0);
+        // Character 1 (words 16–31), row 0: pixel 0 colour 1, pixel 7 colour 2.
+        set_word(&mut snap, 16, 0x0180);
+        snap
+    }
+
+    #[test]
+    fn a_tile_map_reads_entries_tiles_palettes_and_flips() {
+        let mut snap = painted();
+        set_word(&mut snap, 0x1000 + 1, 1 | (2 << 10)); // (1, 0): tile 1, palette 2
+        set_word(&mut snap, 0x1000 + 2, 1 | (2 << 10) | 0x4000); // (2, 0): flipped H
+        set_word(&mut snap, 0x1000 + 32, 1 | (2 << 10) | 0x8000); // (0, 1): flipped V
+        let image = render_layer(&snap, 0).unwrap();
+        assert_eq!((image.width, image.height), (256, 256));
+        assert_eq!(pixel(&image, 8, 0), RED);
+        assert_eq!(pixel(&image, 15, 0), GREEN);
+        assert_eq!(pixel(&image, 9, 0), BLUE, "colour 0 is the backdrop");
+        assert_eq!(pixel(&image, 16, 0), GREEN, "flipped H");
+        assert_eq!(pixel(&image, 23, 0), RED);
+        assert_eq!(pixel(&image, 0, 15), RED, "flipped V: row 0 at the bottom");
+        assert!(render_layer(&snap, 3).is_none());
+    }
+
+    #[test]
+    fn a_wide_map_puts_its_second_screen_to_the_right() {
+        let mut snap = painted();
+        snap.bg_screen_size[0] = 1;
+        set_word(&mut snap, 0x1000 + 0x400, 1 | (2 << 10)); // screen 1, entry (0, 0)
+        let image = render_layer(&snap, 0).unwrap();
+        assert_eq!(pixel(&image, 256, 0), RED);
+    }
+
+    #[test]
+    fn a_16_pixel_tile_is_four_characters() {
+        let mut snap = painted();
+        snap.bg_tile_size_16[0] = true;
+        // Characters 0x11 (right-bottom of tile 0 + 0x11) carry the red pixel too.
+        set_word(&mut snap, 0x11 * 16 + 1, 0x0080); // row 1 of char 0x11, pixel 0 colour 1
+        set_word(&mut snap, 0x1000, 2 << 10); // tile 0, palette 2
+        let image = render_layer(&snap, 0).unwrap();
+        assert_eq!((image.width, image.height), (512, 512));
+        assert_eq!(pixel(&image, 8, 0), RED, "char 1 is the top right");
+        assert_eq!(pixel(&image, 8, 9), RED, "char 0x11 is the bottom right");
+    }
+
+    #[test]
+    fn mode_0_gives_each_layer_its_own_palettes() {
+        let mut snap = mode(0);
+        snap.bg_tilemap_base[1] = 0x1000;
+        set_word(&mut snap, 8, 0x0080); // 2bpp character 1, pixel 0 colour 1
+        set_word(&mut snap, 0x1000, 1 | (1 << 10)); // tile 1, palette 1
+        set_colour(&mut snap, 32 + 4 + 1, 0x001F); // BG2's palette 1, colour 1
+        let image = render_layer(&snap, 1).unwrap();
+        assert_eq!(pixel(&image, 0, 0), RED);
+    }
+
+    #[test]
+    fn a_mode_7_plane_reads_its_byte_map_and_characters() {
+        let mut snap = mode(7);
+        set_colour(&mut snap, 9, 0x001F);
+        set_word(&mut snap, 128 + 2, 0x0003); // map (2, 1) = character 3 (low byte)
+        set_word(&mut snap, 3 * 64 + 5, 0x0900); // character 3 pixel (5, 0) = 9 (high byte)
+        let image = render_layer(&snap, 0).unwrap();
+        assert_eq!((image.width, image.height), (1024, 1024));
+        assert_eq!(pixel(&image, 16 + 5, 8), RED);
+    }
+
+    #[test]
+    fn outline_of_an_unscrolled_layer_is_the_screen() {
+        let snap = mode(1);
+        let o = screen_outline(&snap, 0);
+        assert_eq!(o.len(), 4);
+        assert!(has(&o, [(0.0, 0.0), (256.0, 0.0)]));
+        assert!(has(&o, [(256.0, 0.0), (256.0, 224.0)]));
+        assert!(has(&o, [(0.0, 224.0), (0.0, 0.0)]));
+        assert!(screen_outline(&snap, 3).is_empty());
+    }
+
+    #[test]
+    fn outline_wraps_a_scrolled_layer() {
+        let mut snap = mode(1);
+        snap.bg_hofs[0] = 200;
+        let o = screen_outline(&snap, 0);
+        assert!(has(&o, [(200.0, 0.0), (256.0, 0.0)]));
+        assert!(
+            has(&o, [(0.0, 0.0), (200.0, 0.0)]),
+            "wrapped back on the left"
+        );
+    }
+
+    #[test]
+    fn hires_outline_is_512_dots_wide() {
+        let mut snap = mode(5);
+        snap.bg_screen_size[0] = 1; // 1024 wide with 16-dot tiles
+        snap.bg_hofs[0] = 10; // 20 hi-res dots
+        let o = screen_outline(&snap, 0);
+        assert!(has(&o, [(20.0, 0.0), (532.0, 0.0)]), "{o:?}");
+    }
+
+    #[test]
+    fn mode_7_outline_is_the_screen_turned_and_scaled() {
+        let mut snap = mode(7);
+        snap.m7 = [0x200, 0, 0, 0x200]; // scaled ×2
+        snap.m7_scroll = (100, 50);
+        let o = screen_outline(&snap, 0);
+        assert!(has(&o, [(200.0, 100.0), (712.0, 100.0)]), "{o:?}");
+        assert!(has(&o, [(712.0, 100.0), (712.0, 548.0)]));
+        // Turned a quarter: the screen's top edge runs down the plane.
+        // X = −(sy + vofs), Y = sx: with vofs −300 the top edge is x = 300.
+        snap.m7 = [0, -0x100, 0x100, 0];
+        snap.m7_scroll = (0, -300);
+        let o = screen_outline(&snap, 0);
+        assert!(has(&o, [(300.0, 0.0), (300.0, 256.0)]), "{o:?}");
+    }
+
+    #[test]
+    fn a_mode_7_plane_that_does_not_wrap_clips_its_outline() {
+        let mut snap = mode(7);
+        snap.m7sel = 0x80;
+        snap.m7_scroll = (900, 0);
+        let o = screen_outline(&snap, 0);
+        assert!(has(&o, [(900.0, 0.0), (1024.0, 0.0)]), "{o:?}");
+        assert!(
+            !o.iter().any(|s| s[0].0 < 900.0 && s[1].0 < 900.0),
+            "nothing wrapped: {o:?}"
+        );
     }
 }

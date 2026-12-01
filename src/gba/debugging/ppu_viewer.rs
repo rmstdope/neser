@@ -711,7 +711,20 @@ pub fn screen_outline(snap: &GbaPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32)
     };
     let (sw, sh) = (SCREEN_W as f32, SCREEN_H as f32);
     let corners = [at(0.0, 0.0), at(sw, 0.0), at(sw, sh), at(0.0, sh)];
-    let (w, h) = (w as f32, h as f32);
+    wrap_outline(corners, (w as f32, h as f32), wraps)
+}
+
+/// The four edges of the quadrilateral `corners` (a screen mapped onto a
+/// layer's map) as line segments in a `size` map. Edges are cut where they
+/// cross the map's border; on a map that wraps each piece is moved back onto
+/// it, on one that doesn't the pieces off it are dropped. Shared with the
+/// SNES PPU Viewer.
+pub(crate) fn wrap_outline(
+    corners: [(f32, f32); 4],
+    size: (f32, f32),
+    wraps: bool,
+) -> Vec<[(f32, f32); 2]> {
+    let (w, h) = size;
     let mut segments = Vec::new();
     for i in 0..4 {
         let (a, b) = (corners[i], corners[(i + 1) % 4]);
@@ -739,7 +752,17 @@ pub fn screen_outline(snap: &GbaPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32)
             }
             let mid = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
             if wraps {
-                let shift = ((mid.0 / w).floor() * w, (mid.1 / h).floor() * h);
+                // An edge lying exactly on the far border stays there, so a
+                // screen as wide as the map keeps its right (or bottom) side.
+                let back = |m: f32, size: f32| {
+                    let k = (m / size).floor();
+                    if k > 0.0 && m == k * size {
+                        (k - 1.0) * size
+                    } else {
+                        k * size
+                    }
+                };
+                let shift = (back(mid.0, w), back(mid.1, h));
                 segments.push([
                     (p.0 - shift.0, p.1 - shift.1),
                     (q.0 - shift.0, q.1 - shift.1),
@@ -1558,6 +1581,21 @@ mod outline_tests {
         ] {
             assert!(has(&segments, want), "{want:?} in {segments:?}");
         }
+    }
+
+    #[test]
+    fn an_outline_as_big_as_its_map_keeps_its_far_sides() {
+        let corners = [(0.0, 0.0), (256.0, 0.0), (256.0, 256.0), (0.0, 256.0)];
+        let segments = wrap_outline(corners, (256.0, 256.0), true);
+        assert!(
+            has(&segments, [(256.0, 0.0), (256.0, 256.0)]),
+            "{segments:?}"
+        );
+        assert!(
+            has(&segments, [(256.0, 256.0), (0.0, 256.0)]),
+            "{segments:?}"
+        );
+        assert!(has(&segments, [(0.0, 256.0), (0.0, 0.0)]), "{segments:?}");
     }
 
     #[test]
