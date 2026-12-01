@@ -715,6 +715,23 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_disarms() {
+        let mut apu = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                pc_breakpoints: vec![0x0202],
+                trace: true,
+                ..Default::default()
+            },
+        );
+        tick_until(&mut apu, 2_000, held);
+        apu.reset();
+        assert_eq!(apu.debug_stop(), None);
+        assert!(apu.debug_take_trace().is_empty());
+    }
+
+    #[test]
     fn hooks_are_not_part_of_the_save_state() {
         let mut apu = running(0x0200, &LOADS);
         let twin = apu.clone();

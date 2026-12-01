@@ -571,8 +571,11 @@ impl SnesApu {
     /// CPU write latch), timers restart, the DSP restarts its pipeline with
     /// FLG acting as $E0 (registers otherwise preserved), the SPC clock
     /// re-anchors to the reset instant, and the SPC700 re-runs its reset
-    /// vector fetch. ARAM contents survive, as on hardware.
+    /// vector fetch. ARAM contents survive, as on hardware. The debugger's
+    /// stops are disarmed, and a held SPC700 released: they belong to the run
+    /// before, and the debugger arms them again before it runs.
     pub fn reset(&mut self) {
+        self.debug = None;
         self.main_to_spc_ports = [0; 4];
         self.main_to_spc_latch = [0; 4];
         self.pending_main_port_update = false;
