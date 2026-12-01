@@ -1437,6 +1437,26 @@ mod tests {
     }
 
     #[test]
+    fn an_f5_pause_that_settles_onto_an_spc_breakpoint_reports_it() {
+        // 0200: nop ; 0201: bra $0200, with a breakpoint on the bra.
+        let mut snes = spc_running(&[0x00, 0x2F, 0xFD]);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(0x0201));
+        dbg.enter_debugger(&mut snes);
+        dbg.continue_from_debugger(&mut snes);
+        // The nop is fetched; the boundary before the bra has not been reached yet.
+        while !snes.spc_in_flight_for_test() {
+            snes.run_tick();
+        }
+        assert_eq!(spc(&snes).pc, 0x0201);
+        dbg.enter_debugger(&mut snes); // F5
+        assert_eq!(dbg.spc_hit_breakpoint(), Some(BreakpointKind::Pc(0x0201)));
+        assert!(dbg.take_spc_breakpoint_stop(), "the SPC700 window opens");
+        dbg.spc_step_into(&mut snes);
+        assert_eq!(spc(&snes).pc, 0x0200, "a step leaves it");
+    }
+
+    #[test]
     fn an_spc_step_leaves_a_breakpoint_the_spc700_was_settled_at() {
         // nop ×4 ; bra *: F5 pauses, and a breakpoint is then put where the SPC700 sits.
         for over in [false, true] {

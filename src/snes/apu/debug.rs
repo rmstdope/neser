@@ -215,9 +215,10 @@ impl SnesApu {
     /// reasons does this, so the SPC700 is always shown at a boundary.
     ///
     /// The boundary it reaches is judged for the stops that belong to it: a
-    /// write the finished instruction made to a Write breakpoint, or a PC
-    /// breakpoint at the next instruction, holds the SPC700 there, so the
-    /// pause reports it and a release leaves it once.
+    /// write the finished instruction made to a Write breakpoint, a PC
+    /// breakpoint at the next instruction, or a Cycle breakpoint the settle
+    /// ran past holds the SPC700 there, so the pause reports it and a release
+    /// leaves it once.
     pub fn debug_settle(&mut self) {
         while !self.spc_frozen && self.spc700.has_in_progress_op() {
             self.run_spc_cycle();
@@ -225,12 +226,21 @@ impl SnesApu {
         let pc = self.spc700.pc();
         let halted = self.spc700.is_halted();
         let in_flight = self.spc700.has_in_progress_op();
+        let cycles = self.spc_cycles_executed;
         let Some(debug) = self.debug.as_deref_mut() else {
             return;
         };
         if debug.held.is_some() || in_flight {
             return;
         }
+        let last = debug.last_boundary_cycles;
+        let crossed = debug
+            .hooks
+            .cycle_breakpoints
+            .iter()
+            .find(|&&target| last < target && target <= cycles)
+            .copied();
+        debug.last_boundary_cycles = cycles;
         if let Some(addr) = debug.pending_write.take() {
             debug.held = Some(SpcStop::Write(addr));
         } else if !halted
@@ -238,6 +248,8 @@ impl SnesApu {
             && debug.hooks.pc_breakpoints.contains(&pc)
         {
             debug.held = Some(SpcStop::Pc(pc));
+        } else if let Some(target) = crossed {
+            debug.held = Some(SpcStop::Cycle(target));
         }
     }
 
@@ -500,6 +512,23 @@ mod tests {
         apu.debug_resume();
         tick_until(&mut apu, 2_000, |a| a.debug_view().a == 0x07);
         assert!(!held(&apu), "a release leaves it once");
+    }
+
+    #[test]
+    fn a_cycle_breakpoint_crossed_while_settling_holds_there() {
+        let mut apu = running(0x0200, &[0x00, 0x00, 0x00, 0x00, 0x2F, 0xFE]);
+        armed(&mut apu, SpcDebugHooks::default());
+        while !apu.spc700.has_in_progress_op() {
+            apu.tick();
+        }
+        let target = apu.debug_view().cycles + 1;
+        apu.debug_arm(Some(SpcDebugHooks {
+            cycle_breakpoints: vec![target],
+            ..Default::default()
+        }));
+        apu.debug_settle();
+        assert!(apu.debug_view().cycles >= target, "the settle crossed it");
+        assert_eq!(apu.debug_stop(), Some(SpcStop::Cycle(target)));
     }
 
     #[test]
