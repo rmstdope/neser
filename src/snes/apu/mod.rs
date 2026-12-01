@@ -5,6 +5,7 @@
 
 use crate::trace_apu;
 
+pub mod debug;
 pub mod dsp;
 pub mod ipl;
 pub mod spc700;
@@ -161,9 +162,8 @@ pub struct SnesApu {
     /// denominator of the SPC-cycles-per-master-clock ratio and the divisor
     /// for audio sample pacing. Region-dependent, see [`spc_per_master_den`].
     spc_per_master_den: i64,
-    /// SPC cycles executed since power-on, for tests that need to observe the
-    /// clock ratio directly.
-    #[cfg(test)]
+    /// SPC cycles executed since power-on: the debugger's `Cycles`, and what
+    /// tests observe the clock ratio by. Not saved: a restored state counts afresh.
     spc_cycles_executed: u64,
     dsp: Sdsp,
     dsp_addr: u8,
@@ -198,7 +198,6 @@ impl SnesApu {
             timers: SpcTimers::default(),
             spc_cycle_budget: 0,
             spc_per_master_den: den,
-            #[cfg(test)]
             spc_cycles_executed: 0,
             dsp: Sdsp::new(),
             dsp_addr: 0,
@@ -308,10 +307,7 @@ impl SnesApu {
                 i64::from(bus_view.consumed_cycles.max(1))
             };
             self.spc_cycle_budget -= consumed_cycles * self.spc_per_master_den;
-            #[cfg(test)]
-            {
-                self.spc_cycles_executed += consumed_cycles as u64;
-            }
+            self.spc_cycles_executed += consumed_cycles as u64;
 
             // A second-half CPU port write becomes SPC-visible at the end of
             // the next executed SPC cycle (see `write_main_port`).
@@ -400,8 +396,7 @@ impl SnesApu {
             ref timers,
             spc_cycle_budget,
             spc_per_master_den: _, // derived: retuned from the saved video region before restore
-            #[cfg(test)]
-                spc_cycles_executed: _, // transient: test-only counter
+            spc_cycles_executed: _, // transient: the debugger's cycle count, restarted on restore
             ref dsp,
             dsp_addr,
             sample_acc,
@@ -466,6 +461,8 @@ impl SnesApu {
                 aram.len()
             ));
         }
+        // The debugger's cycle count is not saved, so a restored machine counts afresh.
+        self.spc_cycles_executed = 0;
         if aram.is_empty() {
             // Backward-compat: older save-states didn't include APU ARAM/control.
             self.aram = [0; ARAM_SIZE];

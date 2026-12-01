@@ -1,11 +1,13 @@
 //! What the SNES debugger may read of a running console, and nothing more:
 //! the 65816's registers and wait state, the PPU's position and interrupt
-//! settings, the CPU's stores of its last step, and memory read without side
-//! effects. Nothing here changes the machine.
+//! settings, the CPU's stores of its last step, the SPC700's registers, ports
+//! and timers (nr-hhfy.5), and memory read without side effects. Nothing here
+//! changes the machine.
 
 use std::path::PathBuf;
 
 use super::Snes;
+use crate::snes::apu::debug::SpcDebugView;
 
 /// The main CPU and the timing around it, read at one instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +103,38 @@ impl Snes {
     /// The first CPU address of the cartridge's save RAM, or `None` without one.
     pub fn sram_cpu_address(&self) -> Option<u32> {
         self.cpu.as_ref()?.bus().sram_cpu_address()
+    }
+
+    /// The SPC700 and its ports and timers, or `None` with no game loaded.
+    pub fn spc_debug_view(&self) -> Option<SpcDebugView> {
+        Some(self.cpu.as_ref()?.bus().apu_for_debugger().debug_view())
+    }
+
+    /// The byte the SPC700 would fetch at `addr`, read without side effects.
+    pub fn spc_peek_code(&self, addr: u16) -> Option<u8> {
+        Some(
+            self.cpu
+                .as_ref()?
+                .bus()
+                .apu_for_debugger()
+                .debug_peek_code(addr),
+        )
+    }
+
+    /// The audio RAM at `addr`.
+    pub fn spc_ram(&self, addr: u16) -> Option<u8> {
+        Some(self.cpu.as_ref()?.bus().apu_for_debugger().debug_ram(addr))
+    }
+
+    /// The DSP register `reg` (00-7F).
+    pub fn dsp_register(&self, reg: u8) -> Option<u8> {
+        Some(
+            self.cpu
+                .as_ref()?
+                .bus()
+                .apu_for_debugger()
+                .debug_dsp_register(reg),
+        )
     }
 
     /// The `.debug` file beside the game: its breakpoints and watches.
@@ -222,6 +256,29 @@ mod tests {
         let p = snes.debug_probe().unwrap();
         assert_eq!(p.frame, 2);
         assert!(p.scanline < 262);
+    }
+
+    #[test]
+    fn the_spc700_is_read_through_the_console() {
+        use crate::snes::apu::debug::SpcRunState;
+        let mut snes = snes_running(&[0x80, 0xFE]); // bra *
+        let v = snes.spc_debug_view().expect("a game is loaded");
+        assert!(v.pc >= 0xFFC0, "in the boot ROM: {:04X}", v.pc);
+        assert_eq!(v.state, SpcRunState::Running);
+        assert_eq!(snes.spc_peek_code(0xFFC0), Some(0xCD), "the boot ROM");
+        while snes.spc_debug_view().unwrap().ports_out != [0xAA, 0xBB, 0, 0] {
+            snes.run_tick();
+        }
+        assert_eq!(
+            snes.spc_ram(0x00EF),
+            Some(0),
+            "the boot ROM cleared the zero page"
+        );
+        assert!(snes.dsp_register(0x6C).is_some());
+        let empty =
+            crate::snes::console::Snes::new(crate::snes::test_support::snes_test_app_context());
+        assert_eq!(empty.spc_debug_view(), None);
+        assert_eq!(empty.spc_ram(0), None);
     }
 
     #[test]
