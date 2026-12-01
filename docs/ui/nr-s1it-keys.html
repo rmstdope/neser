@@ -1,0 +1,165 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which keys does the game see while the debugger has it paused? · A key let go while the debugger pauses the game is let go in the game too</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.tl{font:14px/1.4 system-ui,sans-serif;color:#1d2330;max-width:760px}
+.tl h4{margin:4px 0 10px;font-size:15px}
+.tl .row{display:grid;grid-template-columns:150px 1fr;align-items:center;gap:10px;margin:6px 0}
+.tl .lab{font-weight:600;font-size:13px}
+.tl .bar{display:flex;height:30px;border-radius:6px;overflow:hidden;border:1px solid #c8cdd8}
+.tl .bar div{display:flex;align-items:center;justify-content:center;font-size:12px;white-space:nowrap;overflow:hidden;padding:0 4px}
+.tl .on{background:#3b6fd8;color:#fff}.tl .off{background:#f3f4f7;color:#6b7280}
+.tl .pause{background:#fbe7c6;color:#7a4b00}.tl .run{background:#d9f2df;color:#1d6b33}
+.tl .bad{background:#e0483e;color:#fff}
+.tl .steps{margin:14px 0 0;padding-left:20px;font-size:13px}
+.tl .steps li{margin:3px 0}
+.tl .card{border:1px solid #d6dae3;border-radius:10px;padding:12px 14px;margin:0 0 14px;background:#fff}
+.tl .ok{color:#1d6b33;font-weight:600}.tl .no{color:#b42318;font-weight:600}
+@media (max-width:520px){.tl .row{grid-template-columns:1fr;gap:2px}.tl .bar div{font-size:10px}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">A key let go while the debugger pauses the game is let go in the game too</div>
+<h1 class="ux-heading">Which keys does the game see while the debugger has it paused?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="false" tabindex="-1">A — Only let-go gets through</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="true" tabindex="0">B — The game matches your hands<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A — Only let-go gets through</h2>
+<p class="ux-cost">A key you press while paused does nothing until you let go and press it again after Continue.</p>
+</div>
+<div class="ux-draw">
+<div class="tl">
+<div class="card">
+<h4>1 · Hold → , pause, let go, Continue</h4>
+<div class="row"><span class="lab">Debugger</span><div class="bar"><div class="run" style="flex:2">playing</div><div class="pause" style="flex:4">paused (F5)</div><div class="run" style="flex:2">Continue</div></div></div>
+<div class="row"><span class="lab">Your finger on →</span><div class="bar"><div class="on" style="flex:3">held</div><div class="off" style="flex:5">let go</div></div></div>
+<div class="row"><span class="lab">What the game sees</span><div class="bar"><div class="on" style="flex:3">→</div><div class="off" style="flex:5">nothing</div></div></div>
+<p class="ok">Mario stops when the game carries on.</p>
+</div>
+<div class="card">
+<h4>2 · Paused, press A and keep holding it, Continue</h4>
+<div class="row"><span class="lab">Debugger</span><div class="bar"><div class="pause" style="flex:4">paused</div><div class="run" style="flex:4">Continue</div></div></div>
+<div class="row"><span class="lab">Your finger on A</span><div class="bar"><div class="off" style="flex:2">up</div><div class="on" style="flex:6">held</div></div></div>
+<div class="row"><span class="lab">What the game sees</span><div class="bar"><div class="off" style="flex:8">nothing — until you let go and press A again</div></div></div>
+<p class="no">The game ignores the A you're holding.</p>
+</div>
+<div class="card">
+<h4>3 · Paused, hold →, "Run to next frame"</h4>
+<div class="row"><span class="lab">What the game sees</span><div class="bar"><div class="off" style="flex:1">no → in that frame</div></div></div>
+<p>You can't feed the game a key while stepping it.</p>
+</div>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B">
+<div class="ux-intro">
+<h2 class="ux-name">B — The game matches your hands<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Keys you press while paused reach the game when it next runs, even one frame from &quot;Run to next frame&quot;.</p>
+<p class="ux-why">Recommended: Standard in emulators: the controller is read as it is now whenever the game runs, so nothing is ever stuck or ignored.</p>
+</div>
+<div class="ux-draw">
+<div class="tl">
+<div class="card">
+<h4>1 · Hold → , pause, let go, Continue</h4>
+<div class="row"><span class="lab">Debugger</span><div class="bar"><div class="run" style="flex:2">playing</div><div class="pause" style="flex:4">paused (F5)</div><div class="run" style="flex:2">Continue</div></div></div>
+<div class="row"><span class="lab">Your finger on →</span><div class="bar"><div class="on" style="flex:3">held</div><div class="off" style="flex:5">let go</div></div></div>
+<div class="row"><span class="lab">What the game sees</span><div class="bar"><div class="on" style="flex:3">→</div><div class="off" style="flex:5">nothing</div></div></div>
+<p class="ok">Mario stops when the game carries on.</p>
+</div>
+<div class="card">
+<h4>2 · Paused, press A and keep holding it, Continue</h4>
+<div class="row"><span class="lab">Debugger</span><div class="bar"><div class="pause" style="flex:4">paused</div><div class="run" style="flex:4">Continue</div></div></div>
+<div class="row"><span class="lab">Your finger on A</span><div class="bar"><div class="off" style="flex:2">up</div><div class="on" style="flex:6">held</div></div></div>
+<div class="row"><span class="lab">What the game sees</span><div class="bar"><div class="off" style="flex:4">(frozen)</div><div class="on" style="flex:4">A from the first frame</div></div></div>
+<p class="ok">Mario jumps as the game carries on.</p>
+</div>
+<div class="card">
+<h4>3 · Paused, hold →, "Run to next frame"</h4>
+<div class="row"><span class="lab">What the game sees</span><div class="bar"><div class="on" style="flex:1">→ in that frame</div></div></div>
+<p>You can step the game frame by frame while holding a key.</p>
+</div>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
