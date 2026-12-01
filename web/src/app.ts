@@ -213,9 +213,10 @@ import gbPass4FragGlsl from "./shaders/gb-pass4.frag.glsl?raw";
 
 const statusEl = document.getElementById("status");
 const fpsCounterEl = document.getElementById("fps-counter");
-// The counter turns short, then hides whole, when the bar has no room left for it (nr-mykq, nr-836u).
+// The counter and the game's name share the bar's room: the name is cut, the counter gives way,
+// and only then does the name go (nr-mykq, nr-836u, nr-r9fl).
 const fitFpsCounterNow = fpsCounterEl?.parentElement
-    ? watchFpsCounterFit({ slot: fpsCounterEl.parentElement, chip: fpsCounterEl, title: document.getElementById("game-title"), badge: document.getElementById("game-system") })
+    ? watchFpsCounterFit({ slot: fpsCounterEl.parentElement, chip: fpsCounterEl, title: document.getElementById("game-title"), badge: document.getElementById("game-system"), name: document.getElementById("game-name") })
     : () => {};
 
 // Screen Wake Lock and AudioWorklet CPU keepalive were tried but did not

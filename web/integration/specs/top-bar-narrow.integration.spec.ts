@@ -278,8 +278,8 @@ test.describe("The top bar in a narrow window", () => {
         await expect(record).toHaveAttribute("data-tip", "Start a game to record or replay a run.");
     });
 
-    test("Given a recording in a 500 px window, then the Record chip shows its clock and every button stays on screen", async ({ page }) => {
-        await page.setViewportSize({ width: 500, height: 700 });
+    test("Given a recording in a 600 px window, then the Record chip shows its clock and every button stays on screen", async ({ page }) => {
+        await page.setViewportSize({ width: 600, height: 700 });
         await runGame(page);
         await page.locator("#record-open").click();
         await page.getByRole("button", { name: "● Start recording" }).click();
@@ -338,7 +338,10 @@ test.describe("The top bar in a narrow window", () => {
         await runGame(page);
         await counterShown(page);
 
-        // The chip is redrawn every second, so inject and measure in one go, after the bar has fitted it.
+        // A paused game stops redrawing the chip every second, so the injected rate stays. Inject and
+        // measure after the bar has fitted it.
+        await page.locator("#pause").click();
+        await expect(page.locator("#emulation-controls")).toHaveAttribute("data-emulation-state", "paused");
         const r = await page.evaluate(async () => {
             document.querySelector("#fps-counter .fps-short")!.textContent = "144 fps";
             await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -496,7 +499,7 @@ test.describe("The top bar in a narrow window", () => {
         });
     }
 
-    // nr-m4cl, moved up by nr-14iz: below 480 px the bar tightens, by window width alone.
+    // nr-m4cl, moved up by nr-14iz and nr-r9fl: below 560 px the bar tightens, by window width alone.
     test("Given the Debugger button and a running game in a 340 px window, then every button is on screen 4 px apart, the badge is whole, and the page does not scroll sideways", async ({ page }) => {
         await runGameWithDebugger(page, 340);
 
@@ -506,12 +509,13 @@ test.describe("The top bar in a narrow window", () => {
         const badge = (await page.locator("#game-system").boundingBox())!;
         const bug = (await page.locator("#debugger-open").boundingBox())!;
         expect(badge.x + badge.width, "the badge ends before the first button").toBeLessThanOrEqual(bug.x);
-        await expect(page.locator(".neser-logo-mark")).toBeVisible();
+        await expect(page.locator(".neser-logo-mark")).toBeHidden();
     });
 
-    // nr-14iz: the very-narrow switch moved up to just below 480 px, where the widest bar (the
-    // Debugger, a recording, a relayed Play together chip and the SNES badge) fits with its words.
-    for (const width of [390, 450, 470, 479]) {
+    // nr-r9fl: the very-narrow switch sits just below 560 px, above which the widest bar (the
+    // Debugger, a recording, a relayed Play together chip and the SNES badge) keeps four letters
+    // of the game's name beside the chips' words.
+    for (const width of [390, 450, 500, 559]) {
         test(`Given the Debugger button, a recording and a relayed Play together chip in a ${width} px window, then the bar is 4 px apart, both chips are dots, and everything fits`, async ({ page }) => {
             await runGameWithDebugger(page, width);
             await startRecording(page);
@@ -539,8 +543,8 @@ test.describe("The top bar in a narrow window", () => {
         await expectBarFits(page);
     });
 
-    test("Given the Debugger button, a recording, a relayed Play together chip and the SNES badge in a 480 px window, then the bar keeps its 8 px gaps, 12 px edges and the chips' words, and everything fits", async ({ page }) => {
-        await runGameWithDebugger(page, 480);
+    test("Given the Debugger button, a recording, a relayed Play together chip and the SNES badge in a 560 px window, then the bar keeps its 8 px gaps, 12 px edges and the chips' words, and everything fits", async ({ page }) => {
+        await runGameWithDebugger(page, 560);
         await startRecording(page);
         await fakeRelayedChip(page);
         await page.locator("#game-system").evaluate((el) => (el.textContent = "SNES"));
@@ -635,25 +639,186 @@ test.describe("The top bar in a narrow window", () => {
         await expectBarFits(page, WITH_DEBUGGER);
     });
 
-    test("Given a recording in a 480 px window, then the chip is as today, wider than a button, and its hint is Record", async ({ page }) => {
-        await runGameWithDebugger(page, 480);
+    test("Given a recording in a 560 px window, then the chip is as today, wider than a button, and its hint is Record", async ({ page }) => {
+        await runGameWithDebugger(page, 560);
         await startRecording(page);
 
         expect(await widthOf(page, "#record-open")).toBeGreaterThan(await widthOf(page, "#settings-open") + 10);
         expect(await hintText(page, "#record-open")).toBe("Record");
     });
 
-    test("Given a recording, when the window is resized across 480 px, then the spacing and the chip switch at once, both ways", async ({ page }) => {
-        await runGameWithDebugger(page, 490);
+    test("Given a recording, when the window is resized across 560 px, then the spacing and the chip switch at once, both ways", async ({ page }) => {
+        await runGameWithDebugger(page, 570);
         await startRecording(page);
         const icon = await widthOf(page, "#settings-open");
 
-        await page.setViewportSize({ width: 470, height: 700 });
+        await page.setViewportSize({ width: 550, height: 700 });
         expect(await barSpacing(page)).toEqual({ gap: 4, left: 8, right: 8 });
         expect(await widthOf(page, "#record-open")).toBeCloseTo(icon, 0);
 
-        await page.setViewportSize({ width: 490, height: 700 });
+        await page.setViewportSize({ width: 570, height: 700 });
         expect(await barSpacing(page)).toEqual({ gap: 8, left: 12, right: 12 });
         expect(await widthOf(page, "#record-open")).toBeGreaterThan(icon + 10);
+    });
+
+    // nr-r9fl: the name is cut to four letters and "…", then the counter hides, then the name goes.
+    const NAME = "Super Mario Bros. 3";
+    const LONG_NAME = "The Legend of Zelda: A Link to the Past and Four Swords";
+
+    /** The widest bar: the Debugger, a recording, a relayed Play together chip and the SNES badge. */
+    async function runWidestBar(page: Page, width: number, name = NAME) {
+        await runGameWithDebugger(page, width);
+        await startRecording(page);
+        await fakeRelayedChip(page);
+        await page.locator("#game-system").evaluate((el) => (el.textContent = "SNES"));
+        await setName(page, name);
+        await page.waitForFunction(() => document.getElementById("fps-counter")!.style.display === "");
+    }
+
+    async function setName(page: Page, name: string) {
+        await page.locator("#game-name").evaluate((el, text) => (el.textContent = text), name);
+    }
+
+    /**
+     * What the bar shows of the game once it has been fitted: nothing of the name, its start and
+     * "…" (`cut`) or all of it, whether the room holds four letters of it, and the counter.
+     */
+    async function titleShows(page: Page) {
+        return page.evaluate(async () => {
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const name = document.getElementById("game-name")!;
+            const gone = document.getElementById("game-title")!.classList.contains("name-gone");
+            const characters = [...name.textContent!];
+            let letters = 0;
+            const fourth = characters.findIndex((c) => c !== " " && ++letters === 4);
+            const probe = name.cloneNode() as HTMLElement;
+            probe.removeAttribute("id");
+            probe.style.cssText = "position:absolute;visibility:hidden;width:max-content";
+            probe.textContent = fourth < 0 || fourth === characters.length - 1 ? name.textContent : `${characters.slice(0, fourth + 1).join("")}…`;
+            name.parentElement!.append(probe);
+            const min = probe.getBoundingClientRect().width;
+            probe.remove();
+            const width = name.getBoundingClientRect().width;
+            return {
+                name: gone ? "gone" : name.scrollWidth > name.clientWidth ? "cut" : "whole",
+                fourLetters: width >= min - 0.1,
+                nameWidth: width,
+                counter: getComputedStyle(document.getElementById("fps-counter")!).display !== "none",
+            };
+        });
+    }
+
+    for (const { width, name, counter } of [
+        { width: 400, name: "cut", counter: false },
+        { width: 500, name: "cut", counter: true },
+        { width: 560, name: "cut", counter: false },
+        { width: 650, name: "cut", counter: true },
+        { width: 760, name: "whole", counter: true },
+    ]) {
+        test(`Given the widest bar in a ${width} px window, then the name is ${name} with at least four letters and the counter ${counter ? "shows" : "has given way"}`, async ({ page }) => {
+            await runWidestBar(page, width);
+
+            expect(await titleShows(page)).toMatchObject({ name, fourLetters: true, counter });
+            if (counter) await expectCounterClearOfTitle(page);
+            await expectBarFits(page, WITH_DEBUGGER);
+        });
+    }
+
+    test("Given the widest bar, when the window narrows from wide to narrow, then the name always shows four letters or is gone, and no counter shows without it", async ({ page }) => {
+        await runWidestBar(page, 1100, LONG_NAME);
+        for (let width = 1100; width >= 340; width -= 10) {
+            await page.setViewportSize({ width, height: 700 });
+            const shows = await titleShows(page);
+            if (shows.name === "gone") expect(shows.counter, `no counter at ${width} px`).toBe(false);
+            else expect(shows.fourLetters, `four letters at ${width} px (${shows.nameWidth} px)`).toBe(true);
+        }
+    });
+
+    test("Given the widest bar in a 360 px window, then only the badge shows, its hint is the name, below it and inside the window, and the name is still read out", async ({ page }) => {
+        await runWidestBar(page, 360);
+
+        expect(await titleShows(page)).toMatchObject({ name: "gone", counter: false });
+        const name = page.locator("#game-name");
+        expect((await name.boundingBox())!.width, "no name text on screen").toBeLessThanOrEqual(1);
+        expect(await page.locator("header.app-topbar").ariaSnapshot()).toContain(NAME);
+        expect(await hintText(page, "#game-system")).toBe(NAME);
+        const badge = (await page.locator("#game-system").boundingBox())!;
+        const top = await page.locator("#game-system").evaluate((el) => parseFloat(getComputedStyle(el, "::after").top));
+        expect(top, "the hint opens below the badge").toBeGreaterThan(badge.height);
+        await expectHintsInside(page, ["#game-system"]);
+        await expect(page.locator("#game-system")).not.toHaveAttribute("tabindex");
+        await expectBarFits(page, WITH_DEBUGGER);
+    });
+
+    test("Given a long name that is gone in a 340 px window, then the badge's hint wraps inside the window", async ({ page }) => {
+        await runWidestBar(page, 340, `${LONG_NAME} ${LONG_NAME}`);
+
+        expect(await titleShows(page)).toMatchObject({ name: "gone" });
+        await expectHintsInside(page, ["#game-system"]);
+        const bar = await page.locator("header.app-topbar").evaluate((el) => {
+            const hint = getComputedStyle(el.querySelector("#game-system")!, "::after");
+            return { hintHeight: parseFloat(hint.height), stacked: getComputedStyle(el).zIndex };
+        });
+        expect(bar.hintHeight, "the hint runs over several lines").toBeGreaterThan(30);
+        expect(bar.stacked, "the bar stands above the picture's frame, so no line is covered").toBe("30");
+    });
+
+    test("Given the name gone, when the window is widened, then the name is back at once and the badge has no hint", async ({ page }) => {
+        await runWidestBar(page, 360);
+        expect(await titleShows(page)).toMatchObject({ name: "gone" });
+
+        await page.setViewportSize({ width: 400, height: 700 });
+        expect(await titleShows(page)).toMatchObject({ name: "cut", fourLetters: true });
+        await expect(page.locator("#game-system")).not.toHaveAttribute("data-tip");
+
+        await page.setViewportSize({ width: 360, height: 700 });
+        expect(await titleShows(page)).toMatchObject({ name: "gone" });
+    });
+
+    test("Given the name gone, when a game with a shorter name takes its place, then that name shows in full", async ({ page }) => {
+        await runWidestBar(page, 360);
+        expect(await titleShows(page)).toMatchObject({ name: "gone" });
+
+        await setName(page, "Go");
+        expect(await titleShows(page)).toMatchObject({ name: "whole" });
+        await expect(page.locator("#game-system")).not.toHaveAttribute("data-tip");
+    });
+
+    test("Given a short name on the widest bar in a 400 px window, then it shows in full", async ({ page }) => {
+        await runWidestBar(page, 400, "Tetris");
+
+        expect(await titleShows(page)).toMatchObject({ name: "whole" });
+    });
+
+    test("Given a quiet bar and a long name in a 500 px window, then the name is cut and the counter stays", async ({ page }) => {
+        await page.setViewportSize({ width: 500, height: 700 });
+        await runGame(page);
+        await counterShown(page);
+        await setName(page, LONG_NAME);
+
+        expect(await titleShows(page)).toMatchObject({ name: "cut", fourLetters: true, counter: true });
+    });
+
+    test("Given a running game on the widest bar, when the window is resized across 430 px, then the N mark leaves and returns at once, and the name shows either way", async ({ page }) => {
+        await runWidestBar(page, 430);
+        const mark = page.locator(".neser-logo-mark");
+        await expect(mark).toBeVisible();
+        expect(await titleShows(page)).toMatchObject({ name: "cut", fourLetters: true });
+
+        await page.setViewportSize({ width: 429, height: 700 });
+        await expect(mark).toBeHidden();
+        expect(await titleShows(page)).toMatchObject({ name: "cut", fourLetters: true });
+        const badge = (await page.locator("#game-system").boundingBox())!;
+        expect(badge.x, "the bar starts with the badge").toBeCloseTo(8, 0);
+
+        await page.setViewportSize({ width: 430, height: 700 });
+        await expect(mark).toBeVisible();
+    });
+
+    test("Given no game in a 340 px window, then the N mark stays", async ({ page }) => {
+        await page.setViewportSize({ width: 340, height: 700 });
+        await openApp(page);
+
+        await expect(page.locator(".neser-logo-mark")).toBeVisible();
     });
 });
