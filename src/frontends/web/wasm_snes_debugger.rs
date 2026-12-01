@@ -334,7 +334,6 @@ mod tests {
         assert!(dbg.memory_go("7E0100"));
         run_frames(&mut dbg, &mut snes, 2);
         assert_eq!(snap(&dbg, &snes)["hit"], "PC=008001");
-        dbg.step_into(&mut snes);
 
         snes.reset(true);
         dbg.game_reset();

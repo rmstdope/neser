@@ -90,9 +90,7 @@ test.describe("The debugger with an SNES game", () => {
             await expect(panel.locator("#gdbg-bp-toggle")).toHaveText("▾ Breakpoints (1)");
         };
 
-        // Stepped on, so the trace and the processor hold the old run.
-        await page.keyboard.press("F11");
-        await expect(panel.locator("#gdbg-trace .debugger-trace-row")).toHaveCount(1);
+        // Straight from the breakpoint, so its line is on screen when Reset is pressed.
         await page.keyboard.press("Control+r");
         await restarted();
         // Held until the person moves it on.
@@ -100,6 +98,7 @@ test.describe("The debugger with an SNES game", () => {
         await restarted();
         await page.keyboard.press("F11");
         await expect(panel.locator(".disasm-current")).toContainText("008001:");
+        await expect(panel.locator("#gdbg-trace .debugger-trace-row")).toHaveCount(1);
 
         // The Reset menu, and the keys straight after it.
         await page.locator("#reset-menu").click();

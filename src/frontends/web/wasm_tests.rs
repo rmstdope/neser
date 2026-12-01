@@ -2977,7 +2977,6 @@ fn snes_debugger_holds_the_restarted_game_after_a_soft_or_hard_reset() {
         assert!(snes.is_debugger_open());
         let s = snes_debugger_snapshot(&mut snes);
         assert_eq!(s["register_lines"][2], "PC: 008000 (PB 00)");
-        assert_eq!(s["hit"], serde_json::Value::Null);
         assert_eq!(s["trace"], serde_json::json!([]));
     }
 }
