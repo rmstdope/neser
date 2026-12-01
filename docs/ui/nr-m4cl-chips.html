@@ -1,0 +1,138 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What do the Record and Play together chips do at about 340 px with the Debugger on? · The top bar fits about 340 px with the Debugger on</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.c4-wrap{font-family:system-ui,sans-serif;color:#dbe6f3;display:flex;flex-direction:column;gap:16px;padding:8px 0}
+.c4-cap{font-size:13px;color:#8fa3b8;margin:0 0 6px}
+.c4-win{position:relative;width:340px;max-width:100%;border:2px dashed #5b7590;border-radius:6px;background:#0b131f;overflow:hidden}
+.c4-win.c4-over{border-color:#e06464}
+.c4-bar{display:flex;align-items:center;height:56px;gap:4px;padding:0 8px;background:linear-gradient(180deg,#16243a,#0f1a2a);box-sizing:border-box;white-space:nowrap}
+.c4-n{flex:none;width:34px;height:34px;border-radius:10px;background:linear-gradient(140deg,#8cc0f2,#2f5d92);color:#06101c;font-weight:700;display:grid;place-items:center}
+.c4-badge{flex:none;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:600;letter-spacing:.1em;color:#06101c;background:#d9b2e8}
+.c4-sp{flex:1 1 auto;min-width:0}
+.c4-b{flex:none;width:36px;height:36px;box-sizing:border-box;border:1px solid #3a5272;border-radius:9px;background:linear-gradient(180deg,#22344d,#16243a);display:grid;place-items:center;font-size:15px}
+.c4-dbg{outline:2px solid #6fb0ff;outline-offset:1px}
+.c4-chip{flex:none;height:36px;box-sizing:border-box;padding:0 10px;border:1px solid #3a5272;border-radius:18px;background:#1a2a40;display:flex;align-items:center;gap:6px;font-size:13px}
+.c4-red{color:#ff5a5a}.c4-grn{color:#5ad18a}
+.c4-dot{position:relative}
+.c4-tip{position:absolute;top:42px;right:0;background:#e9eef5;color:#0b131f;font-size:12px;padding:4px 8px;border-radius:6px;white-space:nowrap;z-index:2}
+.c4-key{font-size:12px;color:#8fa3b8;margin:4px 0 0}
+.c4-note{position:absolute;right:6px;bottom:4px;color:#e06464;font-size:12px}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">The top bar fits about 340 px with the Debugger on</div>
+<h1 class="ux-heading">What do the Record and Play together chips do at about 340 px with the Debugger on?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Chips shrink to their dot<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Leave the chips as today</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Chips shrink to their dot<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Below about 380 px the recording time and connection details are a point away, not on the bar.</p>
+<p class="ux-why">Recommended: It keeps every button on screen in every combination, and the dot still says at a glance that you&#39;re recording or connected.</p>
+</div>
+<div class="ux-draw">
+<div class="c4-wrap">
+<div><p class="c4-cap">Recording, about 340 px, Debugger on</p><div class="c4-win" style="height:60px"><div class="c4-bar"><span class="c4-n">N</span><span class="c4-badge">SNES</span><span class="c4-sp"></span><span class="c4-b c4-dbg">🐞</span><span class="c4-b">👥</span><span class="c4-b c4-red">●</span><span class="c4-b">📚</span><span class="c4-b">⚙</span><span class="c4-b">⌨</span></div></div></div>
+<div><p class="c4-cap">Pointing at it</p><div class="c4-win" style="height:100px"><div class="c4-bar"><span class="c4-n">N</span><span class="c4-badge">SNES</span><span class="c4-sp"></span><span class="c4-b c4-dbg">🐞</span><span class="c4-b">👥</span><span class="c4-b c4-red c4-dot">●<span class="c4-tip">Recording 0:42</span></span><span class="c4-b">📚</span><span class="c4-b">⚙</span><span class="c4-b">⌨</span></div></div><p class="c4-key">The time is in the hint, and a screen reader still hears “Recording 0:42”.</p></div>
+<div><p class="c4-cap">Replaying</p><div class="c4-win" style="height:60px"><div class="c4-bar"><span class="c4-n">N</span><span class="c4-badge">SNES</span><span class="c4-sp"></span><span class="c4-b c4-dbg">🐞</span><span class="c4-b">👥</span><span class="c4-b">▶</span><span class="c4-b">📚</span><span class="c4-b">⚙</span><span class="c4-b">⌨</span></div></div><p class="c4-key">Hint: “Replaying 1:05”.</p></div>
+<div><p class="c4-cap">Playing together</p><div class="c4-win" style="height:60px"><div class="c4-bar"><span class="c4-n">N</span><span class="c4-badge">SNES</span><span class="c4-sp"></span><span class="c4-b c4-dbg">🐞</span><span class="c4-b c4-grn">●</span><span class="c4-b">⏺</span><span class="c4-b">📚</span><span class="c4-b">⚙</span><span class="c4-b">⌨</span></div></div><p class="c4-key">The dot keeps its colour (green connected, amber waiting, red disconnected). Hint: today's full status, e.g. “Connected · Relayed · ↗ 120 ms”.</p></div>
+<div><p class="c4-cap">Recording and playing together at once</p><div class="c4-win" style="height:60px"><div class="c4-bar"><span class="c4-n">N</span><span class="c4-badge">SNES</span><span class="c4-sp"></span><span class="c4-b c4-dbg">🐞</span><span class="c4-b c4-grn">●</span><span class="c4-b c4-red">●</span><span class="c4-b">📚</span><span class="c4-b">⚙</span><span class="c4-b">⌨</span></div></div></div>
+<div><p class="c4-cap">Wider than about 380 px</p><p class="c4-key">From about 380 px up, the chips are exactly as today (“● 0:42”, the short Play together chip).</p></div>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Leave the chips as today</h2>
+<p class="ux-cost">With the Debugger on and a recording or Play together chip showing, the bar runs past the window below about 380 px.</p>
+</div>
+<div class="ux-draw">
+<div class="c4-wrap">
+<div><p class="c4-cap">Recording, about 340 px, Debugger on</p><div class="c4-win c4-over" style="height:84px"><span class="c4-note">runs ~30 px past the edge →</span><div class="c4-bar" style="width:420px"><span class="c4-n">N</span><span class="c4-badge">SNES</span><span class="c4-sp"></span><span class="c4-b c4-dbg">🐞</span><span class="c4-b">👥</span><span class="c4-chip"><span class="c4-red">●</span>0:42</span><span class="c4-b">📚</span><span class="c4-b">⚙</span><span class="c4-b">⌨</span></div></div><p class="c4-key">The chip keeps “● 0:42”; Keys and controls goes off-screen and the page scrolls sideways.</p></div>
+<div><p class="c4-cap">Recording and playing together at once</p><div class="c4-win c4-over" style="height:84px"><span class="c4-note">runs ~110 px past the edge →</span><div class="c4-bar" style="width:420px"><span class="c4-n">N</span><span class="c4-badge">SNES</span><span class="c4-sp"></span><span class="c4-b c4-dbg">🐞</span><span class="c4-chip"><span class="c4-grn">●</span>120 ms</span><span class="c4-chip"><span class="c4-red">●</span>0:42</span><span class="c4-b">📚</span><span class="c4-b">⚙</span><span class="c4-b">⌨</span></div></div></div>
+<p class="c4-key">Only happens with the Debugger on, a chip showing, and a window under about 380 px. It would be filed as its own piece of work.</p>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
