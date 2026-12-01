@@ -91,3 +91,17 @@ it("the NES PRG-ROM hexdump rows keep their height in a right column too short f
 it("the GBA Memory rows, which share the hexdump's class, never scroll sideways on their own (nr-93jv)", () => {
     expect(extractRule(css, ".gba-dbg-body .debugger-hexdump-block")).toMatch(/\boverflow\s*:\s*visible\s*;/);
 });
+
+it("an open PPU viewer takes the room under the Breakpoints row instead of lying over it (nr-l2t7)", () => {
+    const overlay = extractRule(css, ".gba-dbg-below > .gppu-overlay");
+    expect(overlay).toMatch(/\bposition\s*:\s*static\s*;/);
+    expect(overlay).toMatch(/\bflex\s*:\s*1 1 0\s*;/);
+    expect(overlay).toMatch(/\bmin-height\s*:\s*0\s*;/);
+    expect(extractRule(css, ".gba-dbg-below:has(> .gppu-overlay) > .gba-dbg-body")).toMatch(/\bdisplay\s*:\s*none\s*;/);
+});
+
+it("the open Breakpoints list shows about six rows, then scrolls inside itself (nr-l2t7)", () => {
+    const rule = extractRule(css, ".gba-dbg-bp-list");
+    expect(rule).toMatch(/\bmax-height\s*:/);
+    expect(rule).toMatch(/\boverflow-y\s*:\s*auto\s*;/);
+});

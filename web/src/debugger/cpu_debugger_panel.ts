@@ -223,8 +223,8 @@ export function watchHtml(snap: CpuSnapshot, ui: CpuPanelUi): string {
 
 /**
  * The whole panel: the header row, the hit line, the buttons, the Breakpoints row and the two
- * columns, the right one holding `registers`, then Memory and Memory Watch. `overlay` lies over everything under the
- * buttons (the GBA's open PPU viewer).
+ * columns, the right one holding `registers`, then Memory and Memory Watch. `overlay` takes the room under the Breakpoints row
+ * (the open PPU viewer), hiding the two columns.
  */
 export function panelHtml(
     snap: CpuSnapshot,

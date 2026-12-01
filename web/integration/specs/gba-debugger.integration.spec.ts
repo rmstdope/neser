@@ -240,4 +240,50 @@ test.describe("The debugger with a GBA game", () => {
         await expect(panel.locator(".dbg-wait-card")).toHaveCount(0);
         await expect(panel.locator(".gba-dbg-below")).not.toHaveClass(/dbg-waiting/);
     });
+
+    test("Given the PPU Viewer is open, when the Breakpoints row is opened and used, then it sits above the viewer, pushes it down, works, and the list scrolls after about six rows (nr-l2t7)", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        const panel = await openGbaDebugger(page);
+        const viewer = panel.locator(".gppu-overlay");
+        const toggle = panel.locator("#gdbg-bp-toggle");
+
+        await panel.locator("#gdbg-ppu").click();
+        await expect(viewer).toBeVisible();
+        await expect(toggle).toHaveText(/^▸ Breakpoints \(0\)$/);
+        const folded = (await viewer.boundingBox())!;
+        const row = (await toggle.boundingBox())!;
+        expect(row.y + row.height).toBeLessThanOrEqual(folded.y + 1);
+
+        await toggle.click();
+        await expect(toggle).toHaveText("▾ Breakpoints (0)");
+        await expect(panel.locator(".gba-dbg-bp-empty")).toHaveText("No breakpoints");
+        const opened = (await viewer.boundingBox())!;
+        expect(opened.y).toBeGreaterThan(folded.y);
+        expect(opened.y + opened.height).toBeCloseTo(folded.y + folded.height, 0);
+
+        for (let i = 0; i < 6; i++) {
+            await panel.locator("#gdbg-bp-value").fill(`00800${i}`);
+            await panel.locator("#gdbg-bp-value").press("Enter");
+        }
+        await expect(toggle).toHaveText("▾ Breakpoints (6)");
+        // Up to about six rows every row shows: the list does not scroll yet.
+        expect(await panel.locator(".gba-dbg-bp-list").evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+        for (let i = 6; i < 9; i++) {
+            await panel.locator("#gdbg-bp-value").fill(`00800${i}`);
+            await panel.locator("#gdbg-bp-value").press("Enter");
+        }
+        await expect(toggle).toHaveText("▾ Breakpoints (9)");
+        await expect(viewer).toBeVisible();
+        const list = panel.locator(".gba-dbg-bp-list");
+        const scrolls = await list.evaluate((el) => el.scrollHeight > el.clientHeight);
+        expect(scrolls).toBe(true);
+        const rows = await panel.locator(".gba-dbg-bp-row").first().boundingBox();
+        expect((await list.boundingBox())!.height).toBeLessThan(rows!.height * 7);
+        await expect(panel.locator("#gdbg-bp-add")).toBeInViewport();
+        await expect(panel.locator(".gba-dbg-bp-row").last()).toBeInViewport();
+
+        expect(pageErrors).toEqual([]);
+        expect(consoleErrors).toEqual([]);
+    });
 });
