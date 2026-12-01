@@ -2992,6 +2992,28 @@ fn snes_debugger_opens_steps_holds_the_game_and_closes_on_a_new_game() {
 }
 
 #[wasm_bindgen_test]
+fn snes_debugger_shows_and_steps_the_spc700() {
+    let mut snes = WasmSnes::new();
+    snes.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();
+    snes.debugger_open();
+    snes.debugger_show_spc700(true);
+    let s = snes_debugger_snapshot(&mut snes);
+    assert_eq!(s["spc700"], true);
+    assert_eq!(s["heading"], "Disassembly");
+    assert_eq!(s["trace"], serde_json::json!([]));
+
+    snes.debugger_step_into();
+    let s = snes_debugger_snapshot(&mut snes);
+    assert_eq!(s["trace"].as_array().unwrap().len(), 1);
+    assert_eq!(s["register_lines"][9], "State: Running");
+
+    assert!(snes.debugger_add_breakpoint(0, "FFCF"));
+    assert_eq!(snes.debugger_saved_text(), "spc pc 0xFFCF enabled");
+    snes.debugger_show_spc700(false);
+    assert_eq!(snes_debugger_snapshot(&mut snes)["spc700"], false);
+}
+
+#[wasm_bindgen_test]
 fn snes_debugger_holds_the_restarted_game_after_a_soft_or_hard_reset() {
     for soft_reset in [true, false] {
         let mut snes = WasmSnes::new();
