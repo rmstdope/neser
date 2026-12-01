@@ -997,3 +997,27 @@
   margin: 4px 0;
   line-height: 1.4;
 }
+
+/* ── Running under the panel (nr-fqll): the last stop at half brightness, and a line saying how to
+   stop the game again. The buttons stay bright; the GB/GBA "below" block dims as one layer, so an
+   open PPU viewer stays an opaque sheet. ── */
+
+.dbg-running > :not(.debugger-controls):not(.dbg-run-line) {
+  opacity: 0.5;
+}
+
+.dbg-run-line {
+  margin: 6px 0 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(30, 50, 78, 0.6);
+  border: 1px solid rgba(127, 176, 227, 0.5);
+  color: #c9d6e6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.dbg-run-line .dbg-wait-paused {
+  margin: 0 6px 0 0;
+}
