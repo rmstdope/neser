@@ -2738,7 +2738,7 @@ function debuggerShowsRunning(): boolean {
 }
 
 /**
- * Whether the debugger holds the game, so its keys go to the panel and not to the game: stopped, or
+ * Whether the debugger holds the game, so its keys also keep what they do in the panel: stopped, or
  * a Game Boy, GBA or SNES Run to on its way with the panel open. Running freely after Continue, the game
  * has its keys.
  */
@@ -4606,8 +4606,9 @@ function keyBindingSink(active: ActiveEmulator): KeyBindingSink {
                     if (!playPress(port, button, pressed)) applyJoypadButtonIfAllowed(nesInst, port, button, pressed);
                 },
                 snesPad: (port, button, pressed) => !playing() && nesInst.set_snes_button(port, button, pressed),
+                // A coin's pulse made while the debugger holds the game would be seen later.
                 vsCoin: () => {
-                    if (!playing()) nesInst.insert_vs_coin(0);
+                    if (!playing() && !debuggerHeld()) nesInst.insert_vs_coin(0);
                 },
             };
         }
@@ -4630,11 +4631,14 @@ function keyBindingSink(active: ActiveEmulator): KeyBindingSink {
     }
 }
 
-/** Apply the key table to a key event; the browser's default is prevented for a console key. */
-function applyKeyboardBindings(event: KeyboardEvent, active: ActiveEmulator, pressed: boolean) {
+/**
+ * Apply the key table to a key event. With `claim`, the browser's default is prevented for a
+ * console key; without it the key also keeps what it does in the page.
+ */
+function applyKeyboardBindings(event: KeyboardEvent, active: ActiveEmulator, pressed: boolean, claim: boolean) {
     const ports = keyboardPorts(active.kind, connectedGamepads.length, nes?.is_four_score_enabled?.() ?? false);
     const rows = keyBindingsFor(keyBindings(), active.kind, event.key);
-    if (applyKeyBindings(rows, keyBindingSink(active), ports, event, pressed)) {
+    if (applyKeyBindings(rows, keyBindingSink(active), ports, event, pressed) && claim) {
         event.preventDefault();
     }
 }
@@ -4704,7 +4708,8 @@ function applySuperScopeKey(snesInst: WasmSnes, action: "turbo" | "pause", press
     }
     if (action === "pause") {
         snesInst.set_superscope_pause(port, pressed);
-    } else if (pressed && !repeat) {
+    } else if (pressed && !repeat && !debuggerHeld()) {
+        // The Turbo switch is flipped, not held: it waits for the game to run.
         const on = snesInst.toggle_superscope_turbo(port);
         if (on !== undefined) {
             toastOverlay.show(superScopeTurboMessage(on));
@@ -4760,29 +4765,20 @@ async function handleKeyDown(event: KeyboardEvent) {
         return;
     }
 
-    // The game's keys wait while the debugger holds it or its panel is open.
-    if (debuggerHoldsGame()) {
-        return;
-    }
-
-    applyKeyboardBindings(event, emulator, true);
+    // While the debugger holds the game the key still reaches its controller, which the game
+    // sees when it next runs, and keeps what it does in the panel (nr-s1it).
+    applyKeyboardBindings(event, emulator, true, !debuggerHoldsGame());
 }
 
 function handleKeyUp(event: KeyboardEvent) {
-    if (isEditableKeyboardTarget(event.target)) {
-        return;
-    }
-
     if (!emulator) {
         return;
     }
 
-    // The game's keys wait while the debugger holds it or its panel is open.
-    if (debuggerHoldsGame()) {
-        return;
-    }
-
-    applyKeyboardBindings(event, emulator, false);
+    // A release presses nothing, so it reaches the game from anywhere, a text box included:
+    // no key is left held by the game (nr-s1it).
+    const claim = !debuggerHoldsGame() && !isEditableKeyboardTarget(event.target);
+    applyKeyboardBindings(event, emulator, false, claim);
 }
 
 document.addEventListener('keydown', handleKeyDown);

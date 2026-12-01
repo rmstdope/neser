@@ -29,6 +29,12 @@ impl Default for WasmGba {
 
 #[wasm_bindgen]
 impl WasmGba {
+    /// Test access to the shared web console, e.g. to read the pads.
+    #[cfg(all(test, target_arch = "wasm32"))]
+    pub(crate) fn web_console(&self) -> &WebConsole<Gba> {
+        &self.web
+    }
+
     fn create_with_skip_bios_intro(skip_bios_intro: bool) -> WasmGba {
         console_error_panic_hook::set_once();
         let mut config = crate::platform::config::Config::default();
@@ -210,11 +216,29 @@ impl WasmGba {
         self.web.audio_samples_stereo()
     }
 
+    /// While the debugger holds the game the change waits until the game next runs: a press
+    /// can raise the keypad interrupt at once, so one let go again meanwhile must not reach it.
     #[wasm_bindgen]
     pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
-        if controller == 1 {
-            self.web
-                .with_player_pads(|gba| gba.set_button(controller, button, pressed));
+        if controller != 1 {
+            return;
+        }
+        if self.debugger.is_paused() {
+            self.web.defer_button(button, pressed);
+        } else {
+            self.apply_button(button, pressed);
+        }
+    }
+
+    fn apply_button(&mut self, button: u8, pressed: bool) {
+        self.web
+            .with_player_pads(|gba| gba.set_button(1, button, pressed));
+    }
+
+    /// The game is about to run: it gets the keys the player changed while it was held.
+    fn apply_deferred_buttons(&mut self) {
+        for (button, pressed) in self.web.take_deferred_buttons() {
+            self.apply_button(button, pressed);
         }
     }
 
@@ -239,16 +263,19 @@ impl WasmGba {
     /// Continue: close the debugger and run on.
     #[wasm_bindgen]
     pub fn debugger_continue(&mut self) {
+        self.apply_deferred_buttons();
         self.debugger.continue_run(self.web.core());
     }
 
     #[wasm_bindgen]
     pub fn debugger_step_into(&mut self) {
+        self.apply_deferred_buttons();
         self.debugger.step_into(self.web.core_mut());
     }
 
     #[wasm_bindgen]
     pub fn debugger_step_over(&mut self) {
+        self.apply_deferred_buttons();
         self.debugger.step_over(self.web.core_mut());
     }
 
@@ -257,6 +284,7 @@ impl WasmGba {
     #[wasm_bindgen]
     pub fn debugger_run_to(&mut self, button: u8) {
         if let Some(button) = RunToButton::from_index(button) {
+            self.apply_deferred_buttons();
             self.debugger.run_to(self.web.core_mut(), button);
         }
     }

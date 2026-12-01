@@ -12,6 +12,7 @@ use crate::platform::autorun::{pack_state, unpack_state};
 use crate::platform::emulator::Emulator;
 use crate::platform::frontend_toasts::cartridge_load_toast_message;
 use crate::wasm_autorun::WasmAutorunState;
+use std::collections::BTreeMap;
 
 /// The sample rate a console plays at from the moment a game loads, until the page sets its own.
 pub const WEB_AUDIO_SAMPLE_RATE: f32 = 44_100.0;
@@ -32,6 +33,9 @@ pub struct WebConsole<E: Emulator> {
     /// ([`Self::hold_player_button`]); `None` when the pads are the player's. Given back the
     /// moment the run's input stops (nr-edea).
     player_pads: Option<[u8; 2]>,
+    /// The player's changes held back while the debugger holds the game, by button
+    /// ([`Self::defer_button`]).
+    deferred_buttons: BTreeMap<u8, bool>,
     /// Whether a run's checkpoint states are stored deflated ([`pack_state`]): set by a console
     /// whose save state is megabytes (the GBA, nr-gghl.2), so its run files stay small.
     pack_states: bool,
@@ -54,6 +58,7 @@ impl<E: Emulator> WebConsole<E> {
             autorun: None,
             pack_states: false,
             player_pads: None,
+            deferred_buttons: BTreeMap::new(),
         }
     }
 
@@ -86,8 +91,27 @@ impl<E: Emulator> WebConsole<E> {
     pub fn record_load(&mut self, name: &str, result: Result<(), String>) -> Result<(), String> {
         self.take_core_toasts();
         self.rom_loaded = result.is_ok();
+        // Held back for the game before: the new one never gets them.
+        self.deferred_buttons.clear();
         self.push_toast(cartridge_load_toast_message(name, result.is_ok()));
         result
+    }
+
+    /// Holds back a press or release of the player's button `button` while the debugger holds
+    /// the game, for a core that raises an interrupt on a press: one let go again before the
+    /// game runs must leave nothing behind. The latest change of each button wins.
+    pub fn defer_button(&mut self, button: u8, pressed: bool) {
+        self.deferred_buttons.insert(button, pressed);
+    }
+
+    /// The changes held back, for the game about to run: releases first, so no two buttons are
+    /// down together that the player never held together.
+    pub fn take_deferred_buttons(&mut self) -> Vec<(u8, bool)> {
+        let mut changes: Vec<_> = std::mem::take(&mut self.deferred_buttons)
+            .into_iter()
+            .collect();
+        changes.sort_by_key(|&(_, pressed)| pressed);
+        changes
     }
 
     pub fn push_toast(&mut self, text: String) {
@@ -593,6 +617,28 @@ mod tests {
 
     fn raise_core_toast(web: &WebConsole<GameBoy>, text: &str) {
         web.core().app_context().borrow_mut().add_toast(text);
+    }
+
+    #[test]
+    fn deferred_buttons_come_back_releases_first_and_once() {
+        let mut web = web_gb();
+        web.defer_button(0, true);
+        web.defer_button(4, true);
+        web.defer_button(6, true);
+        web.defer_button(6, false);
+        assert_eq!(
+            web.take_deferred_buttons(),
+            [(6, false), (0, true), (4, true)]
+        );
+        assert!(web.take_deferred_buttons().is_empty());
+    }
+
+    #[test]
+    fn a_new_game_drops_the_deferred_buttons() {
+        let mut web = web_gb();
+        web.defer_button(0, true);
+        web.load_rom(&minimal_gb_rom(), "game.gb").expect("loads");
+        assert!(web.take_deferred_buttons().is_empty());
     }
 
     #[test]
