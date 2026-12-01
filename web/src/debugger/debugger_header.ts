@@ -1,6 +1,6 @@
 /**
  * The debugger panel's header row (nr-fqll): "Debugger" and a × that closes the panel, the same on
- * the NES, Game Boy and GBA panels and shown whether or not the top bar has the bug button. Each
+ * the NES, Game Boy, GBA and SNES panels and shown whether or not the top bar has the bug button. Each
  * panel's builder puts it first; the page listens for its click on the panel.
  */
 

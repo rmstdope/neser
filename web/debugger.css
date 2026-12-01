@@ -1041,8 +1041,8 @@
 }
 
 /* ── Running under the panel (nr-fqll): the last stop at half brightness, and a line saying how to
-   stop the game again. The header and the buttons stay bright; the GB/GBA "below" block dims as one layer, so an
-   open PPU viewer stays an opaque sheet. ── */
+   stop the game again. The header and the buttons stay bright; the GB, GBA and SNES "below"
+   block dims as one layer, so an open PPU viewer stays an opaque sheet. ── */
 
 .dbg-running > :not(.dbg-header):not(.debugger-controls):not(.dbg-run-line) {
   opacity: 0.5;

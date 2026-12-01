@@ -4,7 +4,6 @@
 // desktop does; this file lays it out, from the pieces it shares with the SNES panel
 // (`cpu_debugger_panel.ts`), and keeps what the person typed.
 
-import { debuggerHeaderHtml } from "./debugger_header";
 import {
     buttonsHtml,
     esc,
@@ -20,6 +19,7 @@ import {
 } from "./cpu_debugger_panel";
 
 export { BREAKPOINT_KINDS, WATCH_SIZES } from "./cpu_debugger_panel";
+
 /** One Disassembly line, already in the desktop's words (`T 08000124: 4802      ldr r0, …`). */
 export type { CodeLine as GbaCodeLine } from "./cpu_debugger_panel";
 
@@ -75,7 +75,7 @@ export function buildGbaDebuggerHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi, 
     const ppuButton =
         `<span class="dbg-spacer"></span>` +
         `<button class="dbg-btn" id="gdbg-ppu" aria-pressed="${ppuViewer !== null}">PPU Viewer</button>`;
-    return debuggerHeaderHtml() + panelHtml(snap, ui, {
+    return panelHtml(snap, ui, {
         buttons: buttonsHtml(RUN_TO_BUTTONS, ppuButton),
         registers: registersHtml(snap, ui),
         memory: memoryHtml(snap, ui, MEMORY_REGIONS, MEM_FIRST_HALF),

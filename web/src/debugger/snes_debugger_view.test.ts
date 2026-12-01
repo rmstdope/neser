@@ -118,6 +118,24 @@ describe("the SNES debugger panel at work", () => {
         expect(core.calls).toEqual(["step_into", "step_over", "run_to 4"]);
     });
 
+    it("holds a running game before a run-to, and keeps showing the last stop (nr-fqll)", () => {
+        view().render();
+        const shown = panel.querySelector("#gdbg-continue");
+        core.held = false;
+        click("[data-gdbg-run='4']");
+        expect(core.calls).toEqual(["open", "run_to 4"]);
+        // The same elements: the panel was not drawn again with values from the middle of the run.
+        expect(panel.querySelector("#gdbg-continue")).toBe(shown);
+    });
+
+    it("draws the panel again after a run-to pressed at a stop", () => {
+        view().render();
+        const shown = panel.querySelector("#gdbg-continue");
+        click("[data-gdbg-run='0']");
+        expect(core.calls).toEqual(["run_to 0"]);
+        expect(panel.querySelector("#gdbg-continue")).not.toBe(shown);
+    });
+
     it("keeps the game's breakpoints under the SNES key, and brings them back", () => {
         const v = view();
         v.render();

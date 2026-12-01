@@ -1,7 +1,7 @@
 /**
  * The debugger panel while the game runs under it (nr-fqll): Continue leaves the panel open, the
  * button turns into Pause, the steps grey out, and the last stop stays at half brightness with a
- * line saying how to stop the game again. Shared by the NES, Game Boy and GBA panels; the page
+ * line saying how to stop the game again. Shared by the NES, Game Boy, GBA and SNES panels; the page
  * applies it after every draw through `RunToWait.decorate()`.
  */
 

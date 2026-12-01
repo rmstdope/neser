@@ -3,6 +3,8 @@
 // adding its own registers, memory regions and run-to buttons; the ids and classes are the GBA
 // panel's, so its styling, docking and waiting card serve both.
 
+import { debuggerHeaderHtml } from "./debugger_header";
+
 /** One Disassembly or CPU Trace line, already in the desktop's words. */
 export type CodeLine = { text: string; current: boolean };
 
@@ -210,8 +212,8 @@ export function watchHtml(snap: CpuSnapshot, ui: CpuPanelUi): string {
 }
 
 /**
- * The panel under its hit line: the buttons, the Breakpoints row and the two columns, the right
- * one holding `registers`, then Memory and Memory Watch. `overlay` lies over everything under the
+ * The whole panel: the header row, the hit line, the buttons, the Breakpoints row and the two
+ * columns, the right one holding `registers`, then Memory and Memory Watch. `overlay` lies over everything under the
  * buttons (the GBA's open PPU viewer).
  */
 export function panelHtml(
@@ -220,6 +222,7 @@ export function panelHtml(
     parts: { buttons: string; registers: string; memory: string; overlay?: string },
 ): string {
     return (
+        debuggerHeaderHtml() +
         hitHtml(snap.hit) +
         parts.buttons +
         `<div class="gba-dbg-below">` +

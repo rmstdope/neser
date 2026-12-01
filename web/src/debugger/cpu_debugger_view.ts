@@ -145,14 +145,17 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
     /**
      * A run-to button pressed: its card, if it gets one, shows after its own half second. Pressed
      * while the game runs, the game is held first, since the core runs to an event only from a stop
-     * (nr-fqll); it then runs on from wherever it was.
+     * (nr-fqll); it then runs on from wherever it was, and the panel is not drawn again: it keeps
+     * showing the last stop until the next one.
      */
     private runTo(index: number): void {
-        if (!this.core.is_debugger_open()) this.core.debugger_open();
+        const held = this.core.is_debugger_open();
+        if (!held) this.core.debugger_open();
         this.core.debugger_run_to(index);
         const event = this.runToEvents[index] ?? null;
         if (event === null) this.runToWait?.end();
         else this.runToWait?.start(event);
+        if (held) this.render();
     }
 
     private focusedSelector(): string | null {
@@ -214,7 +217,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
             this.runToWait?.end();
             this.core.debugger_step_into();
         });
-        click("[data-gdbg-run]", (el) => this.runTo(index(el, "data-gdbg-run")));
+        on("[data-gdbg-run]", "click", (el) => this.runTo(index(el, "data-gdbg-run")));
 
         // Breakpoints
         click("#gdbg-bp-toggle", () => {
