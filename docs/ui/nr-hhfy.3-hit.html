@@ -1,0 +1,178 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>When a breakpoint stops the game, does the panel say which one? · Debugging a Super Nintendo game&#39;s main processor in the browser</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{background:rgba(9,15,25,.97);border:1px solid rgba(127,176,227,.35);border-radius:14px;color:#b9dcff;
+ font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;padding:8px 10px;max-width:900px}
+.pn .row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:4px}
+.pn .sp{flex:1}
+.pn .b{background:rgba(30,50,78,.9);border:1px solid rgba(127,176,227,.5);color:#b9dcff;padding:2px 7px;border-radius:4px;font:inherit}
+.pn .b.off{opacity:.4;border-style:dashed}
+.pn .fold{color:#e6f2ff;margin:4px 0}
+.pn .body{display:flex;gap:10px;flex-wrap:wrap}
+.pn .code{flex:1 1 340px;min-width:0}
+.pn .regs{flex:1 1 300px;min-width:0}
+.pn .t{color:#e6f2ff;border-bottom:1px solid rgba(127,176,227,.25);margin:2px 0}
+.pn pre{margin:0;font:inherit;white-space:pre-wrap}
+.pn .cur{color:#e9b65f;font-weight:bold;background:rgba(233,182,95,.18);display:block}
+.pn .grid{display:grid;grid-template-columns:repeat(4,max-content);column-gap:14px}
+.pn .hit{margin-bottom:6px;padding:2px 7px;border-radius:4px;background:rgba(233,182,95,.22);border:1px solid rgba(233,182,95,.6);color:#f5d49a;font-weight:bold}
+.pn input,.pn select{background:#0d1a2a;color:#b9dcff;border:1px solid rgba(127,176,227,.4);font:inherit;padding:1px 4px;border-radius:3px}
+.pn .err{color:#ff8a8a}
+.pn .dim{opacity:.55}
+.pn .card{position:relative}
+.pn .wait{position:absolute;inset:0;background:rgba(9,15,25,.72);display:flex;align-items:center;justify-content:center}
+.pn .wait div{background:#13243a;border:1px solid rgba(127,176,227,.6);border-radius:10px;padding:12px 16px;max-width:320px;white-space:normal;color:#e6f2ff}
+.pn .tag{display:inline-block;background:#e9b65f;color:#1b1206;border-radius:3px;padding:0 5px;margin-left:6px;font-size:11px}
+.note{font-family:system-ui,sans-serif;font-size:13px;color:#555;margin:8px 0 0}
+@media (max-width:600px){.pn .grid{grid-template-columns:repeat(2,max-content)}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Debugging a Super Nintendo game&#39;s main processor in the browser</div>
+<h1 class="ux-heading">When a breakpoint stops the game, does the panel say which one?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Say which breakpoint<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — No line, as on the desktop</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Say which breakpoint<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">One extra line above the buttons while stopped at a breakpoint; differs from the desktop window, which has none.</p>
+<p class="ux-why">Recommended: It is what the browser&#39;s Game Boy Advance panel already does, so the two browser panels behave alike.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="hit">Paused at breakpoint: PC=008124</div><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button></div><div class="row"><button class=b>Run to next frame</button><button class=b>Run to next scanline</button><button class=b>Run to VBlank</button><button class=b>Run to HBlank</button><button class=b>Run to IRQ</button></div><div class="fold">▾ Breakpoints (2)</div><div class="row"><input type="checkbox" checked> PC=008124 <button class="b">X</button></div><div class="row"><input type="checkbox"> WR=7E0010 <button class="b">X</button></div><div class="row"><select><option>PC</option><option>Cycle</option><option>Write</option><option>Frame</option></select><input size="10" ><button class="b">Add</button></div><div class="body"><div class="code"><div class="t">Disassembly — native · A 8-bit · X/Y 16-bit</div><pre>008118: C2 10     rep #$10
+00811A: A2 00 02  ldx #$0200
+00811D: E2 20     sep #$20
+00811F: 8D 00 21  sta $2100
+<span class="cur">008122: A9 00     lda #$00</span>008124: 8D 0B 42  sta $420B
+008127: AD 10 42  lda $4210
+00812A: 10 FB     bpl $8127
+00812C: 22 00 90 00 jsl $009000
+008130: 5C 00 80 00 jml $008000</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>008118: C2 10     rep #$10
+00811A: A2 00 02  ldx #$0200
+00811D: E2 20     sep #$20
+00811F: 8D 00 21  sta $2100</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 1234    X: 0010    Y: 0200
+S: 1FF0    D: 0000    DB: 7E
+PC: 008122 (PB 00)
+
+P: 25  Flags: nvMxdIzC  E: native
+Widths: A 8-bit · X/Y 16-bit
+
+Cycles: 1843522  Frame: 41
+Scanline: 225  Dot: 12
+NMI: on  IRQ: off  State: Running</pre><div class="t">Memory</div><div class="row"><select><option>WRAM</option><option>Cartridge</option><option>Save RAM</option><option>I/O</option></select><input value="7E0000" size="8"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>7E0000: 00 01 3F 00 20 00 00 80  12 00 FF 00 00 00 04 00
+7E0010: 1C 00 00 00 7F 00 01 00  00 00 00 00 00 00 00 00</pre><div class="t">Memory Watch</div><div class="row"><input value="7E0010" size="8"><select><option>16</option></select><span>= 001C</span><button class="b">X</button></div><div class="row"><input size="8"><select><option>8</option></select><button class="b">Add</button></div></div></div></div>
+<p class="note">The line goes as soon as you step, continue or run to anything.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — No line, as on the desktop</h2>
+<p class="ux-cost">You find which breakpoint stopped it by matching the green line against the Breakpoints list.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button></div><div class="row"><button class=b>Run to next frame</button><button class=b>Run to next scanline</button><button class=b>Run to VBlank</button><button class=b>Run to HBlank</button><button class=b>Run to IRQ</button></div><div class="fold">▾ Breakpoints (2)</div><div class="row"><input type="checkbox" checked> PC=008124 <button class="b">X</button></div><div class="row"><input type="checkbox"> WR=7E0010 <button class="b">X</button></div><div class="row"><select><option>PC</option><option>Cycle</option><option>Write</option><option>Frame</option></select><input size="10" ><button class="b">Add</button></div><div class="body"><div class="code"><div class="t">Disassembly — native · A 8-bit · X/Y 16-bit</div><pre>008118: C2 10     rep #$10
+00811A: A2 00 02  ldx #$0200
+00811D: E2 20     sep #$20
+00811F: 8D 00 21  sta $2100
+<span class="cur">008122: A9 00     lda #$00</span>008124: 8D 0B 42  sta $420B
+008127: AD 10 42  lda $4210
+00812A: 10 FB     bpl $8127
+00812C: 22 00 90 00 jsl $009000
+008130: 5C 00 80 00 jml $008000</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>008118: C2 10     rep #$10
+00811A: A2 00 02  ldx #$0200
+00811D: E2 20     sep #$20
+00811F: 8D 00 21  sta $2100</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 1234    X: 0010    Y: 0200
+S: 1FF0    D: 0000    DB: 7E
+PC: 008122 (PB 00)
+
+P: 25  Flags: nvMxdIzC  E: native
+Widths: A 8-bit · X/Y 16-bit
+
+Cycles: 1843522  Frame: 41
+Scanline: 225  Dot: 12
+NMI: on  IRQ: off  State: Running</pre><div class="t">Memory</div><div class="row"><select><option>WRAM</option><option>Cartridge</option><option>Save RAM</option><option>I/O</option></select><input value="7E0000" size="8"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>7E0000: 00 01 3F 00 20 00 00 80  12 00 FF 00 00 00 04 00
+7E0010: 1C 00 00 00 7F 00 01 00  00 00 00 00 00 00 00 00</pre><div class="t">Memory Watch</div><div class="row"><input value="7E0010" size="8"><select><option>16</option></select><span>= 001C</span><button class="b">X</button></div><div class="row"><input size="8"><select><option>8</option></select><button class="b">Add</button></div></div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
