@@ -5,6 +5,7 @@ pub mod controller;
 pub mod disasm;
 pub mod input;
 pub mod snapshot;
+pub mod spc_disasm;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod trace;
