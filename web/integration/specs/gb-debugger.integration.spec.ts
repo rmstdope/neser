@@ -34,6 +34,18 @@ async function frameNumber(panel: ReturnType<Page["locator"]>) {
     return Number(/Frame: (\d+)/.exec(text ?? "")![1]);
 }
 
+/** Waits out animation frames: the game's frame loop runs on them. */
+async function waitForAnimationFrames(page: Page, count: number) {
+    await page.evaluate(
+        (frames) =>
+            new Promise<void>((done) => {
+                const next = (left: number) => (left === 0 ? done() : requestAnimationFrame(() => next(left - 1)));
+                next(frames);
+            }),
+        count,
+    );
+}
+
 test.describe("The debugger with a Game Boy game", () => {
     test("Given the Game Boy panel, when its × is clicked while the game runs under it, then the panel closes and the game runs on", async ({ page }) => {
         const panel = await openGbDebugger(page);
@@ -152,6 +164,8 @@ test.describe("The debugger with a Game Boy game", () => {
         await panel.locator("#dbg-gb-run-to-timer").click();
         await expect(panel.locator("#dbg-continue")).toHaveText("Pause (F5)");
         await expect(panel.locator(".dbg-wait-card")).toBeVisible();
+        // The card comes from a timer, and a loaded machine can show it before a single frame has run.
+        await waitForAnimationFrames(page, 5);
         await page.locator("#screen").focus();
         await page.keyboard.press("F5");
         await expect(panel).toBeVisible();
