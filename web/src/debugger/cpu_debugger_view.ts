@@ -27,6 +27,24 @@ export type CpuDebuggerCore = {
     debugger_restore_text(text: string): void;
 };
 
+/** What the page asks of a core whose console has this panel. */
+export type CpuPanelCore = {
+    is_debugger_open(): boolean;
+    debugger_open(): void;
+    debugger_continue(): void;
+    debugger_step_over(): void;
+    debugger_step_into(): void;
+    debugger_take_stop(): boolean;
+    debugger_restore_text(text: string): void;
+};
+
+/** What the page does with a console's panel. */
+export interface CpuPanelView {
+    render(): void;
+    opened(): void;
+    restore(): void;
+}
+
 export type PanelStorage = Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 
 /** What tells one console's panel from another's. */
@@ -49,7 +67,7 @@ export type Wiring = {
 /** The data attributes a control is found by again after a redraw. */
 const KEYED = ["data-gdbg-watch-addr", "data-gdbg-watch-size", "data-gdbg-bp-enable"];
 
-export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> {
+export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements CpuPanelView {
     readonly ui: Ui;
     private readonly foldKey: string;
     private readonly debugKey: string;
