@@ -136,6 +136,7 @@ import { SnesDebuggerView } from "./debugger/snes_debugger_view";
 import { letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
 import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
+import { newSnesPpuViewerUi } from "./debugger/snes_ppu_viewer";
 import { buildOamHtml } from "./debugger/debugger_oam";
 import { hexdumpScrollLeftToKeep, restoreHexdumpScrollLeft } from "./debugger/debugger_hexdump_scroll";
 import { formatWatchEntry, parseWatchAddressInput } from "./debugger/debugger_watch";
@@ -213,9 +214,10 @@ import gbPass4FragGlsl from "./shaders/gb-pass4.frag.glsl?raw";
 
 const statusEl = document.getElementById("status");
 const fpsCounterEl = document.getElementById("fps-counter");
-// The counter turns short, then hides whole, when the bar has no room left for it (nr-mykq, nr-836u).
+// The counter and the game's name share the bar's room: the name is cut, the counter gives way,
+// and only then does the name go (nr-mykq, nr-836u, nr-r9fl).
 const fitFpsCounterNow = fpsCounterEl?.parentElement
-    ? watchFpsCounterFit({ slot: fpsCounterEl.parentElement, chip: fpsCounterEl, title: document.getElementById("game-title"), badge: document.getElementById("game-system") })
+    ? watchFpsCounterFit({ slot: fpsCounterEl.parentElement, chip: fpsCounterEl, title: document.getElementById("game-title"), badge: document.getElementById("game-system"), name: document.getElementById("game-name") })
     : () => {};
 
 // Screen Wake Lock and AudioWorklet CPU keepalive were tried but did not
@@ -2709,6 +2711,8 @@ function debuggerHoldsGame(): boolean {
  * reloads, and never kept in the browser.
  */
 const gbaPpuViewerUi = newGbaPpuViewerUi();
+/** The SNES PPU viewer's choices, kept the same way. */
+const snesPpuViewerUi = newSnesPpuViewerUi();
 
 /**
  * A GBA or SNES game just loaded gets its debugger panel, with the breakpoints and watches kept for
@@ -2724,7 +2728,7 @@ function attachCpuDebugger(romName: string) {
         cpuDebugger = { view, core: gba };
     } else if (emulator.kind === "snes") {
         const snes = emulator.inst;
-        cpuDebugger = { view: new SnesDebuggerView(debuggerPanel, snes, romName, storage, debuggerClose, runToWait), core: snes };
+        cpuDebugger = { view: new SnesDebuggerView(debuggerPanel, snes, romName, storage, debuggerClose, runToWait, snesPpuViewerUi), core: snes };
     }
     if (!playing()) cpuDebugger?.view.restore();
 }

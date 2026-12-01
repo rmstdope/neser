@@ -145,8 +145,14 @@ breakpoints and watches are kept in the same `<game>.debug` file, on lines that 
 In the browser, the same 65816 debugger opens in the panel docked beside the picture, laid out as
 the Game Boy Advance game's panel: F5 or the bug button (switched on under Developer) opens it and
 pauses the game, F10 and F11 step, and reaching a breakpoint opens it. A game's breakpoints and
-watches are kept in that browser, per game, across reloads. The video viewers and the SPC700 are not
-there yet in the browser.
+watches are kept in that browser, per game, across reloads.
+
+Both debuggers have a `PPU Viewer` button that opens the "SNES PPU Viewer": the whole video memory as
+tiles, each background's whole map with the part on screen outlined, all 128 sprites, the colour
+memory, and the main and sub screens with the colour math, windows and brightness in words. On the
+desktop it is a window of its own; in the browser it covers the panel's code and registers while the
+button rows keep working, and it remembers its choices until the page is reloaded. The SPC700
+debugger is not there yet in the browser.
 
 ## SNES input
 

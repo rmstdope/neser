@@ -1,14 +1,15 @@
 // The browser's debugger panel for a Super Nintendo game's main processor, the 65816 (nr-hhfy.3):
 // the browser GBA panel's layout (`cpu_debugger_panel.ts`) filled with the desktop SNES debugger's
 // words (nr-hhfy.1). Every word of machine state comes from the core's snapshot
-// (`WasmSnes.debugger_snapshot_json`); this file lays it out. No PPU Viewer yet: the video viewers
-// are sibling work.
+// (`WasmSnes.debugger_snapshot_json`); this file lays it out. Its PPU Viewer (nr-hhfy.4) is
+// `snes_ppu_viewer.ts`.
 
 import {
     buttonsHtml,
     esc,
     memoryHtml,
     panelHtml,
+    ppuButtonHtml,
     type CpuPanelUi,
     type CpuSnapshot,
 } from "./cpu_debugger_panel";
@@ -40,12 +41,17 @@ function registersHtml(snap: SnesDebuggerSnapshot): string {
     return `<span class="debugger-regs-title">Registers</span><div class="snes-dbg-reg-lines">${lines}</div>`;
 }
 
-/** The whole panel: the breakpoint line, the buttons, the Breakpoints row and the two columns. */
-export function buildSnesDebuggerHtml(snap: SnesDebuggerSnapshot, ui: CpuPanelUi): string {
+/**
+ * The whole panel: the breakpoint line, the buttons, the Breakpoints row and the two columns.
+ * `ppuViewer` is the open PPU viewer's markup, laid over everything under the button rows, or null
+ * while closed.
+ */
+export function buildSnesDebuggerHtml(snap: SnesDebuggerSnapshot, ui: CpuPanelUi, ppuViewer: string | null = null): string {
     return panelHtml(snap, ui, {
-        buttons: buttonsHtml(RUN_TO_BUTTONS),
+        buttons: buttonsHtml(RUN_TO_BUTTONS, ppuButtonHtml(ppuViewer !== null)),
         registers: registersHtml(snap),
         memory: memoryHtml(snap, ui, MEMORY_REGIONS, MEM_FIRST_HALF),
+        overlay: ppuViewer ?? "",
     });
 }
 

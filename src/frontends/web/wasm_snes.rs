@@ -4,6 +4,7 @@ use crate::snes::console::Snes;
 use crate::snes::dsp::{self, DspChip, ImageProblem};
 use crate::snes::input::InputPorts;
 use crate::wasm_snes_debugger::{RunToButton, SnesWebDebugger};
+use crate::wasm_snes_ppu_viewer::{PpuChoices, SnesWebPpuViewer};
 use crate::web_console::{WebConsole, opaque_black_rgba, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -51,6 +52,8 @@ pub struct WasmSnes {
     mouse_motion: crate::snes::input::mouse_motion::MouseMotionScale,
     /// The debugger of the game loaded; a new game starts with a closed one.
     debugger: SnesWebDebugger,
+    /// The PPU Viewer's copy of the video state it was last drawn from.
+    ppu_viewer: SnesWebPpuViewer,
 }
 
 web_console_bindings!(WasmSnes);
@@ -139,6 +142,7 @@ impl WasmSnes {
             web: WebConsole::new(Snes::new(app_context)).pack_checkpoint_states(),
             mouse_motion: crate::snes::input::mouse_motion::MouseMotionScale::default(),
             debugger: SnesWebDebugger::default(),
+            ppu_viewer: SnesWebPpuViewer::default(),
         }
     }
 
@@ -196,6 +200,7 @@ impl WasmSnes {
             .load_rom(rom, rom_name)
             .map_err(|err| JsValue::from_str(&err))?;
         self.debugger = SnesWebDebugger::default();
+        self.ppu_viewer = SnesWebPpuViewer::default();
         web_sys::console::log_1(&JsValue::from_str("SNES ROM loaded successfully"));
         Ok(())
     }
@@ -529,6 +534,68 @@ impl WasmSnes {
     #[wasm_bindgen]
     pub fn debugger_restore_text(&mut self, text: &str) {
         self.debugger.restore_text(text);
+    }
+
+    // ── The PPU Viewer (nr-hhfy.4) ─────────────────────────────────────
+
+    /// Copy the video state and return everything the viewer's five tabs
+    /// read, as JSON in the desktop's words; `null` with no game. `format`
+    /// is a colour format button's place (0 = 4 … 3 = Mode 7). The screens
+    /// are composed only `with_screens` (the Screen tab). The pictures and
+    /// colour read-outs below read this copy.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_json(
+        &mut self,
+        format: u8,
+        palette: u8,
+        layer: usize,
+        sprite: usize,
+        with_screens: bool,
+    ) -> String {
+        let choices = PpuChoices {
+            format,
+            palette,
+            layer,
+            sprite,
+        };
+        self.ppu_viewer
+            .refresh_json(self.web.core(), choices, with_screens)
+    }
+
+    /// All of video memory, RGBA, of the `tiles_size` the JSON names.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_tiles_rgba(&self, format: u8, palette: u8) -> Vec<u8> {
+        self.ppu_viewer.tiles_rgba(format, palette)
+    }
+
+    /// The shown layer's whole map, RGBA, of the `layer_size` the JSON names.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_layer_rgba(&self, layer: usize) -> Vec<u8> {
+        self.ppu_viewer.layer_rgba(layer)
+    }
+
+    /// The 16 × 8 sprite squares, 1024×512 RGBA.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_sprites_rgba(&self) -> Vec<u8> {
+        self.ppu_viewer.sprite_grid_rgba()
+    }
+
+    /// The main (0) or sub (1) screen, RGBA; empty unless composed.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_screen_rgba(&self, side: u8) -> Vec<u8> {
+        self.ppu_viewer.screen_rgba(side)
+    }
+
+    /// The Tiles read-out for pixel (x, y) of the picture.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_tile_readout(&self, format: u8, x: usize, y: usize) -> String {
+        self.ppu_viewer.tile_readout(format, x, y)
+    }
+
+    /// The Palettes read-out for colour memory entry `index`.
+    #[wasm_bindgen]
+    pub fn debugger_ppu_colour_readout(&self, index: usize) -> String {
+        self.ppu_viewer.colour_readout(index)
     }
 }
 

@@ -935,9 +935,10 @@ body.handheld .app-topbar > .game-title {
   }
 }
 
-/* fps_counter.ts turns the counter short when the full one would leave the game's name no room,
-   and hides it with no width left behind when not even the short one fits, so the name takes the
-   room (nr-836u). The short counter's hint is the full counter, at any width. */
+/* fps_counter.ts turns the counter short when the full one would leave four letters of the game's
+   name no room, and hides it with no width left behind when not even the short one fits beside
+   them, so the name takes the room (nr-836u, nr-r9fl). The short counter's hint is the full
+   counter, at any width. */
 body:not(.handheld) #fps-counter.fps-short-only .fps-full,
 body:not(.handheld) #fps-counter.fps-gone {
   display: none;
@@ -961,12 +962,49 @@ body:not(.handheld) .app-topbar #fps-counter.fps-short-only[data-tip]:hover::aft
   }
 }
 
-/* A very narrow window (nr-m4cl, moved up by nr-14iz): below 480 px, by window width alone, the bar
-   tightens to 4 px gaps and 8 px edges, and the Record and Play together chips become button-sized
-   dots (the replay's "▶"), with their full words as the hint. Nothing hides; the buttons keep
-   36 px. 480 px is just above the widest bar with words: the Debugger, a recording, a relayed Play
-   together chip and the SNES badge measured 474 px, with a few px left for font differences. */
-@media (max-width: 479px) {
+/* fps_counter.ts takes the game's name away when not even four letters of it and "…" fit, rather
+   than showing a fragment (nr-r9fl): the name leaves the view but is still read out, and the
+   system badge's hint, below it and inside the window, carries its words. */
+body:not(.handheld) .game-title.name-gone .game-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+body:not(.handheld) .game-title.name-gone .game-file {
+  display: none;
+}
+
+body:not(.handheld) .sys-badge[data-tip] {
+  position: relative;
+}
+
+body:not(.handheld) .app-topbar #game-system[data-tip]:hover::after {
+  left: 0;
+  right: auto;
+  width: max-content;
+  /* The window less the badge's farthest start, behind the N mark, and a margin. */
+  max-width: calc(100vw - 56px);
+  white-space: normal;
+  letter-spacing: normal;
+}
+
+/* A long name's hint wraps down over the page, so the bar stands above it meanwhile: the picture's
+   frame (z-index 10) would otherwise cover its later lines. */
+body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
+  position: relative;
+  z-index: 30;
+}
+
+/* A very narrow window (nr-m4cl, moved up by nr-14iz and nr-r9fl): below 560 px, by window width
+   alone, the bar tightens to 4 px gaps and 8 px edges, and the Record and Play together chips
+   become button-sized dots (the replay's "▶"), with their full words as the hint. The buttons keep
+   36 px. At 560 px the widest bar with words (the Debugger, a recording, a relayed Play together
+   chip and the SNES badge) still shows four letters of the name and "…", with a few px left for
+   font differences. */
+@media (max-width: 559px) {
   body:not(.handheld) .app-topbar {
     gap: 4px;
     padding-left: 8px;
@@ -1002,6 +1040,15 @@ body:not(.handheld) .app-topbar #fps-counter.fps-short-only[data-tip]:hover::aft
     left: 50%;
     right: auto;
     transform: translateX(-50%);
+  }
+}
+
+/* Narrower still (nr-r9fl): below 430 px the N mark leaves the bar while a game runs, and the name
+   takes its room. At 430 px the widest bar with the mark still shows four letters of the name and
+   "…". With no game running the mark stays at every width. */
+@media (max-width: 429px) {
+  body:not(.handheld) .app-topbar:has(> .game-title:not(.hidden)) > .neser-logo {
+    display: none;
   }
 }
 

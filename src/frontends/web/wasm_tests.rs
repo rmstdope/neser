@@ -2924,6 +2924,36 @@ fn snes_debugger_snapshot(snes: &mut WasmSnes) -> serde_json::Value {
 }
 
 #[wasm_bindgen_test]
+fn wasm_snes_ppu_viewer_gives_pictures_of_their_sizes_and_words() {
+    let mut snes = WasmSnes::new();
+    assert_eq!(snes.debugger_ppu_json(1, 0, 0, 0, false), "null", "no game");
+    snes.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();
+    let info: serde_json::Value =
+        serde_json::from_str(&snes.debugger_ppu_json(1, 0, 0, 0, true)).expect("json");
+    assert_eq!(info["palette_name"], "Backgrounds palette 0");
+    let len =
+        |key: &str| (info[key][0].as_u64().unwrap() * info[key][1].as_u64().unwrap() * 4) as usize;
+    assert_eq!(snes.debugger_ppu_tiles_rgba(1, 0).len(), len("tiles_size"));
+    assert_eq!(snes.debugger_ppu_layer_rgba(0).len(), len("layer_size"));
+    assert_eq!(snes.debugger_ppu_sprites_rgba().len(), 1024 * 512 * 4);
+    assert_eq!(snes.debugger_ppu_screen_rgba(0).len(), len("screen_size"));
+    assert_eq!(snes.debugger_ppu_screen_rgba(1).len(), len("screen_size"));
+    assert_eq!(
+        snes.debugger_ppu_tile_readout(1, 16, 8),
+        "Tile 042 · VRAM 0420"
+    );
+    assert!(
+        snes.debugger_ppu_colour_readout(0x81)
+            .starts_with("Sprites palette 0, colour 1 · CGRAM 81 · ")
+    );
+    snes.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();
+    assert!(
+        snes.debugger_ppu_sprites_rgba().is_empty(),
+        "a new game forgets the old picture"
+    );
+}
+
+#[wasm_bindgen_test]
 fn snes_debugger_opens_steps_holds_the_game_and_closes_on_a_new_game() {
     let mut snes = WasmSnes::new();
     assert_eq!(

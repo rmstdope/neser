@@ -73,6 +73,21 @@ export type CpuPanelSpec<Ui extends CpuPanelUi> = {
     debugKey: string;
     /** What each run-to button (by its index) waits for; null gets no card. */
     runToEvents: (RunToEvent | null)[];
+    ppuViewer?: PpuViewerPanel;
+};
+
+/**
+ * A console's PPU viewer over the panel's code and registers, toggled by `#gdbg-ppu`.
+ */
+export type PpuViewerPanel = {
+    /** Whether it is open; the page keeps it, so it is as left when the panel comes back. */
+    ui: { open: boolean };
+    /** The viewer as the game stands now, or null when the core has nothing to show. */
+    read(): {
+        html: string;
+        /** Draws its pictures and wires it once its markup is on the panel. */
+        draw(panel: HTMLElement, redraw: () => void): void;
+    } | null;
 };
 
 /** A control's handler wiring, handed to a console's own controls. */
@@ -80,6 +95,9 @@ export type Wiring = {
     on(selector: string, event: string, handler: (el: HTMLElement, e: Event) => void): void;
     click(selector: string, action: (el: HTMLElement) => void): void;
 };
+
+/** The part of an open PPU viewer that scrolls. */
+const PPU_BODY = ".gppu-body";
 
 /** The data attributes a control is found by again after a redraw. */
 const KEYED = ["data-gdbg-watch-addr", "data-gdbg-watch-size", "data-gdbg-bp-enable"];
@@ -89,6 +107,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
     private readonly foldKey: string;
     private readonly debugKey: string;
     private readonly runToEvents: (RunToEvent | null)[];
+    private readonly ppuViewer: PpuViewerPanel | null;
 
     constructor(
         protected readonly panel: HTMLElement,
@@ -103,13 +122,14 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         this.foldKey = spec.foldKey;
         this.debugKey = spec.debugKey;
         this.runToEvents = spec.runToEvents;
+        this.ppuViewer = spec.ppuViewer ?? null;
     }
 
-    /** The panel's markup for this snapshot; called before the panel is drawn again. */
-    protected abstract html(snap: Snap): string;
-
-    /** After the panel is drawn and wired: a console's own drawing. */
-    protected afterDraw(): void {}
+    /**
+     * The panel's markup for this snapshot, with the open PPU viewer's markup (null while closed);
+     * called before the panel is drawn again.
+     */
+    protected abstract html(snap: Snap, ppuViewer: string | null): string;
 
     /** A console's own controls. */
     protected wireExtra(_wiring: Wiring): void {}
@@ -132,9 +152,16 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         }
         if (snap === null) return;
         const focused = this.focusedSelector();
-        this.panel.innerHTML = this.html(snap);
+        const viewer = this.ppuViewer?.ui.open ? this.ppuViewer.read() : null;
+        // The viewer keeps its scroll across the redraw.
+        const scroll = this.panel.querySelector(PPU_BODY)?.scrollTop ?? 0;
+        this.panel.innerHTML = this.html(snap, viewer?.html ?? null);
         this.wire();
-        this.afterDraw();
+        if (viewer) {
+            const body = this.panel.querySelector(PPU_BODY);
+            if (body) body.scrollTop = scroll;
+            viewer.draw(this.panel, () => this.render());
+        }
         if (focused) (this.panel.querySelector(focused) as HTMLElement | null)?.focus();
         this.scrollToCurrent();
         this.runToWait?.decorate();
@@ -309,6 +336,9 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         };
         click("#gdbg-watch-add", addWatch);
         onEnter("#gdbg-watch-addr", addWatch);
+
+        const ppu = this.ppuViewer;
+        if (ppu) click("#gdbg-ppu", () => (ppu.ui.open = !ppu.ui.open));
 
         this.wireExtra({ on, click });
     }
