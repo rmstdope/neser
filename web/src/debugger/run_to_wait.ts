@@ -1,8 +1,11 @@
 /**
  * The waiting card (nr-8q1n): a Run to that has not stopped within half a second says what the
- * debugger is still waiting for, over the dimmed stop it was pressed at. The words are the desktop's
- * too (`src/platform/debugging/run_to_wait.rs`); both are pinned to the agreed words by their tests.
+ * debugger is still waiting for, over the dimmed stop it was pressed at. Its title and first line
+ * are the desktop's too (`src/platform/debugging/run_to_wait.rs`); the last line is the browser's own
+ * since Continue there became Pause (nr-fqll). Both are pinned to the agreed words by their tests.
  */
+
+import { decorateDebuggerRun } from "./debugger_run";
 
 /** The event a Run to button waits for. */
 export type RunToEvent = "frame" | "vblank" | "stat" | "hblank" | "timer";
@@ -33,7 +36,7 @@ export function runToWaitWords(event: RunToEvent, paused: boolean): RunToWaitWor
     return {
         tag: paused ? "Paused" : null,
         title: `Running to ${name}…`,
-        lines: [first, "Continue (F5) lets it run freely."],
+        lines: [first, "Pause (F5) stops it where it is."],
     };
 }
 
@@ -68,7 +71,8 @@ function cardElement(doc: Document, words: RunToWaitWords): HTMLElement {
 /**
  * The page's one Run to on its way, if any. `start` begins the half second; `decorate` puts the
  * card on the panel as it is drawn now (after every draw, and when the game pauses or resumes),
- * or takes it off once the wait has ended.
+ * or takes it off once the wait has ended. It also puts on the running state (nr-fqll) whenever
+ * `isRunning` says the panel shows a game the debugger is not holding.
  */
 export class RunToWait {
     private event: RunToEvent | null = null;
@@ -78,6 +82,7 @@ export class RunToWait {
     constructor(
         private readonly panel: HTMLElement,
         private readonly isPaused: () => boolean,
+        private readonly isRunning: () => boolean = () => false,
     ) {}
 
     get waiting(): boolean {
@@ -92,6 +97,8 @@ export class RunToWait {
             this.due = true;
             this.decorate();
         }, RUN_TO_CARD_DELAY_MS);
+        // The running line gives way to the Run to at once; its card follows after the half second.
+        this.decorate();
     }
 
     end(): void {
@@ -103,6 +110,11 @@ export class RunToWait {
     }
 
     decorate(): void {
+        decorateDebuggerRun(this.panel, {
+            running: this.isRunning(),
+            runToOnItsWay: this.waiting,
+            paused: this.isPaused(),
+        });
         const below = this.panel.querySelector<HTMLElement>(BELOW);
         if (!below) return;
         below.querySelector(`:scope > .${CARD}`)?.remove();
