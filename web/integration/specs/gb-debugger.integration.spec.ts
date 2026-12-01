@@ -175,9 +175,22 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(panel.locator(".gb-dbg-below")).toHaveCSS("opacity", "0.5");
         await expect(panel.locator(".debugger-controls")).toHaveCSS("opacity", "1");
         await waitForRunningState(page);
-        // Nothing refreshes live: the last stop stays as it was.
+        // Nothing refreshes live: the last stop stays as it was, and F10/F11 wait with the greyed steps.
+        const traced = await panel.locator(".debugger-trace-row").count();
+        await page.locator("#screen").focus();
+        await page.keyboard.press("F10");
+        await page.keyboard.press("F11");
         await page.waitForTimeout(300);
         await expect(panel.locator(".debugger-regs-block")).toHaveText(stop!);
+        await expect(panel.locator(".debugger-trace-row")).toHaveCount(traced);
+        await expect(button).toHaveText("Pause (F5)");
+        // Space on the focused Pause button pauses only the game, never pressing the button.
+        await button.focus();
+        await page.keyboard.press("Space");
+        await waitForPausedState(page);
+        await expect(button).toHaveText("Pause (F5)");
+        await page.keyboard.press("Space");
+        await waitForRunningState(page);
 
         // The game's own Pause: the line says so.
         await page.locator("#pause").click();
@@ -201,7 +214,7 @@ test.describe("The debugger with a Game Boy game", () => {
         // A Run to pressed while running runs on from wherever the game is to that event.
         await button.press("Enter");
         await expect(button).toHaveText("Pause (F5)");
-        await page.waitForTimeout(200);
+        await waitForRunningState(page);
         await panel.locator("#dbg-run-next-frame").click();
         await expect(button).toHaveText("Continue (F5)");
         await expect(panel.locator(".disasm-current")).toHaveCount(1);

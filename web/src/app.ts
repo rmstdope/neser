@@ -2624,7 +2624,9 @@ function showDebuggerPanel() {
     // far enough for its top to show, so F5 visibly does something.
     if (opening) window.scrollBy(0, scrollToShowDockedDebugger(debuggerPanel.getBoundingClientRect().top, window.innerHeight));
     updateDebuggerButton();
-    setStatus("Debugger paused");
+    // A panel control pressed while the game runs under the panel (the NES hexdump, its PPU viewer)
+    // redraws it without stopping the game, so the status still says it runs (nr-fqll).
+    if (debuggerHeld()) setStatus("Debugger paused");
 }
 
 function hideDebuggerPanel() {

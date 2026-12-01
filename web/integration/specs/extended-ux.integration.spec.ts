@@ -380,6 +380,16 @@ test.describe("Phase 3 extended UX", () => {
         await expect(debuggerPanel.locator(".dbg-run-line")).toHaveCount(0);
         await expect(debuggerPanel.locator(".debugger-body")).toHaveCSS("opacity", "1");
 
+        // The button pauses and continues too, and keeps focus as the NES panel is drawn again.
+        const button = debuggerPanel.locator("#dbg-continue");
+        await button.focus();
+        await button.press("Enter");
+        await expect(button).toHaveText("Pause (F5)");
+        await expect(button).toBeFocused();
+        await button.press("Enter");
+        await expect(button).toHaveText("Continue (F5)");
+        await expect(button).toBeFocused();
+
         expect(consoleErrors).toHaveLength(0);
         expect(pageErrors).toHaveLength(0);
     });
