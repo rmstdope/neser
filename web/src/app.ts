@@ -5206,6 +5206,7 @@ async function resetAction() {
     }
     emulator.inst.reset(true);
     refreshAfterGbConsoleChange();
+    showSnesDebuggerAfterReset();
     setStatus("Soft reset", false);
 }
 
@@ -5222,7 +5223,18 @@ async function hardResetAction() {
     }
     emulator.inst.reset(false);
     refreshAfterGbConsoleChange();
+    showSnesDebuggerAfterReset();
     setStatus("Hard reset", false);
+}
+
+/**
+ * A SNES panel up over a reset: its core holds the restarted game (nr-famo), so nothing is waited
+ * for any more and the panel is drawn again.
+ */
+function showSnesDebuggerAfterReset() {
+    if (emulator?.kind !== "snes" || !debuggerPanelShown()) return;
+    runToWait?.end();
+    updateDebuggerPanel();
 }
 
 async function restartGbaSession(status: string) {
