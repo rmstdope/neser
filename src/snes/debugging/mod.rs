@@ -2,3 +2,5 @@
 //! modules, the desktop debugger for the main CPU.
 
 pub mod disasm;
+#[cfg(test)]
+pub(crate) mod test_support;

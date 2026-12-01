@@ -43,6 +43,31 @@ const RESET_STARTUP_DELAY_CLOCKS: u32 = 170;
 /// no interrupt is polled.
 const STOPPED_MASTER_CLOCKS: u32 = 4;
 
+/// The CPU stores of one step. An interrupt entry pushes four bytes, the most any one step
+/// stores; the log keeps the first eight and drops the rest.
+#[derive(Debug, Default, Clone, Copy)]
+struct WriteLog {
+    addrs: [u32; 8],
+    len: u8,
+}
+
+impl WriteLog {
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn push(&mut self, addr: u32) {
+        if let Some(slot) = self.addrs.get_mut(self.len as usize) {
+            *slot = addr & 0xFF_FFFF;
+            self.len += 1;
+        }
+    }
+
+    fn as_slice(&self) -> &[u32] {
+        &self.addrs[..self.len as usize]
+    }
+}
+
 #[derive(Clone, Copy)]
 enum BlockMoveDirection {
     Increment,
@@ -153,6 +178,10 @@ pub struct Cpu<B: SnesBus> {
     /// re-measured under #3146: moving this sample too moves that ROM's golden
     /// CRC from `0xBB047582` to `0x6E8D8520`).
     irq_wai_shadow: bool,
+
+    /// The addresses this step stored to, for the debugger's write breakpoints. A debug aid,
+    /// not machine state: left out of save states, cleared at the top of every `step()`.
+    writes: WriteLog,
 
     /// True while the CPU is halted by a WAI instruction, waiting for a
     /// hardware interrupt (NMI, IRQ, or ABORT) to be asserted.
@@ -270,6 +299,7 @@ impl<B: SnesBus> Cpu<B> {
             nmi_arm_counter: 0,
             irq_line_shadow: false,
             irq_wai_shadow: false,
+            writes: WriteLog::default(),
             waiting: false,
             stopped: false,
             fast_rom: false,
@@ -401,6 +431,21 @@ impl<B: SnesBus> Cpu<B> {
     }
 
     /// Read processor status register.
+    /// Whether a WAI is waiting for an interrupt.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// Whether an STP has stopped the processor until reset.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// The addresses the last `step()` stored to, in order (DMA stores not included).
+    pub fn cpu_writes(&self) -> &[u32] {
+        self.writes.as_slice()
+    }
+
     pub fn read_p(&self) -> u8 {
         self.p
     }
@@ -443,6 +488,7 @@ impl<B: SnesBus> Cpu<B> {
             irq_i_shadow,
             nmis_taken: _,            // a trace aid, not machine state (nr-ggx)
             instructions_executed: _, // likewise
+            writes: _,                // a debugger aid, cleared every step
             bus: _,                   // captured separately by capture_save_state
         } = self;
         SnesCpuState {
@@ -816,6 +862,7 @@ impl<B: SnesBus> Cpu<B> {
     /// - A CPU halted by STP fetches nothing and returns 1, having advanced the bus by
     ///   [`STOPPED_MASTER_CLOCKS`]; a CPU halted by WAI likewise returns 1 per idle cycle.
     pub fn step(&mut self) -> u8 {
+        self.writes.clear();
         // STP stops the processor clock. Nothing but a reset restarts it -- not
         // NMI, not IRQ, not ABORT -- so this precedes every other check,
         // including WAI's (Mesen2 `SnesCpu::Exec` dispatches to
@@ -1337,6 +1384,7 @@ impl<B: SnesBus> Cpu<B> {
             }
         }
         self.trace_bus_cycle(format_args!("write ${addr:06X} = ${value:02X}"));
+        self.writes.push(addr);
         self.bus.write(addr, value);
         self.end_of_cycle_interrupt_poll();
     }
