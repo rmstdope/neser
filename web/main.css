@@ -312,6 +312,29 @@ canvas {
   background: rgba(3, 6, 11, 0.6);
 }
 
+/* Opening another game while a run records (nr-3cgc): the three choices read left to right in
+   their agreed order, and a long game name wraps inside the line. */
+.leave-recording-line {
+  overflow-wrap: anywhere;
+}
+
+.leave-recording-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+/* On a phone or a narrow window they stack, one per line, full width, in the same order. */
+@media (max-width: 480px) {
+  .leave-recording-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .leave-recording-actions .btn {
+    width: 100%;
+  }
+}
+
 /* ── Control bar: every in-game control under the picture ── */
 
 :root {
