@@ -81,3 +81,7 @@ it("the NES PRG-ROM hexdump rows scroll sideways on their own, under the rows an
     expect(rule).toMatch(/\boverflow-x\s*:\s*auto\s*;/);
     expect(rule).toMatch(/\boverflow-y\s*:\s*hidden\s*;/);
 });
+
+it("the GBA Memory rows, which share the hexdump's class, never scroll sideways on their own (nr-93jv)", () => {
+    expect(extractRule(css, ".gba-dbg-body .debugger-hexdump-block")).toMatch(/\boverflow\s*:\s*visible\s*;/);
+});
