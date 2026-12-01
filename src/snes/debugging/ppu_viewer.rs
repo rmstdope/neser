@@ -561,6 +561,217 @@ pub fn screen_outline(snap: &SnesPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32
     crate::gba::debugging::ppu_viewer::wrap_outline(corners, size, true)
 }
 
+// ---------------------------------------------------------------------------
+// Sprites.
+
+pub const SPRITE_COUNT: usize = 128;
+/// The Sprites tab's grid: 16 columns of squares room for a 64×64 sprite.
+pub const SPRITE_COLUMNS: usize = 16;
+pub const SPRITE_CELL: usize = 64;
+/// An off-screen sprite's square.
+pub const OFF_SCREEN_RGBA: [u8; 4] = [0x20, 0x20, 0x20, 255];
+/// Follows the header in orange.
+pub const TOO_MANY: &str = "· too many on a line";
+
+/// One sprite's OAM entry, decoded (fullsnes "OAM").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpriteInfo {
+    pub index: usize,
+    /// −256 … 255.
+    pub x: i32,
+    pub y: u8,
+    pub large: bool,
+    pub width: usize,
+    pub height: usize,
+    /// 0–1FF, the name-table bit included.
+    pub tile: usize,
+    pub palette: usize,
+    pub priority: u8,
+    pub hflip: bool,
+    pub vflip: bool,
+}
+
+/// OBSEL's small and large sizes (fullsnes "2101h - OBSEL").
+pub fn sprite_sizes(snap: &SnesPpuViewerSnapshot) -> ((usize, usize), (usize, usize)) {
+    match snap.obsel >> 5 {
+        0 => ((8, 8), (16, 16)),
+        1 => ((8, 8), (32, 32)),
+        2 => ((8, 8), (64, 64)),
+        3 => ((16, 16), (32, 32)),
+        4 => ((16, 16), (64, 64)),
+        5 => ((32, 32), (64, 64)),
+        6 => ((16, 32), (32, 64)),
+        _ => ((16, 32), (32, 32)),
+    }
+}
+
+pub fn sprite_info(snap: &SnesPpuViewerSnapshot, index: usize) -> SpriteInfo {
+    let i = index % SPRITE_COUNT;
+    let [x_low, y, name, attr] = [0, 1, 2, 3].map(|k| snap.oam[i * 4 + k]);
+    let high = snap.oam[0x200 + i / 4] >> ((i % 4) * 2);
+    let x = i32::from(x_low) | (i32::from(high & 1) << 8);
+    let large = high & 2 != 0;
+    let (small, big) = sprite_sizes(snap);
+    let (width, height) = if large { big } else { small };
+    SpriteInfo {
+        index: i,
+        x: if x >= 256 { x - 512 } else { x },
+        y,
+        large,
+        width,
+        height,
+        tile: usize::from(name) | (usize::from(attr & 1) << 8),
+        palette: usize::from((attr >> 1) & 7),
+        priority: (attr >> 4) & 3,
+        hflip: attr & 0x40 != 0,
+        vflip: attr & 0x80 != 0,
+    }
+}
+
+/// Whether the sprite covers screen line `line`, Y wrapping at 256.
+fn covers_line(s: &SpriteInfo, line: usize) -> bool {
+    (line + 256 - usize::from(s.y)) % 256 < s.height
+}
+
+/// Whether some of the sprite's columns are on the 256 dots across.
+fn on_screen_across(s: &SpriteInfo) -> bool {
+    s.x + s.width as i32 > 0 && s.x < 256
+}
+
+pub fn sprite_on_screen(snap: &SnesPpuViewerSnapshot, index: usize) -> bool {
+    let s = sprite_info(snap, index);
+    on_screen_across(&s) && (0..snap.screen_height).any(|line| covers_line(&s, line))
+}
+
+/// Whether some visible line has more sprites, or more 8-dot slivers, than
+/// the console draws (32 and 34; fullsnes "range over" and "time over").
+/// Sprites wholly off the screen across count for neither.
+pub fn too_many_on_a_line(snap: &SnesPpuViewerSnapshot) -> bool {
+    let sprites: Vec<SpriteInfo> = (0..SPRITE_COUNT)
+        .map(|i| sprite_info(snap, i))
+        .filter(on_screen_across)
+        .collect();
+    (0..snap.screen_height).any(|line| {
+        let on_line: Vec<&SpriteInfo> = sprites.iter().filter(|s| covers_line(s, line)).collect();
+        let slivers: usize = on_line
+            .iter()
+            .map(|s| {
+                (0..s.width / 8)
+                    .filter(|c| {
+                        let x = s.x + (*c as i32) * 8;
+                        x > -8 && x < 256
+                    })
+                    .count()
+            })
+            .sum();
+        on_line.len() > 32 || slivers > 34
+    })
+}
+
+/// "128 sprites · 23 on screen · small 8×8, large 16×16".
+pub fn format_sprite_header(snap: &SnesPpuViewerSnapshot) -> String {
+    let on = (0..SPRITE_COUNT)
+        .filter(|&i| sprite_on_screen(snap, i))
+        .count();
+    let ((sw, sh), (lw, lh)) = sprite_sizes(snap);
+    format!("{SPRITE_COUNT} sprites · {on} on screen · small {sw}×{sh}, large {lw}×{lh}")
+}
+
+/// The picked sprite's detail lines; an off-screen one has one.
+pub fn format_sprite_details(snap: &SnesPpuViewerSnapshot, index: usize) -> Vec<String> {
+    let s = sprite_info(snap, index);
+    if !sprite_on_screen(snap, index) {
+        return vec![format!("Sprite {} · off screen", s.index)];
+    }
+    let size = if s.large { "large" } else { "small" };
+    let flip = match (s.hflip, s.vflip) {
+        (false, false) => "not flipped",
+        (true, false) => "flipped H",
+        (false, true) => "flipped V",
+        (true, true) => "flipped H+V",
+    };
+    vec![
+        format!("Sprite {} · X={} Y={}", s.index, s.x, s.y),
+        format!(
+            "{}×{} ({size}) · tile {:03X} · palette {}",
+            s.width, s.height, s.tile, s.palette
+        ),
+        format!("priority {} · {flip}", s.priority),
+    ]
+}
+
+/// The first word of sprite character `tile` (0–1FF): the name base, and
+/// for the second table the name gap on top (fullsnes "OBJ Tile Address").
+fn sprite_char_word(snap: &SnesPpuViewerSnapshot, tile: usize) -> usize {
+    let base = usize::from(snap.obsel & 7) << 13;
+    let gap = if tile & 0x100 != 0 {
+        (usize::from((snap.obsel >> 3) & 3) + 1) << 12
+    } else {
+        0
+    };
+    (base + gap + (tile & 0xFF) * 16) & 0x7FFF
+}
+
+/// The sprite as stored, flips applied; colour 0 the backdrop. The
+/// character of column c, row r adds c to the low nibble and r to the high
+/// nibble of the tile number, neither carrying (fullsnes).
+pub fn render_sprite(snap: &SnesPpuViewerSnapshot, index: usize) -> RgbaImage {
+    let s = sprite_info(snap, index);
+    let mut image = RgbaImage::new(s.width, s.height);
+    let backdrop = backdrop(snap);
+    for y in 0..s.height {
+        for x in 0..s.width {
+            let (c, r) = (x / 8, y / 8);
+            let low = ((s.tile & 0x0F) + c) & 0x0F;
+            let high = ((s.tile & 0xF0) + r * 16) & 0xF0;
+            let tile = (s.tile & 0x100) | high | low;
+            let index = tile_pixel(snap, sprite_char_word(snap, tile), 4, x, y);
+            let rgba = if index == 0 {
+                backdrop
+            } else {
+                colour_rgba(snap.cgram_word(128 + s.palette * 16 + index as usize))
+            };
+            let px = if s.hflip { s.width - 1 - x } else { x };
+            let py = if s.vflip { s.height - 1 - y } else { y };
+            image.put(px, py, rgba);
+        }
+    }
+    image
+}
+
+/// All 128 sprites, 16 × 8 squares, each scaled by a whole factor and
+/// centred; an off-screen sprite's square is dark.
+pub fn render_sprite_grid(snap: &SnesPpuViewerSnapshot) -> RgbaImage {
+    let rows = SPRITE_COUNT / SPRITE_COLUMNS;
+    let mut grid = RgbaImage::new(SPRITE_COLUMNS * SPRITE_CELL, rows * SPRITE_CELL);
+    for i in 0..SPRITE_COUNT {
+        let (cx, cy) = (
+            i % SPRITE_COLUMNS * SPRITE_CELL,
+            i / SPRITE_COLUMNS * SPRITE_CELL,
+        );
+        if !sprite_on_screen(snap, i) {
+            for y in 0..SPRITE_CELL {
+                for x in 0..SPRITE_CELL {
+                    grid.put(cx + x, cy + y, OFF_SCREEN_RGBA);
+                }
+            }
+            continue;
+        }
+        let sprite = render_sprite(snap, i);
+        let scale = (SPRITE_CELL / sprite.width.max(sprite.height)).max(1);
+        let ox = SPRITE_CELL.saturating_sub(sprite.width * scale) / 2;
+        let oy = SPRITE_CELL.saturating_sub(sprite.height * scale) / 2;
+        for y in 0..sprite.height * scale {
+            for x in 0..sprite.width * scale {
+                let k = ((y / scale) * sprite.width + x / scale) * 4;
+                let rgba: [u8; 4] = sprite.pixels[k..k + 4].try_into().unwrap_or([0; 4]);
+                grid.put(cx + ox + x, cy + oy + y, rgba);
+            }
+        }
+    }
+    grid
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
@@ -1063,5 +1274,201 @@ mod backgrounds_tests {
             !o.iter().any(|s| s[0].0 < 900.0 && s[1].0 < 900.0),
             "nothing wrapped: {o:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod sprites_tests {
+    use super::test_support::*;
+    use super::*;
+
+    /// Sprite `i`: low table X/Y/tile/attributes, high table X bit 8 and size.
+    fn set_sprite(
+        snap: &mut SnesPpuViewerSnapshot,
+        i: usize,
+        x: i32,
+        y: u8,
+        tile: u16,
+        attr: u8,
+        large: bool,
+    ) {
+        let x = (x & 0x1FF) as u16;
+        snap.oam[i * 4] = x as u8;
+        snap.oam[i * 4 + 1] = y;
+        snap.oam[i * 4 + 2] = tile as u8;
+        snap.oam[i * 4 + 3] = attr | (tile >> 8) as u8;
+        let hi = 0x200 + i / 4;
+        let shift = (i % 4) * 2;
+        snap.oam[hi] &= !(3 << shift);
+        snap.oam[hi] |= (((x >> 8) as u8) | (u8::from(large) << 1)) << shift;
+    }
+
+    /// Every sprite parked below the screen.
+    fn parked() -> SnesPpuViewerSnapshot {
+        let mut snap = blank();
+        for i in 0..SPRITE_COUNT {
+            set_sprite(&mut snap, i, 0, 240, 0, 0, false);
+        }
+        snap
+    }
+
+    #[test]
+    fn obsel_chooses_the_two_sizes() {
+        let mut snap = blank();
+        assert_eq!(sprite_sizes(&snap), ((8, 8), (16, 16)));
+        snap.obsel = 0xA0; // size pair 5
+        assert_eq!(sprite_sizes(&snap), ((32, 32), (64, 64)));
+        snap.obsel = 0xC0;
+        assert_eq!(sprite_sizes(&snap), ((16, 32), (32, 64)));
+    }
+
+    #[test]
+    fn oam_decodes_position_size_tile_palette_priority_and_flips() {
+        let mut snap = parked();
+        set_sprite(
+            &mut snap,
+            21,
+            -8,
+            96,
+            0x142,
+            0xC0 | (3 << 1) | (2 << 4),
+            true,
+        );
+        let s = sprite_info(&snap, 21);
+        assert_eq!((s.x, s.y), (-8, 96));
+        assert!(s.large);
+        assert_eq!((s.width, s.height), (16, 16));
+        assert_eq!(s.tile, 0x142);
+        assert_eq!((s.palette, s.priority), (3, 2));
+        assert!(s.hflip && s.vflip);
+    }
+
+    #[test]
+    fn on_screen_means_some_of_the_box_meets_the_screen() {
+        let mut snap = parked();
+        assert!(!sprite_on_screen(&snap, 0), "parked at Y=240");
+        set_sprite(&mut snap, 0, 250, 10, 0, 0, false);
+        assert!(sprite_on_screen(&snap, 0), "partly on at the right");
+        set_sprite(&mut snap, 0, -7, 10, 0, 0, false);
+        assert!(sprite_on_screen(&snap, 0), "one column on at the left");
+        set_sprite(&mut snap, 0, -8, 10, 0, 0, false);
+        assert!(!sprite_on_screen(&snap, 0));
+        set_sprite(&mut snap, 0, 10, 252, 0, 0, false);
+        assert!(sprite_on_screen(&snap, 0), "wraps onto the top");
+        set_sprite(&mut snap, 0, 10, 224, 0, 0, false);
+        assert!(!sprite_on_screen(&snap, 0), "below 224 lines");
+    }
+
+    #[test]
+    fn the_header_counts_sprites_on_screen_and_names_both_sizes() {
+        let mut snap = parked();
+        assert_eq!(
+            format_sprite_header(&snap),
+            "128 sprites · 0 on screen · small 8×8, large 16×16"
+        );
+        for i in 0..23 {
+            set_sprite(&mut snap, i, (i * 8) as i32, 20, 0, 0, false);
+        }
+        snap.obsel = 0x60; // 16×16, 32×32
+        assert_eq!(
+            format_sprite_header(&snap),
+            "128 sprites · 23 on screen · small 16×16, large 32×32"
+        );
+        assert_eq!(TOO_MANY, "· too many on a line");
+    }
+
+    #[test]
+    fn too_many_on_a_line_by_count_or_by_slivers() {
+        let mut snap = parked();
+        for i in 0..32 {
+            set_sprite(&mut snap, i, (i % 32 * 8) as i32, 50, 0, 0, false);
+        }
+        assert!(!too_many_on_a_line(&snap), "32 is what the console draws");
+        set_sprite(&mut snap, 32, 0, 55, 0, 0, false);
+        assert!(too_many_on_a_line(&snap), "33 on lines 55–57");
+        let mut snap = parked();
+        for i in 0..9 {
+            set_sprite(&mut snap, i, (i * 16) as i32, 100, 0, 0, true); // 2 slivers each
+        }
+        snap.obsel = 0x00; // large 16×16: 18 slivers
+        assert!(!too_many_on_a_line(&snap));
+        snap.obsel = 0x20; // large 32×32: 36 slivers
+        assert!(too_many_on_a_line(&snap), "more than 34 slivers");
+    }
+
+    #[test]
+    fn details_read_three_lines() {
+        let mut snap = parked();
+        set_sprite(
+            &mut snap,
+            21,
+            88,
+            96,
+            0x042,
+            (3 << 1) | (2 << 4) | 0x40,
+            true,
+        );
+        assert_eq!(
+            format_sprite_details(&snap, 21),
+            [
+                "Sprite 21 · X=88 Y=96",
+                "16×16 (large) · tile 042 · palette 3",
+                "priority 2 · flipped H",
+            ]
+        );
+        for (attr, flip) in [
+            (0x00, "not flipped"),
+            (0x80, "flipped V"),
+            (0xC0, "flipped H+V"),
+        ] {
+            set_sprite(&mut snap, 1, 0, 0, 0x1FF, attr, false);
+            let lines = format_sprite_details(&snap, 1);
+            assert_eq!(lines[1], "8×8 (small) · tile 1FF · palette 0");
+            assert_eq!(lines[2], format!("priority 0 · {flip}"));
+        }
+    }
+
+    #[test]
+    fn an_off_screen_sprite_has_one_line() {
+        let snap = parked();
+        assert_eq!(format_sprite_details(&snap, 0), ["Sprite 0 · off screen"]);
+    }
+
+    #[test]
+    fn a_sprite_picture_follows_the_name_base_gap_and_tile_layout() {
+        let mut snap = parked();
+        snap.obsel = 0x01 | (1 << 3); // names at word 0x2000, gap 1 → table 1 at +0x2000
+        set_colour(&mut snap, 0, 0x7C00);
+        set_colour(&mut snap, 128 + 16 + 1, 0x001F); // sprite palette 1 colour 1
+        // Large 16×16 sprite of tile 0x0F: columns are 0x0F and 0x00 (no carry), rows +0x10.
+        let word = |tile: usize| 0x2000 + tile * 16;
+        set_word(&mut snap, word(0x0F), 0x0080); // pixel (0, 0) of the top-left char
+        set_word(&mut snap, word(0x00), 0x0080); // top-right char: tile 0x00, not 0x10
+        set_word(&mut snap, word(0x1F) + 1, 0x0080); // bottom-left char row 1
+        set_sprite(&mut snap, 0, 0, 0, 0x0F, 1 << 1, true);
+        let image = render_sprite(&snap, 0);
+        assert_eq!((image.width, image.height), (16, 16));
+        assert_eq!(pixel(&image, 0, 0), RED);
+        assert_eq!(pixel(&image, 8, 0), RED);
+        assert_eq!(pixel(&image, 0, 9), RED);
+        assert_eq!(pixel(&image, 1, 0), BLUE, "colour 0 is the backdrop");
+        // Name table 1: tile 0x100 reads from base + gap.
+        set_word(&mut snap, 0x4000, 0x0080);
+        set_sprite(&mut snap, 1, 0, 0, 0x100, (1 << 1) | 0x40, false);
+        let image = render_sprite(&snap, 1);
+        assert_eq!(pixel(&image, 7, 0), RED, "flipped H");
+    }
+
+    #[test]
+    fn the_grid_is_16_by_8_squares_with_off_screen_ones_dark() {
+        let mut snap = parked();
+        set_colour(&mut snap, 128 + 1, 0x001F);
+        set_word(&mut snap, 0, 0x00FF); // tile 0 row 0 all colour 1
+        set_sprite(&mut snap, 17, 30, 30, 0, 0, false);
+        let grid = render_sprite_grid(&snap);
+        assert_eq!((grid.width, grid.height), (16 * 64, 8 * 64));
+        assert_eq!(pixel(&grid, 0, 0), OFF_SCREEN_RGBA);
+        // Sprite 17: second row, second square; 8×8 scaled ×8 from its corner.
+        assert_eq!(pixel(&grid, 64 + 3, 64 + 3), RED);
     }
 }
