@@ -365,6 +365,8 @@ export function createRecordRun({
         if (key === drawnButton) return;
         drawnButton = key;
         openButton.removeAttribute("aria-label");
+        // A very narrow window shows the chip as its dot alone, with these words as its hint (nr-m4cl).
+        delete openButton.dataset.chipTip;
         if (run.kind === "recording") {
             const dot = el("span", "record-dot");
             dot.setAttribute("aria-hidden", "true");
@@ -372,8 +374,9 @@ export function createRecordRun({
             openButton.dataset.tone = "rec";
             openButton.replaceChildren(dot, el("span", "netplay-chip-long", "Recording "), clock(run.seconds));
             openButton.setAttribute("aria-label", `Recording ${clock(run.seconds)}`);
+            openButton.dataset.chipTip = `Recording ${clock(run.seconds)}`;
         } else if (run.kind === "replaying") {
-            const arrow = el("span", "", "▶ ");
+            const arrow = el("span", "record-arrow", "▶ ");
             arrow.setAttribute("aria-hidden", "true");
             openButton.removeAttribute("data-icon");
             openButton.dataset.tone = "rep";
@@ -384,6 +387,7 @@ export function createRecordRun({
                 el("span", "netplay-chip-long", ` / ${length(run.lengthSeconds)}`)
             );
             openButton.setAttribute("aria-label", `Replaying ${clock(run.seconds)} / ${length(run.lengthSeconds)}`);
+            openButton.dataset.chipTip = `Replaying ${clock(run.seconds)} / ${length(run.lengthSeconds)}`;
         } else {
             openButton.dataset.icon = "record";
             delete openButton.dataset.tone;

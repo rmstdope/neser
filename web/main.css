@@ -312,6 +312,29 @@ canvas {
   background: rgba(3, 6, 11, 0.6);
 }
 
+/* Opening another game while a run records (nr-3cgc): the three choices read left to right in
+   their agreed order, and a long game name wraps inside the line. */
+.leave-recording-line {
+  overflow-wrap: anywhere;
+}
+
+.leave-recording-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+/* On a phone or a narrow window they stack, one per line, full width, in the same order. */
+@media (max-width: 480px) {
+  .leave-recording-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .leave-recording-actions .btn {
+    width: 100%;
+  }
+}
+
 /* ── Control bar: every in-game control under the picture ── */
 
 :root {
@@ -935,6 +958,50 @@ body:not(.handheld) .app-topbar #fps-counter.fps-short-only[data-tip]:hover::aft
 @media (max-width: 800px) {
   body:not(.handheld) .neser-logo-word {
     display: none;
+  }
+}
+
+/* A very narrow window (nr-m4cl, moved up by nr-14iz): below 480 px, by window width alone, the bar
+   tightens to 4 px gaps and 8 px edges, and the Record and Play together chips become button-sized
+   dots (the replay's "▶"), with their full words as the hint. Nothing hides; the buttons keep
+   36 px. 480 px is just above the widest bar with words: the Debugger, a recording, a relayed Play
+   together chip and the SNES badge measured 474 px, with a few px left for font differences. */
+@media (max-width: 479px) {
+  body:not(.handheld) .app-topbar {
+    gap: 4px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  body:not(.handheld) #record-open[data-tone],
+  body:not(.handheld) #netplay-open[data-tone] {
+    width: 2.25rem;
+    padding: 0;
+    font-size: 0;
+    gap: 0;
+    justify-content: center;
+  }
+
+  body:not(.handheld) #record-open[data-tone] .record-arrow {
+    font-size: 14px;
+  }
+
+  body:not(.handheld) .app-topbar [data-tone][data-chip-tip]:hover::after,
+  body:not(.handheld) .app-topbar [data-tone][data-chip-tip]:focus-visible::after {
+    content: attr(data-chip-tip);
+  }
+
+  /* The buttons sit nearer the middle of so narrow a bar, so their hints open centred under them:
+     anchored to either side, Play together's or Record's longest would run past an edge. */
+  body:not(.handheld) .app-topbar #debugger-open[data-tip]:hover::after,
+  body:not(.handheld) .app-topbar #debugger-open[data-tip]:focus-visible::after,
+  body:not(.handheld) .app-topbar #netplay-open[data-tip]:hover::after,
+  body:not(.handheld) .app-topbar #netplay-open[data-tip]:focus-visible::after,
+  body:not(.handheld) .app-topbar #record-open[data-tip]:hover::after,
+  body:not(.handheld) .app-topbar #record-open[data-tip]:focus-visible::after {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
   }
 }
 

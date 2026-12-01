@@ -100,6 +100,7 @@ import { createPlay, type CountLabel, type EndedHow, type Play, type PlayCore, t
 import { createPlayScreen, type PlayScreen } from "./ui/play_screen";
 import { createPlayTogether } from "./ui/play_together";
 import { createRecordRun, ejectSaves, recordUnavailable, resetDiscards, secondsOf, type RunStatus } from "./ui/record_run";
+import { createLeaveRecording } from "./ui/leave_recording";
 import { createSlowNote } from "./ui/slow_note";
 import { runCountdown } from "./ui/countdown";
 import { createCrosshair } from "./display/crosshair";
@@ -1253,6 +1254,50 @@ function endRun() {
     if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
 }
 
+// ── Opening another game while a run records asks first (nr-3cgc) ──
+const leaveRecording = createLeaveRecording({
+    dialog: document.getElementById("leave-recording") as HTMLDialogElement,
+    line: document.getElementById("leave-recording-line") as HTMLElement,
+    saveButton: document.getElementById("leave-recording-save") as HTMLButtonElement,
+    discardButton: document.getElementById("leave-recording-discard") as HTMLButtonElement,
+    keepButton: document.getElementById("leave-recording-keep") as HTMLButtonElement,
+});
+/** The leave-recording window paused the game, so Keep recording resumes it. */
+let pausedByLeave = false;
+
+/**
+ * Whether the running game may be left for the game `name`: at once, unless a run records. Then
+ * the game pauses and the player is asked first: Save and open saves the run as Eject does, Throw
+ * away and open throws it away as Reset does, and Keep recording goes back to the game, out of
+ * the library too, as it was before the window opened. A replay just stops, as Eject stops it.
+ */
+async function mayLeaveRecording(name: string): Promise<boolean> {
+    const core = running ? recorder() : null;
+    if (!core || !emulator || !romMetadata || !ejectSaves(core)) return true;
+    // The window already holds the question; another game chosen meanwhile is not opened.
+    if (leaveRecording.isOpen()) return false;
+    pausedByLeave = !paused;
+    if (pausedByLeave) pauseResume();
+    const choice = await leaveRecording.ask(gameTitle(name, emulator.kind).title, gameTitle(romMetadata.name, emulator.kind).title);
+    const resume = pausedByLeave;
+    pausedByLeave = false;
+    if (choice === "keep") {
+        // The same file can be chosen again later.
+        romInput.value = "";
+        if (libraryOverGame) backToGame();
+        else canvas.focus();
+        if (resume && running && paused) pauseResume();
+        return false;
+    }
+    if (choice === "save") {
+        endRun();
+        updateAutorunControls();
+    } else {
+        cancelActiveRecording();
+    }
+    return true;
+}
+
 /** Restarts the game from power-on with a run armed: a recording, or a replay from its start point. */
 async function restartForRun(run: RunRequest) {
     const core = running ? recorder() : null;
@@ -1793,6 +1838,7 @@ async function refreshSaveStateController() {
 /** Loads a game file the player chose or dropped, and starts it. */
 async function loadRomFile(file: File) {
     if (!mayLeaveGameForNetplay()) return;
+    if (!(await mayLeaveRecording(file.name))) return;
     lastPickedName = file.name;
     requestPointerLockFromUserGesture();
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1813,6 +1859,7 @@ async function loadRomFile(file: File) {
 /** Plays a game from the library's "Continue playing" row again, from the bytes kept for it. */
 async function loadRecentGame(game: RecentGame) {
     if (!mayLeaveGameForNetplay()) return;
+    if (!(await mayLeaveRecording(game.name))) return;
     lastPickedName = game.name;
     requestPointerLockFromUserGesture();
     const bytes = await recentGames.bytesOf(game.name).catch(() => null);
@@ -1838,6 +1885,7 @@ async function loadRecentGame(game: RecentGame) {
 /** Loads one of the bundled test ROMs, by its URL and its path (which names it), and starts it. */
 async function loadBundledRom(url: string, name: string) {
     if (!mayLeaveGameForNetplay()) return;
+    if (!(await mayLeaveRecording(name))) return;
     lastPickedName = name;
     requestPointerLockFromUserGesture();
     try {

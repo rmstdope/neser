@@ -1,0 +1,340 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The states — SPC700 view · Debugging an SNES game&#39;s sound processor in the browser</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{background:rgba(9,15,25,.97);border:1px solid rgba(127,176,227,.35);border-radius:14px;color:#b9dcff;
+ font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;padding:8px 10px;max-width:900px;margin-bottom:10px}
+.pn .row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:4px}
+.pn .sp{flex:1}
+.pn .b{background:rgba(30,50,78,.9);border:1px solid rgba(127,176,227,.5);color:#b9dcff;padding:2px 7px;border-radius:4px;font:inherit}
+.pn .b.on{background:#2f6aa8;border-color:#9fd0ff;color:#fff;box-shadow:0 0 0 1px #9fd0ff inset}
+.pn .fold{color:#e6f2ff;margin:4px 0}
+.pn .body{display:flex;gap:10px;flex-wrap:wrap}
+.pn .code{flex:1 1 300px;min-width:0}
+.pn .regs{flex:1 1 300px;min-width:0}
+.pn .t{color:#e6f2ff;border-bottom:1px solid rgba(127,176,227,.25);margin:2px 0}
+.pn pre{margin:0;font:inherit;white-space:pre-wrap}
+.pn .cur{color:#e9b65f;font-weight:bold;background:rgba(233,182,95,.18);display:block}
+.pn .hit{margin-bottom:6px;padding:2px 7px;border-radius:4px;background:rgba(233,182,95,.22);border:1px solid rgba(233,182,95,.6);color:#f5d49a;font-weight:bold}
+.pn input,.pn select{background:#0d1a2a;color:#b9dcff;border:1px solid rgba(127,176,227,.4);font:inherit;padding:1px 4px;border-radius:3px;max-width:100%}
+.pn .err{color:#ff8a8a}
+.pn .dim{opacity:.5}
+.pn .card{position:relative}
+.pn .wait{position:absolute;inset:0;background:rgba(9,15,25,.72);display:flex;align-items:flex-start;justify-content:center;padding-top:40px}
+.pn .wait div{background:#13243a;border:1px solid rgba(127,176,227,.6);border-radius:10px;padding:12px 16px;max-width:320px;white-space:normal;color:#e6f2ff}
+.pn .tag{display:inline-block;background:#e9b65f;color:#1b1206;border-radius:3px;padding:0 5px;margin-left:6px;font-size:11px}
+.cap{font:600 13px system-ui,sans-serif;color:#555;margin:8px 0 4px}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Debugging an SNES game&#39;s sound processor in the browser</div>
+<h1 class="ux-heading">The states — SPC700 view</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="1" id="ux-tab-1" aria-controls="ux-panel-1" aria-selected="true" tabindex="0">Paused at breakpoint</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="2" id="ux-tab-2" aria-controls="ux-panel-2" aria-selected="false" tabindex="-1">Sleeping</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="3" id="ux-tab-3" aria-controls="ux-panel-3" aria-selected="false" tabindex="-1">Stopped</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="4" id="ux-tab-4" aria-controls="ux-panel-4" aria-selected="false" tabindex="-1">Running to VBlank</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="5" id="ux-tab-5" aria-controls="ux-panel-5" aria-selected="false" tabindex="-1">Running to VBlank, game paused</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="6" id="ux-tab-6" aria-controls="ux-panel-6" aria-selected="false" tabindex="-1">Nothing traced yet</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="7" id="ux-tab-7" aria-controls="ux-panel-7" aria-selected="false" tabindex="-1">No breakpoints, bad value</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="8" id="ux-tab-8" aria-controls="ux-panel-8" aria-selected="false" tabindex="-1">Sound registers</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-1" aria-labelledby="ux-tab-1">
+<div class="ux-intro">
+<h2 class="ux-name">Paused at breakpoint</h2>
+<p class="ux-cost">An SPC700 breakpoint stopped the game; the panel switched to the SPC700 and names it. The line goes on the next step, continue or run.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="hit">Paused at breakpoint: PC=0813</div><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b on">SPC700</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button></div><div class="fold">▾ Breakpoints (2)</div><div class="row"><input type="checkbox" checked> PC=0813 <button class="b">X</button></div><div class="row"><input type="checkbox" checked> WR=00F5 <button class="b">X</button></div><div class="row"><select><option>PC</option><option>Cycle</option><option>Write</option><option>Frame</option></select><input size="10" value=""><button class="b">Add</button></div><div class="body"><div class="code"><div class="t">Disassembly</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01
+<span class="cur">0813: 68 01     cmp a,#$01</span>0815: D0 05     bne $081c
+0817: 3F 00 0A  call $0a00
+081A: 2F ED     bra $0809</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 01    X: 00    Y: 02    SP: EF
+YA: 0201         PC: 0813
+
+PSW: 02  Flags: nvpbhiZc
+
+Cycles: 2048311  Frame: 41
+Ports in:  01 00 00 00   (from 65816)
+Ports out: AA BB 00 00   (to 65816)
+Timers: T0 on 1F/20 · T1 off · T2 off
+State: Running</pre><div class="t" style="margin-top:6px">Memory</div><div class="row"><select><option selected>Audio RAM</option><option>Sound registers (DSP)</option></select><input size="6" value="0200"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>0200: 20 CD EF BD E8 00 5D AF  C8 F0 D0 FB 1A EB 8F 6C
+0210: 00 00 3F 4A 08 6F 00 00  FF FF 00 00 00 00 00 00</pre><div class="t" style="margin-top:6px">Memory Watch</div><div class="row">00F4 <select><option>8</option></select> = 01 <button class="b">X</button></div><div class="row"><input size="6"><select><option>8</option><option>16</option><option>32</option></select><button class="b">Add</button></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-2" aria-labelledby="ux-tab-2" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Sleeping</h2>
+<p class="ux-cost">After SLEEP. Step into / Step over run until it wakes, at most one frame.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b on">SPC700</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button></div><div class="fold">▸ Breakpoints (2)</div><div class="body"><div class="code"><div class="t">Disassembly</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01
+<span class="cur">0813: 68 01     cmp a,#$01</span>0815: D0 05     bne $081c
+0817: 3F 00 0A  call $0a00
+081A: 2F ED     bra $0809</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 01    X: 00    Y: 02    SP: EF
+YA: 0201         PC: 0813
+
+PSW: 02  Flags: nvpbhiZc
+
+Cycles: 2048311  Frame: 41
+Ports in:  01 00 00 00   (from 65816)
+Ports out: AA BB 00 00   (to 65816)
+Timers: T0 on 1F/20 · T1 off · T2 off
+State: Sleeping</pre><div class="t" style="margin-top:6px">Memory</div><div class="row"><select><option selected>Audio RAM</option><option>Sound registers (DSP)</option></select><input size="6" value="0200"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>0200: 20 CD EF BD E8 00 5D AF  C8 F0 D0 FB 1A EB 8F 6C
+0210: 00 00 3F 4A 08 6F 00 00  FF FF 00 00 00 00 00 00</pre><div class="t" style="margin-top:6px">Memory Watch</div><div class="row">00F4 <select><option>8</option></select> = 01 <button class="b">X</button></div><div class="row"><input size="6"><select><option>8</option><option>16</option><option>32</option></select><button class="b">Add</button></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-3" aria-labelledby="ux-tab-3" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Stopped</h2>
+<p class="ux-cost">After STOP. Steps run one frame and change nothing; Continue lets the game run on.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b on">SPC700</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button></div><div class="fold">▸ Breakpoints (2)</div><div class="body"><div class="code"><div class="t">Disassembly</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01
+<span class="cur">0813: 68 01     cmp a,#$01</span>0815: D0 05     bne $081c
+0817: 3F 00 0A  call $0a00
+081A: 2F ED     bra $0809</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 01    X: 00    Y: 02    SP: EF
+YA: 0201         PC: 0813
+
+PSW: 02  Flags: nvpbhiZc
+
+Cycles: 2048311  Frame: 41
+Ports in:  01 00 00 00   (from 65816)
+Ports out: AA BB 00 00   (to 65816)
+Timers: T0 on 1F/20 · T1 off · T2 off
+State: Stopped (until reset)</pre><div class="t" style="margin-top:6px">Memory</div><div class="row"><select><option selected>Audio RAM</option><option>Sound registers (DSP)</option></select><input size="6" value="0200"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>0200: 20 CD EF BD E8 00 5D AF  C8 F0 D0 FB 1A EB 8F 6C
+0210: 00 00 3F 4A 08 6F 00 00  FF FF 00 00 00 00 00 00</pre><div class="t" style="margin-top:6px">Memory Watch</div><div class="row">00F4 <select><option>8</option></select> = 01 <button class="b">X</button></div><div class="row"><input size="6"><select><option>8</option><option>16</option><option>32</option></select><button class="b">Add</button></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-4" aria-labelledby="ux-tab-4" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Running to VBlank</h2>
+<p class="ux-cost">Shown once the wait passes half a second, over everything below the buttons. Same card for next frame, next scanline and HBlank.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b on">SPC700</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button></div><div class="card"><div class="dim"><div class="fold">▸ Breakpoints (2)</div><div class="body"><div class="code"><div class="t">Disassembly</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01
+<span class="cur">0813: 68 01     cmp a,#$01</span>0815: D0 05     bne $081c
+0817: 3F 00 0A  call $0a00
+081A: 2F ED     bra $0809</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 01    X: 00    Y: 02    SP: EF
+YA: 0201         PC: 0813
+
+PSW: 02  Flags: nvpbhiZc
+
+Cycles: 2048311  Frame: 41
+Ports in:  01 00 00 00   (from 65816)
+Ports out: AA BB 00 00   (to 65816)
+Timers: T0 on 1F/20 · T1 off · T2 off
+State: Running</pre><div class="t" style="margin-top:6px">Memory</div><div class="row"><select><option selected>Audio RAM</option><option>Sound registers (DSP)</option></select><input size="6" value="0200"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>0200: 20 CD EF BD E8 00 5D AF  C8 F0 D0 FB 1A EB 8F 6C
+0210: 00 00 3F 4A 08 6F 00 00  FF FF 00 00 00 00 00 00</pre><div class="t" style="margin-top:6px">Memory Watch</div><div class="row">00F4 <select><option>8</option></select> = 01 <button class="b">X</button></div><div class="row"><input size="6"><select><option>8</option><option>16</option><option>32</option></select><button class="b">Add</button></div></div></div></div><div class="wait"><div><b>Running to VBlank…</b><br>The game runs on until the next VBlank event or a breakpoint.<br><br>Continue (F5) lets it run freely.</div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-5" aria-labelledby="ux-tab-5" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Running to VBlank, game paused</h2>
+<p class="ux-cost">The game was paused from the menu while waiting.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b on">SPC700</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button></div><div class="card"><div class="dim"><div class="fold">▸ Breakpoints (2)</div><div class="body"><div class="code"><div class="t">Disassembly</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01
+<span class="cur">0813: 68 01     cmp a,#$01</span>0815: D0 05     bne $081c
+0817: 3F 00 0A  call $0a00
+081A: 2F ED     bra $0809</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 01    X: 00    Y: 02    SP: EF
+YA: 0201         PC: 0813
+
+PSW: 02  Flags: nvpbhiZc
+
+Cycles: 2048311  Frame: 41
+Ports in:  01 00 00 00   (from 65816)
+Ports out: AA BB 00 00   (to 65816)
+Timers: T0 on 1F/20 · T1 off · T2 off
+State: Running</pre><div class="t" style="margin-top:6px">Memory</div><div class="row"><select><option selected>Audio RAM</option><option>Sound registers (DSP)</option></select><input size="6" value="0200"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>0200: 20 CD EF BD E8 00 5D AF  C8 F0 D0 FB 1A EB 8F 6C
+0210: 00 00 3F 4A 08 6F 00 00  FF FF 00 00 00 00 00 00</pre><div class="t" style="margin-top:6px">Memory Watch</div><div class="row">00F4 <select><option>8</option></select> = 01 <button class="b">X</button></div><div class="row"><input size="6"><select><option>8</option><option>16</option><option>32</option></select><button class="b">Add</button></div></div></div></div><div class="wait"><div><b>Running to VBlank…</b><span class="tag">Paused</span><br>The game is paused. When it resumes, it runs on until the next VBlank event or a breakpoint.<br><br>Continue (F5) lets it run freely.</div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-6" aria-labelledby="ux-tab-6" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Nothing traced yet</h2>
+<p class="ux-cost">Just after switching to the SPC700 on a fresh stop, before any SPC700 step.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b on">SPC700</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button></div><div class="fold">▸ Breakpoints (2)</div><div class="body"><div class="code"><div class="t">Disassembly</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01
+<span class="cur">0813: 68 01     cmp a,#$01</span>0815: D0 05     bne $081c
+0817: 3F 00 0A  call $0a00
+081A: 2F ED     bra $0809</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre><span class="dim">No instructions traced yet</span></pre></div><div class="regs"><div class="t">Registers</div><pre>A: 01    X: 00    Y: 02    SP: EF
+YA: 0201         PC: 0813
+
+PSW: 02  Flags: nvpbhiZc
+
+Cycles: 2048311  Frame: 41
+Ports in:  01 00 00 00   (from 65816)
+Ports out: AA BB 00 00   (to 65816)
+Timers: T0 on 1F/20 · T1 off · T2 off
+State: Running</pre><div class="t" style="margin-top:6px">Memory</div><div class="row"><select><option selected>Audio RAM</option><option>Sound registers (DSP)</option></select><input size="6" value="0200"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>0200: 20 CD EF BD E8 00 5D AF  C8 F0 D0 FB 1A EB 8F 6C
+0210: 00 00 3F 4A 08 6F 00 00  FF FF 00 00 00 00 00 00</pre><div class="t" style="margin-top:6px">Memory Watch</div><div class="row">00F4 <select><option>8</option></select> = 01 <button class="b">X</button></div><div class="row"><input size="6"><select><option>8</option><option>16</option><option>32</option></select><button class="b">Add</button></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-7" aria-labelledby="ux-tab-7" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">No breakpoints, bad value</h2>
+<p class="ux-cost">The open fold with nothing in it, and a value that is not an address under the add row. A good value clears the error.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b on">SPC700</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button></div><div class="fold">▾ Breakpoints (0)</div><div class="row dim">No breakpoints</div><div class="row"><select><option>PC</option><option>Cycle</option><option>Write</option><option>Frame</option></select><input size="10" value="0x1G00"><button class="b">Add</button></div><div class="row err">Invalid value</div><div class="body"><div class="code"><div class="t">Disassembly</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01
+<span class="cur">0813: 68 01     cmp a,#$01</span>0815: D0 05     bne $081c
+0817: 3F 00 0A  call $0a00
+081A: 2F ED     bra $0809</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 01    X: 00    Y: 02    SP: EF
+YA: 0201         PC: 0813
+
+PSW: 02  Flags: nvpbhiZc
+
+Cycles: 2048311  Frame: 41
+Ports in:  01 00 00 00   (from 65816)
+Ports out: AA BB 00 00   (to 65816)
+Timers: T0 on 1F/20 · T1 off · T2 off
+State: Running</pre><div class="t" style="margin-top:6px">Memory</div><div class="row"><select><option selected>Audio RAM</option><option>Sound registers (DSP)</option></select><input size="6" value="FFFFF"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><div class="err">Invalid</div><pre>0200: 20 CD EF BD E8 00 5D AF  C8 F0 D0 FB 1A EB 8F 6C</pre><div class="t" style="margin-top:6px">Memory Watch</div><div class="row">00F4 <select><option>8</option></select> = 01 <button class="b">X</button></div><div class="row"><input size="6"><select><option>8</option><option>16</option><option>32</option></select><button class="b">Add</button></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-8" aria-labelledby="ux-tab-8" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Sound registers</h2>
+<p class="ux-cost">The Memory region picker on Sound registers (DSP): 128 registers, 00–7F. An address above 7F is Invalid.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><button class="b">Continue (F5)</button><button class="b">Step over (F10)</button><button class="b">Step into (F11)</button><span class="sp"></span><button class="b on">SPC700</button></div><div class="row"><button class="b">Run to next frame</button><button class="b">Run to next scanline</button><button class="b">Run to VBlank</button><button class="b">Run to HBlank</button></div><div class="fold">▸ Breakpoints (2)</div><div class="body"><div class="code"><div class="t">Disassembly</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01
+<span class="cur">0813: 68 01     cmp a,#$01</span>0815: D0 05     bne $081c
+0817: 3F 00 0A  call $0a00
+081A: 2F ED     bra $0809</pre><div class="t" style="margin-top:6px">CPU Trace</div><pre>0809: 8F 00 F4  mov $f4,#$00
+080C: E4 F4     mov a,$f4
+080E: F0 FC     beq $080c
+0810: 8F 01 F5  mov $f5,#$01</pre></div><div class="regs"><div class="t">Registers</div><pre>A: 01    X: 00    Y: 02    SP: EF
+YA: 0201         PC: 0813
+
+PSW: 02  Flags: nvpbhiZc
+
+Cycles: 2048311  Frame: 41
+Ports in:  01 00 00 00   (from 65816)
+Ports out: AA BB 00 00   (to 65816)
+Timers: T0 on 1F/20 · T1 off · T2 off
+State: Running</pre><div class="t" style="margin-top:6px">Memory</div><div class="row"><select><option>Audio RAM</option><option selected>Sound registers (DSP)</option></select><input size="6" value="00"><button class="b">Go</button><button class="b">-16</button><button class="b">+16</button></div><pre>00: 7F 7F 00 10 00 FF E0 7F  00 00 00 00 7F 00 00 00
+10: 7F 7F 00 10 01 FF E0 7F  00 00 00 00 7F 00 00 00</pre><div class="t" style="margin-top:6px">Memory Watch</div><div class="row">00F4 <select><option>8</option></select> = 01 <button class="b">X</button></div><div class="row"><input size="6"><select><option>8</option><option>16</option><option>32</option></select><button class="b">Add</button></div></div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

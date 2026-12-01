@@ -967,3 +967,52 @@ describe("playing together (nr-ayk5.5)", () => {
         expect(chip().textContent).toBe("Play together");
     });
 });
+
+// nr-m4cl: in a very narrow window the chip is only its dot, and these words are its hint there.
+describe("the chip's words for its dot's hint", () => {
+    const words = () => chip().dataset.chipTip;
+    const sending = (direction: "send" | "receive", done: number, total: number) =>
+        session.emit({ sending: { direction, name: "Super Mario Bros. 3", done, total } });
+
+    it("names the connection, relayed or direct, with its response time", () => {
+        open();
+        session.emit({ role: "host", step: 2, phase: "connected", rtt: 120, relayed: false });
+        q("#netplay-close")!.click();
+        expect(words()).toBe("Connected · 120 ms");
+        session.emit({ relayed: true });
+        expect(words()).toBe("Connected · Relayed · 120 ms");
+    });
+
+    it("says Waiting… and Resyncing…", () => {
+        playing = true;
+        session.emit({ role: "join", step: 2, phase: "connected", rtt: 18 });
+        waiting = true;
+        window_.refresh();
+        expect(words()).toBe("Waiting…");
+        resyncing = true;
+        window_.refresh();
+        expect(words()).toBe("Resyncing…");
+    });
+
+    it("says how far the game is sent or received", () => {
+        open();
+        session.emit({ role: "host", step: 2, phase: "connected", rtt: 18 });
+        sending("send", 45, 100);
+        q("#netplay-close")!.click();
+        expect(words()).toBe("Sending · 45%");
+        sending("receive", 45, 100);
+        expect(words()).toBe("Receiving · 45%");
+    });
+
+    it("says Disconnected, and has no words once the button is Play together again", () => {
+        open();
+        session.emit({ role: "host", step: 2, phase: "connected", rtt: 18 });
+        q("#netplay-close")!.click();
+        session.emit({ phase: "failed", failure: "peer-left" });
+        expect(words()).toBe("Disconnected");
+        open();
+        q("#netplay-close")!.click();
+        expect(chip().textContent).toBe("Play together");
+        expect(words()).toBeUndefined();
+    });
+});

@@ -9,6 +9,7 @@ pub mod cartridge;
 pub mod console;
 pub mod cpu;
 pub mod cx4;
+pub mod debugging;
 pub mod dsp;
 pub mod frontend_toasts;
 pub mod gsu;

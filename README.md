@@ -255,7 +255,7 @@ Common hotkeys:
 | `F1` | Toggle FPS overlay |
 | `F2` / `F3` | Volume up/down |
 | `F4` | Cycle shader preset |
-| `F5` | Toggle debugger (NES, Game Boy, Game Boy Color, GBA) |
+| `F5` | Toggle debugger (NES, Game Boy, Game Boy Color, GBA, SNES) |
 | `F6` / `F7` | Save/load state |
 | `F8` | Cycle the palette (NES system palette, or the original Game Boy's shade palette or Game Boy Color tints), or switch Game Boy Color or Game Boy Advance colour correction |
 | `F10` / `F11` | Debugger step over/into |
