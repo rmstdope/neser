@@ -1,0 +1,143 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What happens to the recording when another game is opened? · Opening another game while a run is recording</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.app{font-family:system-ui,sans-serif;background:#1d232a;color:#d5dbe3;border-radius:10px;overflow:hidden;max-width:760px;margin:0 auto;position:relative}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#15191e;font-size:13px;flex-wrap:wrap}
+.bar .name{font-weight:600;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.bar .b{padding:4px 10px;border-radius:6px;background:#2a323c;white-space:nowrap}
+.bar .rec{background:#7a1f24;color:#fff}
+.screen{height:240px;background:#000;margin:12px;display:flex;align-items:center;justify-content:center;color:#7d8590;font-size:14px;position:relative;border-radius:4px}
+.toast{position:absolute;right:20px;bottom:20px;background:#2a323c;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;box-shadow:0 4px 14px #0008}
+.dim{position:absolute;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;padding:12px}
+.win{background:#2a323c;color:#e6edf3;border-radius:12px;padding:18px;max-width:340px;width:100%;font-size:14px;box-shadow:0 10px 30px #000a}
+.win h3{margin:0 0 6px;font-size:16px}
+.win p{margin:0 0 14px;color:#b7c0cb;line-height:1.4}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{padding:6px 12px;border-radius:6px;background:#3a4450;font-size:13px}
+.pri{background:#4a7bd8;color:#fff}
+.dng{border:1px solid #e0605e;color:#f08a88;background:transparent}
+.step{font-size:12px;color:#8b949e;margin:6px 4px 14px;text-align:center}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Opening another game while a run is recording</div>
+<h1 class="ux-heading">What happens to the recording when another game is opened?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="false" tabindex="-1">A — Save it, like Eject<span class="ux-tag ux-rec">Recommended</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="true" tabindex="0">B — Ask first<span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — Throw it away, and say so</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A — Save it, like Eject<span class="ux-tag ux-rec">Recommended</span></h2>
+<p class="ux-cost">A run file lands in the player&#39;s downloads even when they didn&#39;t want it; they can delete it.</p>
+<p class="ux-why">Recommended: Eject already saves the run this way, so opening another game behaves the same, loses nothing and costs no extra click.</p>
+</div>
+<div class="ux-draw">
+<div class="app"><div class="bar"><span class="name">Tetris</span><span class="b">Play together</span><span class="b">● Record</span><span class="b">Library</span><span class="b">⚙</span></div>
+<div class="screen">Tetris starts from power-on<div class="toast">Run saved: which.autorun</div></div></div>
+<p class="step">The player was recording <b>which</b> and opened <b>Tetris</b>. The run downloads, the message shows for a few seconds, Tetris starts at once.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B">
+<div class="ux-intro">
+<h2 class="ux-name">B — Ask first<span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">One more click every time, and the new game waits for an answer.</p>
+</div>
+<div class="ux-draw">
+<div class="app"><div class="bar"><span class="name">which</span><span class="b">Play together</span><span class="b rec">● Recording 02:41</span><span class="b">Library</span><span class="b">⚙</span></div>
+<div class="screen">which, paused<div class="dim"><div class="win"><h3>You're recording a run</h3><p>Opening Tetris ends the recording of which.</p><div class="row"><span class="btn pri">Save and open</span><span class="btn dng">Throw away and open</span><span class="btn">Keep recording</span></div></div></div></div></div>
+<p class="step">The player was recording <b>which</b> and chose <b>Tetris</b>. Nothing changes until they answer; "Keep recording" goes back to which, still recording.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — Throw it away, and say so</h2>
+<p class="ux-cost">The run is still lost; only the message is new.</p>
+</div>
+<div class="ux-draw">
+<div class="app"><div class="bar"><span class="name">Tetris</span><span class="b">Play together</span><span class="b">● Record</span><span class="b">Library</span><span class="b">⚙</span></div>
+<div class="screen">Tetris starts from power-on<div class="toast">Recording cancelled</div></div></div>
+<p class="step">The same message Reset shows today. Tetris starts at once; the run of which is gone.</p>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
