@@ -54,14 +54,32 @@ function texts(root: HTMLElement, selector: string): string[] {
 }
 
 describe("the SNES debugger panel's buttons", () => {
-    it("ends the top row after Step into, with no PPU Viewer", () => {
-        const root = render(snapshot());
-        expect(texts(root, ".debugger-controls-upper button")).toEqual([
-            "Continue (F5)",
-            "Step over (F10)",
-            "Step into (F11)",
-        ]);
-        expect(root.querySelector("#gdbg-ppu")).toBeNull();
+    it("ends the top row with PPU Viewer, after a gap, lit only while the viewer is open", () => {
+        for (const viewer of [null, '<div class="gppu-overlay"></div>']) {
+            const root = document.createElement("div");
+            root.innerHTML = buildSnesDebuggerHtml(snapshot(), newCpuPanelUi(), viewer);
+            expect(texts(root, ".debugger-controls-upper button")).toEqual([
+                "Continue (F5)",
+                "Step over (F10)",
+                "Step into (F11)",
+                "PPU Viewer",
+            ]);
+            const button = root.querySelector("#gdbg-ppu")!;
+            expect(button.previousElementSibling!.classList.contains("dbg-spacer")).toBe(true);
+            expect(button.getAttribute("aria-pressed")).toBe(String(viewer !== null));
+        }
+    });
+
+    it("lays the open viewer over everything under the button rows", () => {
+        const root = document.createElement("div");
+        root.innerHTML = buildSnesDebuggerHtml(
+            snapshot({ hit: "PC=008124" }),
+            newCpuPanelUi(),
+            '<div class="gppu-overlay"></div>',
+        );
+        expect(root.querySelector(".gba-dbg-below > .gppu-overlay")).not.toBeNull();
+        expect(root.querySelector(".gba-dbg-below .debugger-controls")).toBeNull();
+        expect(root.querySelector(".gba-dbg-below .gba-dbg-hit")).toBeNull();
     });
 
     it("has the SNES run-to buttons, Run to IRQ in the Timer's place, numbered in order", () => {

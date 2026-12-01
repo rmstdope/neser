@@ -10,6 +10,7 @@ import {
     memoryHtml,
     newCpuPanelUi,
     panelHtml,
+    ppuButtonHtml,
     readDebugText,
     readFoldOpen,
     writeDebugText,
@@ -71,11 +72,8 @@ const MEM_FIRST_HALF = 10 + 8 * 3 - 1;
  * is the open PPU viewer's markup, laid over everything under the button rows, or null while closed.
  */
 export function buildGbaDebuggerHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi, ppuViewer: string | null = null): string {
-    const ppuButton =
-        `<span class="dbg-spacer"></span>` +
-        `<button class="dbg-btn" id="gdbg-ppu" aria-pressed="${ppuViewer !== null}">PPU Viewer</button>`;
     return panelHtml(snap, ui, {
-        buttons: buttonsHtml(RUN_TO_BUTTONS, ppuButton),
+        buttons: buttonsHtml(RUN_TO_BUTTONS, ppuButtonHtml(ppuViewer !== null)),
         registers: registersHtml(snap, ui),
         memory: memoryHtml(snap, ui, MEMORY_REGIONS, MEM_FIRST_HALF),
         overlay: ppuViewer ?? "",

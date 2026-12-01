@@ -30,7 +30,7 @@ test.describe("The debugger with an SNES game", () => {
         await openApp(page);
         const panel = await openSnesDebugger(page);
 
-        await expect(panel.locator(".debugger-controls-upper button")).toHaveText(["Continue (F5)", "Step over (F10)", "Step into (F11)"]);
+        await expect(panel.locator(".debugger-controls-upper button")).toHaveText(["Continue (F5)", "Step over (F10)", "Step into (F11)", "PPU Viewer"]);
         await expect(panel.locator(".debugger-controls-lower button")).toHaveText([
             "Run to next frame",
             "Run to next scanline",
@@ -38,7 +38,7 @@ test.describe("The debugger with an SNES game", () => {
             "Run to HBlank",
             "Run to IRQ",
         ]);
-        await expect(panel.locator("#gdbg-ppu")).toHaveCount(0);
+        await expect(panel.locator("#gdbg-ppu")).toHaveAttribute("aria-pressed", "false");
         await expect(panel.locator(".debugger-disasm-title").first()).toHaveText("Disassembly — emulation · A 8-bit · X/Y 8-bit");
         await expect(panel.locator("#gdbg-trace")).toHaveText("No instructions traced yet");
         await expect(panel.locator(".disasm-current")).toHaveCount(1);
