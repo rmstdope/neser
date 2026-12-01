@@ -435,8 +435,8 @@ impl<B: SnesBus> Cpu<B> {
         self.waiting
     }
 
-    /// Whether a waiting WAI ends in the next `step()`: the same wake test `step()` makes
-    /// before its idle cycle. A woken CPU then takes the interrupt or, with IRQs masked,
+    /// Whether a waiting WAI ends in the next `step()`: the wake test `step()` itself makes
+    /// before its idle cycle (the debugger reads it to know the next step may execute). A woken CPU then takes the interrupt or, with IRQs masked,
     /// executes the instruction after the WAI in that same step.
     pub fn wakes_next_step(&self) -> bool {
         self.waiting
@@ -902,8 +902,8 @@ impl<B: SnesBus> Cpu<B> {
         // and are NOT interchangeable (#3146): dispatch uses the cycle-START
         // sample (Mesen2 `PrevIrqSource`), so a line rising mid-cycle waits for
         // the next boundary, while WAI's wake uses the cycle-END sample (Mesen2
-        // `_waiOver`) so it does not idle an extra iteration.
-        let irq_wake_asserted = self.irq_wai_shadow || self.irq_pending;
+        // `_waiOver`) so it does not idle an extra iteration; that sample is
+        // the one [`Self::wakes_next_step`] tests.
 
         // WAI: while halted, the CPU idles (advancing the master clock) until any
         // hardware interrupt (NMI, IRQ, or ABORT) is asserted — regardless of the
@@ -911,7 +911,7 @@ impl<B: SnesBus> Cpu<B> {
         // through to the normal dispatch logic below (which services the interrupt
         // if unmasked, or simply resumes the next instruction if the I flag masks it).
         if self.waiting {
-            if self.nmi_pending || irq_wake_asserted || self.abort_pending {
+            if self.wakes_next_step() {
                 // Hardware spends TWO idle cycles between the wait-loop poll
                 // that first sees the interrupt and resuming execution: the
                 // detecting idle completes, and one more idle runs before the
@@ -929,7 +929,7 @@ impl<B: SnesBus> Cpu<B> {
         }
 
         // Read the dispatch shadow HERE, after any WAI wake, not alongside
-        // `irq_wake_asserted` above: the two wake cycles each re-sample it, and
+        // the wake test above: the two wake cycles each re-sample it, and
         // on the wake iteration the line typically rises during exactly those
         // cycles. Mesen2 reads it at the same point -- `ProcessHaltedState` runs
         // its `Idle()` and only then calls `CheckForInterrupts()`, which tests
