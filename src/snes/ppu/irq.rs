@@ -181,6 +181,9 @@ impl Ppu {
                 self.vtime,
             );
         }
+        if new_flag {
+            self.timer_irq_matches = self.timer_irq_matches.wrapping_add(1);
+        }
         self.timeup_flag = new_flag;
         if !self.timeup_flag {
             self.irq_line = false;
@@ -210,6 +213,26 @@ mod tests {
         ppu.write_register(0x4209, vtime);
         ppu.write_register(0x420A, 0x00);
         ppu.write_register(0x4200, 0x20);
+    }
+
+    #[test]
+    fn every_timer_match_counts_even_while_timeup_stays_raised() {
+        let mut ppu = Ppu::new();
+        enable_v_irq(&mut ppu, 2);
+        tick_scanlines(&mut ppu, 3);
+        assert!(ppu.timeup_flag());
+        assert_eq!(ppu.timer_irq_matches(), 1);
+        tick_scanlines(&mut ppu, 262);
+        assert!(ppu.timeup_flag(), "never acknowledged");
+        assert_eq!(ppu.timer_irq_matches(), 2);
+    }
+
+    #[test]
+    fn nothing_counts_while_the_timer_interrupt_is_off() {
+        let mut ppu = Ppu::new();
+        ppu.write_register(0x4209, 2);
+        tick_scanlines(&mut ppu, 600);
+        assert_eq!(ppu.timer_irq_matches(), 0);
     }
 
     /// byuu `test_irq.asm` sub-tests 6-7: reading `$4211` at the TIMEUP set

@@ -458,6 +458,13 @@ impl WasmSnes {
         }
     }
 
+    /// Whether the game has the H/V timer interrupt turned off, which the
+    /// Run to IRQ waiting card says.
+    #[wasm_bindgen]
+    pub fn debugger_irq_timer_off(&self) -> bool {
+        self.debugger.irq_timer_off(self.web.core())
+    }
+
     /// Whether the game stopped since the last call (a breakpoint, or the end
     /// of a step over or run-to): the page opens or redraws the panel.
     #[wasm_bindgen]

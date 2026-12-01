@@ -340,6 +340,10 @@ pub struct Ppu {
     /// circuit's countdown one 4-clock tick before the CPU-facing line -- see
     /// `Ppu::process_irq_counters` in `ppu/irq.rs`.
     timeup_flag: bool,
+    /// How many timer matches have set TIMEUP, the flag already raised or not,
+    /// for the debugger's Run to IRQ. Only ever compared for change, so it is
+    /// not part of a save state.
+    timer_irq_matches: u64,
     /// CPU-facing H/V-IRQ line (Mesen2 `SetIrqSource(SnesIrqSource::Ppu)`),
     /// raised one circuit tick after [`Ppu::timeup_flag`] by the `need_irq`
     /// countdown and sampled by the CPU via [`Ppu::poll_irq_dispatch`].
@@ -587,6 +591,7 @@ impl Ppu {
             htime: 0x01FF,
             vtime: 0x01FF,
             timeup_flag: false,
+            timer_irq_matches: 0,
             irq_line: false,
             hv_h_counter: 0,
             hv_v_counter: 0,
@@ -706,6 +711,12 @@ impl Ppu {
     /// TIMEUP ($4211 bit 7), read without acknowledging it, for the debugger.
     pub fn timeup_flag(&self) -> bool {
         self.timeup_flag
+    }
+
+    /// Timer matches so far, counted whether or not TIMEUP was still raised,
+    /// for the debugger.
+    pub fn timer_irq_matches(&self) -> u64 {
+        self.timer_irq_matches
     }
 
     /// Whether the PPU is in HBlank, as HVBJOY ($4212 bit 6) reports it.

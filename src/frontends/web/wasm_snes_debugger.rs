@@ -8,7 +8,9 @@
 use crate::gba::debugging::persist;
 use crate::platform::emulator::Emulator;
 use crate::snes::console::Snes;
-use crate::snes::debugging::controller::{SnesDebuggerController, SnesDebuggerUiAction};
+use crate::snes::debugging::controller::{
+    SnesDebuggerController, SnesDebuggerUiAction, irq_timer_off,
+};
 use crate::snes::debugging::input::{breakpoint_label, parse_breakpoint, parse_snes_address};
 use crate::snes::debugging::snapshot::{
     MemoryRegion, SnesDebuggerViewState, Watch, WatchSize, format_code_line, format_memory_line,
@@ -127,6 +129,11 @@ impl SnesWebDebugger {
     /// opens the panel, or redraws it after a step over or run-to.
     pub fn take_stop(&mut self) -> bool {
         std::mem::take(&mut self.just_stopped)
+    }
+
+    /// Whether a Run to IRQ has nothing to stop at: the game has the timer interrupt off.
+    pub fn irq_timer_off(&self, snes: &Snes) -> bool {
+        irq_timer_off(snes)
     }
 
     // ── Breakpoints ────────────────────────────────────────────────────
@@ -479,6 +486,18 @@ mod tests {
             !dbg.take_stop(),
             "the step's stop is drawn by the panel itself"
         );
+    }
+
+    #[test]
+    fn the_irq_timer_is_off_until_the_game_enables_it() {
+        // lda #$20 ; sta $4200 ; bra *
+        let mut snes = snes_running(&[0xA9, 0x20, 0x8D, 0x00, 0x42, SPIN[0], SPIN[1]]);
+        let mut dbg = SnesWebDebugger::default();
+        assert!(dbg.irq_timer_off(&snes));
+        dbg.open(&mut snes);
+        dbg.step_into(&mut snes);
+        dbg.step_into(&mut snes);
+        assert!(!dbg.irq_timer_off(&snes));
     }
 
     #[test]
