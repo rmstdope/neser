@@ -6,6 +6,8 @@ import { SnesDebuggerView, type SnesDebuggerCore } from "./snes_debugger_view";
 import { BREAKPOINTS_OPEN_STORAGE_KEY, snesDebugStorageKey, type SnesDebuggerSnapshot } from "./snes_debugger_panel";
 import { BREAKPOINTS_OPEN_STORAGE_KEY as GBA_FOLD_KEY } from "./gba_debugger_panel";
 import { RUN_TO_CARD_DELAY_MS, RunToWait } from "./run_to_wait";
+import { newSnesPpuViewerUi, type SnesPpuInfo, type SnesPpuViewerUi } from "./snes_ppu_viewer";
+import { snesPpuInfo } from "./snes_ppu_viewer_fixture";
 
 /** A core that keeps breakpoints and watches as plain lists and records what it was asked. */
 class FakeCore implements SnesDebuggerCore {
@@ -54,6 +56,26 @@ class FakeCore implements SnesDebuggerCore {
         return this.breakpoints.map((bp) => bp.label).join("\n");
     }
     debugger_restore_text(text: string) { this.restored = text; }
+
+    /** What the PPU viewer's JSON says; a test changes it to stand for a step. */
+    ppu: SnesPpuInfo = snesPpuInfo();
+    ppuAsked: string[] = [];
+    debugger_ppu_json(format: number, palette: number, layer: number, sprite: number, screens: boolean): string {
+        this.ppuAsked.push(`json ${format} ${palette} ${layer} ${sprite} ${screens}`);
+        return this.noGame ? "null" : JSON.stringify(this.ppu);
+    }
+    private picture(asked: string, size: [number, number] | null): Uint8Array {
+        this.ppuAsked.push(asked);
+        return new Uint8Array(size ? size[0] * size[1] * 4 : 0);
+    }
+    debugger_ppu_tiles_rgba(format: number, palette: number) {
+        return this.picture(`tiles ${format} ${palette}`, this.ppu.tiles_size);
+    }
+    debugger_ppu_layer_rgba(layer: number) { return this.picture(`layer ${layer}`, this.ppu.layer_size); }
+    debugger_ppu_sprites_rgba() { return this.picture("sprites", [1024, 512]); }
+    debugger_ppu_screen_rgba(side: number) { return this.picture(`screen ${side}`, this.ppu.screen_size); }
+    debugger_ppu_tile_readout(format: number, x: number, y: number): string { return `tile ${format} ${x} ${y}`; }
+    debugger_ppu_colour_readout(index: number): string { return `colour ${index}`; }
 }
 
 function memoryStorage(): Storage {
@@ -94,7 +116,8 @@ describe("the SNES debugger panel at work", () => {
         const v = view();
         v.render();
         expect(panel.querySelector(".snes-dbg-reg-line")?.textContent).toBe("A:\u00a00000    X:\u00a00000    Y:\u00a00000");
-        expect(panel.querySelector("#gdbg-ppu")).toBeNull();
+        expect(panel.querySelector("#gdbg-ppu")?.getAttribute("aria-pressed")).toBe("false");
+        expect(panel.querySelector(".gppu-overlay")).toBeNull();
         click("#gdbg-continue");
         expect(continued).toBe(1);
     });
@@ -173,5 +196,146 @@ describe("the SNES debugger panel at work", () => {
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
         expect(panel.querySelector(".dbg-wait-title")?.textContent).toBe("Running to next scanline…");
         expect(panel.querySelector(".dbg-wait-paused")?.textContent).toBe("Paused");
+    });
+});
+
+describe("the SNES panel's PPU viewer at work", () => {
+    let panel: HTMLElement;
+    let core: FakeCore;
+    let storage: Storage;
+    let viewer: SnesPpuViewerUi;
+
+    const newView = (wait: RunToWait | null = null) =>
+        new SnesDebuggerView(panel, core, "game.sfc", storage, () => {}, wait, viewer);
+    const find = (selector: string) => panel.querySelector(selector) as HTMLElement;
+    const click = (selector: string) => find(selector).click();
+    const readout = () => find("#gppu-readout").textContent;
+    /** Gives an element the size a browser would, so a pointer lands where the test says. */
+    const laidOut = (selector: string, width: number, height: number) => {
+        find(selector).getBoundingClientRect = () => ({ left: 0, top: 0, width, height }) as DOMRect;
+    };
+    const point = (selector: string, type: string, pointerType: string, x = 0, y = 0) => {
+        const event = new MouseEvent(type, { clientX: x, clientY: y });
+        Object.defineProperty(event, "pointerType", { value: pointerType });
+        find(selector).dispatchEvent(event);
+    };
+
+    beforeEach(() => {
+        panel = document.createElement("div");
+        document.body.append(panel);
+        core = new FakeCore();
+        storage = memoryStorage();
+        viewer = newSnesPpuViewerUi();
+        newView().render();
+    });
+    afterEach(() => {
+        panel.remove();
+        vi.useRealTimers();
+    });
+
+    it("asks the core for nothing while closed; PPU Viewer opens and lights it, and closes it", () => {
+        expect(core.ppuAsked).toEqual([]);
+        click("#gdbg-ppu");
+        expect(find("#gdbg-ppu").getAttribute("aria-pressed")).toBe("true");
+        expect(find(".gba-dbg-below > .gppu-overlay .debugger-ppu-title").textContent).toBe("SNES PPU Viewer");
+        expect(core.ppuAsked).toEqual(["json 1 0 0 0 false", "tiles 1 0"]);
+        click("#gdbg-ppu");
+        expect(panel.querySelector(".gppu-overlay")).toBeNull();
+        expect(find("#gdbg-ppu").getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("steps the chosen format's palette and asks for its picture", () => {
+        click("#gdbg-ppu");
+        click("#gppu-pal-prev");
+        expect(viewer.palette16).toBe(15);
+        expect(core.ppuAsked).toContain("tiles 1 15");
+        click("#sppu-format-0");
+        click("#gppu-pal-next");
+        expect(viewer).toMatchObject({ format: 0, palette4: 1, palette16: 15 });
+        expect(core.ppuAsked).toContain("tiles 0 1");
+        click("#sppu-format-3");
+        expect(core.ppuAsked).toContain("tiles 3 0");
+    });
+
+    it("picks a layer the mode has and leaves the choice alone for one it lacks", () => {
+        click("#gdbg-ppu");
+        click("#gppu-tab-backgrounds");
+        click("#gppu-layer-2");
+        expect(viewer.layer).toBe(2);
+        expect(core.ppuAsked).toContain("layer 2");
+        click("#gppu-layer-3");
+        expect(viewer.layer).toBe(2);
+    });
+
+    it("picks a sprite, and a step shows the new state with the choices kept", () => {
+        click("#gdbg-ppu");
+        click("#gppu-tab-sprites");
+        click("[data-sprite='21']");
+        expect(find(".gppu-picked").getAttribute("data-sprite")).toBe("21");
+        core.ppu = snesPpuInfo({ sprite_header: "128 sprites · 1 on screen · small 8×8, large 16×16" });
+        core.ppuAsked = [];
+        click("#gdbg-step-into");
+        expect(core.ppuAsked).toEqual(["json 1 0 0 21 false", "sprites"]);
+        expect(find(".gppu-sprite-header").textContent).toBe("128 sprites · 1 on screen · small 8×8, large 16×16");
+        expect(find(".gppu-picked").getAttribute("data-sprite")).toBe("21");
+    });
+
+    it("composes the screens only on the Screen tab, and draws both", () => {
+        click("#gdbg-ppu");
+        click("#gppu-tab-screen");
+        expect(core.ppuAsked.slice(-3)).toEqual(["json 1 0 0 0 true", "screen 0", "screen 1"]);
+        expect((find("#sppu-screen-1") as HTMLCanvasElement).width).toBe(256);
+    });
+
+    it("keeps the viewer's scroll through a step", () => {
+        click("#gdbg-ppu");
+        find(".gppu-body").scrollTop = 40;
+        click("#gdbg-step-into");
+        expect(find(".gppu-body").scrollTop).toBe(40);
+    });
+
+    it("comes back as it was in another game's panel sharing the page's choices, and keeps nothing in the browser", () => {
+        click("#gdbg-ppu");
+        click("#gppu-tab-sprites");
+        click("[data-sprite='7']");
+        new SnesDebuggerView(panel, core, "other.sfc", storage, () => {}, null, viewer).render();
+        expect(find("#gppu-tab-sprites").getAttribute("aria-selected")).toBe("true");
+        expect(find(".gppu-picked").getAttribute("data-sprite")).toBe("7");
+        expect(storage.length).toBe(0);
+    });
+
+    it("reads out the tile under the mouse and forgets it on leaving; a tap keeps its reading", () => {
+        click("#gdbg-ppu");
+        expect(readout()).toBe("Point at a tile to read its address.");
+        laidOut("#sppu-tiles", 256, 128);
+        point("#sppu-tiles", "pointermove", "mouse", 8, 4);
+        expect(readout()).toBe("tile 1 16 8");
+        point("#sppu-tiles", "pointerleave", "mouse");
+        expect(readout()).toBe("Point at a tile to read its address.");
+        point("#sppu-tiles", "pointerdown", "touch", 16, 8);
+        point("#sppu-tiles", "pointerleave", "touch");
+        expect(readout()).toBe("tile 1 32 16");
+    });
+
+    it("reads out a colour on hover or tap, keeping a tapped one", () => {
+        click("#gdbg-ppu");
+        click("#gppu-tab-palettes");
+        point("[data-index='129']", "pointermove", "mouse");
+        expect(readout()).toBe("colour 129");
+        point("[data-index='129']", "pointerleave", "mouse");
+        expect(readout()).toBe("Point at a colour to read its value.");
+        point("[data-index='3']", "pointerdown", "touch");
+        point("[data-index='3']", "pointerleave", "touch");
+        expect(readout()).toBe("colour 3");
+    });
+
+    it("lays the waiting card over the viewer during a Run to", () => {
+        vi.useFakeTimers();
+        newView(new RunToWait(panel, () => false)).render();
+        click("#gdbg-ppu");
+        click("[data-gdbg-run='4']");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
+        expect(find(".gba-dbg-below.dbg-waiting > .dbg-wait-card")).not.toBeNull();
+        expect(find(".gba-dbg-below > .gppu-overlay")).not.toBeNull();
     });
 });

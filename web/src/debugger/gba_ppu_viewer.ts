@@ -70,7 +70,7 @@ export function stepGbaPalette(palette: number, delta: number): number {
     return (((palette + delta) % 32) + 32) % 32;
 }
 
-function esc(text: string): string {
+export function esc(text: string): string {
     return text
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
@@ -78,10 +78,10 @@ function esc(text: string): string {
         .replace(/"/g, "&quot;");
 }
 
-const pressed = (on: boolean) => ` aria-pressed="${on}"`;
-const button = (id: string, label: string, attrs = "") =>
+export const pressed = (on: boolean) => ` aria-pressed="${on}"`;
+export const button = (id: string, label: string, attrs = "") =>
     `<button class="dbg-btn gppu-btn" id="${id}"${attrs}>${esc(label)}</button>`;
-const readout = (text: string) => `<div class="gppu-readout" id="gppu-readout">${esc(text)}</div>`;
+export const readout = (text: string) => `<div class="gppu-readout" id="gppu-readout">${esc(text)}</div>`;
 
 function tilesHtml(info: GbaPpuInfo, ui: GbaPpuViewerUi): string {
     const greyed = ui.colours256 ? " disabled" : "";
