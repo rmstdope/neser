@@ -264,7 +264,8 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
     /**
      * The rows a person cannot see: those the rows' box is too short for, or that are not what is
      * drawn at their own place once the column is scrolled to them. A box squeezed to no height
-     * still holds 16 rows and still scrolls sideways, so neither of those says they show.
+     * still holds 16 rows and still scrolls sideways, so neither of those says they show. It leaves
+     * the column scrolled up or down to the last row; the rows' sideways place stays as it was.
      */
     async function hiddenRows(panel: Locator) {
         return panel.locator(ROWS).evaluate((el) => {
