@@ -176,7 +176,8 @@ export function memoryHtml(snap: CpuSnapshot, ui: CpuPanelUi, regions: string[],
         `<button class="dbg-btn" id="gdbg-mem-next">+16</button>` +
         `</div>` +
         error(ui.memError, "Invalid") +
-        `<span class="debugger-hexdump-block">${lines}</span>`
+        // A wrapped row's second half sits under the first half's bytes: past the address and ": ".
+        `<span class="debugger-hexdump-block" style="--dbg-mem-indent: ${firstHalf - 8 * 3 + 1}ch">${lines}</span>`
     );
 }
 
