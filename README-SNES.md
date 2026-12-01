@@ -123,8 +123,13 @@ number (`008122`), the registers at full width with the processor's mode and wid
 sized memory watches and the WRAM, cartridge, save RAM and I/O areas. Run to IRQ stops at the next
 H/V timer interrupt. PC, Cycle (master clocks), Write and Frame breakpoints and the watches are saved
 beside the game in `<game>.debug` when the app closes, and come back the next time it is opened.
-`neser --debugger path/to/game.sfc` starts paused in it. The video viewers, the SPC700 and the
-browser's debugger are not there yet.
+`neser --debugger path/to/game.sfc` starts paused in it.
+
+In the browser, the same 65816 debugger opens in the panel docked beside the picture, laid out as
+the Game Boy Advance game's panel: F5 or the bug button (switched on under Developer) opens it and
+pauses the game, F10 and F11 step, and reaching a breakpoint opens it. A game's breakpoints and
+watches are kept in that browser, per game, across reloads. The video viewers and the SPC700 are not
+there yet, on the desktop or in the browser.
 
 ## SNES input
 
