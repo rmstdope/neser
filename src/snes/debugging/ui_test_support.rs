@@ -34,7 +34,10 @@ pub fn texts<A>(draw: &mut impl FnMut(&mut egui::Ui) -> A) -> (A, Vec<(String, e
 /// on the release frame.
 pub fn click<A>(draw: &mut impl FnMut(&mut egui::Ui) -> A, label: &str) -> A {
     let ctx = egui::Context::default();
-    frame(&ctx, vec![], draw);
+    // A window that can move and resize settles over a few frames.
+    for _ in 0..3 {
+        frame(&ctx, vec![], draw);
+    }
     let (_, drawn) = frame(&ctx, vec![], draw);
     let pos = drawn
         .iter()

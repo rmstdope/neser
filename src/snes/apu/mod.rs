@@ -384,7 +384,6 @@ impl SnesApu {
 
     /// Read the byte at `addr` from the SPC700 address space without ticking
     /// timers or moving any other state (no read side effects).
-    #[cfg(test)]
     fn peek_opcode_at(&self, addr: u16) -> u8 {
         match addr {
             0x00F4..=0x00F7 => self.main_to_spc_ports[(addr - 0x00F4) as usize],

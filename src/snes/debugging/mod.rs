@@ -10,6 +10,8 @@ pub mod persist;
 pub mod snapshot;
 pub mod spc_disasm;
 pub mod spc_snapshot;
+#[cfg(feature = "native")]
+pub mod spc_ui;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod trace;

@@ -187,22 +187,30 @@ pub(super) fn body<K>(
     breakpoints_fold(ui, body, boxes, parse_breakpoint, &mut edits);
     ui.separator();
 
-    let avail = egui::vec2(ui.available_width(), ui.available_height());
+    // Each column's group frame draws its margins outside the size it is given, and egui
+    // spaces the three items of the row; a window that grows to fit its content (the
+    // SPC700's) would otherwise widen by that much every frame.
+    let framing = egui::Frame::group(ui.style()).total_margin().sum();
+    let row_spacing = 2.0 * ui.spacing().item_spacing.x;
+    let usable = egui::vec2(
+        (ui.available_width() - 2.0 * framing.x - COLUMN_GAP - row_spacing).max(0.0),
+        (ui.available_height() - framing.y).max(0.0),
+    );
     let target_left =
         CODE_LINE_CHARS * CHAR_WIDTH_AT_SCALE_ONE * DEBUGGER_UI_FONT_SCALE + CODE_PANEL_PADDING;
-    let left_w = target_left.min((avail.x - COLUMN_GAP - RIGHT_PANEL_MIN_WIDTH).max(0.0));
-    let right_w = (avail.x - left_w - COLUMN_GAP).max(0.0);
+    let left_w = target_left.min((usable.x - RIGHT_PANEL_MIN_WIDTH).max(0.0));
+    let right_w = (usable.x - left_w).max(0.0);
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
-            egui::vec2(left_w, avail.y),
+            egui::vec2(left_w, usable.y),
             egui::Layout::top_down(egui::Align::Min),
-            |ui| code_column(ui, body, boxes, egui::vec2(left_w, avail.y)),
+            |ui| code_column(ui, body, boxes, egui::vec2(left_w, usable.y)),
         );
         ui.add_space(COLUMN_GAP);
         ui.allocate_ui_with_layout(
-            egui::vec2(right_w, avail.y),
+            egui::vec2(right_w, usable.y),
             egui::Layout::top_down(egui::Align::Min),
-            |ui| right_column(ui, body, boxes, &mut edits, egui::vec2(right_w, avail.y)),
+            |ui| right_column(ui, body, boxes, &mut edits, egui::vec2(right_w, usable.y)),
         );
     });
 
