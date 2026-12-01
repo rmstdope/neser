@@ -1,0 +1,141 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Where does the PPU Viewer button go? · Seeing a Super Nintendo game&#39;s video in the browser debugger</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{background:#090f19;border:1px solid #3d5a78;border-radius:14px;color:#b9dcff;font:12px/1.45 ui-monospace,Menlo,monospace;padding:8px 10px;max-width:640px}
+.pn.nar{max-width:340px}
+.row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:4px}
+.b{border:1px solid #3d5a78;background:#13202f;color:#b9dcff;border-radius:6px;padding:2px 7px}
+.b.on{background:#2d6cb5;color:#fff;border-color:#7fb0e3}
+.sp{flex:1}
+.hd{font-weight:bold;margin:6px 0 4px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.t{padding:2px 8px;border-radius:6px 6px 0 0;border:1px solid #3d5a78;border-bottom:none}
+.t.sel{background:#1e3550;color:#fff}
+.pics{display:flex;flex-wrap:wrap;gap:10px}
+.pic{flex:1 1 250px;min-width:0}
+.pic .cap{margin-bottom:2px}
+.scr{aspect-ratio:256/224;border:1px solid #3d5a78;background:linear-gradient(#5c94fc 0 60%,#3a8a3a 60% 72%,#8a5a2a 72%);position:relative}
+.scr.sub{background:linear-gradient(#203060 0 50%,#2b4a7a 50%)}
+.scr i{position:absolute;width:10%;height:12%;background:#e05050;left:40%;top:48%}
+.ticks{display:flex;flex-wrap:wrap;gap:8px;margin-top:3px;color:#8fb3d6}
+.ln{margin-top:4px}
+.note{color:#ffa94d}
+.grid{display:grid;gap:1px;background:#3d5a78;border:1px solid #3d5a78}
+.dim{opacity:.45}
+.vram{height:150px;border:1px solid #3d5a78;background:repeating-linear-gradient(90deg,#2a3c55 0 6px,#5a7a9a 6px 8px,#1a2a3a 8px 14px),#1a2a3a}
+.map{height:160px;border:1px solid #3d5a78;position:relative;background:repeating-linear-gradient(45deg,#2b5a8a 0 10px,#3a6a3a 10px 20px)}
+.map b{position:absolute;left:18%;top:0;width:50%;height:88%;border:2px solid #ffd43b}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Seeing a Super Nintendo game&#39;s video in the browser debugger</div>
+<h1 class="ux-heading">Where does the PPU Viewer button go?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — End of the top row<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — After Run to IRQ</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — End of the top row<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Same place as the browser&#39;s Game Boy Advance panel; differs from the desktop Super Nintendo window, where it follows Run to IRQ.</p>
+<p class="ux-why">Recommended: Both browser debuggers then put the button in the same spot, so it is where a browser developer already looks.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">PPU Viewer</span></div><div class="row"><span class="b">Run to next frame</span><span class="b">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to HBlank</span><span class="b">Run to IRQ</span></div><div class="hd">SNES PPU Viewer</div><div class="tabs"><span class="t">Tiles</span><span class="t">Backgrounds</span><span class="t">Sprites</span><span class="t">Palettes</span><span class="t sel">Screen</span></div><div class="pics"><div class="pic"><div class="cap">Main screen</div><div class="scr"><i></i></div><div class="ticks"><span>☑ BG1</span><span>☑ BG2</span><span>☐ BG3</span><span>☐ BG4</span><span>☑ Sprites</span></div></div>
+<div class="pic"><div class="cap">Sub screen</div><div class="scr sub"></div><div class="ticks"><span>☐ BG1</span><span>☐ BG2</span><span>☑ BG3</span><span>☐ BG4</span><span>☐ Sprites</span></div></div></div>
+<div class="ln">Colour math: add sub screen, halved · on BG1, BG2, backdrop</div><div class="ln">Brightness: 15 of 15</div></div>
+<p style="margin-top:12px">The viewer opens over the code and registers; both button rows stay usable above it. Pressing PPU Viewer again closes it.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — After Run to IRQ</h2>
+<p class="ux-cost">Matches the desktop Super Nintendo window&#39;s order; differs from the browser&#39;s Game Boy Advance panel, and the second row wraps sooner.</p>
+</div>
+<div class="ux-draw">
+<div class="pn"><div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span></div><div class="row"><span class="b">Run to next frame</span><span class="b">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to HBlank</span><span class="b">Run to IRQ</span><span class="b on">PPU Viewer</span></div><div class="hd">SNES PPU Viewer</div><div class="tabs"><span class="t">Tiles</span><span class="t">Backgrounds</span><span class="t">Sprites</span><span class="t">Palettes</span><span class="t sel">Screen</span></div><div class="pics"><div class="pic"><div class="cap">Main screen</div><div class="scr"><i></i></div><div class="ticks"><span>☑ BG1</span><span>☑ BG2</span><span>☐ BG3</span><span>☐ BG4</span><span>☑ Sprites</span></div></div>
+<div class="pic"><div class="cap">Sub screen</div><div class="scr sub"></div><div class="ticks"><span>☐ BG1</span><span>☐ BG2</span><span>☑ BG3</span><span>☐ BG4</span><span>☐ Sprites</span></div></div></div>
+<div class="ln">Colour math: add sub screen, halved · on BG1, BG2, backdrop</div><div class="ln">Brightness: 15 of 15</div></div>
+<p style="margin-top:12px">The viewer opens over the code and registers; both button rows stay usable above it. Pressing PPU Viewer again closes it.</p>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
