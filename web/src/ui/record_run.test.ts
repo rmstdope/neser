@@ -224,6 +224,26 @@ describe("the Record button", () => {
         expect(open.dataset.tip).toBe("Record");
     });
 
+    // nr-m4cl: in a very narrow window the chip is only its dot, and these words are its hint there.
+    it("Given a recording or a replay, Then the chip carries its full words for the dot's hint, the same as its screen-reader name", () => {
+        const { setStatus } = setup();
+        const open = document.getElementById("record-open")!;
+        setStatus({ kind: "recording", seconds: 42 });
+        expect(open.dataset.chipTip).toBe("Recording 00:42");
+        setStatus({ kind: "replaying", seconds: 12, lengthSeconds: 65 });
+        expect(open.dataset.chipTip).toBe("Replaying 00:12 / 1:05");
+        expect(open.dataset.chipTip).toBe(open.getAttribute("aria-label"));
+        expect(open.querySelector(".record-arrow")!.textContent).toBe("▶ ");
+    });
+
+    it("Given a run ends, Then the button has no chip words", () => {
+        const { setStatus } = setup();
+        const open = document.getElementById("record-open")!;
+        setStatus({ kind: "recording", seconds: 42 });
+        setStatus({ kind: "idle" });
+        expect(open.dataset.chipTip).toBeUndefined();
+    });
+
     it("Given the game can be recorded again after it could not, Then the reason gives way to the tip Record", () => {
         const { setUnavailable } = setup();
         const open = document.getElementById("record-open")!;

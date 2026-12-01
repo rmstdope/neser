@@ -212,6 +212,7 @@ export function createPlayTogether({
     function drawButton(view: NetplayView) {
         // Only the relayed chip names itself, so a screen reader hears "Relayed" on a narrow window too.
         openButton.removeAttribute("aria-label");
+        delete openButton.dataset.chipTip;
         const lost = view.phase === "failed" && view.failure === "peer-left";
         if (view.phase === "connected" && view.sending) {
             const { direction, done, total } = view.sending;
@@ -222,6 +223,7 @@ export function createPlayTogether({
                 el("span", "netplay-chip-long", direction === "send" ? "Sending · " : "Receiving · "),
                 `${percent(done, total)}%`
             );
+            openButton.dataset.chipTip = `${direction === "send" ? "Sending" : "Receiving"} · ${percent(done, total)}%`;
         } else if (view.phase === "connected" && resyncing()) {
             // A narrow window keeps the dot and the response time only, as everywhere.
             openButton.removeAttribute("data-icon");
@@ -231,10 +233,12 @@ export function createPlayTogether({
                 el("span", "netplay-chip-long", "Resyncing…"),
                 el("span", "netplay-chip-short", `${view.rtt ?? 0} ms`)
             );
+            openButton.dataset.chipTip = "Resyncing…";
         } else if (view.phase === "connected" && waiting()) {
             openButton.removeAttribute("data-icon");
             openButton.dataset.tone = "wait";
             openButton.replaceChildren(dot("wait"), "Waiting…");
+            openButton.dataset.chipTip = "Waiting…";
         } else if (view.phase === "connected" && view.rtt !== null) {
             const tone = responseTimeRating(view.rtt).tone;
             openButton.removeAttribute("data-icon");
@@ -244,13 +248,16 @@ export function createPlayTogether({
                 arrow.setAttribute("aria-hidden", "true");
                 openButton.replaceChildren(dot(tone), el("span", "netplay-chip-long", "Connected · Relayed · "), arrow, `${view.rtt} ms`);
                 openButton.setAttribute("aria-label", `Connected · Relayed · ${view.rtt} ms`);
+                openButton.dataset.chipTip = `Connected · Relayed · ${view.rtt} ms`;
             } else {
                 openButton.replaceChildren(dot(tone), el("span", "netplay-chip-long", "Connected · "), `${view.rtt} ms`);
+                openButton.dataset.chipTip = `Connected · ${view.rtt} ms`;
             }
         } else if (lost || (endedHere && view.phase === "idle")) {
             openButton.removeAttribute("data-icon");
             openButton.dataset.tone = "err";
             openButton.replaceChildren(dot("err"), "Disconnected");
+            openButton.dataset.chipTip = "Disconnected";
         } else {
             openButton.dataset.icon = "people";
             delete openButton.dataset.tone;
