@@ -1152,7 +1152,7 @@ impl ApplicationHandler for NativeEventLoop {
                         {
                             gl.set_gba_ppu_viewer_snapshot(GbaPpuViewerSnapshot::capture(gba));
                         }
-                    } else if let Some(snes) = self.console.as_snes_mut() {
+                    } else if let Some(snes) = self.console.as_snes() {
                         gl.update_snes_breakpoints(self.snes_debugger_controller.breakpoints());
                         if self.state.debugger_open
                             && let Some(snapshot) = gl

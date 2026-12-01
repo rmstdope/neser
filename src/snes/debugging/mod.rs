@@ -1,5 +1,5 @@
-//! Super Nintendo debugging support: the 65816 disassembler and, in later
-//! modules, the desktop debugger for the main CPU.
+//! Super Nintendo debugging support: the desktop debugger for the main 65816
+//! CPU (nr-hhfy.1) — its disassembler, controller, snapshot and window.
 
 pub mod controller;
 pub mod disasm;

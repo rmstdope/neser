@@ -430,10 +430,17 @@ impl<B: SnesBus> Cpu<B> {
         self.pc = value;
     }
 
-    /// Read processor status register.
     /// Whether a WAI is waiting for an interrupt.
     pub fn is_waiting(&self) -> bool {
         self.waiting
+    }
+
+    /// Whether a waiting WAI ends in the next `step()`: the same wake test `step()` makes
+    /// before its idle cycle. A woken CPU then takes the interrupt or, with IRQs masked,
+    /// executes the instruction after the WAI in that same step.
+    pub fn wakes_next_step(&self) -> bool {
+        self.waiting
+            && (self.nmi_pending || self.irq_wai_shadow || self.irq_pending || self.abort_pending)
     }
 
     /// Whether an STP has stopped the processor until reset.
@@ -446,6 +453,7 @@ impl<B: SnesBus> Cpu<B> {
         self.writes.as_slice()
     }
 
+    /// Read processor status register.
     pub fn read_p(&self) -> u8 {
         self.p
     }

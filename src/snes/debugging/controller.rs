@@ -376,7 +376,9 @@ impl SnesDebuggerController {
     fn stops_before_step(&mut self, snes: &Snes) -> Option<Stop> {
         let probe = snes.debug_probe()?;
         let pc = probe.pc24();
-        let halted = probe.waiting || probe.stopped;
+        // A CPU waiting after WAI is halted until the step that wakes it, which may run the
+        // instruction at the PC (an IRQ masked by I): that step is checked like any other.
+        let halted = probe.stopped || (probe.waiting && !probe.wakes);
         // The ignore-once covers only the first check after Continue.
         let ignored = self.ignore_once_at_pc.take() == Some(pc);
         let hit = (!ignored && !halted && self.breakpoints.has_enabled_pc_breakpoint_at(pc))
@@ -764,6 +766,25 @@ mod tests {
             6,
             "only executed instructions are traced"
         );
+    }
+
+    #[test]
+    fn a_pc_breakpoint_after_wai_stops_before_a_masked_irq_wake_runs_it() {
+        // I is set, so the V timer IRQ wakes the WAI without being taken and the same step
+        // runs the instruction after it: the breakpoint must stop before that step.
+        let code = v_irq_then(&[0xCB, 0xA9, 0x01, 0x80, 0xFE]);
+        let lda = CODE + 12;
+        let mut snes = snes_running(&code);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(lda));
+        run_until_paused(&mut dbg, &mut snes, 3);
+        assert!(dbg.is_paused(), "the breakpoint stopped the game");
+        assert_eq!(pc(&snes), lda);
+        assert_eq!(probe(&snes).a & 0xFF, 0x20, "lda #$01 has not run yet");
+        assert_eq!(dbg.hit_breakpoint(), Some(BreakpointKind::Pc(lda)));
+        dbg.continue_from_debugger(&snes);
+        dbg.run_frame(&mut snes, &mut |_| {});
+        assert_eq!(probe(&snes).a & 0xFF, 0x01, "Continue runs it");
     }
 
     #[test]

@@ -576,7 +576,7 @@ mod tests {
             address: 0x7E_0010,
             size: WatchSize::Half,
         });
-        let snapshot = view.snapshot(&mut snes, dbg.trace()).unwrap();
+        let snapshot = view.snapshot(&snes, dbg.trace()).unwrap();
         let mut breakpoints = BreakpointList::new();
         breakpoints.add(BreakpointKind::Pc(0x00_8124));
         breakpoints.add(BreakpointKind::WriteAddress(0x7E_0010));
@@ -665,10 +665,10 @@ mod tests {
     fn a_watch_error_is_drawn_under_its_box() {
         // The Breakpoints fold starts closed, as on the Game Boy Advance, so only the
         // always-open Memory Watch shows its error in a fresh window.
-        let mut snes = snes_running(&[0xEA]);
+        let snes = snes_running(&[0xEA]);
         let mut view = SnesDebuggerViewState::default();
         let snapshot = view
-            .snapshot(&mut snes, SnesDebuggerController::new(true).trace())
+            .snapshot(&snes, SnesDebuggerController::new(true).trace())
             .unwrap();
         let mut state = SnesDebuggerUiState {
             watch_add_error: Some(INVALID.to_string()),
@@ -686,10 +686,10 @@ mod tests {
 
     #[test]
     fn a_waiting_run_to_irq_draws_its_card_over_the_window() {
-        let mut snes = snes_running(&[0x80, 0xFE]);
+        let snes = snes_running(&[0x80, 0xFE]);
         let mut view = SnesDebuggerViewState::default();
         let snapshot = view
-            .snapshot(&mut snes, SnesDebuggerController::new(true).trace())
+            .snapshot(&snes, SnesDebuggerController::new(true).trace())
             .unwrap();
         let card = WaitCard {
             words: wait_card_words(RunToEvent::Irq, false),

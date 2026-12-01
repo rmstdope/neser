@@ -148,7 +148,7 @@ impl SnesDebuggerViewState {
     }
 
     /// Read everything the window shows for this frame; `None` with no game.
-    pub fn snapshot(&self, snes: &mut Snes, trace: &CpuTrace) -> Option<SnesDebuggerSnapshot> {
+    pub fn snapshot(&self, snes: &Snes, trace: &CpuTrace) -> Option<SnesDebuggerSnapshot> {
         let probe = snes.debug_probe()?;
         let (m8, x8) = widths(&probe);
         let read = |addr: u32| snes.debug_peek(addr).unwrap_or(0);
@@ -511,11 +511,9 @@ mod tests {
 
     #[test]
     fn snapshot_just_after_reset_is_emulation_mode() {
-        let mut snes = snes_running(&[0x78, 0x18, 0xFB]); // sei ; clc ; xce
+        let snes = snes_running(&[0x78, 0x18, 0xFB]); // sei ; clc ; xce
         let view = SnesDebuggerViewState::default();
-        let s = view
-            .snapshot(&mut snes, &TraceRing::with_capacity(4))
-            .unwrap();
+        let s = view.snapshot(&snes, &TraceRing::with_capacity(4)).unwrap();
         assert_eq!(s.heading(), "Disassembly — emulation · A 8-bit · X/Y 8-bit");
         let lines = s.register_lines();
         assert_eq!(lines[0], "A: 0000    X: 0000    Y: 0000");
@@ -540,7 +538,7 @@ mod tests {
             dbg.step_into(&mut snes);
         }
         let view = SnesDebuggerViewState::default();
-        let s = view.snapshot(&mut snes, dbg.trace()).unwrap();
+        let s = view.snapshot(&snes, dbg.trace()).unwrap();
         assert_eq!(s.heading(), "Disassembly — native · A 8-bit · X/Y 16-bit");
         assert!(
             s.register_lines()[4].contains("Flags: nvMxdIz"),
@@ -552,7 +550,7 @@ mod tests {
         assert_eq!(s.trace.len(), 4);
         assert_eq!(format_code_line(&s.trace[3]), "008004: E2 20     sep #$20");
         dbg.step_into(&mut snes);
-        let s = view.snapshot(&mut snes, dbg.trace()).unwrap();
+        let s = view.snapshot(&snes, dbg.trace()).unwrap();
         assert!(s.register_lines()[9].ends_with("State: Waiting"));
     }
 
@@ -562,7 +560,7 @@ mod tests {
         let mut dbg = SnesDebuggerController::new(true);
         dbg.step_into(&mut snes);
         let s = SnesDebuggerViewState::default()
-            .snapshot(&mut snes, dbg.trace())
+            .snapshot(&snes, dbg.trace())
             .unwrap();
         assert!(s.register_lines()[9].ends_with("State: Stopped (until reset)"));
     }
@@ -570,17 +568,15 @@ mod tests {
     #[test]
     fn snapshot_reads_save_ram_as_dashes_when_the_game_has_none() {
         let mut view = SnesDebuggerViewState::default();
-        let mut without = snes_running(&[0xEA]);
+        let without = snes_running(&[0xEA]);
         view.pick_region(MemoryRegion::SaveRam, without.sram_cpu_address());
         let s = view
-            .snapshot(&mut without, &TraceRing::with_capacity(1))
+            .snapshot(&without, &TraceRing::with_capacity(1))
             .unwrap();
         assert!(s.memory.iter().all(Option::is_none));
         assert_eq!(s.memory_region, MemoryRegion::SaveRam);
-        let mut with = snes_with_rom(&lorom_with_code(&[0xEA], true));
-        let s = view
-            .snapshot(&mut with, &TraceRing::with_capacity(1))
-            .unwrap();
+        let with = snes_with_rom(&lorom_with_code(&[0xEA], true));
+        let s = view.snapshot(&with, &TraceRing::with_capacity(1)).unwrap();
         assert!(s.memory.iter().all(Option::is_some));
     }
 
@@ -592,7 +588,7 @@ mod tests {
             dbg.step_into(&mut snes);
         }
         let s = SnesDebuggerViewState::default()
-            .snapshot(&mut snes, dbg.trace())
+            .snapshot(&snes, dbg.trace())
             .unwrap();
         assert_eq!(s.trace.len(), 32);
         assert_eq!(s.trace.last().unwrap().addr, CODE + 39);

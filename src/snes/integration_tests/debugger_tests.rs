@@ -48,7 +48,7 @@ fn snes_debugger_stops_cputest_at_a_pc_breakpoint_and_steps() {
     );
 
     let view = SnesDebuggerViewState::default();
-    let snapshot = view.snapshot(&mut snes, dbg.trace()).unwrap();
+    let snapshot = view.snapshot(&snes, dbg.trace()).unwrap();
     let current = snapshot.disasm.iter().find(|l| l.is_current).unwrap();
     assert!(
         format_code_line(current).starts_with(&format!("{target:06X}: ")),
@@ -57,7 +57,7 @@ fn snes_debugger_stops_cputest_at_a_pc_breakpoint_and_steps() {
     );
 
     dbg.step_into(&mut snes);
-    let snapshot = view.snapshot(&mut snes, dbg.trace()).unwrap();
+    let snapshot = view.snapshot(&snes, dbg.trace()).unwrap();
     assert_eq!(snapshot.trace.len(), 1);
     assert_eq!(snapshot.trace[0].addr, target);
 

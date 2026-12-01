@@ -23,6 +23,8 @@ pub struct SnesDebugProbe {
     pub emulation: bool,
     /// Halted by WAI until an interrupt.
     pub waiting: bool,
+    /// A waiting WAI wakes in the next step (and, with IRQs masked, runs the next instruction).
+    pub wakes: bool,
     /// Halted by STP until reset.
     pub stopped: bool,
     /// Master clocks since power-on.
@@ -70,6 +72,7 @@ impl Snes {
             p: cpu.read_p(),
             emulation: cpu.emulation_mode(),
             waiting: cpu.is_waiting(),
+            wakes: cpu.wakes_next_step(),
             stopped: cpu.is_stopped(),
             master_clock: bus.master_clock(),
             frame: self.frames,
