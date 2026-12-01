@@ -71,6 +71,77 @@ test.describe("The debugger with an SNES game", () => {
         expect(consoleErrors).toEqual([]);
     });
 
+    test("Given an SNES game stopped at a breakpoint, when it is reset, then the panel stays open on the restarted game's first instruction with the breakpoint kept and nothing from before", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        const panel = await openSnesDebugger(page);
+        await panel.locator("#gdbg-bp-toggle").click();
+        await panel.locator("#gdbg-bp-value").fill("008001");
+        await panel.locator("#gdbg-bp-value").press("Enter");
+        await panel.locator("#gdbg-continue").click();
+        const hit = panel.locator(".gba-dbg-hit");
+        await expect(hit).toHaveText("Paused at breakpoint: PC=008001");
+
+        const restarted = async () => {
+            await expect(panel.locator(".disasm-current")).toContainText("008000:");
+            await expect(hit).toHaveCount(0);
+            await expect(panel.locator(".debugger-disasm-title").first()).toHaveText("Disassembly — emulation · A 8-bit · X/Y 8-bit");
+            await expect(panel.locator("#gdbg-trace")).toHaveText("No instructions traced yet");
+            await expect(panel.locator("#gdbg-bp-toggle")).toHaveText("▾ Breakpoints (1)");
+        };
+
+        // Straight from the breakpoint, so its line is on screen when Reset is pressed.
+        await page.keyboard.press("Control+r");
+        await restarted();
+        // Held until the person moves it on.
+        await page.waitForTimeout(300);
+        await restarted();
+        await page.keyboard.press("F11");
+        await expect(panel.locator(".disasm-current")).toContainText("008001:");
+        await expect(panel.locator("#gdbg-trace .debugger-trace-row")).toHaveCount(1);
+
+        // The Reset menu, and the keys straight after it.
+        await page.locator("#reset-menu").click();
+        await page.locator(".choice-menu [role='menuitem']").nth(1).click();
+        await expect(page.locator(".neser-toast").filter({ hasText: "Hard reset" })).toBeVisible();
+        await restarted();
+        await page.keyboard.press("F11");
+        await expect(panel.locator("#gdbg-trace .debugger-trace-row")).toHaveCount(1);
+
+        expect(pageErrors).toEqual([]);
+        expect(consoleErrors).toEqual([]);
+    });
+
+    test("Given a Run to on its way, when Reset is pressed, then it is dropped and the panel shows the restarted game paused; with the panel closed, Reset leaves it closed and the game running", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        const panel = await openSnesDebugger(page);
+        const card = panel.locator(".gba-dbg-below > .dbg-wait-card");
+        await panel.locator("[data-gdbg-run='4']").click();
+        await expect(card).toBeVisible();
+
+        await page.locator("#reset").click();
+        await expect(card).toHaveCount(0);
+        await expect(panel.locator(".disasm-current")).toContainText("008000:");
+        await expect(panel.locator("#gdbg-trace")).toHaveText("No instructions traced yet");
+        // Past the card's half second: nothing is waited for any more.
+        await page.waitForTimeout(700);
+        await expect(card).toHaveCount(0);
+        await page.keyboard.press("F5");
+        await expect(panel).toBeHidden();
+
+        await page.locator("#reset").click();
+        await expect(panel).toBeHidden();
+        // The game runs: opening the debugger again finds it past its first instruction.
+        await expect(async () => {
+            await page.keyboard.press("F5");
+            await expect(panel.locator(".disasm-current")).toContainText("008001:", { timeout: 1000 });
+        }).toPass();
+
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
+
     test("Given an SNES game that never enables its timer interrupt, when Run to IRQ is pressed, then the waiting card shows until Continue closes the panel", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);

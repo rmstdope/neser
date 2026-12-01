@@ -267,10 +267,11 @@ impl WasmSnes {
         }
     }
 
-    /// Reset the emulator.
+    /// Reset the emulator. An open debugger holds the restarted game on its first instruction.
     #[wasm_bindgen]
     pub fn reset(&mut self, soft_reset: bool) {
         self.web.reset(soft_reset);
+        self.debugger.game_reset();
     }
 
     /// Serialize the current emulator state to bytes.

@@ -82,6 +82,11 @@ impl SnesWebDebugger {
         self.controller.continue_from_debugger(snes);
     }
 
+    /// The game was reset: see [`SnesDebuggerController::game_reset`].
+    pub fn game_reset(&mut self) {
+        self.controller.game_reset();
+    }
+
     pub fn step_into(&mut self, snes: &mut Snes) {
         self.controller.step_into(snes);
     }
@@ -318,6 +323,45 @@ mod tests {
         assert_eq!(s["hit"], Value::Null);
         assert_eq!(s["breakpoints"], json!([]));
         assert!(!dbg.take_stop(), "opening is not a stop the page reacts to");
+    }
+
+    #[test]
+    fn a_reset_shows_the_restarted_game_held_with_breakpoints_and_watches_kept() {
+        let mut snes = snes_running(&[NOP, SPIN[0], SPIN[1]]);
+        let mut dbg = SnesWebDebugger::default();
+        assert!(dbg.add_breakpoint(0, "008001"));
+        assert!(dbg.watch_add("7E0010", 8));
+        assert!(dbg.memory_go("7E0100"));
+        run_frames(&mut dbg, &mut snes, 2);
+        assert_eq!(snap(&dbg, &snes)["hit"], "PC=008001");
+
+        snes.reset(true);
+        dbg.game_reset();
+        run_frames(&mut dbg, &mut snes, 1);
+
+        assert!(dbg.is_open() && dbg.is_paused());
+        let s = snap(&dbg, &snes);
+        assert_eq!(pc(&snes), CODE);
+        assert_eq!(
+            s["heading"],
+            "Disassembly — emulation · A 8-bit · X/Y 8-bit"
+        );
+        let current = s["disasm"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["current"] == true)
+            .expect("a current line");
+        assert_eq!(
+            current["text"],
+            format!("{CODE:06X}: EA        nop").as_str()
+        );
+        assert_eq!(s["register_lines"][2], "PC: 008000 (PB 00)");
+        assert_eq!(s["hit"], Value::Null);
+        assert_eq!(s["trace"], json!([]));
+        assert_eq!(s["breakpoints"][0]["label"], "PC=008001");
+        assert_eq!(s["watches"][0]["address"], "7E0010");
+        assert_eq!(s["memory"]["base"], "7E0100");
     }
 
     #[test]

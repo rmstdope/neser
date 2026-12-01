@@ -2992,6 +2992,26 @@ fn snes_debugger_opens_steps_holds_the_game_and_closes_on_a_new_game() {
 }
 
 #[wasm_bindgen_test]
+fn snes_debugger_holds_the_restarted_game_after_a_soft_or_hard_reset() {
+    for soft_reset in [true, false] {
+        let mut snes = WasmSnes::new();
+        snes.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();
+        assert!(snes.debugger_add_breakpoint(0, "008001"));
+        let _ = snes.render_frame_rgba();
+        assert!(snes.debugger_take_stop());
+        snes.debugger_step_into();
+
+        snes.reset(soft_reset);
+        let _ = snes.render_frame_rgba();
+
+        assert!(snes.is_debugger_open());
+        let s = snes_debugger_snapshot(&mut snes);
+        assert_eq!(s["register_lines"][2], "PC: 008000 (PB 00)");
+        assert_eq!(s["trace"], serde_json::json!([]));
+    }
+}
+
+#[wasm_bindgen_test]
 fn snes_debugger_stops_at_a_breakpoint_and_keeps_its_text() {
     let mut snes = WasmSnes::new();
     snes.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();

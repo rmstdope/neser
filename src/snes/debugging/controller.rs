@@ -190,6 +190,16 @@ impl SnesDebuggerController {
         }
     }
 
+    /// The game was reset. An open debugger, or one with a step over or
+    /// run-to on its way, holds the restarted game on its first instruction:
+    /// the stop headed for, the breakpoint hit and the trace belong to the run
+    /// before and are dropped. A closed debugger lets the game run.
+    pub fn game_reset(&mut self) {
+        if self.debugger_open || self.heading_for_stop() {
+            self.stop(false, None);
+        }
+    }
+
     /// Close the debugger and let the game run on. A breakpoint under the PC
     /// is skipped once, so Continue leaves the instruction it stopped at.
     pub fn continue_from_debugger(&mut self, snes: &Snes) {
@@ -555,6 +565,94 @@ mod tests {
         dbg.continue_from_debugger(&snes);
         dbg.enter_debugger(&snes);
         assert!(dbg.trace().is_empty(), "reopening starts the trace afresh");
+    }
+
+    #[test]
+    fn game_reset_holds_an_open_debugger_and_starts_the_trace_afresh() {
+        let mut snes = snes_running(&[NOP, NOP, 0x80, 0xFE]);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Frame(1_000));
+        dbg.enter_debugger(&snes);
+        dbg.step_into(&mut snes);
+        assert!(!dbg.trace().is_empty());
+
+        snes.reset(true);
+        dbg.game_reset();
+
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        assert!(dbg.trace().is_empty());
+        assert_eq!(dbg.breakpoints().iter().count(), 1);
+        dbg.run_frame(&mut snes, &mut |_| {});
+        assert_eq!(pc(&snes), CODE, "the restarted game is held");
+        dbg.step_into(&mut snes);
+        assert_eq!(dbg.trace().len(), 1, "the new run is traced");
+    }
+
+    #[test]
+    fn game_reset_drops_a_breakpoint_hit() {
+        let mut snes = snes_running(&[NOP, 0x80, 0xFE]);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE + 1));
+        run_until_paused(&mut dbg, &mut snes, 2);
+        assert!(dbg.hit_breakpoint().is_some());
+        snes.reset(false);
+        dbg.game_reset();
+        assert_eq!(dbg.hit_breakpoint(), None);
+        assert!(dbg.is_paused());
+    }
+
+    #[test]
+    fn game_reset_gives_up_a_run_to_on_its_way() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&snes);
+        dbg.apply_ui_action(&mut snes, action(|a| a.run_to_irq = true));
+        assert!(!dbg.is_paused());
+        snes.reset(true);
+        dbg.game_reset();
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        assert!(!dbg.is_armed());
+    }
+
+    #[test]
+    fn game_reset_gives_up_a_step_over_on_its_way() {
+        // jsr $8003 ; (never returns) bra *
+        let mut snes = snes_running(&[0x20, 0x03, 0x80, 0x80, 0xFE]);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&snes);
+        dbg.step_over(&mut snes);
+        assert!(!dbg.is_paused());
+        snes.reset(true);
+        dbg.game_reset();
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        assert!(!dbg.is_armed());
+    }
+
+    #[test]
+    fn game_reset_leaves_a_closed_debugger_running() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        snes.reset(true);
+        dbg.game_reset();
+        assert!(!dbg.is_paused() && !dbg.is_debugger_open());
+    }
+
+    #[test]
+    fn game_reset_names_no_breakpoint_on_the_first_instruction_and_continue_leaves_it() {
+        // 8000: nop ; bra $8000
+        let mut snes = snes_running(&[NOP, 0x80, 0xFD]);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&snes);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(CODE));
+        snes.reset(true);
+        dbg.game_reset();
+        dbg.run_frame(&mut snes, &mut |_| {});
+        assert_eq!(dbg.hit_breakpoint(), None);
+        assert_eq!(pc(&snes), CODE);
+        dbg.continue_from_debugger(&snes);
+        run_until_paused(&mut dbg, &mut snes, 2);
+        assert_eq!(dbg.hit_breakpoint(), Some(BreakpointKind::Pc(CODE)));
+        assert!(probe(&snes).instructions >= 2, "it ran on and came back");
     }
 
     #[test]
