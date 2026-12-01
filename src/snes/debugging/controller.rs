@@ -344,10 +344,14 @@ impl SnesDebuggerController {
         self.arm_spc(snes, false);
         snes.spc_resume();
         loop {
-            if self.run_one_step(snes) {
+            let executed = self.run_one_step(snes);
+            // An SPC700 breakpoint reached during the step ends it, as one reached running.
+            if let Some(stop) = snes.spc_stop() {
+                self.spc_hit = spc_breakpoint(stop);
+                self.spc_breakpoint_stop |= self.spc_hit.is_some();
                 break;
             }
-            if snes.debug_probe().is_none_or(|p| p.frame > start.frame) {
+            if executed || snes.debug_probe().is_none_or(|p| p.frame > start.frame) {
                 break;
             }
         }
@@ -390,6 +394,7 @@ impl SnesDebuggerController {
             self.run_one_step(snes);
             if let Some(stop) = snes.spc_stop() {
                 self.spc_hit = spc_breakpoint(stop);
+                self.spc_breakpoint_stop |= self.spc_hit.is_some();
                 break;
             }
             if snes.debug_probe().is_none_or(|p| p.frame > start.frame) {
@@ -1392,6 +1397,29 @@ mod tests {
         assert!(dbg.is_paused(), "the wait loop came round again");
         assert_eq!(spc(&snes).pc, BOOT_WAIT);
         assert!(spc(&snes).cycles > cycles);
+    }
+
+    #[test]
+    fn a_65816_step_that_reaches_an_spc_breakpoint_reports_it() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&mut snes);
+        dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(BOOT_WAIT));
+        for _ in 0..200_000 {
+            dbg.step_into(&mut snes);
+            if dbg.spc_hit_breakpoint().is_some() {
+                break;
+            }
+        }
+        assert_eq!(
+            dbg.spc_hit_breakpoint(),
+            Some(BreakpointKind::Pc(BOOT_WAIT))
+        );
+        assert!(
+            dbg.take_spc_breakpoint_stop(),
+            "the SPC700 window is to open"
+        );
+        assert_eq!(spc(&snes).pc, BOOT_WAIT);
     }
 
     #[test]

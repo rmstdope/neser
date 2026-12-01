@@ -187,14 +187,15 @@ impl SnesApu {
         self.debug.as_ref().and_then(|d| d.held)
     }
 
-    /// Release a held SPC700. A PC breakpoint at its PC is skipped once, so
-    /// it leaves the instruction it stopped at; a step counts afresh.
+    /// Release a held SPC700. A PC breakpoint at the boundary it was held at
+    /// is skipped once, so it leaves the instruction it stopped at; one it
+    /// has only been settled at, never judged, still stops it. A step counts
+    /// afresh.
     pub fn debug_resume(&mut self) {
         let pc = self.spc700.pc();
         let cycles = self.spc_cycles_executed;
         if let Some(debug) = self.debug.as_deref_mut() {
-            debug.held = None;
-            debug.skip_pc_once = Some(pc);
+            debug.skip_pc_once = debug.held.take().map(|_| pc);
             debug.started = false;
             debug.last_boundary_cycles = cycles;
         }
@@ -449,6 +450,28 @@ mod tests {
             twin.debug_view().cycles,
             "the banked cycles ran at once ({ticks} ticks)"
         );
+    }
+
+    #[test]
+    fn a_settled_spc700_still_stops_at_a_breakpoint_under_its_pc() {
+        // Settling crosses the boundary before mov a,#$07 without judging it.
+        let mut apu = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                pc_breakpoints: vec![0x0202],
+                ..Default::default()
+            },
+        );
+        while !apu.spc700.has_in_progress_op() {
+            apu.tick();
+        }
+        apu.debug_settle();
+        assert_eq!(apu.debug_view().pc, 0x0202);
+        apu.debug_resume();
+        tick_until(&mut apu, 2_000, held);
+        assert_eq!(apu.debug_stop(), Some(SpcStop::Pc(0x0202)));
+        assert_eq!(apu.debug_view().a, 0x05, "mov a,#$07 has not run");
     }
 
     #[test]
