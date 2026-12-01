@@ -681,6 +681,9 @@
 }
 
 .gba-dbg-bp-list {
+  /* About six rows, then the list scrolls; the kind/value/Add line stays under it (nr-l2t7). */
+  max-height: calc(6 * 1.9em + 5 * 2px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -809,6 +812,18 @@
 .gppu-overlay {
   white-space: normal;
   background: #090f19;
+}
+
+/* The open viewer takes the room under the Breakpoints row, which stays above it and works; the
+   code and registers it covers wait, hidden, behind it (nr-l2t7). */
+.gba-dbg-below > .gppu-overlay {
+  position: static;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.gba-dbg-below:has(> .gppu-overlay) > .gba-dbg-body {
+  display: none;
 }
 
 .gppu-body {

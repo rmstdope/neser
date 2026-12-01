@@ -207,6 +207,39 @@ describe("the SNES debugger panel at work", () => {
         expect(panel.querySelector(".gba-dbg-error")?.textContent).toBe("Invalid value");
     });
 
+    it("keeps the Breakpoints list where it was across a redraw, and scrolls a new breakpoint into view (nr-l2t7)", () => {
+        const heights = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(500);
+        for (const pc of ["008000", "008001", "008002"]) core.debugger_add_breakpoint(0, pc);
+        view().render();
+        click("#gdbg-bp-toggle");
+        const list = () => panel.querySelector(".gba-dbg-bp-list") as HTMLElement;
+        list().scrollTop = 40;
+        click("[data-gdbg-bp-remove='2']");
+        expect(list().scrollTop).toBe(40);
+        const box = panel.querySelector("#gdbg-bp-value") as HTMLInputElement;
+        box.value = "008100";
+        box.dispatchEvent(new Event("input"));
+        click("#gdbg-bp-add");
+        expect(list().scrollTop).toBe(500);
+        heights.mockRestore();
+    });
+
+    it("keeps the Breakpoints row above an open PPU viewer, and it still adds (nr-l2t7)", () => {
+        const v = view();
+        v.render();
+        click("#gdbg-ppu");
+        click("#gdbg-bp-toggle");
+        const toggle = panel.querySelector("#gdbg-bp-toggle")!;
+        const overlay = panel.querySelector(".gppu-overlay")!;
+        expect(toggle.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        const box = panel.querySelector("#gdbg-bp-value") as HTMLInputElement;
+        box.value = "008124";
+        box.dispatchEvent(new Event("input"));
+        click("#gdbg-bp-add");
+        expect(panel.querySelector("#gdbg-bp-toggle")?.textContent).toBe("▾ Breakpoints (1)");
+        expect(panel.querySelector(".gppu-overlay")).not.toBeNull();
+    });
+
     it("puts the Running to IRQ card up after half a second, and a step takes it down", () => {
         vi.useFakeTimers();
         const wait = new RunToWait(panel, () => false);

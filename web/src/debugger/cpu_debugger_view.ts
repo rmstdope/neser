@@ -102,6 +102,8 @@ export type Wiring = {
 
 /** The part of an open PPU viewer that scrolls. */
 const PPU_BODY = ".gppu-body";
+/** The open Breakpoints list, which scrolls after about six rows. */
+const BP_LIST = ".gba-dbg-bp-list";
 
 /** The data attributes a control is found by again after a redraw. */
 const KEYED = ["data-gdbg-watch-addr", "data-gdbg-watch-size", "data-gdbg-bp-enable"];
@@ -113,6 +115,8 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
     private readonly debugKey: string;
     private readonly runToEvents: (RunToEvent | null)[];
     private readonly ppuViewer: PpuViewerPanel | null;
+    /** A breakpoint was just added: the next drawing scrolls the list to its end. */
+    private bpAdded = false;
 
     constructor(
         protected readonly panel: HTMLElement,
@@ -191,8 +195,13 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         const viewer = this.ppuViewerShown(snap) ? (this.ppuViewer?.read() ?? null) : null;
         // The viewer keeps its scroll across the redraw.
         const scroll = this.panel.querySelector(PPU_BODY)?.scrollTop ?? 0;
+        // The Breakpoints list keeps its scroll too; a breakpoint just added is scrolled into view.
+        const bpScroll = this.panel.querySelector(BP_LIST)?.scrollTop ?? 0;
         this.panel.innerHTML = this.html(snap, viewer?.html ?? null);
         this.wire();
+        const bpList = this.panel.querySelector(BP_LIST);
+        if (bpList) bpList.scrollTop = this.bpAdded ? bpList.scrollHeight : bpScroll;
+        this.bpAdded = false;
         if (viewer) {
             const body = this.panel.querySelector(PPU_BODY);
             if (body) body.scrollTop = scroll;
@@ -291,6 +300,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
             const ok = this.core.debugger_add_breakpoint(this.ui.bpKind, this.ui.bpValue);
             this.ui.bpError = !ok;
             if (ok) {
+                this.bpAdded = true;
                 this.ui.bpValue = "";
                 this.save();
             }
