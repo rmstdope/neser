@@ -5321,6 +5321,7 @@ async function resetAction() {
     }
     emulator.inst.reset(true);
     refreshAfterGbConsoleChange();
+    showSnesDebuggerAfterReset();
     setStatus("Soft reset", false);
 }
 
@@ -5337,7 +5338,19 @@ async function hardResetAction() {
     }
     emulator.inst.reset(false);
     refreshAfterGbConsoleChange();
+    showSnesDebuggerAfterReset();
     setStatus("Hard reset", false);
+}
+
+/**
+ * A SNES panel up over a reset: a core that was stopped, or on its way to a stop, holds the
+ * restarted game (nr-famo), so nothing is waited for any more and the panel is drawn again. A game
+ * running freely under the panel runs on, and the panel keeps its last stop (nr-fqll).
+ */
+function showSnesDebuggerAfterReset() {
+    if (emulator?.kind !== "snes" || !debuggerPanelShown() || !debuggerHeld()) return;
+    runToWait?.end();
+    updateDebuggerPanel();
 }
 
 async function restartGbaSession(status: string) {

@@ -179,9 +179,12 @@
 }
 
 /* Too narrow for a whole row, only the 16 rows scroll sideways, with their own bar right under them;
-   the controls, heading and the rest of the column stay put (nr-93jv). */
+   the controls, heading and the rest of the column stay put (nr-93jv). The rows never shrink: a
+   scroll box in the column's flex layout has no minimum height, so the column's overflow would
+   squeeze it to nothing. */
 .debugger-hexdump-block {
   display: block;
+  flex-shrink: 0;
   overflow-x: auto;
   overflow-y: hidden;
   color: #7d8fa6;

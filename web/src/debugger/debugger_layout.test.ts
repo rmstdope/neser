@@ -82,6 +82,12 @@ it("the NES PRG-ROM hexdump rows scroll sideways on their own, under the rows an
     expect(rule).toMatch(/\boverflow-y\s*:\s*hidden\s*;/);
 });
 
+it("the NES PRG-ROM hexdump rows keep their height in a right column too short for everything (nr-93jv)", () => {
+    // A scroll box in a flex column has no minimum height, so without this the column's overflow
+    // shrinks the rows to nothing.
+    expect(extractRule(css, ".debugger-hexdump-block")).toMatch(/\bflex-shrink\s*:\s*0\s*;/);
+});
+
 it("the GBA Memory rows, which share the hexdump's class, never scroll sideways on their own (nr-93jv)", () => {
     expect(extractRule(css, ".gba-dbg-body .debugger-hexdump-block")).toMatch(/\boverflow\s*:\s*visible\s*;/);
 });
