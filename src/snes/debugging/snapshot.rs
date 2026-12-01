@@ -221,7 +221,7 @@ impl SnesDebuggerSnapshot {
             String::new(),
             format_cycles_line(p.master_clock, p.frame),
             format_scanline_line(p.scanline, p.dot),
-            format_interrupt_line(p.nmi_enabled, p.irq_mode, p.waiting, p.stopped),
+            format_interrupt_line(p.nmi_enabled, p.irq_mode, p.timeup, p.waiting, p.stopped),
         ]
     }
 }
@@ -309,8 +309,15 @@ pub fn format_scanline_line(scanline: u16, dot: u16) -> String {
     format!("Scanline: {scanline}  Dot: {dot}")
 }
 
-/// `NMI: on  IRQ: H+V  State: Waiting`: NMITIMEN in words and the CPU's state.
-pub fn format_interrupt_line(nmi: bool, irq_mode: u8, waiting: bool, stopped: bool) -> String {
+/// `NMI: on  IRQ: H+V  TIMEUP: raised  State: Waiting`: NMITIMEN in words, the
+/// H/V timer flag ($4211 bit 7) and the CPU's state.
+pub fn format_interrupt_line(
+    nmi: bool,
+    irq_mode: u8,
+    timeup: bool,
+    waiting: bool,
+    stopped: bool,
+) -> String {
     let nmi = if nmi { "on" } else { "off" };
     let irq = match irq_mode & 0x03 {
         0 => "off",
@@ -325,7 +332,8 @@ pub fn format_interrupt_line(nmi: bool, irq_mode: u8, waiting: bool, stopped: bo
     } else {
         "Running"
     };
-    format!("NMI: {nmi}  IRQ: {irq}  State: {state}")
+    let timeup = if timeup { "raised" } else { "clear" };
+    format!("NMI: {nmi}  IRQ: {irq}  TIMEUP: {timeup}  State: {state}")
 }
 
 /// An address as every box and row shows it: six hex digits.
@@ -437,20 +445,20 @@ mod tests {
     #[test]
     fn interrupt_line_reads_in_words() {
         assert_eq!(
-            format_interrupt_line(true, 0, false, false),
-            "NMI: on  IRQ: off  State: Running"
+            format_interrupt_line(true, 0, false, false, false),
+            "NMI: on  IRQ: off  TIMEUP: clear  State: Running"
         );
         assert_eq!(
-            format_interrupt_line(false, 1, false, false),
-            "NMI: off  IRQ: H  State: Running"
+            format_interrupt_line(false, 1, false, false, false),
+            "NMI: off  IRQ: H  TIMEUP: clear  State: Running"
         );
         assert_eq!(
-            format_interrupt_line(false, 2, true, false),
-            "NMI: off  IRQ: V  State: Waiting"
+            format_interrupt_line(false, 2, false, true, false),
+            "NMI: off  IRQ: V  TIMEUP: clear  State: Waiting"
         );
         assert_eq!(
-            format_interrupt_line(false, 3, false, true),
-            "NMI: off  IRQ: H+V  State: Stopped (until reset)"
+            format_interrupt_line(false, 3, true, false, true),
+            "NMI: off  IRQ: H+V  TIMEUP: raised  State: Stopped (until reset)"
         );
     }
 
@@ -532,7 +540,10 @@ mod tests {
         assert_eq!(lines[2], "PC: 008000 (PB 00)");
         assert!(lines[4].ends_with("E: emulation"), "{}", lines[4]);
         assert_eq!(lines[5], "Widths: A 8-bit · X/Y 8-bit");
-        assert_eq!(lines[9], "NMI: off  IRQ: off  State: Running");
+        assert_eq!(
+            lines[9],
+            "NMI: off  IRQ: off  TIMEUP: clear  State: Running"
+        );
         let current: Vec<_> = s.disasm.iter().filter(|l| l.is_current).collect();
         assert_eq!(current.len(), 1);
         assert_eq!(format_code_line(current[0]), "008000: 78        sei");

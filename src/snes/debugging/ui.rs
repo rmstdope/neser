@@ -350,7 +350,7 @@ mod tests {
             "S: 01FF    D: 0000    DB: 00",
             "PC: 008000 (PB 00)",
             "Widths: A 8-bit · X/Y 8-bit",
-            "NMI: off  IRQ: off  State: Running",
+            "NMI: off  IRQ: off  TIMEUP: clear  State: Running",
             "Memory Watch",
             "Memory",
             "= 0000",
