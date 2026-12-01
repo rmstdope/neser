@@ -113,6 +113,19 @@ filled too unless it is battery-backed — a `.sav`-backed save is left alone an
 restored from disk. Use `zero` when comparing captures against another emulator;
 see [Baseline (golden) approval workflow](#baseline-golden-approval-workflow).
 
+## Debugger
+
+On the desktop, F5 opens the CPU debugger ("SNES CPU/PPU Data") for the main 65816 and pauses the
+game; F5 again, or Continue, closes it and the game runs on. F10 steps over (past `JSR`, `JSL`,
+`BRK` and `COP`) and F11 steps into; after a `WAI` a step runs until the processor wakes, and after
+an `STP` it runs one frame. It shows the disassembly and trace with every address as one six-digit
+number (`008122`), the registers at full width with the processor's mode and widths spelled out,
+sized memory watches and the WRAM, cartridge, save RAM and I/O areas. Run to IRQ stops at the next
+H/V timer interrupt. PC, Cycle (master clocks), Write and Frame breakpoints and the watches are saved
+beside the game in `<game>.debug` when the app closes, and come back the next time it is opened.
+`neser --debugger path/to/game.sfc` starts paused in it. The video viewers, the SPC700 and the
+browser's debugger are not there yet.
+
 ## SNES input
 
 Default keyboard mapping (native and web SNES frontends):

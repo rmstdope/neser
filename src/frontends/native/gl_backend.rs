@@ -21,6 +21,9 @@ use crate::platform::debugging::breakpoints::BreakpointList;
 use crate::platform::debugging::log_info;
 use crate::platform::debugging::run_to_wait::{WaitCard, WaitCardWords};
 use crate::platform::emulator::{Console, PpuViewerSnapshotKind, SystemType};
+use crate::snes::debugging::controller::SnesDebuggerUiAction;
+use crate::snes::debugging::snapshot::{SnesDebuggerSnapshot, SnesDebuggerViewState};
+use crate::snes::debugging::ui::{self as snes_debugger_ui, SnesDebuggerUiState};
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::time::Instant;
@@ -120,6 +123,15 @@ pub struct GlBackend {
     /// The stop each window last drew while open, shown dimmed under a waiting run-to's card.
     held_gb_debugger_snapshot: Option<crate::gb::debugging::GbDebuggerSnapshot>,
     held_gba_debugger_snapshot: Option<GbaDebuggerSnapshot>,
+    // SNES debugger state: the GBA's twins.
+    snes_debugger_view_state: SnesDebuggerViewState,
+    snes_debugger_alpha: f32,
+    snes_breakpoints: BreakpointList<u32>,
+    snes_debugger_ui_state: SnesDebuggerUiState,
+    snes_debugger_snapshot: Option<SnesDebuggerSnapshot>,
+    /// The stop a waiting SNES run-to is drawn over.
+    held_snes_debugger_snapshot: Option<SnesDebuggerSnapshot>,
+    last_snes_action: SnesDebuggerUiAction,
     last_gba_action: GbaDebuggerUiAction,
     /// The GBA PPU Viewer's choices, kept until the app closes.
     gba_ppu_viewer_state: GbaPpuViewerState,
@@ -658,6 +670,13 @@ impl GlBackend {
             run_to_wait: None,
             held_gb_debugger_snapshot: None,
             held_gba_debugger_snapshot: None,
+            snes_debugger_view_state: SnesDebuggerViewState::default(),
+            snes_debugger_alpha: 1.0,
+            snes_breakpoints: BreakpointList::default(),
+            snes_debugger_ui_state: SnesDebuggerUiState::default(),
+            snes_debugger_snapshot: None,
+            held_snes_debugger_snapshot: None,
+            last_snes_action: SnesDebuggerUiAction::default(),
             last_gba_action: GbaDebuggerUiAction::default(),
             gba_ppu_viewer_state: GbaPpuViewerState::default(),
             gba_ppu_viewer_textures: GbaPpuViewerTextures::default(),
@@ -690,6 +709,34 @@ impl GlBackend {
     pub fn set_debugger_alpha(&mut self, alpha: f32) {
         self.debugger_alpha = alpha.clamp(0.1, 1.0);
         self.gba_debugger_alpha = self.debugger_alpha;
+        self.snes_debugger_alpha = self.debugger_alpha;
+    }
+
+    // SNES debugger methods
+
+    /// Updates the SNES breakpoint list used by the SNES debugger window.
+    pub fn update_snes_breakpoints(&mut self, breakpoints: &BreakpointList<u32>) {
+        self.snes_breakpoints = breakpoints.clone();
+    }
+
+    pub fn snes_debugger_view(&self) -> &SnesDebuggerViewState {
+        &self.snes_debugger_view_state
+    }
+
+    pub fn set_snes_debugger_snapshot(&mut self, snapshot: SnesDebuggerSnapshot) {
+        self.snes_debugger_snapshot = Some(snapshot);
+    }
+
+    pub fn take_snes_debugger_action(&mut self) -> SnesDebuggerUiAction {
+        std::mem::take(&mut self.last_snes_action)
+    }
+
+    pub fn snes_watches(&self) -> Vec<Watch> {
+        self.snes_debugger_view_state.watches().to_vec()
+    }
+
+    pub fn set_snes_watches(&mut self, watches: Vec<Watch>) {
+        self.snes_debugger_view_state.set_watches(watches);
     }
 
     // GBA debugger methods
@@ -895,7 +942,7 @@ impl GlBackend {
         }
 
         let visible_toasts = self.app_context.borrow_mut().visible_toasts(now);
-        // While a run-to waits, the GB or GBA window stays up over the stop it was pressed at.
+        // While a run-to waits, the GB, GBA or SNES window stays up over the stop it was pressed at.
         let waiting = self.run_to_wait.is_some();
         let window_up = show_debugger || waiting;
         let wait_words = self.run_to_wait.clone().flatten();
@@ -961,6 +1008,11 @@ impl GlBackend {
             _ if waiting && console.as_gba().is_some() => self.held_gba_debugger_snapshot.take(),
             _ => None,
         };
+        let snes_debugger_snapshot = match self.snes_debugger_snapshot.take() {
+            Some(snapshot) if show_debugger => Some(snapshot),
+            _ if waiting && console.as_snes().is_some() => self.held_snes_debugger_snapshot.take(),
+            _ => None,
+        };
         let gba_ppu_viewer_snapshot = self.gba_ppu_viewer_snapshot.take().filter(|_| window_up);
         let cropped_w = self.tex_w;
         let cropped_h = self.tex_h;
@@ -1008,6 +1060,11 @@ impl GlBackend {
         let gba_view_state = &mut self.gba_debugger_view_state;
         let gba_ui_state = &mut self.gba_debugger_ui_state;
         let mut gba_debugger_action = None;
+        let snes_debugger_alpha = self.snes_debugger_alpha;
+        let snes_breakpoints = &self.snes_breakpoints;
+        let snes_view_state = &mut self.snes_debugger_view_state;
+        let snes_ui_state = &mut self.snes_debugger_ui_state;
+        let mut snes_debugger_action = None;
         let gba_ppu_viewer_state = &mut self.gba_ppu_viewer_state;
         let gba_ppu_viewer_textures = &mut self.gba_ppu_viewer_textures;
         let egui_paint_data =
@@ -1097,6 +1154,17 @@ impl GlBackend {
                             gba_breakpoints,
                             gba_view_state,
                             gba_ui_state,
+                            wait_card.as_ref(),
+                        ));
+                    }
+                    if let Some(snapshot) = snes_debugger_snapshot.as_ref() {
+                        snes_debugger_action = Some(snes_debugger_ui::render(
+                            ui,
+                            snapshot,
+                            snes_debugger_alpha,
+                            snes_breakpoints,
+                            snes_view_state,
+                            snes_ui_state,
                             wait_card.as_ref(),
                         ));
                     }
@@ -1195,8 +1263,21 @@ impl GlBackend {
             self.last_gba_action = gba_action;
         }
 
+        if let Some(snes_action) = snes_debugger_action {
+            if snes_action.increase_opacity {
+                self.snes_debugger_alpha = (self.snes_debugger_alpha + 0.1).min(1.0);
+            }
+            if snes_action.decrease_opacity {
+                self.snes_debugger_alpha = (self.snes_debugger_alpha - 0.1).max(0.1);
+            }
+            self.last_snes_action = snes_action;
+        }
+
         self.render_target.swap_buffers();
 
+        if snes_debugger_snapshot.is_some() {
+            self.held_snes_debugger_snapshot = snes_debugger_snapshot;
+        }
         if gb_debugger_snapshot.is_some() {
             self.held_gb_debugger_snapshot = gb_debugger_snapshot;
         }

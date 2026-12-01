@@ -696,6 +696,21 @@ impl Ppu {
         self.irq_line
     }
 
+    /// NMITIMEN bits 4–5 (bit 0 H, bit 1 V), for the debugger.
+    pub fn irq_mode(&self) -> u8 {
+        self.irq_mode
+    }
+
+    /// TIMEUP ($4211 bit 7), read without acknowledging it, for the debugger.
+    pub fn timeup_flag(&self) -> bool {
+        self.timeup_flag
+    }
+
+    /// Whether the PPU is in HBlank, as HVBJOY ($4212 bit 6) reports it.
+    pub fn in_hblank(&self) -> bool {
+        self.hblank_active()
+    }
+
     /// Whether the PPU is currently in the VBlank period.
     pub fn in_vblank(&self) -> bool {
         self.vblank_active

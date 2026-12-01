@@ -17,10 +17,13 @@ use crate::snes::cartridge::{Cartridge, EnhancementChip};
 use crate::snes::console::config::SnesHardware;
 use crate::snes::console::save_state::SnesSaveState;
 use crate::snes::cpu::Cpu;
+
+mod debug_probe;
 use crate::snes::dsp::{self, DspChip, DspModel, FIRMWARE_FILES, FirmwareTable, ImageProblem};
 use crate::snes::input::InputPorts;
 use crate::snes::ppu::SnesVideoRegion;
 use crate::snes::upd77c25::Upd77c25Firmware;
+pub use debug_probe::SnesDebugProbe;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -50,6 +53,8 @@ pub struct Snes {
     /// a single CPU step, and each must be rendered/counted separately so
     /// frame numbering matches hardware and Mesen2 (issue #2990).
     pending_render_frames: u32,
+    /// Frames completed since the game was loaded, for the debugger. Not machine state.
+    frames: u64,
     active_hardware: SnesHardware,
     /// DSP-1 firmware handed over by a frontend (the browser version), used before the
     /// `snes-firmware-dir` folder is looked at.
@@ -77,6 +82,7 @@ impl Snes {
             cpu: None,
             rom_path: None,
             pending_render_frames: 0,
+            frames: 0,
             active_hardware: SnesHardware::Ntsc,
             supplied_dsp_firmware: None,
             firmware_table: FIRMWARE_FILES,
@@ -439,6 +445,7 @@ impl Emulator for Snes {
         self.cpu = Some(cpu);
         self.rom_path = Some(PathBuf::from(name));
         self.pending_render_frames = 0;
+        self.frames = 0;
 
         // Load battery-backed save RAM from disk if a .sav file exists.
         self.load_save_ram_from_disk();
@@ -467,9 +474,9 @@ impl Emulator for Snes {
         };
 
         let cycles = cpu.step();
-        self.pending_render_frames = self
-            .pending_render_frames
-            .saturating_add(cpu.take_completed_frames());
+        let completed = cpu.take_completed_frames();
+        self.frames += u64::from(completed);
+        self.pending_render_frames = self.pending_render_frames.saturating_add(completed);
         cycles
     }
 

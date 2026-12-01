@@ -1,0 +1,103 @@
+//! What a person types into the SNES debugger, and how a breakpoint is named
+//! back to them: one six-digit hex number for every address (`008124`,
+//! `7E0010`), with or without `0x`.
+
+use crate::platform::debugging::breakpoints::BreakpointKind;
+
+/// The breakpoint kind picker, in order; the index is what
+/// [`parse_breakpoint`] takes.
+pub const BREAKPOINT_KINDS: [&str; 4] = ["PC", "Cycle", "Write", "Frame"];
+
+/// An SNES address typed in hex, with or without `0x`, at most six digits.
+pub fn parse_snes_address(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    if digits.is_empty() || digits.len() > 6 {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok()
+}
+
+/// A breakpoint from the kind picker's index and the value box: addresses
+/// in hex (PC, Write), counts in decimal (Cycle, Frame).
+pub fn parse_breakpoint(kind: usize, value: &str) -> Option<BreakpointKind<u32>> {
+    let value = value.trim();
+    match kind {
+        0 => parse_snes_address(value).map(BreakpointKind::Pc),
+        1 => value.parse().ok().map(BreakpointKind::Cycle),
+        2 => parse_snes_address(value).map(BreakpointKind::WriteAddress),
+        3 => value.parse().ok().map(BreakpointKind::Frame),
+        _ => None,
+    }
+}
+
+/// A breakpoint as its row shows it: `PC=008124`, `CYC=<n>`, `WR=7E0010`, `FRM=<n>`.
+pub fn breakpoint_label(kind: &BreakpointKind<u32>) -> String {
+    match kind {
+        BreakpointKind::Pc(addr) => format!("PC={addr:06X}"),
+        BreakpointKind::WriteAddress(addr) => format!("WR={addr:06X}"),
+        // Cycle and Frame read as the platform names them; no SNES kind makes another.
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_up_to_six_hex_digits() {
+        assert_eq!(parse_snes_address("008124"), Some(0x00_8124));
+        assert_eq!(parse_snes_address(" 0x7E0010 "), Some(0x7E_0010));
+        assert_eq!(parse_snes_address("0X10"), Some(0x10));
+        assert_eq!(parse_snes_address("ffffff"), Some(0xFF_FFFF));
+        assert_eq!(parse_snes_address("12345678"), None, "eight digits");
+        assert_eq!(parse_snes_address("1234567"), None, "seven digits");
+        assert_eq!(parse_snes_address("7G0010"), None);
+        assert_eq!(parse_snes_address(""), None);
+        assert_eq!(parse_snes_address("0x"), None);
+        assert_eq!(parse_snes_address("00:8124"), None, "no bank colon");
+    }
+
+    #[test]
+    fn breakpoints_read_each_kind() {
+        assert_eq!(
+            parse_breakpoint(0, "008124"),
+            Some(BreakpointKind::Pc(0x00_8124))
+        );
+        assert_eq!(
+            parse_breakpoint(1, "1834562"),
+            Some(BreakpointKind::Cycle(1_834_562))
+        );
+        assert_eq!(
+            parse_breakpoint(2, "0x7E0010"),
+            Some(BreakpointKind::WriteAddress(0x7E_0010))
+        );
+        assert_eq!(parse_breakpoint(3, "42"), Some(BreakpointKind::Frame(42)));
+        assert_eq!(parse_breakpoint(0, "12345678"), None);
+        assert_eq!(parse_breakpoint(1, "1F"), None, "cycles are decimal");
+        assert_eq!(parse_breakpoint(4, "1"), None);
+    }
+
+    #[test]
+    fn labels_write_addresses_as_six_digits() {
+        assert_eq!(
+            breakpoint_label(&BreakpointKind::Pc(0x00_8124)),
+            "PC=008124"
+        );
+        assert_eq!(
+            breakpoint_label(&BreakpointKind::WriteAddress(0x7E_0010)),
+            "WR=7E0010"
+        );
+        assert_eq!(breakpoint_label(&BreakpointKind::Cycle(77)), "CYC=77");
+        assert_eq!(breakpoint_label(&BreakpointKind::Frame(61)), "FRM=61");
+    }
+
+    #[test]
+    fn kinds_are_pc_cycle_write_frame() {
+        assert_eq!(BREAKPOINT_KINDS, ["PC", "Cycle", "Write", "Frame"]);
+    }
+}

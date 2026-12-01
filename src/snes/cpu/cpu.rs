@@ -43,6 +43,31 @@ const RESET_STARTUP_DELAY_CLOCKS: u32 = 170;
 /// no interrupt is polled.
 const STOPPED_MASTER_CLOCKS: u32 = 4;
 
+/// The CPU stores of one step. An interrupt entry pushes four bytes, the most any one step
+/// stores; the log keeps the first eight and drops the rest.
+#[derive(Debug, Default, Clone, Copy)]
+struct WriteLog {
+    addrs: [u32; 8],
+    len: u8,
+}
+
+impl WriteLog {
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn push(&mut self, addr: u32) {
+        if let Some(slot) = self.addrs.get_mut(self.len as usize) {
+            *slot = addr & 0xFF_FFFF;
+            self.len += 1;
+        }
+    }
+
+    fn as_slice(&self) -> &[u32] {
+        &self.addrs[..self.len as usize]
+    }
+}
+
 #[derive(Clone, Copy)]
 enum BlockMoveDirection {
     Increment,
@@ -153,6 +178,10 @@ pub struct Cpu<B: SnesBus> {
     /// re-measured under #3146: moving this sample too moves that ROM's golden
     /// CRC from `0xBB047582` to `0x6E8D8520`).
     irq_wai_shadow: bool,
+
+    /// The addresses this step stored to, for the debugger's write breakpoints. A debug aid,
+    /// not machine state: left out of save states, cleared at the top of every `step()`.
+    writes: WriteLog,
 
     /// True while the CPU is halted by a WAI instruction, waiting for a
     /// hardware interrupt (NMI, IRQ, or ABORT) to be asserted.
@@ -270,6 +299,7 @@ impl<B: SnesBus> Cpu<B> {
             nmi_arm_counter: 0,
             irq_line_shadow: false,
             irq_wai_shadow: false,
+            writes: WriteLog::default(),
             waiting: false,
             stopped: false,
             fast_rom: false,
@@ -400,6 +430,29 @@ impl<B: SnesBus> Cpu<B> {
         self.pc = value;
     }
 
+    /// Whether a WAI is waiting for an interrupt.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// Whether a waiting WAI ends in the next `step()`: the wake test `step()` itself makes
+    /// before its idle cycle (the debugger reads it to know the next step may execute). A woken CPU then takes the interrupt or, with IRQs masked,
+    /// executes the instruction after the WAI in that same step.
+    pub fn wakes_next_step(&self) -> bool {
+        self.waiting
+            && (self.nmi_pending || self.irq_wai_shadow || self.irq_pending || self.abort_pending)
+    }
+
+    /// Whether an STP has stopped the processor until reset.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// The addresses the last `step()` stored to, in order (DMA stores not included).
+    pub fn cpu_writes(&self) -> &[u32] {
+        self.writes.as_slice()
+    }
+
     /// Read processor status register.
     pub fn read_p(&self) -> u8 {
         self.p
@@ -443,6 +496,7 @@ impl<B: SnesBus> Cpu<B> {
             irq_i_shadow,
             nmis_taken: _,            // a trace aid, not machine state (nr-ggx)
             instructions_executed: _, // likewise
+            writes: _,                // a debugger aid, cleared every step
             bus: _,                   // captured separately by capture_save_state
         } = self;
         SnesCpuState {
@@ -816,6 +870,7 @@ impl<B: SnesBus> Cpu<B> {
     /// - A CPU halted by STP fetches nothing and returns 1, having advanced the bus by
     ///   [`STOPPED_MASTER_CLOCKS`]; a CPU halted by WAI likewise returns 1 per idle cycle.
     pub fn step(&mut self) -> u8 {
+        self.writes.clear();
         // STP stops the processor clock. Nothing but a reset restarts it -- not
         // NMI, not IRQ, not ABORT -- so this precedes every other check,
         // including WAI's (Mesen2 `SnesCpu::Exec` dispatches to
@@ -847,8 +902,8 @@ impl<B: SnesBus> Cpu<B> {
         // and are NOT interchangeable (#3146): dispatch uses the cycle-START
         // sample (Mesen2 `PrevIrqSource`), so a line rising mid-cycle waits for
         // the next boundary, while WAI's wake uses the cycle-END sample (Mesen2
-        // `_waiOver`) so it does not idle an extra iteration.
-        let irq_wake_asserted = self.irq_wai_shadow || self.irq_pending;
+        // `_waiOver`) so it does not idle an extra iteration; that sample is
+        // the one [`Self::wakes_next_step`] tests.
 
         // WAI: while halted, the CPU idles (advancing the master clock) until any
         // hardware interrupt (NMI, IRQ, or ABORT) is asserted — regardless of the
@@ -856,7 +911,7 @@ impl<B: SnesBus> Cpu<B> {
         // through to the normal dispatch logic below (which services the interrupt
         // if unmasked, or simply resumes the next instruction if the I flag masks it).
         if self.waiting {
-            if self.nmi_pending || irq_wake_asserted || self.abort_pending {
+            if self.wakes_next_step() {
                 // Hardware spends TWO idle cycles between the wait-loop poll
                 // that first sees the interrupt and resuming execution: the
                 // detecting idle completes, and one more idle runs before the
@@ -874,7 +929,7 @@ impl<B: SnesBus> Cpu<B> {
         }
 
         // Read the dispatch shadow HERE, after any WAI wake, not alongside
-        // `irq_wake_asserted` above: the two wake cycles each re-sample it, and
+        // the wake test above: the two wake cycles each re-sample it, and
         // on the wake iteration the line typically rises during exactly those
         // cycles. Mesen2 reads it at the same point -- `ProcessHaltedState` runs
         // its `Idle()` and only then calls `CheckForInterrupts()`, which tests
@@ -1337,6 +1392,7 @@ impl<B: SnesBus> Cpu<B> {
             }
         }
         self.trace_bus_cycle(format_args!("write ${addr:06X} = ${value:02X}"));
+        self.writes.push(addr);
         self.bus.write(addr, value);
         self.end_of_cycle_interrupt_poll();
     }

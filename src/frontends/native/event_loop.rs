@@ -5,7 +5,9 @@
 
 use crate::frontends::native::app_state::NativeAppState;
 use crate::frontends::native::audio::NativeAudio;
-use crate::frontends::native::frame_runner::{DebuggerControllers, NativeFrameRunner};
+use crate::frontends::native::frame_runner::{
+    DebuggerControllers, DebuggerControllersMut, NativeFrameRunner,
+};
 use crate::frontends::native::gamepad::{GamepadChange, GamepadManager};
 use crate::frontends::native::gl_wrapper::NativeGlWrapper;
 use crate::frontends::native::keyboard::{self, KeyOutcome};
@@ -25,6 +27,7 @@ use crate::platform::emulator::{Console, SystemType};
 use crate::platform::frontend_toasts::{
     gamepad_connected_toast_message, gamepad_disconnected_toast_message, gamepad_init_toast_message,
 };
+use crate::snes::debugging::controller::{SnesDebuggerController, SnesDebuggerUiAction};
 
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
@@ -44,11 +47,12 @@ pub struct NativeEventLoop {
     debugger_controller: DebuggerController,
     gb_debugger_controller: GbDebuggerController,
     gba_debugger_controller: GbaDebuggerController,
+    snes_debugger_controller: SnesDebuggerController,
     frame_runner: NativeFrameRunner,
     /// Whether the user had manually paused before the debugger opened,
     /// so we can restore pause state when the debugger closes.
     paused_before_debugger: bool,
-    /// A GB or GBA run-to on its way (nr-8q1n): the window stays up over the stop it was pressed
+    /// A GB, GBA or SNES run-to on its way (nr-8q1n): the window stays up over the stop it was pressed
     /// at, and after half a second a card says what it waits for.
     run_to_wait: Option<RunToWait>,
     /// Whether the user had manually paused before the cart-switch dialog opened.
@@ -117,6 +121,8 @@ impl NativeEventLoop {
         };
         let gba_debugger_controller =
             GbaDebuggerController::new(app_context.borrow().config().frontend.debugger_enabled);
+        let snes_debugger_controller =
+            SnesDebuggerController::new(app_context.borrow().config().frontend.debugger_enabled);
         let frame_runner = NativeFrameRunner::new();
 
         let (gamepad, gamepad_init_failed) = if gamepads_enabled {
@@ -153,6 +159,7 @@ impl NativeEventLoop {
             debugger_controller,
             gb_debugger_controller,
             gba_debugger_controller,
+            snes_debugger_controller,
             frame_runner,
             paused_before_debugger: false,
             run_to_wait: None,
@@ -209,6 +216,7 @@ impl NativeEventLoop {
             nes: &self.debugger_controller,
             gb: &self.gb_debugger_controller,
             gba: &self.gba_debugger_controller,
+            snes: &self.snes_debugger_controller,
         }
     }
 
@@ -222,7 +230,7 @@ impl NativeEventLoop {
             .debugger_open(&self.console, &self.debugger_controllers())
     }
 
-    /// Write the NES and GBA debuggers' `.debug` files beside the game.
+    /// Write the NES, GBA and SNES debuggers' `.debug` files beside the game.
     fn save_debug_files(&self) {
         if let Some(nes) = self.console.as_nes() {
             let watches = self
@@ -240,6 +248,15 @@ impl NativeEventLoop {
                 .map(|gl| gl.gba_watches())
                 .unwrap_or_default();
             self.gba_debugger_controller.save_debug_state(gba, &watches);
+        }
+        if let Some(snes) = self.console.as_snes() {
+            let watches = self
+                .gl_wrapper
+                .as_ref()
+                .map(|gl| gl.snes_watches())
+                .unwrap_or_default();
+            self.snes_debugger_controller
+                .save_debug_state(snes, &watches);
         }
     }
 
@@ -271,9 +288,12 @@ impl NativeEventLoop {
         self.frame_runner.run_frame(
             &mut self.console,
             &self.tracing,
-            &mut self.debugger_controller,
-            &mut self.gb_debugger_controller,
-            &mut self.gba_debugger_controller,
+            DebuggerControllersMut {
+                nes: &mut self.debugger_controller,
+                gb: &mut self.gb_debugger_controller,
+                gba: &mut self.gba_debugger_controller,
+                snes: &mut self.snes_debugger_controller,
+            },
             &audio_cell,
         );
         self.audio = audio_cell.into_inner();
@@ -688,6 +708,12 @@ impl ApplicationHandler for NativeEventLoop {
                             gl.set_gba_watches(watches);
                         }
                     }
+                    if let Some(snes) = self.console.as_snes() {
+                        let watches = self.snes_debugger_controller.load_debug_state(snes);
+                        if let Some(ref mut gl) = self.gl_wrapper {
+                            gl.set_snes_watches(watches);
+                        }
+                    }
                     self.initialized = true;
                 }
             }
@@ -841,6 +867,14 @@ impl ApplicationHandler for NativeEventLoop {
                                         ..Default::default()
                                     },
                                 );
+                            } else if let Some(snes) = self.console.as_snes_mut() {
+                                self.snes_debugger_controller.apply_ui_action(
+                                    snes,
+                                    SnesDebuggerUiAction {
+                                        continue_run: true,
+                                        ..Default::default()
+                                    },
+                                );
                             }
                             self.sync_from_controller();
                         }
@@ -853,6 +887,8 @@ impl ApplicationHandler for NativeEventLoop {
                                 );
                             } else if let Some(gba) = self.console.as_gba() {
                                 self.gba_debugger_controller.toggle_debugger(gba);
+                            } else if let Some(snes) = self.console.as_snes() {
+                                self.snes_debugger_controller.toggle_debugger(snes);
                             }
                             self.sync_from_controller();
                         }
@@ -865,6 +901,8 @@ impl ApplicationHandler for NativeEventLoop {
                                 gb.step_over_with_controller(&mut self.gb_debugger_controller);
                             } else if let Some(gba) = self.console.as_gba_mut() {
                                 self.gba_debugger_controller.step_over(gba);
+                            } else if let Some(snes) = self.console.as_snes_mut() {
+                                self.snes_debugger_controller.step_over(snes);
                             }
                             self.sync_from_controller();
                         }
@@ -876,6 +914,8 @@ impl ApplicationHandler for NativeEventLoop {
                                 gb.step_into_with_controller(&mut self.gb_debugger_controller);
                             } else if let Some(gba) = self.console.as_gba_mut() {
                                 self.gba_debugger_controller.step_into(gba);
+                            } else if let Some(snes) = self.console.as_snes_mut() {
+                                self.snes_debugger_controller.step_into(snes);
                             }
                             self.sync_from_controller();
                         }
@@ -1112,6 +1152,15 @@ impl ApplicationHandler for NativeEventLoop {
                         {
                             gl.set_gba_ppu_viewer_snapshot(GbaPpuViewerSnapshot::capture(gba));
                         }
+                    } else if let Some(snes) = self.console.as_snes() {
+                        gl.update_snes_breakpoints(self.snes_debugger_controller.breakpoints());
+                        if self.state.debugger_open
+                            && let Some(snapshot) = gl
+                                .snes_debugger_view()
+                                .snapshot(snes, self.snes_debugger_controller.trace())
+                        {
+                            gl.set_snes_debugger_snapshot(snapshot);
+                        }
                     }
                     let now = Instant::now();
                     gl.set_run_to_wait(
@@ -1147,7 +1196,7 @@ impl ApplicationHandler for NativeEventLoop {
                 if let Some(nes) = self.console.as_nes_mut() {
                     self.debugger_controller.apply_ui_action(nes, action);
                 }
-                // What a GB or GBA window asked for: a run-to begins a wait, any other command
+                // What a GB, GBA or SNES window asked for: a run-to begins a wait, any other command
                 // (a step, Continue, Run to next scanline) ends one.
                 let mut begun = None;
                 let mut other_command = false;
@@ -1172,6 +1221,17 @@ impl ApplicationHandler for NativeEventLoop {
                         || gba_action.run_to_next_scanline;
                     self.gba_debugger_controller
                         .apply_ui_action(gba, gba_action);
+                } else if let Some(snes) = self.console.as_snes_mut()
+                    && let Some(ref mut gl) = self.gl_wrapper
+                {
+                    let snes_action = gl.take_snes_debugger_action();
+                    begun = crate::snes::debugging::ui::run_to_event(&snes_action);
+                    other_command = snes_action.step_over
+                        || snes_action.step_into
+                        || snes_action.continue_run
+                        || snes_action.run_to_next_scanline;
+                    self.snes_debugger_controller
+                        .apply_ui_action(snes, snes_action);
                 }
                 self.sync_from_controller();
                 self.run_to_wait = next_wait(

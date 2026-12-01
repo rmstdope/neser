@@ -805,6 +805,54 @@ impl SnesSystemBus {
         open_bus
     }
 
+    /// The PPU, read-only, for the debugger.
+    pub(crate) fn ppu_for_debugger(&self) -> std::cell::Ref<'_, Ppu> {
+        self.ppu.borrow()
+    }
+
+    /// The debugger's read: the byte at `addr`, or `None` where the memory map has nothing or
+    /// where reading would change the machine (`$4210`/`$4211` acknowledge, `$2180` advances,
+    /// PPU and joypad-serial reads latch). The CPU I/O registers that read without side
+    /// effects are shown. A cartridge with a coprocessor is read through
+    /// [`SnesBus::read_for_debugger`], since coprocessors are not mapped here.
+    pub(crate) fn debug_peek(&self, addr: u32) -> Option<u8> {
+        let addr = addr & 0xFF_FFFF;
+        if let Some(index) = Self::decode_wram_index(addr) {
+            return Some(self.wram[index]);
+        }
+        if let Some(offset @ 0x2000..=0x5FFF) = Self::decode_system_offset(addr) {
+            return match offset {
+                0x420C | 0x420D | 0x4214..=0x421F | 0x4300..=0x437F => self.read_mmio(addr),
+                _ => None,
+            };
+        }
+        let coprocessor = self.cx4.is_some()
+            || self.obc1
+            || self.gsu.is_some()
+            || self.sdd1.is_some()
+            || self.dsp.is_some()
+            || self.sa1_memory_control.is_some();
+        if coprocessor {
+            return Some(self.read_for_debugger_impl(addr));
+        }
+        if let Some(index) = self.decode_rom_index(addr) {
+            return self.rom.get(index).copied();
+        }
+        let index = self.decode_sram_index(addr)?;
+        let sram = self.sram.borrow();
+        (!sram.is_empty()).then(|| sram[index % sram.len()])
+    }
+
+    /// The first CPU address that reaches save RAM byte 0, or `None` without save RAM.
+    pub(crate) fn sram_cpu_address(&self) -> Option<u32> {
+        if self.sram.borrow().is_empty() {
+            return None;
+        }
+        (0x00..=0xFFu32)
+            .flat_map(|bank| [bank << 16, (bank << 16) | 0x6000])
+            .find(|&addr| self.decode_sram_index(addr) == Some(0))
+    }
+
     fn read_for_debugger_impl(&self, addr: u32) -> u8 {
         if let Some(byte) = self.sa1_snes_vector_override_byte(addr) {
             return byte;
