@@ -5,7 +5,8 @@
  */
 
 /** The event a Run to button waits for. */
-export type RunToEvent = "frame" | "vblank" | "stat" | "hblank" | "timer";
+/** `irq` is the SNES H/V timer interrupt; `scanline` is the SNES panel's Run to next scanline. */
+export type RunToEvent = "frame" | "scanline" | "vblank" | "stat" | "hblank" | "timer" | "irq";
 
 /** How long a Run to may take before the card shows, so a quick one never flashes it. */
 export const RUN_TO_CARD_DELAY_MS = 500;
@@ -19,10 +20,12 @@ export interface RunToWaitWords {
 
 const EVENTS: Record<RunToEvent, [name: string, until: string]> = {
     frame: ["next frame", "the next frame"],
+    scanline: ["next scanline", "the next scanline"],
     vblank: ["VBlank", "the next VBlank event"],
     stat: ["STAT", "the next STAT event"],
     hblank: ["HBlank", "the next HBlank event"],
     timer: ["Timer", "the next Timer event"],
+    irq: ["IRQ", "the next IRQ event"],
 };
 
 export function runToWaitWords(event: RunToEvent, paused: boolean): RunToWaitWords {
@@ -37,7 +40,7 @@ export function runToWaitWords(event: RunToEvent, paused: boolean): RunToWaitWor
     };
 }
 
-/** Everything below the button rows, on the GB and GBA panels alike. */
+/** Everything below the button rows, on the GB, GBA and SNES panels alike. */
 const BELOW = ".gb-dbg-below, .gba-dbg-below";
 const WAITING = "dbg-waiting";
 const CARD = "dbg-wait-card";

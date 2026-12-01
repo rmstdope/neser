@@ -3,6 +3,7 @@ use crate::platform::emulator::Emulator;
 use crate::snes::console::Snes;
 use crate::snes::dsp::{self, DspChip, ImageProblem};
 use crate::snes::input::InputPorts;
+use crate::wasm_snes_debugger::{RunToButton, SnesWebDebugger};
 use crate::web_console::{WebConsole, opaque_black_rgba, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -48,6 +49,8 @@ pub struct WasmSnes {
     web: WebConsole<Snes>,
     /// Carries the fractions of SNES Mouse movement between pointer events; fresh per game.
     mouse_motion: crate::snes::input::mouse_motion::MouseMotionScale,
+    /// The debugger of the game loaded; a new game starts with a closed one.
+    debugger: SnesWebDebugger,
 }
 
 web_console_bindings!(WasmSnes);
@@ -135,7 +138,18 @@ impl WasmSnes {
             // deflated, as the GBA's do (nr-ughd.2).
             web: WebConsole::new(Snes::new(app_context)).pack_checkpoint_states(),
             mouse_motion: crate::snes::input::mouse_motion::MouseMotionScale::default(),
+            debugger: SnesWebDebugger::default(),
         }
+    }
+
+    /// Runs one frame through the debugger, which stops it at a breakpoint;
+    /// a paused game is neither run nor replayed nor recorded.
+    fn run_until_frame_ready(&mut self) {
+        if self.debugger.is_paused() {
+            return;
+        }
+        let debugger = &mut self.debugger;
+        self.web.run_frame_with(|snes| debugger.run_frame(snes));
     }
 
     /// Supplies the firmware of the chip `chip` (a key such as `"dsp2"`) for the next game
@@ -181,6 +195,7 @@ impl WasmSnes {
         self.web
             .load_rom(rom, rom_name)
             .map_err(|err| JsValue::from_str(&err))?;
+        self.debugger = SnesWebDebugger::default();
         web_sys::console::log_1(&JsValue::from_str("SNES ROM loaded successfully"));
         Ok(())
     }
@@ -194,7 +209,7 @@ impl WasmSnes {
         if !self.web.rom_loaded() {
             return opaque_black_rgba(Snes::SCREEN_WIDTH, Snes::SCREEN_HEIGHT);
         }
-        self.web.run_until_frame_ready();
+        self.run_until_frame_ready();
         let screen_width = self.web.core().screen_width();
         let screen_height = self.web.core().screen_height();
         let rgb = self.web.core().screen_snapshot();
@@ -397,6 +412,123 @@ impl WasmSnes {
     #[wasm_bindgen]
     pub fn is_multitap_on_port(&self, port: u8) -> bool {
         self.port_hosts(port, InputPorts::is_multitap_on_port)
+    }
+
+    // ── The debugger panel (nr-hhfy.3) ─────────────────────────────────
+
+    #[wasm_bindgen]
+    pub fn is_debugger_open(&self) -> bool {
+        self.debugger.is_open()
+    }
+
+    /// F5 or the bug button: pause and open the debugger.
+    #[wasm_bindgen]
+    pub fn debugger_open(&mut self) {
+        self.debugger.open(self.web.core());
+    }
+
+    /// Continue: close the debugger and run on.
+    #[wasm_bindgen]
+    pub fn debugger_continue(&mut self) {
+        self.debugger.continue_run(self.web.core());
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_step_into(&mut self) {
+        self.debugger.step_into(self.web.core_mut());
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_step_over(&mut self) {
+        self.debugger.step_over(self.web.core_mut());
+    }
+
+    /// A run-to button by its place in the lower row: 0 next frame, 1 next
+    /// scanline, 2 VBlank, 3 HBlank, 4 IRQ.
+    #[wasm_bindgen]
+    pub fn debugger_run_to(&mut self, button: u8) {
+        if let Some(button) = RunToButton::from_index(button) {
+            self.debugger.run_to(self.web.core_mut(), button);
+        }
+    }
+
+    /// Whether the game stopped since the last call (a breakpoint, or the end
+    /// of a step over or run-to): the page opens or redraws the panel.
+    #[wasm_bindgen]
+    pub fn debugger_take_stop(&mut self) -> bool {
+        self.debugger.take_stop()
+    }
+
+    /// Everything the panel shows, as JSON in the desktop's words; `null`
+    /// with no game.
+    #[wasm_bindgen]
+    pub fn debugger_snapshot_json(&self) -> String {
+        self.debugger.snapshot_json(self.web.core())
+    }
+
+    /// Add a breakpoint of the picker's kind (0 PC, 1 Cycle, 2 Write,
+    /// 3 Frame); false when the value is not one.
+    #[wasm_bindgen]
+    pub fn debugger_add_breakpoint(&mut self, kind: usize, value: &str) -> bool {
+        self.debugger.add_breakpoint(kind, value)
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_remove_breakpoint(&mut self, index: usize) {
+        self.debugger.remove_breakpoint(index);
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_set_breakpoint_enabled(&mut self, index: usize, enabled: bool) {
+        self.debugger.set_breakpoint_enabled(index, enabled);
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_memory_go(&mut self, address: &str) -> bool {
+        self.debugger.memory_go(address)
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_memory_nudge(&mut self, delta: i32) {
+        self.debugger.memory_nudge(delta);
+    }
+
+    /// Pick a Memory region: 0 WRAM, 1 Cartridge, 2 Save RAM, 3 I/O.
+    #[wasm_bindgen]
+    pub fn debugger_memory_pick_region(&mut self, index: usize) {
+        self.debugger.memory_pick_region(index, self.web.core());
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_watch_add(&mut self, address: &str, bits: u8) -> bool {
+        self.debugger.watch_add(address, bits)
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_watch_update(&mut self, index: usize, address: &str) -> bool {
+        self.debugger.watch_update(index, address)
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_watch_set_size(&mut self, index: usize, bits: u8) {
+        self.debugger.watch_set_size(index, bits);
+    }
+
+    #[wasm_bindgen]
+    pub fn debugger_watch_remove(&mut self, index: usize) {
+        self.debugger.watch_remove(index);
+    }
+
+    /// The breakpoints and watches to keep for this game; empty when none.
+    #[wasm_bindgen]
+    pub fn debugger_saved_text(&self) -> String {
+        self.debugger.saved_text()
+    }
+
+    /// Bring back the breakpoints and watches kept for this game.
+    #[wasm_bindgen]
+    pub fn debugger_restore_text(&mut self, text: &str) {
+        self.debugger.restore_text(text);
     }
 }
 

@@ -2916,3 +2916,72 @@ fn wasm_gb_ppu_viewer_gives_pictures_of_their_sizes_and_info() {
     assert_eq!(gb.debugger_ppu_map_rgba(1).len(), 256 * 256 * 4);
     assert_eq!(gb.debugger_ppu_sprite_rgba(39).len(), 8 * 8 * 4);
 }
+
+// ── WasmSnes debugger (nr-hhfy.3) ────────────────────────────────────────────
+
+fn snes_debugger_snapshot(snes: &mut WasmSnes) -> serde_json::Value {
+    serde_json::from_str(&snes.debugger_snapshot_json()).expect("valid JSON")
+}
+
+#[wasm_bindgen_test]
+fn snes_debugger_opens_steps_holds_the_game_and_closes_on_a_new_game() {
+    let mut snes = WasmSnes::new();
+    assert_eq!(
+        snes.debugger_snapshot_json(),
+        "null",
+        "no game, nothing to show"
+    );
+    snes.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();
+    assert!(!snes.is_debugger_open());
+    snes.debugger_open();
+    assert!(snes.is_debugger_open());
+
+    let s = snes_debugger_snapshot(&mut snes);
+    assert_eq!(s["register_lines"].as_array().unwrap().len(), 10);
+    assert_eq!(s["register_lines"][2], "PC: 008000 (PB 00)");
+    assert_eq!(s["trace"], serde_json::json!([]));
+
+    snes.debugger_step_into();
+    let s = snes_debugger_snapshot(&mut snes);
+    assert_eq!(s["trace"], serde_json::json!(["008000: EA        nop"]));
+    assert_eq!(s["register_lines"][2], "PC: 008001 (PB 00)");
+
+    let _ = snes.render_frame_rgba();
+    assert_eq!(
+        snes_debugger_snapshot(&mut snes)["register_lines"][2],
+        "PC: 008001 (PB 00)",
+        "a held game does not run"
+    );
+    assert!(!snes.debugger_take_stop());
+
+    snes.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();
+    assert!(
+        !snes.is_debugger_open(),
+        "a new game starts with the debugger closed"
+    );
+}
+
+#[wasm_bindgen_test]
+fn snes_debugger_stops_at_a_breakpoint_and_keeps_its_text() {
+    let mut snes = WasmSnes::new();
+    snes.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();
+    assert!(snes.debugger_add_breakpoint(0, "008001"));
+    assert!(snes.debugger_watch_add("7E0010", 16));
+    let _ = snes.render_frame_rgba();
+    assert!(snes.debugger_take_stop());
+    assert!(snes.is_debugger_open());
+    assert_eq!(snes_debugger_snapshot(&mut snes)["hit"], "PC=008001");
+
+    let text = snes.debugger_saved_text();
+    let mut again = WasmSnes::new();
+    again.load_rom(&minimal_snes_rom(), "test.sfc").unwrap();
+    again.debugger_restore_text(&text);
+    let s = snes_debugger_snapshot(&mut again);
+    assert_eq!(s["breakpoints"][0]["label"], "PC=008001");
+    assert_eq!(s["watches"][0]["address"], "7E0010");
+    again.debugger_memory_pick_region(3);
+    assert_eq!(
+        snes_debugger_snapshot(&mut again)["memory"]["base"],
+        "002100"
+    );
+}

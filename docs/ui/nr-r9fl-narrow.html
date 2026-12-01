@@ -1,0 +1,151 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Below about 430 px, even the dots leave the name no room. What then? · The game&#39;s name in a top bar just over 480 px wide</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.w { font: 13px system-ui, sans-serif; color: #dbe4ef; background:#0b111b; padding:16px; border-radius:10px; }
+.cap { color:#7d8fa6; font-size:12px; margin:14px 0 6px; }
+.bar { display:flex; align-items:center; gap:8px; height:52px; padding:0 12px; background:#0d1520; border:1px solid #233144; border-radius:8px; box-sizing:border-box; overflow:hidden; }
+.bar.t { gap:4px; padding:0 8px; }
+.mk { flex:none; width:28px; height:28px; border-radius:7px; background:#2a3b52; display:grid; place-items:center; font-weight:700; }
+.bd { flex:none; padding:3px 7px; border-radius:6px; font-size:10px; font-weight:600; letter-spacing:.1em; color:#06101c; }
+.nes { background:#f0a9a0 } .snes { background:#d9b2e8 }
+.nm { flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:500; padding-left:10px; }
+.ic { flex:none; width:36px; height:36px; border:1px solid #2c3d54; border-radius:8px; display:grid; place-items:center; font-size:14px; color:#9fb0c4; box-sizing:border-box; }
+.chip { flex:none; height:36px; padding:0 10px; border:1px solid #2c3d54; border-radius:8px; display:flex; align-items:center; gap:6px; white-space:nowrap; box-sizing:border-box; }
+.red { color:#ff6b6b } .grn { color:#6fd39a }
+.tip { display:inline-block; margin-top:6px; background:#1d2a3b; border:1px solid #2c3d54; border-radius:6px; padding:4px 8px; font-size:12px; }
+.ruler { display:flex; justify-content:space-between; color:#7d8fa6; font-size:11px; margin-top:4px; }
+.frame { width:400px; flex:none; } .w { overflow-x:auto; }
+.hl { outline:2px dashed #ffcf5a; outline-offset:2px; border-radius:4px; }
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">The game&#39;s name in a top bar just over 480 px wide</div>
+<h1 class="ux-heading">Below about 430 px, even the dots leave the name no room. What then?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="false" tabindex="-1">A — Name goes cleanly</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="true" tabindex="0">B — Logo makes way first<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A — Name goes cleanly</h2>
+<p class="ux-cost">From about 430 px down, players see only the badge; the name is a hover away.</p>
+</div>
+<div class="ux-draw">
+<div class="w">
+<div class="cap">About 400 px wide, Debugger on, recording, playing together. When fewer than four letters of the name would fit, the name goes completely instead of showing "..".</div>
+<div class="frame"><div class="bar t">
+  <div class="mk">N</div><span class="bd nes hl">NES</span><span style="flex:1"></span>
+  <div class="ic">🐞</div><div class="ic grn">●</div><div class="ic red">●</div><div class="ic">▤</div><div class="ic">⚙</div><div class="ic">?</div>
+</div><div class="ruler"><span>0</span><span>400 px</span></div></div>
+<div class="cap">Hovering or focusing the badge shows the full name:</div>
+<span class="tip">Super Mario Bros. 3</span>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B">
+<div class="ux-intro">
+<h2 class="ux-name">B — Logo makes way first<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">The N mark leaves the bar below about 430 px whenever a game is running.</p>
+<p class="ux-why">Recommended: The name is what tells players where they are; the logo adds nothing then, so the name stays on screen down to about 400 px.</p>
+</div>
+<div class="ux-draw">
+<div class="w">
+<div class="cap">About 400 px wide, game running, Debugger on, recording, playing together. Below about 430 px the N mark leaves while a game runs, and the name takes its room.</div>
+<div class="frame"><div class="bar t">
+  <span class="bd nes">NES</span><span class="nm hl">Super Mario Bros. 3</span>
+  <div class="ic">🐞</div><div class="ic grn">●</div><div class="ic red">●</div><div class="ic">▤</div><div class="ic">⚙</div><div class="ic">?</div>
+</div><div class="ruler"><span>0</span><span>400 px</span></div></div>
+<div class="cap">Narrower still, about 380 px, with fewer than four letters left, the name goes completely; the badge's hint shows it:</div>
+<div class="frame" style="width:380px"><div class="bar t">
+  <span class="bd nes hl">NES</span><span style="flex:1"></span>
+  <div class="ic">🐞</div><div class="ic grn">●</div><div class="ic red">●</div><div class="ic">▤</div><div class="ic">⚙</div><div class="ic">?</div>
+</div></div>
+<span class="tip">Super Mario Bros. 3</span>
+<div class="cap">No game running (library showing): the N mark is there as today.</div>
+<div class="frame"><div class="bar t">
+  <div class="mk">N</div><span style="flex:1"></span>
+  <div class="ic" style="opacity:.4">●</div><div class="ic">▤</div><div class="ic">⚙</div><div class="ic">?</div>
+</div></div>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
