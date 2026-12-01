@@ -7,6 +7,7 @@ pub mod input;
 pub mod persist;
 pub mod snapshot;
 pub mod spc_disasm;
+pub mod spc_snapshot;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod trace;
