@@ -669,10 +669,14 @@ test.describe("The top bar in a narrow window", () => {
     async function runWidestBar(page: Page, width: number, name = NAME) {
         await runGameWithDebugger(page, width);
         await startRecording(page);
+        await page.waitForFunction(() => document.getElementById("fps-counter")!.style.display === "");
+        // Paused, the counter keeps its numbers and the emulation leaves the machine free to redraw.
+        // Pausing redraws the title, so the stand-in chip, badge and name come after it.
+        await page.locator("#pause").click();
+        await expect(page.locator("#emulation-controls")).toHaveAttribute("data-emulation-state", "paused");
         await fakeRelayedChip(page);
         await page.locator("#game-system").evaluate((el) => (el.textContent = "SNES"));
         await setName(page, name);
-        await page.waitForFunction(() => document.getElementById("fps-counter")!.style.display === "");
     }
 
     async function setName(page: Page, name: string) {
@@ -726,8 +730,6 @@ test.describe("The top bar in a narrow window", () => {
 
     test("Given the widest bar, when the window narrows from wide to narrow, then the name always shows four letters or is gone, and no counter shows without it", async ({ page }) => {
         await runWidestBar(page, 1100, LONG_NAME);
-        // Paused, the emulation leaves the machine free to redraw the bar at each width.
-        await page.locator("#pause").click();
         // Either side of each of the bar's switches, and steps between and around them.
         for (const width of [1100, 1001, 1000, 900, 801, 800, 761, 760, 700, 640, 620, 600, 570, 560, 559, 520, 480, 450, 430, 429, 410, 390, 380, 370, 360, 340]) {
             await page.setViewportSize({ width, height: 700 });
