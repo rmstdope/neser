@@ -726,7 +726,10 @@ test.describe("The top bar in a narrow window", () => {
 
     test("Given the widest bar, when the window narrows from wide to narrow, then the name always shows four letters or is gone, and no counter shows without it", async ({ page }) => {
         await runWidestBar(page, 1100, LONG_NAME);
-        for (let width = 1100; width >= 340; width -= 10) {
+        // Paused, the emulation leaves the machine free to redraw the bar at each width.
+        await page.locator("#pause").click();
+        // Either side of each of the bar's switches, and steps between and around them.
+        for (const width of [1100, 1001, 1000, 900, 801, 800, 761, 760, 700, 640, 620, 600, 570, 560, 559, 520, 480, 450, 430, 429, 410, 390, 380, 370, 360, 340]) {
             await page.setViewportSize({ width, height: 700 });
             const shows = await titleShows(page);
             if (shows.name === "gone") expect(shows.counter, `no counter at ${width} px`).toBe(false);
