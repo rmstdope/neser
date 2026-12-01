@@ -43,3 +43,15 @@ It should also route all of them through one boundary judgement. `produce-bead` 
 **Prevent by.** `src/snes/debugging/panels.rs` now subtracts `Frame::group(..).total_margin()` and the row's item spacing. `spc_ui::tests::the_window_opens_on_screen_and_stays_put` asserts the rect is unchanged between frames. A new resizable debugger window should get the same settle test.
 
 **Seen before.** None found.
+
+## A fix on main met the branch as one textual conflict, but also needed new behaviour
+
+**What happened.** `ship` sent PR #3525 back for conflicts. The last of them was with nr-famo, which added `SnesDebuggerController::game_reset`. Resolving the text and the changed signature was not enough: a console reset left the APU's debugger stops armed, so an SPC700 held at a breakpoint stayed held in the restarted game, and the pause after the reset reported the old breakpoint again. Resolved by Cyclops, who added a test for it.
+
+**Why.** nr-famo was written without the SPC700 debugger, and this branch without a reset path in the debugger. Neither side's tests combined the two.
+
+**Cost.** One more return from shipping and a rerun of the full gate.
+
+**Prevent by.** `SnesApu::reset` now disarms the debugger's stops, and `controller::tests::game_reset_releases_a_held_spc700_and_drops_its_breakpoint_hit` pins it. When a merge brings in a new way for the machine to change under a stop (reset, state load), a branch that holds state for a stopped processor should add a test of the two together.
+
+**Seen before.** None found.
