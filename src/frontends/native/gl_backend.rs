@@ -22,6 +22,8 @@ use crate::platform::debugging::log_info;
 use crate::platform::debugging::run_to_wait::{WaitCard, WaitCardWords};
 use crate::platform::emulator::{Console, PpuViewerSnapshotKind, SystemType};
 use crate::snes::debugging::controller::SnesDebuggerUiAction;
+use crate::snes::debugging::ppu_viewer::{SnesPpuViewerSnapshot, SnesPpuViewerState};
+use crate::snes::debugging::ppu_viewer_ui::{self as snes_ppu_viewer_ui, SnesPpuViewerTextures};
 use crate::snes::debugging::snapshot::{SnesDebuggerSnapshot, SnesDebuggerViewState};
 use crate::snes::debugging::ui::{self as snes_debugger_ui, SnesDebuggerUiState};
 use std::ffi::c_void;
@@ -138,6 +140,11 @@ pub struct GlBackend {
     gba_ppu_viewer_textures: GbaPpuViewerTextures,
     /// Taken by the event loop before each render while the viewer is open.
     gba_ppu_viewer_snapshot: Option<GbaPpuViewerSnapshot>,
+    /// The SNES PPU Viewer's choices, kept until the app closes.
+    snes_ppu_viewer_state: SnesPpuViewerState,
+    snes_ppu_viewer_textures: SnesPpuViewerTextures,
+    /// The video state the SNES PPU Viewer draws this frame.
+    snes_ppu_viewer_snapshot: Option<SnesPpuViewerSnapshot>,
     // GB PPU viewer textures
     gb_ppu_viewer_tiles_texture: gl::types::GLuint,
     gb_ppu_viewer_tiles_texture_id: egui::TextureId,
@@ -681,6 +688,9 @@ impl GlBackend {
             gba_ppu_viewer_state: GbaPpuViewerState::default(),
             gba_ppu_viewer_textures: GbaPpuViewerTextures::default(),
             gba_ppu_viewer_snapshot: None,
+            snes_ppu_viewer_state: SnesPpuViewerState::default(),
+            snes_ppu_viewer_textures: SnesPpuViewerTextures::default(),
+            snes_ppu_viewer_snapshot: None,
             // GB PPU viewer textures
             gb_ppu_viewer_tiles_texture,
             gb_ppu_viewer_tiles_texture_id,
@@ -771,6 +781,20 @@ impl GlBackend {
 
     pub fn set_gba_ppu_viewer_snapshot(&mut self, snapshot: GbaPpuViewerSnapshot) {
         self.gba_ppu_viewer_snapshot = Some(snapshot);
+    }
+
+    /// Whether the SNES PPU Viewer is open (shown while the debugger is).
+    pub fn is_snes_ppu_viewer_visible(&self) -> bool {
+        self.snes_ppu_viewer_state.is_visible()
+    }
+
+    /// Whether the SNES PPU Viewer shows its Screen tab, so the screens must be composed.
+    pub fn snes_ppu_viewer_wants_screens(&self) -> bool {
+        self.snes_ppu_viewer_state.wants_screens()
+    }
+
+    pub fn set_snes_ppu_viewer_snapshot(&mut self, snapshot: SnesPpuViewerSnapshot) {
+        self.snes_ppu_viewer_snapshot = Some(snapshot);
     }
 
     pub fn gba_watches(&self) -> Vec<Watch> {
@@ -1014,6 +1038,7 @@ impl GlBackend {
             _ => None,
         };
         let gba_ppu_viewer_snapshot = self.gba_ppu_viewer_snapshot.take().filter(|_| window_up);
+        let snes_ppu_viewer_snapshot = self.snes_ppu_viewer_snapshot.take().filter(|_| window_up);
         let cropped_w = self.tex_w;
         let cropped_h = self.tex_h;
 
@@ -1067,6 +1092,8 @@ impl GlBackend {
         let mut snes_debugger_action = None;
         let gba_ppu_viewer_state = &mut self.gba_ppu_viewer_state;
         let gba_ppu_viewer_textures = &mut self.gba_ppu_viewer_textures;
+        let snes_ppu_viewer_state = &mut self.snes_ppu_viewer_state;
+        let snes_ppu_viewer_textures = &mut self.snes_ppu_viewer_textures;
         let egui_paint_data =
             self.egui_renderer
                 .run(egui_frame_input, &mut self.egui_input, |ui| {
@@ -1123,6 +1150,8 @@ impl GlBackend {
                             Some("GB PPU Viewer")
                         } else if gba_ppu_viewer_snapshot.is_some() {
                             Some(crate::gba::debugging::ppu_viewer_ui::WINDOW_TITLE)
+                        } else if snes_ppu_viewer_snapshot.is_some() {
+                            Some(snes_ppu_viewer_ui::WINDOW_TITLE)
                         } else {
                             None
                         };
@@ -1174,6 +1203,14 @@ impl GlBackend {
                             snapshot,
                             gba_ppu_viewer_state,
                             gba_ppu_viewer_textures,
+                        );
+                    }
+                    if let Some(snapshot) = snes_ppu_viewer_snapshot.as_ref() {
+                        snes_ppu_viewer_ui::render(
+                            ui,
+                            snapshot,
+                            snes_ppu_viewer_state,
+                            snes_ppu_viewer_textures,
                         );
                     }
                 });
@@ -1264,6 +1301,9 @@ impl GlBackend {
         }
 
         if let Some(snes_action) = snes_debugger_action {
+            if snes_action.toggle_ppu_viewer {
+                self.snes_ppu_viewer_state.toggle();
+            }
             if snes_action.increase_opacity {
                 self.snes_debugger_alpha = (self.snes_debugger_alpha + 0.1).min(1.0);
             }
