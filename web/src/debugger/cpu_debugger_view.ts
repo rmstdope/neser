@@ -133,6 +133,11 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
      */
     protected abstract html(snap: Snap, ppuViewer: string | null): string;
 
+    /** For an event the game itself can rule out (the SNES's `irq`): whether it has, asked again as the card is drawn. */
+    protected runToRuledOut(_event: RunToEvent): (() => boolean) | null {
+        return null;
+    }
+
     /** A console's own controls. */
     protected wireExtra(_wiring: Wiring): void {}
 
@@ -181,7 +186,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         this.core.debugger_run_to(index);
         const event = this.runToEvents[index] ?? null;
         if (event === null) this.runToWait?.end();
-        else this.runToWait?.start(event);
+        else this.runToWait?.start(event, this.runToRuledOut(event));
         if (held) this.render();
     }
 

@@ -18,7 +18,7 @@ describe("runToWaitWords", () => {
             ["scanline", "Running to next scanline…", "The game runs on until the next scanline or a breakpoint."],
         ];
         for (const [event, title, first] of cases) {
-            expect(runToWaitWords(event, false)).toEqual({ tag: null, title, lines: [first, LAST_LINE] });
+            expect(runToWaitWords(event, false)).toEqual({ tag: null, title, lines: [first, LAST_LINE], amberFirst: false });
         }
     });
 
@@ -27,11 +27,13 @@ describe("runToWaitWords", () => {
             tag: "Paused",
             title: "Running to Timer…",
             lines: ["The game is paused. When it resumes, it runs on until the next Timer event or a breakpoint.", LAST_LINE],
+            amberFirst: false,
         });
         expect(runToWaitWords("irq", true)).toEqual({
             tag: "Paused",
             title: "Running to IRQ…",
             lines: ["The game is paused. When it resumes, it runs on until the next IRQ event or a breakpoint.", LAST_LINE],
+            amberFirst: false,
         });
         expect(runToWaitWords("frame", true).lines[0]).toBe(
             "The game is paused. When it resumes, it runs on until the next frame or a breakpoint.",
@@ -131,6 +133,55 @@ describe("RunToWait", () => {
         expect(card()).toBeNull();
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
         expect(card()!.querySelector(".dbg-wait-title")!.textContent).toBe("Running to VBlank…");
+    });
+
+    const TIMER_OFF =
+        "The game has the H/V timer interrupt turned off ($4200), so there is no IRQ to stop at until it turns it on.";
+    const NORMAL = "The game runs on until the next IRQ event or a breakpoint.";
+    const first = () => card()!.querySelector("p")!;
+
+    it("says why while the timer interrupt is off, running and paused", () => {
+        wait.start("irq", () => true);
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        expect(first().textContent).toBe(TIMER_OFF);
+        expect(first().className).toBe("dbg-wait-why");
+        expect(card()!.querySelectorAll("p")[1].textContent).toBe("Pause (F5) stops it where it is.");
+        paused = true;
+        wait.decorate();
+        expect(card()!.querySelector(".dbg-wait-paused")!.textContent).toBe("Paused");
+        expect(first().textContent).toBe(TIMER_OFF);
+    });
+
+    it("follows the game turning the timer on and off", () => {
+        let off = true;
+        wait.start("irq", () => off);
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        off = false;
+        wait.refresh();
+        expect(first().textContent).toBe(NORMAL);
+        expect(first().className).toBe("");
+        off = true;
+        wait.refresh();
+        expect(first().textContent).toBe(TIMER_OFF);
+    });
+
+    it("leaves the card alone while the setting stays, so it is announced once", () => {
+        wait.start("irq", () => true);
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        const drawn = card();
+        wait.refresh();
+        expect(card()).toBe(drawn);
+    });
+
+    it("does not ask about the timer before the card shows, or after the wait", () => {
+        const off = vi.fn(() => true);
+        wait.start("irq", off);
+        wait.refresh();
+        expect(off).not.toHaveBeenCalled();
+        wait.end();
+        wait.refresh();
+        expect(card()).toBeNull();
+        expect(off).not.toHaveBeenCalled();
     });
 
     it("sits on the GBA panel too", () => {

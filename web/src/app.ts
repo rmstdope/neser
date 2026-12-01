@@ -3654,6 +3654,8 @@ function step(timestamp: number) {
                 // The held game does not run: this is the picture as it stopped.
                 frame = emulator!.kind === "gba" ? emulator!.inst.render_frame_rgb() : emulator!.inst.render_frame_rgba();
             }
+            // A Run to IRQ's card says whether the game has its timer interrupt turned off.
+            runToWait?.refresh();
         }
         const sourceFormat = frameTextureFormat();
         const wasmElapsedMs = performance.now() - wasmT0;

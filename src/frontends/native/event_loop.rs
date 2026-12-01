@@ -1225,10 +1225,13 @@ impl ApplicationHandler for NativeEventLoop {
                         }
                     }
                     let now = Instant::now();
-                    gl.set_run_to_wait(
-                        self.run_to_wait
-                            .map(|wait| wait.card(now, self.state.paused)),
-                    );
+                    gl.set_run_to_wait(self.run_to_wait.map(|wait| {
+                        let irq_timer_off = self
+                            .console
+                            .as_snes()
+                            .is_some_and(crate::snes::debugging::controller::irq_timer_off);
+                        wait.card(now, self.state.paused, irq_timer_off)
+                    }));
                     let crosshair =
                         mouse::zapper_crosshair(&self.console, self.state.last_zapper_position)
                             .or_else(|| {

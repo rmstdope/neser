@@ -55,6 +55,7 @@ impl Ppu {
             htime,
             vtime,
             timeup_flag,
+            timer_irq_matches: _, // the debugger's count: only its changes are read
             irq_line,
             hv_h_counter,
             hv_v_counter,

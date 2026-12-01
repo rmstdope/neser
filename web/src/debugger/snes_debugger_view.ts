@@ -12,15 +12,19 @@ import {
 } from "./snes_debugger_panel";
 import { buildSnesPpuViewerHtml, newSnesPpuViewerUi, type SnesPpuViewerUi } from "./snes_ppu_viewer";
 import { drawSnesPpuViewer, readSnesPpuInfo, type SnesPpuViewerCore } from "./snes_ppu_viewer_view";
-import type { RunToWait } from "./run_to_wait";
+import type { RunToEvent, RunToWait } from "./run_to_wait";
 
 /** What the panel asks of `WasmSnes`. */
-export type SnesDebuggerCore = SnesPpuViewerCore & CpuDebuggerCore;
+export type SnesDebuggerCore = SnesPpuViewerCore &
+    CpuDebuggerCore & {
+        /** Whether the game has the H/V timer interrupt turned off ($4200 bits 4–5). */
+        debugger_irq_timer_off(): boolean;
+    };
 
 export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSnapshot> {
     constructor(
         panel: HTMLElement,
-        core: SnesDebuggerCore,
+        private readonly snes: SnesDebuggerCore,
         romName: string,
         storage: PanelStorage,
         continueRun: () => void,
@@ -28,7 +32,7 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
         /** The PPU viewer's choices; the page keeps one for every SNES game until it reloads. */
         viewer: SnesPpuViewerUi = newSnesPpuViewerUi(),
     ) {
-        super(panel, core, storage, continueRun, runToWait, {
+        super(panel, snes, storage, continueRun, runToWait, {
             ui: newCpuPanelUi(readFoldOpen(storage, BREAKPOINTS_OPEN_STORAGE_KEY)),
             foldKey: BREAKPOINTS_OPEN_STORAGE_KEY,
             debugKey: snesDebugStorageKey(romName),
@@ -36,15 +40,19 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
             ppuViewer: {
                 ui: viewer,
                 read: () => {
-                    const info = readSnesPpuInfo(core, viewer);
+                    const info = readSnesPpuInfo(snes, viewer);
                     if (!info) return null;
                     return {
                         html: buildSnesPpuViewerHtml(info, viewer),
-                        draw: (drawn, redraw) => drawSnesPpuViewer(drawn, core, viewer, info, redraw),
+                        draw: (drawn, redraw) => drawSnesPpuViewer(drawn, snes, viewer, info, redraw),
                     };
                 },
             },
         });
+    }
+
+    protected override runToRuledOut(event: RunToEvent): (() => boolean) | null {
+        return event === "irq" ? () => this.snes.debugger_irq_timer_off() : null;
     }
 
     protected override html(snap: SnesDebuggerSnapshot, ppuViewer: string | null): string {

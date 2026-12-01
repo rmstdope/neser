@@ -43,6 +43,8 @@ pub struct SnesDebugProbe {
     pub in_hblank: bool,
     /// TIMEUP ($4211 bit 7), the H/V timer IRQ flag, read without acknowledging it.
     pub timeup: bool,
+    /// Timer matches so far, TIMEUP acknowledged between them or not.
+    pub timer_irq_matches: u64,
     /// Instructions executed since power-on (interrupt entries and waits do not count).
     pub instructions: u64,
 }
@@ -85,6 +87,7 @@ impl Snes {
             in_vblank: ppu.in_vblank(),
             in_hblank: ppu.in_hblank(),
             timeup: ppu.timeup_flag(),
+            timer_irq_matches: ppu.timer_irq_matches(),
             instructions: cpu.instructions_executed(),
         })
     }

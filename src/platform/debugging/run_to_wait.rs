@@ -29,7 +29,13 @@ pub struct WaitCardWords {
     pub paused_tag: Option<&'static str>,
     pub title: String,
     pub lines: [String; 2],
+    /// The first line says why the run cannot stop, and is drawn in amber.
+    pub amber_first: bool,
 }
+
+/// A Run to IRQ's first line while the game has the timer interrupt turned off.
+const IRQ_TIMER_OFF: &str = "The game has the H/V timer interrupt turned off ($4200), so there is \
+                             no IRQ to stop at until it turns it on.";
 
 /// The card's words for `event`, while the game runs or while it is paused.
 pub fn wait_card_words(event: RunToEvent, paused: bool) -> WaitCardWords {
@@ -50,6 +56,7 @@ pub fn wait_card_words(event: RunToEvent, paused: bool) -> WaitCardWords {
         paused_tag: paused.then_some("Paused"),
         title: format!("Running to {name}…"),
         lines: [first, "Continue (F5) lets it run freely.".to_string()],
+        amber_first: false,
     }
 }
 
@@ -69,10 +76,17 @@ impl RunToWait {
         self.event
     }
 
-    /// The card to show at `now`: none until half a second has passed.
-    pub fn card(&self, now: Instant, paused: bool) -> Option<WaitCardWords> {
-        (now.saturating_duration_since(self.since) >= CARD_DELAY)
-            .then(|| wait_card_words(self.event, paused))
+    /// The card to show at `now`: none until half a second has passed. While the
+    /// game has the timer interrupt turned off, a Run to IRQ says so instead.
+    pub fn card(&self, now: Instant, paused: bool, irq_timer_off: bool) -> Option<WaitCardWords> {
+        (now.saturating_duration_since(self.since) >= CARD_DELAY).then(|| {
+            let mut words = wait_card_words(self.event, paused);
+            if irq_timer_off && self.event == RunToEvent::Irq {
+                words.lines[0] = IRQ_TIMER_OFF.to_string();
+                words.amber_first = true;
+            }
+            words
+        })
     }
 }
 
@@ -145,7 +159,15 @@ pub fn draw_wait_card(ctx: &egui::Context, lower: egui::Rect, card: &WaitCard) {
     let lines: Vec<_> = words
         .lines
         .iter()
-        .map(|line| painter.layout(line.clone(), body.clone(), TEXT, wrap))
+        .enumerate()
+        .map(|(i, line)| {
+            let colour = if i == 0 && words.amber_first {
+                AMBER
+            } else {
+                TEXT
+            };
+            painter.layout(line.clone(), body.clone(), colour, wrap)
+        })
         .collect();
 
     let tag_height = tag.as_ref().map_or(0.0, |g| g.size().y + 4.0 + 2.0 * GAP);
@@ -195,6 +217,7 @@ pub(crate) mod tests {
     fn words(title: &str, first: &str, paused: bool) -> WaitCardWords {
         WaitCardWords {
             paused_tag: paused.then_some("Paused"),
+            amber_first: false,
             title: title.to_string(),
             lines: [
                 first.to_string(),
@@ -347,17 +370,84 @@ pub(crate) mod tests {
         );
     }
 
+    const TIMER_OFF: &str = "The game has the H/V timer interrupt turned off ($4200), so there is \
+                             no IRQ to stop at until it turns it on.";
+
+    #[test]
+    fn with_the_timer_off_a_run_to_irq_says_why_running_and_paused() {
+        let start = Instant::now();
+        let wait = RunToWait::begin(RunToEvent::Irq, start);
+        let later = start + CARD_DELAY;
+        for paused in [false, true] {
+            let mut expected = words("Running to IRQ…", TIMER_OFF, paused);
+            expected.amber_first = true;
+            assert_eq!(wait.card(later, paused, true), Some(expected));
+            // Turned on again, the card goes back to the usual words.
+            assert_eq!(
+                wait.card(later, paused, false),
+                Some(wait_card_words(RunToEvent::Irq, paused))
+            );
+        }
+    }
+
+    #[test]
+    fn the_timer_setting_changes_no_other_run_to() {
+        let start = Instant::now();
+        let wait = RunToWait::begin(RunToEvent::VBlank, start);
+        assert_eq!(
+            wait.card(start + CARD_DELAY, false, true),
+            Some(wait_card_words(RunToEvent::VBlank, false))
+        );
+    }
+
+    #[test]
+    fn the_timer_off_line_is_drawn_in_amber() {
+        let lower = egui::Rect::from_min_max(egui::pos2(10.0, 120.0), egui::pos2(1270.0, 890.0));
+        let first_line_colour = |irq_timer_off| {
+            let ctx = egui::Context::default();
+            let start = Instant::now();
+            let words = RunToWait::begin(RunToEvent::Irq, start)
+                .card(start + CARD_DELAY, false, irq_timer_off)
+                .expect("due");
+            let first = words.lines[0].clone();
+            let card = WaitCard {
+                words,
+                dim_also: Vec::new(),
+            };
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                draw_wait_card(ui.ctx(), lower, &card)
+            });
+            out.shapes
+                .iter()
+                .find_map(|c| match &c.shape {
+                    egui::epaint::Shape::Text(t) if t.galley.text() == first => {
+                        Some(t.galley.job.sections[0].format.color)
+                    }
+                    _ => None,
+                })
+                .expect("the first line is drawn")
+        };
+        assert_eq!(
+            first_line_colour(true),
+            egui::Color32::from_rgb(0xf5, 0xd4, 0x9a)
+        );
+        assert_ne!(first_line_colour(false), first_line_colour(true));
+    }
+
     #[test]
     fn the_card_waits_half_a_second() {
         let start = Instant::now();
         let wait = RunToWait::begin(RunToEvent::Stat, start);
-        assert_eq!(wait.card(start + Duration::from_millis(499), false), None);
         assert_eq!(
-            wait.card(start + CARD_DELAY, false),
+            wait.card(start + Duration::from_millis(499), false, false),
+            None
+        );
+        assert_eq!(
+            wait.card(start + CARD_DELAY, false, false),
             Some(wait_card_words(RunToEvent::Stat, false))
         );
         assert_eq!(
-            wait.card(start + Duration::from_secs(3), true),
+            wait.card(start + Duration::from_secs(3), true, false),
             Some(wait_card_words(RunToEvent::Stat, true))
         );
     }

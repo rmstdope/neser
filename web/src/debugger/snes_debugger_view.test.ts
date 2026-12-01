@@ -35,6 +35,8 @@ class FakeCore implements SnesDebuggerCore {
         };
         return JSON.stringify(snap);
     }
+    timerOff = false;
+    debugger_irq_timer_off(): boolean { return this.timerOff; }
     debugger_step_into() { this.calls.push("step_into"); }
     debugger_step_over() { this.calls.push("step_over"); }
     debugger_run_to(button: number) { this.calls.push(`run_to ${button}`); }
@@ -208,6 +210,21 @@ describe("the SNES debugger panel at work", () => {
         );
         click("#gdbg-step-into");
         expect(panel.querySelector(".dbg-wait-card")).toBeNull();
+    });
+
+    it("says on the Run to IRQ card that the game has the timer off, and only there", () => {
+        vi.useFakeTimers();
+        core.timerOff = true;
+        const wait = new RunToWait(panel, () => false);
+        view(wait).render();
+        click("[data-gdbg-run='4']");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
+        expect(panel.querySelector(".dbg-wait-why")?.textContent).toBe(
+            "The game has the H/V timer interrupt turned off ($4200), so there is no IRQ to stop at until it turns it on.",
+        );
+        click("[data-gdbg-run='2']");
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
+        expect(panel.querySelector(".dbg-wait-why")).toBeNull();
     });
 
     it("gives Run to next scanline its own card words", () => {
