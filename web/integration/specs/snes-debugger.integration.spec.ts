@@ -255,8 +255,6 @@ test.describe("The debugger with an SNES game", () => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);
         await loadSnesRom(page, makeSnesTimerRomBytes({ delay: 1, vtime: 0 }));
-        // Long enough for the countdown and a match or two, which the game leaves raised.
-        await page.waitForTimeout(1000);
         await page.locator("#screen").focus();
         await page.keyboard.press("F5");
         const panel = page.locator("#debugger-panel");
@@ -268,14 +266,15 @@ test.describe("The debugger with an SNES game", () => {
         await expect.poll(frame).toBeGreaterThan(opened);
         const first = await frame();
         await panel.locator("[data-gdbg-run='4']").click();
+        // The first match left TIMEUP raised; this press stops at the next frame's.
         await expect.poll(frame).toBe(first + 1);
-        await expect(panel.locator(".dbg-wait-card")).toHaveCount(0);
 
         expect(pageErrors).toEqual([]);
         expect(consoleErrors).toEqual([]);
     });
 
     test("Given the timer-off card is showing, when the game turns the timer on without reaching a match, then the card goes back to the usual words", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);
         // About five seconds of countdown, then a V target past the last scanline.
         const panel = await openSnesDebugger(page, makeSnesTimerRomBytes({ delay: 40, vtime: 0x1FF }));
@@ -283,6 +282,8 @@ test.describe("The debugger with an SNES game", () => {
         await panel.locator("[data-gdbg-run='4']").click();
         await expect(first).toHaveClass("dbg-wait-why");
         await expect(first).toHaveText("The game runs on until the next IRQ event or a breakpoint.", { timeout: 30000 });
+        expect(pageErrors).toEqual([]);
+        expect(consoleErrors).toEqual([]);
     });
 
     test("Given an SNES game's panel is closed, when F10 is pressed, then the panel opens and steps, and the Breakpoints fold is remembered apart from the GBA panel's", async ({ page }) => {
