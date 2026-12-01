@@ -123,8 +123,22 @@ number (`008122`), the registers at full width with the processor's mode and wid
 sized memory watches and the WRAM, cartridge, save RAM and I/O areas. Run to IRQ stops at the next
 H/V timer interrupt. PC, Cycle (master clocks), Write and Frame breakpoints and the watches are saved
 beside the game in `<game>.debug` when the app closes, and come back the next time it is opened.
-`neser --debugger path/to/game.sfc` starts paused in it. The video viewers, the SPC700 and the
-browser's debugger are not there yet.
+`neser --debugger path/to/game.sfc` starts paused in it.
+
+The CPU window's `SPC700` button opens a second window, "SNES SPC700 Data", for the audio
+processor; pressing it again closes it. It floats in front of the CPU window and can be moved and
+resized. It has the same layout and actions, over the SPC700: four-digit addresses (`0813`), its
+registers with the four ports each way and the three timers, its run state (`Running`, `Sleeping`,
+`Stopped (until reset)`), and a Memory fold over the 64 KB of audio RAM or the DSP's 128 sound
+registers. F10, F11 and F5 act on the window that has focus (the one last clicked): with the
+SPC700 window in front, a step runs one audio-processor instruction (Step over runs a whole
+`call`, `pcall` or `tcall`) while the rest of the console runs alongside. The console pauses and
+runs as one, so both windows always show the same moment. Continue from either window, or F5,
+closes both. The SPC700's own `PC`, `Cycle` (SPC700 cycles), `Write` (audio RAM; a write to
+`00F4-00F7` is the SPC700 answering the game) and `Frame` breakpoints work while the windows are
+closed too: one that is reached opens both windows, with focus on the SPC700 window. Its
+breakpoints and watches are kept in the same `<game>.debug` file, on lines that start with `spc`.
+The video viewers and the browser's debugger are not there yet.
 
 ## SNES input
 
