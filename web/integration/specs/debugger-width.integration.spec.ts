@@ -261,6 +261,38 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
         return out;
     }
 
+    /**
+     * The rows a person cannot see: those the rows' box is too short for, or that are not what is
+     * drawn at their own place once the column is scrolled to them. A box squeezed to no height
+     * still holds 16 rows and still scrolls sideways, so neither of those says they show.
+     */
+    async function hiddenRows(panel: Locator) {
+        return panel.locator(ROWS).evaluate((el) => {
+            const place = el.scrollLeft;
+            const hidden = [...el.children].filter((row) => {
+                row.scrollIntoView({ block: "nearest" });
+                // Bringing a row into view may move the rows sideways too: put them back.
+                el.scrollLeft = place;
+                const own = el.getBoundingClientRect();
+                const line = row.getBoundingClientRect();
+                const inside = line.top >= own.top - 1 && line.bottom <= own.top + el.clientHeight + 1;
+                const drawn = document.elementFromPoint(own.left + 4, line.top + line.height / 2);
+                return !inside || drawn === null || !row.contains(drawn);
+            });
+            return hidden.length;
+        });
+    }
+
+    test("Given a 1280x800 window and an NES game, when the debugger opens, then all 16 rows show, with Sprites (OAM) under them", async ({ page }) => {
+        const panel = await openNes(page, 1280, 800);
+        await expect(panel.locator(`${ROWS} > span`)).toHaveCount(16);
+
+        const own = await box(panel.locator(ROWS));
+        const oam = await box(panel.locator(".debugger-oam-title"));
+        expect(oam.y).toBeGreaterThanOrEqual(own.y + own.height - 0.5);
+        expect(await hiddenRows(panel)).toBe(0);
+    });
+
     test("Given a 1280x800 window and an NES game, when the debugger opens, then only the 16 rows scroll sideways, starting at the left", async ({ page }) => {
         const panel = await openNes(page, 1280, 800);
         await expect(panel.locator(`${ROWS} > span`)).toHaveCount(16);
@@ -289,19 +321,24 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
             }).length;
         });
         expect(cut).toBe(0);
+        expect(await hiddenRows(panel)).toBe(0);
         expect(await xs(panel)).toEqual(before);
         expect(await panel.locator(".debugger-regs-scroll").evaluate((el) => el.scrollLeft)).toBe(0);
     });
 
     test("Given the rows scrolled right, when Step into, Step over, +16, -16, Go, Run to next frame, Run to next scanline, Run to NMI and Run to IRQ redraw them, then they keep their sideways place", async ({ page }) => {
         const panel = await openNes(page, 1280, 800);
-        const place = await scrollRowsRight(panel);
-        expect(place).toBeGreaterThan(0);
+        // Part of the way: the column's width follows the code beside it, so a redraw can leave less
+        // to scroll, and the browser then pulls a place at the far end back.
+        const place = 60;
+        await panel.locator(ROWS).evaluate((el, left) => { el.scrollLeft = left; }, place);
+        expect((await rows(panel)).left).toBe(place);
 
         for (const id of ["#dbg-step-into", "#dbg-step-over", "#dbg-hexdump-next", "#dbg-hexdump-prev", "#dbg-hexdump-go", "#dbg-run-next-frame", "#dbg-run-next-scanline", "#dbg-run-to-nmi", "#dbg-run-to-irq"]) {
             await panel.locator(id).click();
             await expect(panel.locator(`${ROWS} > span`)).toHaveCount(16);
             expect((await rows(panel)).left, `after ${id}`).toBe(place);
+            expect(await hiddenRows(panel), `after ${id}`).toBe(0);
         }
     });
 
@@ -332,6 +369,7 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
     test("Given a 2400-px window and an NES game, when the debugger opens, then the whole row fits and the rows have no sideways scroll bar", async ({ page }) => {
         const panel = await openNes(page, 2400);
         expect((await rows(panel)).max).toBeLessThanOrEqual(0);
+        expect(await hiddenRows(panel)).toBe(0);
         expect(await sidewaysOverflow(panel)).toEqual([]);
     });
 });
