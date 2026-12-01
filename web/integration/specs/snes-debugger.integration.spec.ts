@@ -163,6 +163,7 @@ test.describe("The debugger with an SNES game", () => {
 
         await page.locator("#reset").click();
         await expect(card).toHaveCount(0);
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Continue (F5)");
         await expect(panel.locator(".disasm-current")).toContainText("008000:");
         await expect(panel.locator("#gdbg-trace")).toHaveText("No instructions traced yet");
         // Past the card's half second: nothing is waited for any more.
@@ -185,6 +186,7 @@ test.describe("The debugger with an SNES game", () => {
     });
 
     test("Given an SNES game running under the open panel, when it is reset, then the panel keeps showing the last stop and the game runs on", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);
         const panel = await openSnesDebugger(page);
         await page.keyboard.press("F11");
@@ -199,6 +201,9 @@ test.describe("The debugger with an SNES game", () => {
         await expect(panel.locator("#gdbg-continue")).toHaveText("Pause (F5)");
         await expect(panel.locator(".dbg-run-line")).toHaveCount(1);
         expect(await panel.locator(".gba-dbg-below").textContent()).toBe(lastStop);
+        await waitForRunningState(page);
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
     });
 
     test("Given an SNES game that never enables its timer interrupt, when Run to IRQ is pressed, then the waiting card shows until F5 stops the game where it is, and the panel's × closes it", async ({ page }) => {

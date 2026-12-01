@@ -62,4 +62,6 @@
 
 **Prevent by:** In a spec that waits for the game to reach a stop, wait on the button reading Continue (F5) with an explicit timeout, not on a machine value under the default one.
 
+The recording scenarios in `leave-recording.integration.spec.ts` ("Save and open", "Throw away and open") behave the same way and are not this change's: main's web code failed them 6 of 8 at load average 54, and main and the branch both passed 8 of 8 at about 20.
+
 **Seen before:** The load flakes above.
