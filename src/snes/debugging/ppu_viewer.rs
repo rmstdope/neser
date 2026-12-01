@@ -208,7 +208,9 @@ impl SnesPpuViewerState {
 
 pub const TILES_CAPTION: &str = "Video memory 0000–7FFF";
 pub const TILES_POINT_AT: &str = "Point at a tile to read its address.";
-const TILES_PER_ROW: usize = 32;
+/// 64 tiles to a row keeps the picture wider than tall at 16 colours, as
+/// agreed, so the readout under it stays in sight.
+const TILES_PER_ROW: usize = 64;
 
 /// "Backgrounds palette 3", "Sprites palette 0".
 pub fn palette_name(format: TileFormat, palette: u8) -> String {
@@ -257,12 +259,12 @@ pub(crate) fn mode7_pixel(snap: &SnesPpuViewerSnapshot, tile: usize, x: usize, y
     (snap.vram_word((tile & 0xFF) * 64 + (y & 7) * 8 + (x & 7)) >> 8) as u8
 }
 
-/// The width and height of the Tiles picture: 32 tiles to a row.
+/// The width and height of the Tiles picture: 64 tiles to a row.
 pub fn tiles_size(format: TileFormat) -> (usize, usize) {
     (TILES_PER_ROW * 8, format.count() / TILES_PER_ROW * 8)
 }
 
-/// All of video memory as tiles in `format`, 32 to a row; colour 0 is the
+/// All of video memory as tiles in `format`, 64 to a row; colour 0 is the
 /// backdrop. With 4 or 16 colours every tile uses `palette`; with 256 and
 /// Mode 7 the whole of colour memory.
 pub fn render_tiles(snap: &SnesPpuViewerSnapshot, format: TileFormat, palette: u8) -> RgbaImage {
@@ -1080,11 +1082,11 @@ mod tiles_tests {
     }
 
     #[test]
-    fn tiles_cover_all_of_video_memory_32_to_a_row() {
-        assert_eq!(tiles_size(TileFormat::Four), (256, 1024));
-        assert_eq!(tiles_size(TileFormat::Sixteen), (256, 512));
-        assert_eq!(tiles_size(TileFormat::TwoFiftySix), (256, 256));
-        assert_eq!(tiles_size(TileFormat::Mode7), (256, 64));
+    fn tiles_cover_all_of_video_memory_64_to_a_row() {
+        assert_eq!(tiles_size(TileFormat::Four), (512, 512));
+        assert_eq!(tiles_size(TileFormat::Sixteen), (512, 256));
+        assert_eq!(tiles_size(TileFormat::TwoFiftySix), (512, 128));
+        assert_eq!(tiles_size(TileFormat::Mode7), (512, 32));
         let snap = blank();
         for format in TileFormat::ALL {
             let image = render_tiles(&snap, format, 0);
@@ -1137,14 +1139,15 @@ mod tiles_tests {
 
     #[test]
     fn the_tile_under_the_mouse_reads_its_number_and_word_address() {
-        let tile = tile_at(TileFormat::Sixteen, 2 * 8 + 3, 2 * 8 + 1).unwrap();
+        // 0x42 = row 1, column 2.
+        let tile = tile_at(TileFormat::Sixteen, 2 * 8 + 3, 8 + 1).unwrap();
         assert_eq!((tile.number, tile.word), (0x42, 0x420));
         assert_eq!(format_tile_readout(Some(tile)), "Tile 042 · VRAM 0420");
-        let tile = tile_at(TileFormat::Four, 0, 1023).unwrap();
-        assert_eq!((tile.number, tile.word), (0xFE0, 0x7F00));
+        let tile = tile_at(TileFormat::Four, 0, 511).unwrap();
+        assert_eq!((tile.number, tile.word), (0xFC0, 0x7E00));
         assert_eq!(tile_at(TileFormat::Mode7, 8, 0).unwrap().word, 0x40);
-        assert_eq!(tile_at(TileFormat::Mode7, 0, 64), None);
-        assert_eq!(tile_at(TileFormat::Sixteen, 256, 0), None);
+        assert_eq!(tile_at(TileFormat::Mode7, 0, 32), None);
+        assert_eq!(tile_at(TileFormat::Sixteen, 512, 0), None);
         assert_eq!(
             format_tile_readout(None),
             "Point at a tile to read its address."
