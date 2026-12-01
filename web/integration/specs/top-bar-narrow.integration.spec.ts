@@ -496,7 +496,7 @@ test.describe("The top bar in a narrow window", () => {
         });
     }
 
-    // nr-m4cl: below about 380 px the bar tightens, by window width alone.
+    // nr-m4cl, moved up by nr-14iz: below 480 px the bar tightens, by window width alone.
     test("Given the Debugger button and a running game in a 340 px window, then every button is on screen 4 px apart, the badge is whole, and the page does not scroll sideways", async ({ page }) => {
         await runGameWithDebugger(page, 340);
 
