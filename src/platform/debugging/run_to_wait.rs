@@ -103,6 +103,10 @@ pub struct WaitCard {
     pub dim_also: Vec<egui::Rect>,
 }
 
+/// The dimming under a waiting card: the panel's own blue at 65 %, so what is
+/// under it shows at 35 %, as on the web.
+pub const WAIT_DIM: egui::Color32 = egui::Color32::from_rgba_premultiplied(6, 10, 16, 166);
+
 /// Dim `lower` (everything under the window's button rows) and `card.dim_also`, and paint the card
 /// in the middle of `lower`: no wider than 380 points nor than `lower` less 16, its words wrapped.
 /// Paint only, on a layer above every window: nothing on it can be focused or pressed.
@@ -113,8 +117,6 @@ pub fn draw_wait_card(ctx: &egui::Context, lower: egui::Rect, card: &WaitCard) {
     const MARGIN: f32 = 8.0;
     const PADDING: egui::Vec2 = vec2(14.0, 12.0);
     const GAP: f32 = 4.0;
-    // The panel's own blue at 65 %, so what is under it shows at 35 %, as on the web.
-    const DIM: Color32 = Color32::from_rgba_premultiplied(6, 10, 16, 166);
     const FILL: Color32 = Color32::from_rgb(0x14, 0x24, 0x3a);
     const BORDER: Color32 = Color32::from_rgb(0x7f, 0xb0, 0xe3);
     const TITLE: Color32 = Color32::from_rgb(0xb9, 0xdc, 0xff);
@@ -128,7 +130,7 @@ pub fn draw_wait_card(ctx: &egui::Context, lower: egui::Rect, card: &WaitCard) {
         egui::Id::new("run_to_wait_card"),
     ));
     for rect in std::iter::once(&lower).chain(&card.dim_also) {
-        painter.rect_filled(*rect, 0.0, DIM);
+        painter.rect_filled(*rect, 0.0, WAIT_DIM);
     }
 
     let width = (lower.width() - 2.0 * MARGIN).clamp(0.0, MAX_WIDTH);

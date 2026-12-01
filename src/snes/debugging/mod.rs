@@ -4,6 +4,8 @@
 pub mod controller;
 pub mod disasm;
 pub mod input;
+#[cfg(feature = "native")]
+pub(crate) mod panels;
 pub mod persist;
 pub mod snapshot;
 pub mod spc_disasm;
@@ -13,3 +15,5 @@ pub(crate) mod test_support;
 pub mod trace;
 #[cfg(feature = "native")]
 pub mod ui;
+#[cfg(all(test, feature = "native"))]
+pub(crate) mod ui_test_support;
