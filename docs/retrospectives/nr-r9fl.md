@@ -22,4 +22,4 @@
 
 **Prevent by.** In `web/integration/specs`, a test that injects or sweeps top bar content pauses the game first and injects after pausing (`runWidestBar` in `top-bar-narrow.integration.spec.ts`).
 
-**Seen before.** Nothing like it in `docs/retrospectives/`.
+**Seen before.** `nr-v5x.md`, in part: timing on a loaded fleet machine was noise there too.
