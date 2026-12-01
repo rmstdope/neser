@@ -772,6 +772,175 @@ pub fn render_sprite_grid(snap: &SnesPpuViewerSnapshot) -> RgbaImage {
     grid
 }
 
+// ---------------------------------------------------------------------------
+// Palettes.
+
+pub const COLOUR_POINT_AT: &str = "Point at a colour to read its value.";
+/// The labels beside the two halves of the grid.
+pub const PALETTE_HALVES: [(&str, &str); 2] =
+    [("Backgrounds", "palettes 0–7"), ("Sprites", "palettes 0–7")];
+
+/// A square on the Palettes tab: colour memory entry `index`.
+pub fn palette_colour(snap: &SnesPpuViewerSnapshot, index: usize) -> [u8; 4] {
+    colour_rgba(snap.cgram_word(index))
+}
+
+/// The Palettes tab's read-out line for the square under the mouse.
+pub fn format_colour_readout(snap: &SnesPpuViewerSnapshot, index: Option<usize>) -> String {
+    let Some(i) = index.map(|i| i & 0xFF) else {
+        return COLOUR_POINT_AT.to_string();
+    };
+    let (half, palette) = if i < 128 {
+        ("Backgrounds", i / 16)
+    } else {
+        ("Sprites", (i - 128) / 16)
+    };
+    let v = snap.cgram_word(i);
+    format!(
+        "{half} palette {palette}, colour {} · CGRAM {i:02X} · {v:04X} · R={} G={} B={}",
+        i % 16,
+        v & 0x1F,
+        (v >> 5) & 0x1F,
+        (v >> 10) & 0x1F
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Screen.
+
+pub const BLANKED_NOTE: &str = "The game has blanked the screen: the TV shows black.";
+/// The ticks under each screen, in order.
+pub const SCREEN_LAYERS: [&str; 5] = ["BG1", "BG2", "BG3", "BG4", "Sprites"];
+
+/// The two pictures on the Screen tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenSide {
+    Main,
+    Sub,
+}
+
+impl ScreenSide {
+    pub fn name(self) -> &'static str {
+        match self {
+            ScreenSide::Main => "Main screen",
+            ScreenSide::Sub => "Sub screen",
+        }
+    }
+}
+
+/// Which of BG1–BG4 and Sprites the game puts on that screen.
+pub fn screen_layers(snap: &SnesPpuViewerSnapshot, side: ScreenSide) -> [bool; 5] {
+    let mask = match side {
+        ScreenSide::Main => snap.tm,
+        ScreenSide::Sub => snap.ts,
+    };
+    std::array::from_fn(|i| mask & (1 << i) != 0)
+}
+
+/// Whether the game has forced the screen blank (INIDISP bit 7).
+pub fn blanked(snap: &SnesPpuViewerSnapshot) -> bool {
+    snap.inidisp & 0x80 != 0
+}
+
+/// The layer names colour math and windows list, by bit (CGADSUB, TMW).
+const MATH_LAYERS: [&str; 6] = ["BG1", "BG2", "BG3", "BG4", "Sprites", "backdrop"];
+
+/// "Colour math: add sub screen, halved · on BG1, BG2, backdrop", or
+/// "Colour math: off" when CGADSUB blends no layer or CGWSEL never allows
+/// it (fullsnes "2130h - CGWSEL", "2131h - CGADSUB").
+pub fn format_colour_math(snap: &SnesPpuViewerSnapshot) -> String {
+    let on: Vec<&str> = MATH_LAYERS
+        .iter()
+        .enumerate()
+        .filter(|(bit, _)| snap.cgadsub & (1 << bit) != 0)
+        .map(|(_, name)| *name)
+        .collect();
+    if on.is_empty() || (snap.cgwsel >> 4) & 3 == 3 {
+        return "Colour math: off".to_string();
+    }
+    let op = if snap.cgadsub & 0x80 != 0 {
+        "subtract"
+    } else {
+        "add"
+    };
+    let with = if snap.cgwsel & 0x02 != 0 {
+        "sub screen".to_string()
+    } else {
+        let c = snap.coldata;
+        format!(
+            "fixed colour R={} G={} B={}",
+            c & 0x1F,
+            (c >> 5) & 0x1F,
+            (c >> 10) & 0x1F
+        )
+    };
+    let halved = if snap.cgadsub & 0x40 != 0 {
+        ", halved"
+    } else {
+        ""
+    };
+    format!("Colour math: {op} {with}{halved} · on {}", on.join(", "))
+}
+
+/// Whether window 1 or 2 is enabled for the layer whose `EIei` nibble this
+/// is (the high bit of each pair enables; fullsnes "2123h-2125h").
+fn window_enabled(nibble: u8) -> bool {
+    nibble & 0b1010 != 0
+}
+
+/// "Windows: on BG1, Sprites, colour math", or `None` when the windows mask
+/// nothing: a layer is named when a window is enabled for it and TMW or TSW
+/// lets it mask that layer; colour math when the colour window is enabled
+/// and CGWSEL uses it to prevent the math or force black.
+pub fn format_windows(snap: &SnesPpuViewerSnapshot) -> Option<String> {
+    let nibbles = [
+        snap.w12sel,
+        snap.w12sel >> 4,
+        snap.w34sel,
+        snap.w34sel >> 4,
+        snap.wobjsel,
+    ];
+    let masks = snap.tmw | snap.tsw;
+    let mut on: Vec<&str> = nibbles
+        .iter()
+        .enumerate()
+        .filter(|&(bit, &n)| window_enabled(n & 0xF) && masks & (1 << bit) != 0)
+        .map(|(bit, _)| MATH_LAYERS[bit])
+        .collect();
+    let region_uses_window = |r: u8| matches!(r & 3, 1 | 2);
+    if window_enabled(snap.wobjsel >> 4)
+        && (region_uses_window(snap.cgwsel >> 4) || region_uses_window(snap.cgwsel >> 6))
+    {
+        on.push("colour math");
+    }
+    (!on.is_empty()).then(|| format!("Windows: on {}", on.join(", ")))
+}
+
+/// "Brightness: 15 of 15".
+pub fn format_brightness(snap: &SnesPpuViewerSnapshot) -> String {
+    format!("Brightness: {} of 15", snap.inidisp & 0x0F)
+}
+
+/// A screen as composed, drawn as dark as the game's brightness makes it;
+/// `None` when the snapshot carries no screens.
+pub fn render_screen(snap: &SnesPpuViewerSnapshot, side: ScreenSide) -> Option<RgbaImage> {
+    let screens = snap.screens.as_ref()?;
+    let colours = match side {
+        ScreenSide::Main => &screens.main,
+        ScreenSide::Sub => &screens.sub,
+    };
+    let brightness = snap.inidisp & 0x0F;
+    let mut image = RgbaImage::new(screens.width, screens.height);
+    for (i, &c) in colours.iter().enumerate() {
+        image.put(
+            i % screens.width,
+            i / screens.width,
+            colour_rgba_at(c, brightness),
+        );
+    }
+    Some(image)
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
@@ -1470,5 +1639,133 @@ mod sprites_tests {
         assert_eq!(pixel(&grid, 0, 0), OFF_SCREEN_RGBA);
         // Sprite 17: second row, second square; 8×8 scaled ×8 from its corner.
         assert_eq!(pixel(&grid, 64 + 3, 64 + 3), RED);
+    }
+}
+
+#[cfg(test)]
+mod palettes_and_screen_tests {
+    use super::test_support::*;
+    use super::*;
+    use crate::snes::ppu::viewer::ComposedScreens;
+
+    #[test]
+    fn the_readout_names_the_half_palette_colour_entry_value_and_channels() {
+        let mut snap = blank();
+        set_colour(&mut snap, 0x81, 0x7FE0);
+        assert_eq!(
+            format_colour_readout(&snap, Some(0x81)),
+            "Sprites palette 0, colour 1 · CGRAM 81 · 7FE0 · R=0 G=31 B=31"
+        );
+        set_colour(&mut snap, 0x3A, 0x001F);
+        assert_eq!(
+            format_colour_readout(&snap, Some(0x3A)),
+            "Backgrounds palette 3, colour 10 · CGRAM 3A · 001F · R=31 G=0 B=0"
+        );
+        assert_eq!(palette_colour(&snap, 0x3A), RED);
+        assert_eq!(
+            format_colour_readout(&snap, None),
+            "Point at a colour to read its value."
+        );
+        assert_eq!(
+            PALETTE_HALVES,
+            [("Backgrounds", "palettes 0–7"), ("Sprites", "palettes 0–7")]
+        );
+    }
+
+    #[test]
+    fn colour_math_in_plain_words() {
+        let mut snap = blank();
+        assert_eq!(format_colour_math(&snap), "Colour math: off");
+        snap.cgwsel = 0x02; // the sub screen
+        snap.cgadsub = 0x40 | 0x01 | 0x02 | 0x20; // halved, BG1, BG2, backdrop
+        assert_eq!(
+            format_colour_math(&snap),
+            "Colour math: add sub screen, halved · on BG1, BG2, backdrop"
+        );
+        snap.cgwsel = 0x00; // the fixed colour
+        snap.cgadsub = 0x80 | 0x01 | 0x10; // subtract, BG1, Sprites
+        snap.coldata = 4 | (4 << 5) | (8 << 10);
+        assert_eq!(
+            format_colour_math(&snap),
+            "Colour math: subtract fixed colour R=4 G=4 B=8 · on BG1, Sprites"
+        );
+        snap.cgwsel = 0x30; // math never allowed
+        assert_eq!(format_colour_math(&snap), "Colour math: off");
+    }
+
+    #[test]
+    fn the_windows_line_names_only_what_a_window_masks() {
+        let mut snap = blank();
+        assert_eq!(format_windows(&snap), None);
+        snap.w12sel = 0x02; // window 1 on BG1 …
+        assert_eq!(
+            format_windows(&snap),
+            None,
+            "… but TMW/TSW let it mask nothing"
+        );
+        snap.tmw = 0x01;
+        assert_eq!(format_windows(&snap).as_deref(), Some("Windows: on BG1"));
+        snap.wobjsel = 0x08 | 0x20; // window 2 on sprites, window 1 on colour
+        snap.tsw = 0x10;
+        snap.cgwsel = 0x10; // colour math prevented outside the colour window
+        assert_eq!(
+            format_windows(&snap).as_deref(),
+            Some("Windows: on BG1, Sprites, colour math")
+        );
+        snap.w12sel = 0x01; // only the invert bit: no window
+        assert_eq!(
+            format_windows(&snap).as_deref(),
+            Some("Windows: on Sprites, colour math")
+        );
+    }
+
+    #[test]
+    fn brightness_blank_and_ticks() {
+        let mut snap = blank();
+        assert_eq!(format_brightness(&snap), "Brightness: 15 of 15");
+        snap.inidisp = 0x86;
+        assert_eq!(format_brightness(&snap), "Brightness: 6 of 15");
+        assert!(blanked(&snap));
+        assert_eq!(
+            BLANKED_NOTE,
+            "The game has blanked the screen: the TV shows black."
+        );
+        snap.tm = 0x13;
+        snap.ts = 0x04;
+        assert_eq!(
+            screen_layers(&snap, ScreenSide::Main),
+            [true, true, false, false, true]
+        );
+        assert_eq!(
+            screen_layers(&snap, ScreenSide::Sub),
+            [false, false, true, false, false]
+        );
+        assert_eq!(SCREEN_LAYERS, ["BG1", "BG2", "BG3", "BG4", "Sprites"]);
+        assert_eq!(ScreenSide::Main.name(), "Main screen");
+        assert_eq!(ScreenSide::Sub.name(), "Sub screen");
+    }
+
+    #[test]
+    fn screen_pictures_are_drawn_at_the_games_brightness() {
+        let mut snap = blank();
+        assert!(render_screen(&snap, ScreenSide::Main).is_none());
+        snap.screens = Some(ComposedScreens {
+            width: 256,
+            height: 224,
+            main: vec![0x001F; 256 * 224],
+            sub: vec![0x03E0; 256 * 224],
+        });
+        let main = render_screen(&snap, ScreenSide::Main).unwrap();
+        assert_eq!((main.width, main.height), (256, 224));
+        assert_eq!(pixel(&main, 5, 5), RED);
+        assert_eq!(
+            pixel(&render_screen(&snap, ScreenSide::Sub).unwrap(), 0, 0),
+            GREEN
+        );
+        snap.inidisp = 0x86; // blanked, brightness 6: drawn, dimmed
+        assert_eq!(
+            pixel(&render_screen(&snap, ScreenSide::Main).unwrap(), 5, 5),
+            [99, 0, 0, 255]
+        );
     }
 }
