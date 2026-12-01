@@ -1141,3 +1141,8 @@
 .dbg-run-line .dbg-wait-paused {
   margin: 0 6px 0 0;
 }
+
+/* Why the run cannot stop (nr-i8g9): the SNES timer interrupt is off. */
+.dbg-wait-card p.dbg-wait-why {
+  color: #f5d49a;
+}

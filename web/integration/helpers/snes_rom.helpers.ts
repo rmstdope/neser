@@ -22,3 +22,20 @@ export function makeMinimalSnesRomBytes() {
     rom[0x0002] = 0xFE; // offset -2: PC after fetch = $8003; $8003 + (-2) = $8001 → infinite loop
     return rom;
 }
+
+/**
+ * The minimal ROM with a program that counts down `delay` rounds (about a seventh of a second
+ * each), sets VTIME to `vtime`, turns the V timer interrupt on and spins. It leaves I set and
+ * never reads $4211, so TIMEUP stays raised after the first match.
+ */
+export function makeSnesTimerRomBytes({ delay, vtime }: { delay: number; vtime: number }) {
+    const rom = makeMinimalSnesRomBytes();
+    Buffer.from([
+        0xA9, delay, 0xA2, 0x00, 0xA0, 0x00, // lda #delay ; ldx #0 ; ldy #0
+        0x88, 0xD0, 0xFD, 0xCA, 0xD0, 0xFA, 0x3A, 0xD0, 0xF7, // dey/bne ; dex/bne ; dec a/bne
+        0xA9, vtime & 0xFF, 0x8D, 0x09, 0x42, 0xA9, vtime >> 8, 0x8D, 0x0A, 0x42, // VTIME
+        0xA9, 0x20, 0x8D, 0x00, 0x42, // NMITIMEN: V IRQ
+        0x80, 0xFE, // bra *
+    ]).copy(rom, 0);
+    return rom;
+}

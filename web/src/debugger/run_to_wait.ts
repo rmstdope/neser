@@ -19,7 +19,13 @@ export interface RunToWaitWords {
     tag: string | null;
     title: string;
     lines: [string, string];
+    /** The first line says why the run cannot stop, and is drawn in amber. */
+    amberFirst: boolean;
 }
+
+/** A Run to IRQ's first line while the game has the timer interrupt turned off. */
+const IRQ_TIMER_OFF =
+    "The game has the H/V timer interrupt turned off ($4200), so there is no IRQ to stop at until it turns it on.";
 
 const EVENTS: Record<RunToEvent, [name: string, until: string]> = {
     frame: ["next frame", "the next frame"],
@@ -31,15 +37,17 @@ const EVENTS: Record<RunToEvent, [name: string, until: string]> = {
     irq: ["IRQ", "the next IRQ event"],
 };
 
-export function runToWaitWords(event: RunToEvent, paused: boolean): RunToWaitWords {
+export function runToWaitWords(event: RunToEvent, paused: boolean, irqTimerOff = false): RunToWaitWords {
     const [name, until] = EVENTS[event];
     const first = paused
         ? `The game is paused. When it resumes, it runs on until ${until} or a breakpoint.`
         : `The game runs on until ${until} or a breakpoint.`;
+    const amberFirst = irqTimerOff && event === "irq";
     return {
         tag: paused ? "Paused" : null,
         title: `Running to ${name}…`,
-        lines: [first, "Pause (F5) stops it where it is."],
+        lines: [amberFirst ? IRQ_TIMER_OFF : first, "Pause (F5) stops it where it is."],
+        amberFirst,
     };
 }
 
@@ -63,11 +71,12 @@ function cardElement(doc: Document, words: RunToWaitWords): HTMLElement {
     title.className = "dbg-wait-title";
     title.textContent = words.title;
     card.append(title);
-    for (const line of words.lines) {
+    words.lines.forEach((line, i) => {
         const p = doc.createElement("p");
+        if (i === 0 && words.amberFirst) p.className = "dbg-wait-why";
         p.textContent = line;
         card.append(p);
-    }
+    });
     return card;
 }
 
@@ -76,11 +85,16 @@ function cardElement(doc: Document, words: RunToWaitWords): HTMLElement {
  * card on the panel as it is drawn now (after every draw, and when the game pauses or resumes),
  * or takes it off once the wait has ended. It also puts on the running state (nr-fqll) whenever
  * `isRunning` says the panel shows a game the debugger is not holding.
+ * `refresh`, after every frame, redraws a Run to IRQ's card when the game has turned its timer
+ * interrupt on or off.
  */
 export class RunToWait {
     private event: RunToEvent | null = null;
     private due = false;
     private timer: ReturnType<typeof setTimeout> | null = null;
+    private irqTimerOff: (() => boolean) | null = null;
+    /** What the card on screen says about the timer; null with no card. */
+    private drawnTimerOff: boolean | null = null;
 
     constructor(
         private readonly panel: HTMLElement,
@@ -92,9 +106,11 @@ export class RunToWait {
         return this.event !== null;
     }
 
-    start(event: RunToEvent): void {
+    /** `irqTimerOff`, for a Run to IRQ: whether the game has the timer interrupt turned off now. */
+    start(event: RunToEvent, irqTimerOff: (() => boolean) | null = null): void {
         this.end();
         this.event = event;
+        this.irqTimerOff = irqTimerOff;
         this.timer = setTimeout(() => {
             this.timer = null;
             this.due = true;
@@ -108,8 +124,14 @@ export class RunToWait {
         if (this.timer !== null) clearTimeout(this.timer);
         this.timer = null;
         this.event = null;
+        this.irqTimerOff = null;
         this.due = false;
         this.decorate();
+    }
+
+    /** Redraws the card only if the timer setting it speaks of has changed, so it is announced once. */
+    refresh(): void {
+        if (this.drawnTimerOff !== null && this.irqTimerOff?.() !== this.drawnTimerOff) this.decorate();
     }
 
     decorate(): void {
@@ -123,6 +145,11 @@ export class RunToWait {
         below.querySelector(`:scope > .${CARD}`)?.remove();
         const show = this.due && this.event !== null;
         below.classList.toggle(WAITING, show);
-        if (show) below.append(cardElement(this.panel.ownerDocument, runToWaitWords(this.event!, this.isPaused())));
+        this.drawnTimerOff = null;
+        if (!show) return;
+        const timerOff = this.irqTimerOff?.();
+        this.drawnTimerOff = timerOff ?? null;
+        const words = runToWaitWords(this.event!, this.isPaused(), timerOff);
+        below.append(cardElement(this.panel.ownerDocument, words));
     }
 }

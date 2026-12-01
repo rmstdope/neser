@@ -1,22 +1,22 @@
 import { test, expect, Page } from "@playwright/test";
 import { collectBrowserErrors } from "../helpers/browser-errors.helpers";
 import { closeSettings, openApp, openSettings, waitForRunningState } from "../helpers/lifecycle.helpers";
-import { makeMinimalSnesRomBytes } from "../helpers/snes_rom.helpers";
+import { makeMinimalSnesRomBytes, makeSnesTimerRomBytes } from "../helpers/snes_rom.helpers";
 
 // The minimal ROM runs `nop` at $00:8000, then spins on `bra` at $00:8001, with no interrupt enabled.
 
-async function loadSnesRom(page: Page) {
+async function loadSnesRom(page: Page, rom: Buffer = makeMinimalSnesRomBytes()) {
     await page.locator("#rom").setInputFiles({
         name: "debugger.sfc",
         mimeType: "application/octet-stream",
-        buffer: makeMinimalSnesRomBytes(),
+        buffer: rom,
     });
     await waitForRunningState(page);
 }
 
 /** Runs the game and opens the debugger with F5. */
-async function openSnesDebugger(page: Page) {
-    await loadSnesRom(page);
+async function openSnesDebugger(page: Page, rom?: Buffer) {
+    await loadSnesRom(page, rom);
     await page.locator("#screen").focus();
     await page.keyboard.press("F5");
     const panel = page.locator("#debugger-panel");
@@ -206,7 +206,7 @@ test.describe("The debugger with an SNES game", () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test("Given an SNES game that never enables its timer interrupt, when Run to IRQ is pressed, then the waiting card shows until F5 stops the game where it is, and the panel's × closes it", async ({ page }) => {
+    test("Given an SNES game that never enables its timer interrupt, when Run to IRQ is pressed, then the waiting card says the timer is off until F5 stops the game where it is, and the panel's × closes it", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);
         const panel = await openSnesDebugger(page);
@@ -214,9 +214,10 @@ test.describe("The debugger with an SNES game", () => {
         await panel.locator("[data-gdbg-run='4']").click();
         await expect(card.locator(".dbg-wait-title")).toHaveText("Running to IRQ…");
         await expect(card.locator("p")).toHaveText([
-            "The game runs on until the next IRQ event or a breakpoint.",
+            "The game has the H/V timer interrupt turned off ($4200), so there is no IRQ to stop at until it turns it on.",
             "Pause (F5) stops it where it is.",
         ]);
+        await expect(card.locator("p.dbg-wait-why")).toHaveCSS("color", "rgb(245, 212, 154)");
         await page.waitForTimeout(600);
         await expect(card).toBeVisible();
         await expect(panel.locator("#gdbg-continue")).toHaveText("Pause (F5)");
@@ -248,6 +249,40 @@ test.describe("The debugger with an SNES game", () => {
         await page.locator("#debugger-open").click();
         await expect(panel).toBeHidden();
         await waitForRunningState(page);
+    });
+
+    test("Given an SNES game that never reads $4211, when Run to IRQ is pressed twice, then each press stops at the next timer match", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        await loadSnesRom(page, makeSnesTimerRomBytes({ delay: 1, vtime: 0 }));
+        // Long enough for the countdown and a match or two, which the game leaves raised.
+        await page.waitForTimeout(1000);
+        await page.locator("#screen").focus();
+        await page.keyboard.press("F5");
+        const panel = page.locator("#debugger-panel");
+        const frame = async () => Number(/Frame: (\d+)/.exec((await panel.textContent())!.replace(/\u00a0/g, " "))![1]);
+        await expect(panel.locator("#gdbg-continue")).toBeVisible();
+        const opened = await frame();
+
+        await panel.locator("[data-gdbg-run='4']").click();
+        await expect.poll(frame).toBeGreaterThan(opened);
+        const first = await frame();
+        await panel.locator("[data-gdbg-run='4']").click();
+        await expect.poll(frame).toBe(first + 1);
+        await expect(panel.locator(".dbg-wait-card")).toHaveCount(0);
+
+        expect(pageErrors).toEqual([]);
+        expect(consoleErrors).toEqual([]);
+    });
+
+    test("Given the timer-off card is showing, when the game turns the timer on without reaching a match, then the card goes back to the usual words", async ({ page }) => {
+        await openApp(page);
+        // About five seconds of countdown, then a V target past the last scanline.
+        const panel = await openSnesDebugger(page, makeSnesTimerRomBytes({ delay: 40, vtime: 0x1FF }));
+        const first = panel.locator(".gba-dbg-below > .dbg-wait-card p").first();
+        await panel.locator("[data-gdbg-run='4']").click();
+        await expect(first).toHaveClass("dbg-wait-why");
+        await expect(first).toHaveText("The game runs on until the next IRQ event or a breakpoint.", { timeout: 30000 });
     });
 
     test("Given an SNES game's panel is closed, when F10 is pressed, then the panel opens and steps, and the Breakpoints fold is remembered apart from the GBA panel's", async ({ page }) => {

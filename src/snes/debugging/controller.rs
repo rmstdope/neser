@@ -92,8 +92,8 @@ enum RunTo {
     VBlank,
     /// Stop as HBlank begins.
     HBlank,
-    /// Stop as TIMEUP rises: the H/V timer IRQ fired.
-    Irq,
+    /// Stop at the next H/V timer match: once the match count differs from this one.
+    Irq(u64),
 }
 
 impl RunTo {
@@ -102,8 +102,7 @@ impl RunTo {
         match self {
             RunTo::VBlank => probe.in_vblank,
             RunTo::HBlank => probe.in_hblank,
-            RunTo::Irq => probe.timeup,
-            RunTo::Frame(_) | RunTo::Scanline(_) => false,
+            RunTo::Frame(_) | RunTo::Scanline(_) | RunTo::Irq(_) => false,
         }
     }
 }
@@ -523,7 +522,8 @@ impl SnesDebuggerController {
         } else if moves.run_to_hblank {
             self.run_to(snes, RunTo::HBlank);
         } else if moves.run_to_irq {
-            self.run_to(snes, RunTo::Irq);
+            let matches = probe.map_or(0, |p| p.timer_irq_matches);
+            self.run_to(snes, RunTo::Irq(matches));
         } else if moves.continue_run {
             self.continue_from_debugger(snes);
         }
@@ -693,6 +693,7 @@ impl SnesDebuggerController {
         let run_to_hit = match self.run_to {
             Some(RunTo::Frame(target)) => probe.frame >= target,
             Some(RunTo::Scanline(from)) => probe.scanline != from,
+            Some(RunTo::Irq(from)) => probe.timer_irq_matches != from,
             Some(target) => {
                 let level = target.level(&probe);
                 let rose = level && !self.run_to_level;
@@ -795,6 +796,12 @@ fn canonical(addr: u32) -> u32 {
     } else {
         addr
     }
+}
+
+/// Whether the game has the H/V timer interrupt turned off (NMITIMEN bits 4–5
+/// both clear), so a Run to IRQ has nothing to stop at.
+pub fn irq_timer_off(snes: &Snes) -> bool {
+    snes.debug_probe().is_some_and(|p| p.irq_mode == 0)
 }
 
 /// The 8-bit accumulator and index widths `probe` runs with.
@@ -1353,6 +1360,70 @@ mod tests {
         assert!(dbg.is_paused(), "stopped");
         assert!(p.timeup);
         assert_eq!(p.scanline, 0, "the V timer fires at line 0");
+    }
+
+    /// Press Run to IRQ and run until it stops.
+    fn press_run_to_irq(dbg: &mut SnesDebuggerController, snes: &mut Snes) {
+        dbg.apply_ui_action(snes, action(|a| a.run_to_irq = true));
+        run_until_paused(dbg, snes, 3);
+    }
+
+    #[test]
+    fn run_to_irq_stops_at_every_match_while_timeup_stays_raised() {
+        let mut snes = snes_running(&v_irq_then(&LOOP));
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&snes);
+        press_run_to_irq(&mut dbg, &mut snes);
+        let first = probe(&snes);
+        assert!(dbg.is_paused() && first.timeup, "the first match");
+        press_run_to_irq(&mut dbg, &mut snes);
+        let second = probe(&snes);
+        assert!(dbg.is_paused(), "the next match, with TIMEUP still raised");
+        assert_eq!(second.frame, first.frame + 1, "once a frame, none skipped");
+        assert_eq!(second.scanline, 0);
+        assert!(second.timeup);
+    }
+
+    #[test]
+    fn run_to_irq_stops_in_a_game_that_never_reads_timeup() {
+        let rom = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/roms/snes/automated_tests/snes_test_roms/KungFuFurby-test-ROMs/demo_irqtest.smc"
+        ))
+        .expect("the test ROM is checked out");
+        let mut snes = snes_with_rom(&rom);
+        let mut dbg = SnesDebuggerController::new(false);
+        // Run until the game has left a match unacknowledged.
+        for _ in 0..120 {
+            dbg.run_frame(&mut snes, &mut |_| {});
+            snes.clear_ready_to_render();
+        }
+        let before = probe(&snes);
+        assert!(before.timeup && before.irq_mode != 0, "{before:?}");
+        dbg.enter_debugger(&snes);
+        press_run_to_irq(&mut dbg, &mut snes);
+        assert!(dbg.is_paused(), "stopped at a match");
+        let first = probe(&snes).master_clock;
+        press_run_to_irq(&mut dbg, &mut snes);
+        assert!(dbg.is_paused(), "and at the next");
+        assert!(probe(&snes).master_clock > first);
+    }
+
+    #[test]
+    fn run_to_irq_stops_once_the_game_turns_the_timer_on() {
+        // A long countdown, then the V timer IRQ at line 0.
+        // ldx #$00 ; ldy #$00 ; dey ; bne -3 ; dex ; bne -6
+        let mut code = vec![0xA2, 0x00, 0xA0, 0x00, 0x88, 0xD0, 0xFD, 0xCA, 0xD0, 0xFA];
+        code.extend_from_slice(&v_irq_then(&LOOP));
+        let mut snes = snes_running(&code);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&snes);
+        assert!(irq_timer_off(&snes));
+        dbg.apply_ui_action(&mut snes, action(|a| a.run_to_irq = true));
+        run_until_paused(&mut dbg, &mut snes, 120);
+        assert!(dbg.is_paused(), "stopped");
+        assert!(!irq_timer_off(&snes));
+        assert!(probe(&snes).timeup);
     }
 
     /// A game whose timer interrupt is never turned on, on its way to a Run to IRQ.
