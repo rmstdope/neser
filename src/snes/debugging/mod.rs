@@ -8,3 +8,5 @@ pub mod snapshot;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod trace;
+#[cfg(feature = "native")]
+pub mod ui;
