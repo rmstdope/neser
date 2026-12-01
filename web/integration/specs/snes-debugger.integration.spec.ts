@@ -454,7 +454,14 @@ test.describe("The debugger with an SNES game", () => {
         expect(opened.y).toBeGreaterThan(folded.y);
         expect(opened.y + opened.height).toBeCloseTo(folded.y + folded.height, 0);
 
-        for (let i = 0; i < 9; i++) {
+        for (let i = 0; i < 6; i++) {
+            await panel.locator("#gdbg-bp-value").fill(`00800${i}`);
+            await panel.locator("#gdbg-bp-value").press("Enter");
+        }
+        await expect(toggle).toHaveText("▾ Breakpoints (6)");
+        // Up to about six rows every row shows: the list does not scroll yet.
+        expect(await panel.locator(".gba-dbg-bp-list").evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+        for (let i = 6; i < 9; i++) {
             await panel.locator("#gdbg-bp-value").fill(`00800${i}`);
             await panel.locator("#gdbg-bp-value").press("Enter");
         }

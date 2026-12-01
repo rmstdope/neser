@@ -440,7 +440,7 @@
   min-height: 0;
 }
 
-/* Opaque: the code and registers under it would otherwise show through the pictures. */
+/* Opaque, so nothing behind it shows through the pictures. */
 .gb-ppu-overlay {
   white-space: normal;
   background: #090f19;
@@ -682,7 +682,7 @@
 
 .gba-dbg-bp-list {
   /* About six rows, then the list scrolls; the kind/value/Add line stays under it (nr-l2t7). */
-  max-height: calc(6 * 1.9em + 5 * 2px);
+  max-height: calc(6 * 2.05em + 5 * 2px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -788,7 +788,7 @@
   content: "\00a0";
 }
 
-/* ── The GBA PPU viewer (nr-f5at.4), over everything under the button rows ── */
+/* ── The GBA PPU viewer (nr-f5at.4), under the Breakpoints row and in place of the columns ── */
 
 /* PPU Viewer lit while the viewer is open (docs/ui/nr-f5at.4-button.html, A), and the SNES
    panel's SPC700 while the audio processor is shown (docs/ui/nr-hhfy.6-view.html, A). */
@@ -808,7 +808,7 @@
   min-height: 0;
 }
 
-/* Opaque: the code and registers under it would otherwise show through the pictures. */
+/* Opaque, so nothing behind it shows through the pictures. */
 .gppu-overlay {
   white-space: normal;
   background: #090f19;
@@ -1084,8 +1084,7 @@
   opacity: 0.35;
 }
 
-/* The open GBA PPU viewer (nr-ivme) stays one opaque sheet, so the code and registers behind it
-   never show through; only what it shows dims. Same specificity as above, so these come after. */
+/* The open GBA PPU viewer (nr-ivme) stays one opaque sheet; only what it shows dims. Same specificity as above, so these come after. */
 .dbg-waiting > .gppu-overlay {
   opacity: 1;
 }

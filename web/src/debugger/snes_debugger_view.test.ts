@@ -224,7 +224,7 @@ describe("the SNES debugger panel at work", () => {
         heights.mockRestore();
     });
 
-    it("keeps the Breakpoints row above an open PPU viewer, and it still adds (nr-l2t7)", () => {
+    it("keeps the Breakpoints row before the open PPU viewer in document and tab order, and it still adds (nr-l2t7)", () => {
         const v = view();
         v.render();
         click("#gdbg-ppu");
