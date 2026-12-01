@@ -494,7 +494,7 @@ mod tests {
         let mut snes = snes_running(&[0xA9, 0x20, 0x8D, 0x00, 0x42, SPIN[0], SPIN[1]]);
         let mut dbg = SnesWebDebugger::default();
         assert!(dbg.irq_timer_off(&snes));
-        dbg.open(&snes);
+        dbg.open(&mut snes);
         dbg.step_into(&mut snes);
         dbg.step_into(&mut snes);
         assert!(!dbg.irq_timer_off(&snes));

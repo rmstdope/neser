@@ -1372,7 +1372,7 @@ mod tests {
     fn run_to_irq_stops_at_every_match_while_timeup_stays_raised() {
         let mut snes = snes_running(&v_irq_then(&LOOP));
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         press_run_to_irq(&mut dbg, &mut snes);
         let first = probe(&snes);
         assert!(dbg.is_paused() && first.timeup, "the first match");
@@ -1400,7 +1400,7 @@ mod tests {
         }
         let before = probe(&snes);
         assert!(before.timeup && before.irq_mode != 0, "{before:?}");
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         press_run_to_irq(&mut dbg, &mut snes);
         assert!(dbg.is_paused(), "stopped at a match");
         let first = probe(&snes).master_clock;
@@ -1417,7 +1417,7 @@ mod tests {
         code.extend_from_slice(&v_irq_then(&LOOP));
         let mut snes = snes_running(&code);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         assert!(irq_timer_off(&snes));
         dbg.apply_ui_action(&mut snes, action(|a| a.run_to_irq = true));
         run_until_paused(&mut dbg, &mut snes, 120);
