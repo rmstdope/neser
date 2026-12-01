@@ -304,11 +304,8 @@ impl NativeEventLoop {
             },
             &audio_cell,
         );
-        // An SPC700 breakpoint opens the SPC700 window, with focus, beside the CPU window.
-        if self.snes_debugger_controller.take_spc_breakpoint_stop()
-            && let Some(ref mut gl) = self.gl_wrapper
-        {
-            gl.spc_window_mut().open_with_focus();
+        if self.console.as_snes().is_some() {
+            self.follow_snes_debugger(false);
         }
         self.audio = audio_cell.into_inner();
         self.sync_from_controller();
@@ -343,7 +340,6 @@ impl NativeEventLoop {
         }
     }
 
-    /// Sync frontend state from the debugger controller.
     /// Whether the SNES SPC700 window is open and in front, so the keys step the SPC700.
     fn spc_window_has_focus(&self) -> bool {
         self.gl_wrapper
@@ -351,13 +347,15 @@ impl NativeEventLoop {
             .is_some_and(|gl| gl.spc_window().has_focus())
     }
 
-    /// Close the SNES SPC700 window (F5 and Continue mean back to playing).
-    fn close_spc_window(&mut self) {
+    /// Keep the SNES SPC700 window in step with the debugger (see [`follow_snes_debugger`]).
+    fn follow_snes_debugger(&mut self, continued: bool) {
+        let spc_breakpoint_stop = self.snes_debugger_controller.take_spc_breakpoint_stop();
         if let Some(ref mut gl) = self.gl_wrapper {
-            gl.spc_window_mut().close();
+            follow_snes_debugger(gl.spc_window_mut(), continued, spc_breakpoint_stop);
         }
     }
 
+    /// Sync frontend state from the debugger controller.
     fn sync_from_controller(&mut self) {
         let debugger_open = self.debugger_open();
 
@@ -904,7 +902,7 @@ impl ApplicationHandler for NativeEventLoop {
                                         ..Default::default()
                                     },
                                 );
-                                self.close_spc_window();
+                                self.follow_snes_debugger(true);
                             }
                             self.sync_from_controller();
                         }
@@ -919,10 +917,8 @@ impl ApplicationHandler for NativeEventLoop {
                                 self.gba_debugger_controller.toggle_debugger(gba);
                             } else if let Some(snes) = self.console.as_snes_mut() {
                                 self.snes_debugger_controller.toggle_debugger(snes);
-                                // F5 means back to playing: the SPC700 window closes with it.
-                                if !self.snes_debugger_controller.is_debugger_open() {
-                                    self.close_spc_window();
-                                }
+                                let closed = !self.snes_debugger_controller.is_debugger_open();
+                                self.follow_snes_debugger(closed);
                             }
                             self.sync_from_controller();
                         }
@@ -1296,10 +1292,11 @@ impl ApplicationHandler for NativeEventLoop {
                         .apply_ui_action(snes, snes_action);
                     self.snes_debugger_controller
                         .apply_spc_ui_action(snes, spc_action);
-                    // Continue from either window lets the game run on and closes both.
-                    if snes_action.continue_run || spc_action.continue_run {
-                        gl.spc_window_mut().close();
-                    }
+                    follow_snes_debugger(
+                        gl.spc_window_mut(),
+                        snes_action.continue_run || spc_action.continue_run,
+                        self.snes_debugger_controller.take_spc_breakpoint_stop(),
+                    );
                 }
                 self.sync_from_controller();
                 self.run_to_wait = next_wait(
@@ -1526,6 +1523,21 @@ fn nes_catalog_lines(content: &str) -> Vec<String> {
         .collect()
 }
 
+/// The SPC700 window after the debugger acted: F5 or Continue from either
+/// window means back to playing, so it closes with the CPU window; an SPC700
+/// breakpoint (or step) that stopped the game opens it, with focus on it.
+fn follow_snes_debugger(
+    window: &mut crate::snes::debugging::spc_window::SpcWindowState,
+    continued: bool,
+    spc_breakpoint_stop: bool,
+) {
+    if spc_breakpoint_stop {
+        window.open_with_focus();
+    } else if continued {
+        window.close();
+    }
+}
+
 /// F10 (`over`) or F11 on an SNES game: the keys act on the window in front,
 /// so they step the SPC700 while its window has focus and the 65816 otherwise.
 fn step_snes(
@@ -1545,6 +1557,26 @@ fn step_snes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continue_closes_the_spc700_window_and_an_spc700_breakpoint_opens_it_with_focus() {
+        use crate::snes::debugging::spc_window::SpcWindowState;
+        let mut window = SpcWindowState::default();
+        follow_snes_debugger(&mut window, false, true);
+        assert!(
+            window.is_open() && window.has_focus(),
+            "a breakpoint opens it"
+        );
+        follow_snes_debugger(&mut window, false, false);
+        assert!(window.is_open(), "nothing happened, nothing changes");
+        follow_snes_debugger(&mut window, true, false);
+        assert!(!window.is_open(), "Continue closes it");
+        follow_snes_debugger(&mut window, true, false);
+        assert!(
+            !window.is_open(),
+            "and the next F5 opens the CPU window only"
+        );
+    }
 
     #[test]
     fn snes_step_keys_step_the_processor_whose_window_is_in_front() {

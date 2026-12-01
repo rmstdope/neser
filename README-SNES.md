@@ -133,7 +133,10 @@ registers with the four ports each way and the three timers, its run state (`Run
 registers. F10, F11 and F5 act on the window that has focus (the one last clicked): with the
 SPC700 window in front, a step runs one audio-processor instruction (Step over runs a whole
 `call`, `pcall` or `tcall`) while the rest of the console runs alongside. The console pauses and
-runs as one, so both windows always show the same moment. Continue from either window, or F5,
+runs as one, so both windows always show the same moment: when the 65816 stops, the SPC700 first
+finishes the instruction it is in, a few of its cycles ahead of the clock, and then waits for the
+clock. Single-stepping the 65816 through a port handshake can therefore see the SPC700 answer a
+little earlier than it would when the game runs freely. Continue from either window, or F5,
 closes both. The SPC700's own `PC`, `Cycle` (SPC700 cycles), `Write` (audio RAM; a write to
 `00F4-00F7` is the SPC700 answering the game) and `Frame` breakpoints work while the windows are
 closed too: one that is reached opens both windows, with focus on the SPC700 window. Its
