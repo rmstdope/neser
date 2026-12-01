@@ -75,3 +75,9 @@ it("while a Run to waits, the open GBA PPU viewer stays a solid sheet and only w
     expect(extractRule(waiting, ".dbg-waiting > .gppu-overlay > *")).toMatch(/\bopacity\s*:\s*0\.35\s*;/);
     expect(extractRule(css, ".gppu-overlay")).toMatch(/\bbackground\s*:\s*#090f19\s*;/);
 });
+
+it("the NES PRG-ROM hexdump rows scroll sideways on their own, under the rows and nowhere else (nr-93jv)", () => {
+    const rule = extractRule(css, ".debugger-hexdump-block");
+    expect(rule).toMatch(/\boverflow-x\s*:\s*auto\s*;/);
+    expect(rule).toMatch(/\boverflow-y\s*:\s*hidden\s*;/);
+});

@@ -159,9 +159,12 @@
   margin-bottom: 2px;
 }
 
+/* Too narrow for a whole row, only the 16 rows scroll sideways, with their own bar right under them;
+   the controls, heading and the rest of the column stay put (nr-93jv). */
 .debugger-hexdump-block {
   display: block;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: hidden;
   color: #7d8fa6;
 }
 

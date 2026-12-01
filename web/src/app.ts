@@ -135,6 +135,7 @@ import { GbaDebuggerView } from "./debugger/gba_debugger_view";
 import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
 import { buildOamHtml } from "./debugger/debugger_oam";
+import { hexdumpScrollLeftToKeep, restoreHexdumpScrollLeft } from "./debugger/debugger_hexdump_scroll";
 import { formatWatchEntry, parseWatchAddressInput } from "./debugger/debugger_watch";
 import {
     computeNtscDisplayWidth,
@@ -2483,7 +2484,8 @@ function syncPpuViewerScrollState() {
     });
 }
 
-function updateDebuggerPanel() {
+/** Redraws the docked panel; `opening` when it was hidden until now, so the hexdump rows start at the left. */
+function updateDebuggerPanel(opening = false) {
     const gb = gbCore();
     if (gb) {
         updateGbDebuggerPanel(gb);
@@ -2511,6 +2513,7 @@ function updateDebuggerPanel() {
     const ppuViewerHtml = buildPpuViewerHtml(ppuViewerVisible);
     const ppuViewerButtonText = ppuViewerVisible ? "Hide PPU Viewer" : "Show PPU Viewer";
 
+    const hexdumpScrollLeft = hexdumpScrollLeftToKeep(debuggerPanel, opening);
     debuggerPanel.innerHTML =
         `<div class="debugger-controls">` +
         `<div class="debugger-controls-upper">` +
@@ -2548,6 +2551,7 @@ function updateDebuggerPanel() {
         `</div>` +
         `${ppuViewerHtml}` +
         `</div>`;
+    restoreHexdumpScrollLeft(debuggerPanel, hexdumpScrollLeft);
 
     // Wire up buttons (re-attached after each innerHTML update)
     wireDebuggerButtons();
@@ -2652,9 +2656,13 @@ function showDebuggerPanel() {
     if (!debuggerPanel) return;
     const opening = debuggerPanel.classList.contains("hidden");
     debuggerPanel.classList.remove("hidden");
-    updateDebuggerPanel();
-    // Fits the picture to the docked debugger, and lets + and - say what that leaves room for.
+    updateDebuggerPanel(opening);
+    // Fits the picture to the docked debugger, and lets + and - say what that leaves room for. Its
+    // probes briefly resize the picture, and the debugger beside it, which can pull the hexdump rows
+    // back towards the left: they are put back where the redraw left them (nr-93jv).
+    const hexdumpScrollLeft = hexdumpScrollLeftToKeep(debuggerPanel, false);
     updateZoomButtonState();
+    restoreHexdumpScrollLeft(debuggerPanel, hexdumpScrollLeft);
     // Docked under a picture already at 1x on a short window, it can open below the fold: scroll just
     // far enough for its top to show, so F5 visibly does something.
     if (opening) window.scrollBy(0, scrollToShowDockedDebugger(debuggerPanel.getBoundingClientRect().top, window.innerHeight));

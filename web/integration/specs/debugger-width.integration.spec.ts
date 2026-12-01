@@ -49,8 +49,8 @@ async function openGb(page: Page, width: number, fileName: string) {
     return panel;
 }
 
-async function openNes(page: Page, width: number) {
-    await page.setViewportSize({ width, height: 1000 });
+async function openNes(page: Page, width: number, height = 1000) {
+    await page.setViewportSize({ width, height });
     await openApp(page);
     await loadRomFromFileInput(page);
     await waitForRunningState(page);
@@ -232,5 +232,106 @@ test.describe("The web debugger uses the width of a wide window (nr-k631)", () =
         const panel = await openGba(page, 1280);
         const dbg = await box(panel);
         expect(dbg.width).toBeGreaterThanOrEqual(Math.min(600, 0.48 * 1280) - 1);
+    });
+});
+
+// Only the PRG-ROM hexdump's 16 rows scroll sideways when the right column is too narrow for a whole
+// row (nr-93jv): at 1280x800 with the debugger at its 600 px floor each row runs about 132 px past it.
+test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their own (nr-93jv)", () => {
+    const ROWS = ".debugger-hexdump-block";
+    /** Everything else in the right column, which never moves sideways. */
+    const STILL = [".debugger-regs-block", ".debugger-hexdump-controls", ".debugger-hexdump-title", ".debugger-oam-title", ".debugger-watch-title"];
+
+    async function rows(panel: Locator) {
+        return panel.locator(ROWS).evaluate((el) => ({
+            left: el.scrollLeft,
+            max: el.scrollWidth - el.clientWidth,
+            overflowX: getComputedStyle(el).overflowX,
+        }));
+    }
+
+    async function scrollRowsRight(panel: Locator) {
+        await panel.locator(ROWS).evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+        return (await rows(panel)).left;
+    }
+
+    async function xs(panel: Locator) {
+        const out: number[] = [];
+        for (const selector of STILL) out.push((await box(panel.locator(selector).first())).x);
+        return out;
+    }
+
+    test("Given a 1280x800 window and an NES game, when the debugger opens, then only the 16 rows scroll sideways, starting at the left", async ({ page }) => {
+        const panel = await openNes(page, 1280, 800);
+        await expect(panel.locator(`${ROWS} > span`)).toHaveCount(16);
+
+        const r = await rows(panel);
+        expect(r.overflowX).toBe("auto");
+        expect(r.max).toBeGreaterThan(0);
+        expect(r.left).toBe(0);
+        expect(await sidewaysOverflow(panel)).toEqual([`span.${ROWS.slice(1)}`]);
+    });
+
+    test("Given a 1280x800 window and an NES game, when the rows are scrolled right, then every row's characters show and nothing else in the right column moves", async ({ page }) => {
+        const panel = await openNes(page, 1280, 800);
+        const before = await xs(panel);
+
+        expect(await scrollRowsRight(panel)).toBeGreaterThan(0);
+
+        // Each row's text now ends inside the rows' own box: its characters |....| are in view.
+        const cut = await panel.locator(ROWS).evaluate((el) => {
+            const edge = el.getBoundingClientRect().right;
+            const text = document.createRange();
+            return [...el.children].filter((row) => {
+                text.selectNodeContents(row);
+                // A row is a fraction of a pixel wider than the whole pixels it scrolls by.
+                return text.getBoundingClientRect().right > edge + 1;
+            }).length;
+        });
+        expect(cut).toBe(0);
+        expect(await xs(panel)).toEqual(before);
+        expect(await panel.locator(".debugger-regs-scroll").evaluate((el) => el.scrollLeft)).toBe(0);
+    });
+
+    test("Given the rows scrolled right, when Step into, Step over, +16, -16, Go, Run to next frame and Run to next scanline redraw them, then they keep their sideways place", async ({ page }) => {
+        const panel = await openNes(page, 1280, 800);
+        const place = await scrollRowsRight(panel);
+        expect(place).toBeGreaterThan(0);
+
+        for (const id of ["#dbg-step-into", "#dbg-step-over", "#dbg-hexdump-next", "#dbg-hexdump-prev", "#dbg-hexdump-go", "#dbg-run-next-frame", "#dbg-run-next-scanline"]) {
+            await panel.locator(id).click();
+            await expect(panel.locator(`${ROWS} > span`)).toHaveCount(16);
+            expect((await rows(panel)).left, `after ${id}`).toBe(place);
+        }
+    });
+
+    test("Given the rows scrolled right, when Continue closes the debugger and F5 opens it again, then the rows start at the left", async ({ page }) => {
+        const panel = await openNes(page, 1280, 800);
+        expect(await scrollRowsRight(panel)).toBeGreaterThan(0);
+
+        await panel.locator("#dbg-continue").click();
+        await expect(panel).toBeHidden();
+        await pressF5(page);
+
+        expect((await rows(panel)).left).toBe(0);
+    });
+
+    test("Given a wrong address, when Go is pressed and the rows are scrolled right, then the red message sits outside the rows and does not move", async ({ page }) => {
+        const panel = await openNes(page, 1280, 800);
+        await panel.locator("#dbg-hexdump-base").fill("1234");
+        await panel.locator("#dbg-hexdump-go").click();
+        const message = panel.locator(".debugger-hexdump-error");
+        await expect(message).toHaveText("Address must be in 8000-FFFF");
+        expect(await message.evaluate((el, sel) => el.closest(sel) === null, ROWS)).toBe(true);
+
+        const x = (await box(message)).x;
+        expect(await scrollRowsRight(panel)).toBeGreaterThan(0);
+        expect((await box(message)).x).toBe(x);
+    });
+
+    test("Given a 2400-px window and an NES game, when the debugger opens, then the whole row fits and the rows have no sideways scroll bar", async ({ page }) => {
+        const panel = await openNes(page, 2400);
+        expect((await rows(panel)).max).toBeLessThanOrEqual(0);
+        expect(await sidewaysOverflow(panel)).toEqual([]);
     });
 });
