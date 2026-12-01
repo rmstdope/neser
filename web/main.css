@@ -1368,13 +1368,20 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
 }
 
 .library-hero {
+  /* The release news has a strip of its own across the top of the card, tall enough for the whole
+     wave; the heading starts below it, and the card grows when it has no room to spare (nr-tpd9). */
+  --news-top: 34px;
+  --news-line: 30px;
+  --news-wave: 12px;
+  --news-strip: calc(var(--news-top) + var(--news-line) + var(--news-wave));
+  --hero-pad: 30px;
   position: relative;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   gap: 14px;
   min-height: 330px;
-  padding: 30px;
+  padding: max(var(--hero-pad), var(--news-strip)) var(--hero-pad) var(--hero-pad);
   overflow: hidden;
   border-radius: 22px;
   container-type: inline-size;
@@ -1408,11 +1415,12 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
 /* The release news, one letter per span, riding a slow wave across the top of the hero. */
 .library-news {
   position: absolute;
-  top: 34px;
+  top: var(--news-top);
   left: 100%;
   white-space: nowrap;
   font-family: var(--font-mono-ui);
   font-size: 20px;
+  line-height: var(--news-line);
   font-weight: 700;
   color: var(--ice);
   text-shadow: 0 0 14px rgba(127, 176, 227, 0.8);
@@ -1433,12 +1441,17 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
 }
 
 @keyframes news-wave {
-  0%, 100% { transform: translateY(-12px); }
-  50% { transform: translateY(12px); }
+  0%, 100% { transform: translateY(calc(-1 * var(--news-wave))); }
+  50% { transform: translateY(var(--news-wave)); }
 }
 
 /* Without motion the news is plain words in a row of its own, above the heading. */
 @media (prefers-reduced-motion: reduce) {
+  /* The news is in the card's own flow here, so no strip is reserved for it. */
+  .library-hero {
+    --news-strip: 0px;
+  }
+
   .library-news {
     position: static;
     order: -1;
@@ -1446,6 +1459,7 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
     animation: none;
     white-space: normal;
     font-size: 15px;
+    line-height: inherit;
   }
 
   .library-news span {
@@ -1730,8 +1744,8 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
   }
 
   .library-hero {
+    --hero-pad: 22px;
     min-height: 280px;
-    padding: 22px;
   }
 
   .library-hero h2 {
@@ -1754,8 +1768,8 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
   }
 
   body:not(.handheld) .library-hero {
+    --hero-pad: 16px;
     min-height: 240px;
-    padding: 16px;
     border-radius: 16px;
   }
 
