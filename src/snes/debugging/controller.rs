@@ -275,6 +275,13 @@ impl SnesDebuggerController {
     /// stops armed for the next run (stepping off).
     fn settle_spc(&mut self, snes: &mut Snes) {
         snes.spc_settle();
+        // Settling onto an SPC700 breakpoint holds it there: this pause reached it.
+        if self.spc_hit.is_none()
+            && let Some(hit) = snes.spc_stop().and_then(spc_breakpoint)
+        {
+            self.spc_hit = Some(hit);
+            self.spc_breakpoint_stop = true;
+        }
         self.take_spc_trace(snes);
         self.arm_spc(snes, false);
     }
@@ -1407,6 +1414,13 @@ mod tests {
         dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(BOOT_WAIT));
         for _ in 0..200_000 {
             dbg.step_into(&mut snes);
+            // The step that brings the SPC700 to the breakpoint is the one that reports it.
+            assert_eq!(
+                dbg.spc_hit_breakpoint().is_some(),
+                spc(&snes).pc == BOOT_WAIT,
+                "SPC700 at {:04X}",
+                spc(&snes).pc
+            );
             if dbg.spc_hit_breakpoint().is_some() {
                 break;
             }
@@ -1420,6 +1434,38 @@ mod tests {
             "the SPC700 window is to open"
         );
         assert_eq!(spc(&snes).pc, BOOT_WAIT);
+    }
+
+    #[test]
+    fn an_spc_step_leaves_a_breakpoint_the_spc700_was_settled_at() {
+        // nop ×4 ; bra *: F5 pauses, and a breakpoint is then put where the SPC700 sits.
+        for over in [false, true] {
+            let mut snes = spc_running(&[0x00, 0x00, 0x00, 0x00, 0x2F, 0xFE]);
+            let mut dbg = SnesDebuggerController::new(false);
+            dbg.enter_debugger(&mut snes);
+            let at = spc(&snes).pc;
+            dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(at));
+            if over {
+                dbg.spc_step_over(&mut snes);
+            } else {
+                dbg.spc_step_into(&mut snes);
+            }
+            assert_eq!(spc(&snes).pc, at + 1, "the step moved on (over: {over})");
+            assert_eq!(dbg.spc_hit_breakpoint(), None);
+        }
+    }
+
+    #[test]
+    fn spc_continue_leaves_a_breakpoint_the_spc700_was_settled_at() {
+        let mut snes = spc_running(&[0x00, 0x00, 0x00, 0x00, 0x2F, 0xFE]);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&mut snes);
+        let at = spc(&snes).pc;
+        dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(at));
+        dbg.continue_from_debugger(&mut snes);
+        dbg.run_frame(&mut snes, &mut |_| {});
+        assert!(!dbg.is_paused(), "it ran on");
+        assert!(spc(&snes).pc != at);
     }
 
     #[test]

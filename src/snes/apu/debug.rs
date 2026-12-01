@@ -187,15 +187,16 @@ impl SnesApu {
         self.debug.as_ref().and_then(|d| d.held)
     }
 
-    /// Release a held SPC700. A PC breakpoint at the boundary it was held at
-    /// is skipped once, so it leaves the instruction it stopped at; one it
-    /// has only been settled at, never judged, still stops it. A step counts
-    /// afresh.
+    /// Release a held SPC700. A PC breakpoint at its PC is skipped once, as
+    /// the 65816's is on Continue, so it leaves the instruction it stopped at
+    /// (one a settle reached was judged then, see [`Self::debug_settle`]). A
+    /// step counts afresh.
     pub fn debug_resume(&mut self) {
         let pc = self.spc700.pc();
         let cycles = self.spc_cycles_executed;
         if let Some(debug) = self.debug.as_deref_mut() {
-            debug.skip_pc_once = debug.held.take().map(|_| pc);
+            debug.held = None;
+            debug.skip_pc_once = Some(pc);
             debug.started = false;
             debug.last_boundary_cycles = cycles;
         }
@@ -212,9 +213,31 @@ impl SnesApu {
     /// Finish the instruction in flight now, ahead of the master clock; the
     /// SPC700 then waits for the clock to catch up. A pause for the 65816's
     /// reasons does this, so the SPC700 is always shown at a boundary.
+    ///
+    /// The boundary it reaches is judged for the stops that belong to it: a
+    /// write the finished instruction made to a Write breakpoint, or a PC
+    /// breakpoint at the next instruction, holds the SPC700 there, so the
+    /// pause reports it and a release leaves it once.
     pub fn debug_settle(&mut self) {
         while !self.spc_frozen && self.spc700.has_in_progress_op() {
             self.run_spc_cycle();
+        }
+        let pc = self.spc700.pc();
+        let halted = self.spc700.is_halted();
+        let in_flight = self.spc700.has_in_progress_op();
+        let Some(debug) = self.debug.as_deref_mut() else {
+            return;
+        };
+        if debug.held.is_some() || in_flight {
+            return;
+        }
+        if let Some(addr) = debug.pending_write.take() {
+            debug.held = Some(SpcStop::Write(addr));
+        } else if !halted
+            && debug.skip_pc_once != Some(pc)
+            && debug.hooks.pc_breakpoints.contains(&pc)
+        {
+            debug.held = Some(SpcStop::Pc(pc));
         }
     }
 
@@ -453,8 +476,8 @@ mod tests {
     }
 
     #[test]
-    fn a_settled_spc700_still_stops_at_a_breakpoint_under_its_pc() {
-        // Settling crosses the boundary before mov a,#$07 without judging it.
+    fn settling_onto_a_breakpoint_holds_the_spc700_there() {
+        // Settling reaches the boundary before mov a,#$07 ahead of the clock.
         let mut apu = running(0x0200, &LOADS);
         armed(
             &mut apu,
@@ -468,10 +491,15 @@ mod tests {
         }
         apu.debug_settle();
         assert_eq!(apu.debug_view().pc, 0x0202);
-        apu.debug_resume();
-        tick_until(&mut apu, 2_000, held);
-        assert_eq!(apu.debug_stop(), Some(SpcStop::Pc(0x0202)));
+        assert_eq!(
+            apu.debug_stop(),
+            Some(SpcStop::Pc(0x0202)),
+            "held where it settled"
+        );
         assert_eq!(apu.debug_view().a, 0x05, "mov a,#$07 has not run");
+        apu.debug_resume();
+        tick_until(&mut apu, 2_000, |a| a.debug_view().a == 0x07);
+        assert!(!held(&apu), "a release leaves it once");
     }
 
     #[test]
