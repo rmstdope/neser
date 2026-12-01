@@ -535,7 +535,8 @@ pub fn format_layer_info(snap: &SnesPpuViewerSnapshot, bg: usize) -> Option<Stri
 /// The yellow outline: the screen's edges as segments in the layer's map
 /// pixels, cut and wrapped (or clipped where Mode 7 does not wrap). A tile
 /// layer's outline is the screen at its scroll (512 dots wide in hi-res,
-/// the scroll counted twice); Mode 7's is each screen corner taken through
+/// the scroll counted twice, one line down since screen row y shows line
+/// VOFS + y + 1); Mode 7's is each screen corner taken through
 /// the matrix about M7X/M7Y (fullsnes "Rotation/Scaling").
 pub fn screen_outline(snap: &SnesPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32); 2]> {
     let Some((w, h)) = layer_size(snap, bg) else {
@@ -547,9 +548,15 @@ pub fn screen_outline(snap: &SnesPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32
         let [a, b, c, d] = snap.m7.map(|v| f32::from(v) / 256.0);
         let (cx, cy) = (f32::from(snap.m7_centre.0), f32::from(snap.m7_centre.1));
         let (hofs, vofs) = (f32::from(snap.m7_scroll.0), f32::from(snap.m7_scroll.1));
-        let at = |sx: f32, sy: f32| {
+        // Screen row y is display line y + 1, and a V flip reads plane row
+        // 255 − line (mode7.rs), so the rows' edges run 1…sh+1, or 255…255−sh.
+        let at = |sx: f32, row: f32| {
             let sx = if snap.m7sel & 1 != 0 { 256.0 - sx } else { sx };
-            let sy = if snap.m7sel & 2 != 0 { 256.0 - sy } else { sy };
+            let sy = if snap.m7sel & 2 != 0 {
+                255.0 - row
+            } else {
+                row + 1.0
+            };
             let (u, v) = (sx + hofs - cx, sy + vofs - cy);
             (a * u + b * v + cx, c * u + d * v + cy)
         };
@@ -557,7 +564,12 @@ pub fn screen_outline(snap: &SnesPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32
         return crate::gba::debugging::ppu_viewer::wrap_outline(corners, size, mode7_wraps(snap));
     }
     let k = if is_hires(snap.bg_mode) { 2.0 } else { 1.0 };
-    let (x, y) = (f32::from(snap.bg_hofs[bg]) * k, f32::from(snap.bg_vofs[bg]));
+    // Screen row y shows the layer's line VOFS + y + 1 (background.rs
+    // `effective_offsets`: display line 0 is never drawn).
+    let (x, y) = (
+        f32::from(snap.bg_hofs[bg]) * k,
+        f32::from(snap.bg_vofs[bg]) + 1.0,
+    );
     let sw = 256.0 * k;
     let corners = [(x, y), (x + sw, y), (x + sw, y + sh), (x, y + sh)];
     crate::gba::debugging::ppu_viewer::wrap_outline(corners, size, true)
@@ -734,7 +746,9 @@ pub fn render_sprite(snap: &SnesPpuViewerSnapshot, index: usize) -> RgbaImage {
                 colour_rgba(snap.cgram_word(128 + s.palette * 16 + index as usize))
             };
             let px = if s.hflip { s.width - 1 - x } else { x };
-            let py = if s.vflip { s.height - 1 - y } else { y };
+            // V flip mirrors within width-high squares, so a tall 16×32 or
+            // 32×64 sprite flips as two squares in place (sprites.rs, #3003).
+            let py = if s.vflip { y ^ (s.width - 1) } else { y };
             image.put(px, py, rgba);
         }
     }
@@ -941,6 +955,33 @@ pub fn render_screen(snap: &SnesPpuViewerSnapshot, side: ScreenSide) -> Option<R
         );
     }
     Some(image)
+}
+
+/// The last composed screens and the master clock they were composed at:
+/// composing is a whole frame of PPU work, so a paused game is composed once
+/// and the copy reused until the game moves.
+#[derive(Debug, Default)]
+pub struct ScreenCache {
+    at: Option<u64>,
+    screens: Option<crate::snes::ppu::viewer::ComposedScreens>,
+}
+
+impl ScreenCache {
+    /// Whether the game has moved since the screens were last composed.
+    pub fn needs_compose(&self, clock: u64) -> bool {
+        self.at != Some(clock)
+    }
+
+    /// Keep freshly composed screens, or give a snapshot taken without them
+    /// the ones composed at the same clock.
+    pub fn keep(&mut self, snap: &mut SnesPpuViewerSnapshot, clock: u64) {
+        if let Some(screens) = &snap.screens {
+            self.at = Some(clock);
+            self.screens = Some(screens.clone());
+        } else if self.at == Some(clock) {
+            snap.screens = self.screens.clone();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1388,14 +1429,34 @@ mod backgrounds_tests {
     }
 
     #[test]
-    fn outline_of_an_unscrolled_layer_is_the_screen() {
+    fn outline_of_an_unscrolled_layer_is_the_screen_from_line_1() {
+        // Screen row y shows the layer's line VOFS + y + 1 (background.rs).
         let snap = mode(1);
         let o = screen_outline(&snap, 0);
-        assert_eq!(o.len(), 4);
-        assert!(has(&o, [(0.0, 0.0), (256.0, 0.0)]));
-        assert!(has(&o, [(256.0, 0.0), (256.0, 224.0)]));
-        assert!(has(&o, [(0.0, 224.0), (0.0, 0.0)]));
+        assert_eq!(o.len(), 4, "{o:?}");
+        assert!(has(&o, [(0.0, 1.0), (256.0, 1.0)]), "{o:?}");
+        assert!(has(&o, [(256.0, 1.0), (256.0, 225.0)]), "{o:?}");
+        assert!(has(&o, [(0.0, 225.0), (0.0, 1.0)]), "{o:?}");
         assert!(screen_outline(&snap, 3).is_empty());
+    }
+
+    #[test]
+    fn a_scroll_of_a_whole_map_draws_the_box_where_it_would_be_unscrolled() {
+        let mut snap = mode(1);
+        snap.bg_hofs[0] = 256; // the same as 0 on a 256-wide map
+        let o = screen_outline(&snap, 0);
+        assert_eq!(o, screen_outline(&mode(1), 0));
+        // VOFS 255: line 1 is map line 256, which is line 0.
+        let mut snap = mode(1);
+        snap.bg_vofs[0] = 255;
+        let o = screen_outline(&snap, 0);
+        assert_eq!(o.len(), 4, "{o:?}");
+        assert!(
+            has(&o, [(0.0, 0.0), (256.0, 0.0)]),
+            "top edge at line 0: {o:?}"
+        );
+        assert!(has(&o, [(256.0, 0.0), (256.0, 224.0)]), "{o:?}");
+        assert!(has(&o, [(0.0, 224.0), (0.0, 0.0)]), "{o:?}");
     }
 
     #[test]
@@ -1403,10 +1464,10 @@ mod backgrounds_tests {
         let mut snap = mode(1);
         snap.bg_hofs[0] = 200;
         let o = screen_outline(&snap, 0);
-        assert!(has(&o, [(200.0, 0.0), (256.0, 0.0)]));
+        assert!(has(&o, [(200.0, 1.0), (256.0, 1.0)]), "{o:?}");
         assert!(
-            has(&o, [(0.0, 0.0), (200.0, 0.0)]),
-            "wrapped back on the left"
+            has(&o, [(0.0, 1.0), (200.0, 1.0)]),
+            "wrapped back on the left: {o:?}"
         );
     }
 
@@ -1416,23 +1477,32 @@ mod backgrounds_tests {
         snap.bg_screen_size[0] = 1; // 1024 wide with 16-dot tiles
         snap.bg_hofs[0] = 10; // 20 hi-res dots
         let o = screen_outline(&snap, 0);
-        assert!(has(&o, [(20.0, 0.0), (532.0, 0.0)]), "{o:?}");
+        assert!(has(&o, [(20.0, 1.0), (532.0, 1.0)]), "{o:?}");
     }
 
     #[test]
     fn mode_7_outline_is_the_screen_turned_and_scaled() {
+        // Screen rows are display lines 1–224 (mode7.rs `screen_y = y + 1`).
         let mut snap = mode(7);
         snap.m7 = [0x200, 0, 0, 0x200]; // scaled ×2
         snap.m7_scroll = (100, 50);
         let o = screen_outline(&snap, 0);
-        assert!(has(&o, [(200.0, 100.0), (712.0, 100.0)]), "{o:?}");
-        assert!(has(&o, [(712.0, 100.0), (712.0, 548.0)]));
-        // Turned a quarter: the screen's top edge runs down the plane.
-        // X = −(sy + vofs), Y = sx: with vofs −300 the top edge is x = 300.
+        assert!(has(&o, [(200.0, 102.0), (712.0, 102.0)]), "{o:?}");
+        assert!(has(&o, [(712.0, 102.0), (712.0, 550.0)]), "{o:?}");
+        // Turned a quarter: X = −(sy + vofs), Y = sx. With vofs −300 the
+        // top edge (line 1) runs down the plane at x = 299.
         snap.m7 = [0, -0x100, 0x100, 0];
         snap.m7_scroll = (0, -300);
         let o = screen_outline(&snap, 0);
-        assert!(has(&o, [(300.0, 0.0), (300.0, 256.0)]), "{o:?}");
+        assert!(has(&o, [(299.0, 0.0), (299.0, 256.0)]), "{o:?}");
+        // Flipped vertically, line 1 is plane row 254: the top edge sits at
+        // 255 and the bottom (line 224) at 31.
+        snap.m7 = [0x100, 0, 0, 0x100];
+        snap.m7_scroll = (0, 0);
+        snap.m7sel = 0x02;
+        let o = screen_outline(&snap, 0);
+        assert!(has(&o, [(0.0, 255.0), (256.0, 255.0)]), "{o:?}");
+        assert!(has(&o, [(256.0, 31.0), (0.0, 31.0)]), "{o:?}");
     }
 
     #[test]
@@ -1441,7 +1511,7 @@ mod backgrounds_tests {
         snap.m7sel = 0x80;
         snap.m7_scroll = (900, 0);
         let o = screen_outline(&snap, 0);
-        assert!(has(&o, [(900.0, 0.0), (1024.0, 0.0)]), "{o:?}");
+        assert!(has(&o, [(900.0, 1.0), (1024.0, 1.0)]), "{o:?}");
         assert!(
             !o.iter().any(|s| s[0].0 < 900.0 && s[1].0 < 900.0),
             "nothing wrapped: {o:?}"
@@ -1632,6 +1702,23 @@ mod sprites_tests {
     }
 
     #[test]
+    fn a_tall_sprite_flips_vertically_as_two_squares_as_the_console_does() {
+        let mut snap = parked();
+        snap.obsel = 0xC0; // small 16×32
+        set_colour(&mut snap, 128 + 1, 0x001F);
+        set_word(&mut snap, 0, 0x0080); // char 0 (top-left square), row 0, pixel 0
+        set_sprite(&mut snap, 0, 0, 0, 0, 0x80, false);
+        let image = render_sprite(&snap, 0);
+        assert_eq!((image.width, image.height), (16, 32));
+        assert_eq!(
+            pixel(&image, 0, 15),
+            RED,
+            "mirrored within its 16-row square"
+        );
+        assert_ne!(pixel(&image, 0, 31), RED);
+    }
+
+    #[test]
     fn the_grid_is_16_by_8_squares_with_off_screen_ones_dark() {
         let mut snap = parked();
         set_colour(&mut snap, 128 + 1, 0x001F);
@@ -1770,5 +1857,38 @@ mod palettes_and_screen_tests {
             pixel(&render_screen(&snap, ScreenSide::Main).unwrap(), 5, 5),
             [99, 0, 0, 255]
         );
+    }
+}
+
+#[cfg(test)]
+mod screen_cache_tests {
+    use super::test_support::*;
+    use super::*;
+    use crate::snes::ppu::viewer::ComposedScreens;
+
+    fn composed(colour: u16) -> ComposedScreens {
+        ComposedScreens {
+            width: 256,
+            height: 224,
+            main: vec![colour; 256 * 224],
+            sub: vec![0; 256 * 224],
+        }
+    }
+
+    #[test]
+    fn a_paused_game_is_composed_once_and_reused_until_it_moves() {
+        let mut cache = ScreenCache::default();
+        assert!(cache.needs_compose(1000));
+        let mut first = blank();
+        first.screens = Some(composed(7));
+        cache.keep(&mut first, 1000);
+        assert!(!cache.needs_compose(1000), "paused: nothing moved");
+        let mut again = blank();
+        cache.keep(&mut again, 1000);
+        assert_eq!(again.screens, Some(composed(7)), "the copy is reused");
+        assert!(cache.needs_compose(1004), "a step moved the game");
+        let mut moved = blank();
+        cache.keep(&mut moved, 1004);
+        assert_eq!(moved.screens, None, "never another clock's screens");
     }
 }

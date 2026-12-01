@@ -22,7 +22,7 @@ use crate::platform::debugging::log_info;
 use crate::platform::debugging::run_to_wait::{WaitCard, WaitCardWords};
 use crate::platform::emulator::{Console, PpuViewerSnapshotKind, SystemType};
 use crate::snes::debugging::controller::SnesDebuggerUiAction;
-use crate::snes::debugging::ppu_viewer::{SnesPpuViewerSnapshot, SnesPpuViewerState};
+use crate::snes::debugging::ppu_viewer::{ScreenCache, SnesPpuViewerSnapshot, SnesPpuViewerState};
 use crate::snes::debugging::ppu_viewer_ui::{self as snes_ppu_viewer_ui, SnesPpuViewerTextures};
 use crate::snes::debugging::snapshot::{SnesDebuggerSnapshot, SnesDebuggerViewState};
 use crate::snes::debugging::ui::{self as snes_debugger_ui, SnesDebuggerUiState};
@@ -145,6 +145,8 @@ pub struct GlBackend {
     snes_ppu_viewer_textures: SnesPpuViewerTextures,
     /// The video state the SNES PPU Viewer draws this frame.
     snes_ppu_viewer_snapshot: Option<SnesPpuViewerSnapshot>,
+    /// The Screen tab's last composed screens, reused while the game is paused.
+    snes_ppu_viewer_screens: ScreenCache,
     // GB PPU viewer textures
     gb_ppu_viewer_tiles_texture: gl::types::GLuint,
     gb_ppu_viewer_tiles_texture_id: egui::TextureId,
@@ -691,6 +693,7 @@ impl GlBackend {
             snes_ppu_viewer_state: SnesPpuViewerState::default(),
             snes_ppu_viewer_textures: SnesPpuViewerTextures::default(),
             snes_ppu_viewer_snapshot: None,
+            snes_ppu_viewer_screens: ScreenCache::default(),
             // GB PPU viewer textures
             gb_ppu_viewer_tiles_texture,
             gb_ppu_viewer_tiles_texture_id,
@@ -788,12 +791,22 @@ impl GlBackend {
         self.snes_ppu_viewer_state.is_visible()
     }
 
-    /// Whether the SNES PPU Viewer shows its Screen tab, so the screens must be composed.
-    pub fn snes_ppu_viewer_wants_screens(&self) -> bool {
+    /// Whether the next copy for the SNES PPU Viewer must compose the screens: its Screen
+    /// tab is showing and the game has moved since they were last composed (`clock` is
+    /// the master clock now).
+    pub fn snes_ppu_viewer_needs_screens(&self, clock: u64) -> bool {
         self.snes_ppu_viewer_state.wants_screens()
+            && self.snes_ppu_viewer_screens.needs_compose(clock)
     }
 
-    pub fn set_snes_ppu_viewer_snapshot(&mut self, snapshot: SnesPpuViewerSnapshot) {
+    /// The video state the SNES PPU Viewer draws, copied at master clock `clock`; a copy
+    /// taken without screens gets the ones last composed at that clock.
+    pub fn set_snes_ppu_viewer_snapshot(
+        &mut self,
+        mut snapshot: SnesPpuViewerSnapshot,
+        clock: u64,
+    ) {
+        self.snes_ppu_viewer_screens.keep(&mut snapshot, clock);
         self.snes_ppu_viewer_snapshot = Some(snapshot);
     }
 

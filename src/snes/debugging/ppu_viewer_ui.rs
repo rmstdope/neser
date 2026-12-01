@@ -768,6 +768,11 @@ mod tests {
         ] {
             assert!(h.has(line), "missing {line:?} in {:?}", h.texts());
         }
+        // A step moves it; the pick stays and the details follow.
+        snap.oam[4] = 90;
+        h.draw(&snap, &mut state);
+        assert_eq!(state.picked_sprite, 1);
+        assert!(h.has("Sprite 1 · X=90 Y=96"), "{:?}", h.texts());
         for i in 2..40 {
             snap.oam[i * 4 + 1] = 100;
         }
