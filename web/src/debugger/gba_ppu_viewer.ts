@@ -5,6 +5,8 @@
  * into its canvases and wires it.
  */
 
+import { esc } from "./cpu_debugger_panel";
+
 export type GbaPpuTab = "tiles" | "backgrounds" | "sprites" | "palettes";
 
 /** What `WasmGba.debugger_ppu_json` returns. */
@@ -68,14 +70,6 @@ export function newGbaPpuViewerUi(): GbaPpuViewerUi {
 /** ◀ (-1) or ▶ (+1), round from Sprites 15 to BG 0. */
 export function stepGbaPalette(palette: number, delta: number): number {
     return (((palette + delta) % 32) + 32) % 32;
-}
-
-export function esc(text: string): string {
-    return text
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
 }
 
 export const pressed = (on: boolean) => ` aria-pressed="${on}"`;

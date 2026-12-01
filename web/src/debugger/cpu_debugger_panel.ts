@@ -84,13 +84,13 @@ export function hitHtml(hit: string | null): string {
     return hit === null ? "" : `<div class="gba-dbg-hit">Paused at breakpoint: ${esc(hit)}</div>`;
 }
 
-/** The two button rows: Continue and the steps, then `trailing` (the GBA's PPU Viewer); the run-to buttons below. */
 /** The PPU Viewer button at the right end of the top row, lit while the viewer is open. */
 export function ppuButtonHtml(open: boolean): string {
     return `<span class="dbg-spacer"></span>` +
         `<button class="dbg-btn" id="gdbg-ppu" aria-pressed="${open}">PPU Viewer</button>`;
 }
 
+/** The two button rows: Continue and the steps, then `trailing` (the PPU Viewer button); the run-to buttons below. */
 export function buttonsHtml(runTo: string[], trailing = ""): string {
     const runs = runTo.map((label, i) => `<button class="dbg-btn" data-gdbg-run="${i}">${label}</button>`).join("");
     return (

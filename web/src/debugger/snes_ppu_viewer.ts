@@ -5,7 +5,8 @@
  * `snes_ppu_viewer_view.ts` draws the pictures into its canvases and wires it.
  */
 
-import { button, esc, pressed, readout } from "./gba_ppu_viewer";
+import { esc } from "./cpu_debugger_panel";
+import { button, pressed, readout } from "./gba_ppu_viewer";
 
 export type SnesPpuTab = "tiles" | "backgrounds" | "sprites" | "palettes" | "screen";
 
