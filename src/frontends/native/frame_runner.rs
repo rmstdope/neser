@@ -5,6 +5,7 @@ use crate::gba::debugging::GbaDebuggerController;
 use crate::platform::audio::{EmulatorAudio, normalize_nes_sample};
 use crate::platform::debugging::Tracing;
 use crate::platform::emulator::{Console, Emulator};
+use crate::snes::debugging::controller::SnesDebuggerController;
 use crate::{frontends::native::NativeAudio, nes::debugging::control::DebuggerController};
 
 pub(crate) struct NativeFrameRunner;
@@ -14,6 +15,7 @@ pub(crate) struct DebuggerControllers<'a> {
     pub(crate) nes: &'a DebuggerController,
     pub(crate) gb: &'a GbDebuggerController,
     pub(crate) gba: &'a GbaDebuggerController,
+    pub(crate) snes: &'a SnesDebuggerController,
 }
 
 impl NativeFrameRunner {
@@ -30,7 +32,7 @@ impl NativeFrameRunner {
             Console::Nes(_) => controllers.nes.is_paused(),
             Console::GameBoy(_) => controllers.gb.is_paused(),
             Console::GameBoyAdvance(_) => controllers.gba.is_paused(),
-            Console::Snes(_) => false,
+            Console::Snes(_) => controllers.snes.is_paused(),
         }
     }
 
@@ -43,7 +45,7 @@ impl NativeFrameRunner {
             Console::Nes(_) => controllers.nes.is_debugger_open(),
             Console::GameBoy(_) => controllers.gb.is_debugger_open(),
             Console::GameBoyAdvance(_) => controllers.gba.is_debugger_open(),
-            Console::Snes(_) => false,
+            Console::Snes(_) => controllers.snes.is_debugger_open(),
         }
     }
 
@@ -54,6 +56,7 @@ impl NativeFrameRunner {
         debugger_controller: &mut DebuggerController,
         gb_debugger_controller: &mut GbDebuggerController,
         gba_debugger_controller: &mut GbaDebuggerController,
+        snes_debugger_controller: &mut SnesDebuggerController,
         audio_cell: &RefCell<Option<NativeAudio>>,
     ) {
         if let Some(nes) = console.as_nes_mut() {
@@ -79,8 +82,7 @@ impl NativeFrameRunner {
                 }
             });
         } else if let Some(snes) = console.as_snes_mut() {
-            while !snes.is_ready_to_render() {
-                let _ = snes.run_tick();
+            snes_debugger_controller.run_frame(snes, &mut |snes| {
                 if let Some(ref mut audio) = *audio_cell.borrow_mut() {
                     while snes.sample_ready() {
                         if let Some(sample) = snes.get_sample() {
@@ -88,7 +90,7 @@ impl NativeFrameRunner {
                         }
                     }
                 }
-            }
+            });
         }
     }
 }
@@ -115,19 +117,36 @@ mod tests {
         let nes = DebuggerController::new(&[], true);
         let gb = GbDebuggerController::new(&[], true);
         let gba = GbaDebuggerController::new(true);
+        let snes = SnesDebuggerController::new(true);
         let controllers = DebuggerControllers {
             nes: &nes,
             gb: &gb,
             gba: &gba,
+            snes: &snes,
         };
-        for system in ["nes", "gb", "gba"] {
+        for system in ["nes", "gb", "gba", "snes"] {
             let console = make_console(system);
             assert!(runner.debugger_paused(&console, &controllers), "{system}");
             assert!(runner.debugger_open(&console, &controllers), "{system}");
         }
-        let snes = make_console("snes");
-        assert!(!runner.debugger_paused(&snes, &controllers));
-        assert!(!runner.debugger_open(&snes, &controllers));
+    }
+
+    #[test]
+    fn a_closed_snes_debugger_leaves_the_game_running() {
+        let runner = NativeFrameRunner::new();
+        let nes = DebuggerController::new(&[], false);
+        let gb = GbDebuggerController::new(&[], false);
+        let gba = GbaDebuggerController::new(false);
+        let snes = SnesDebuggerController::new(false);
+        let controllers = DebuggerControllers {
+            nes: &nes,
+            gb: &gb,
+            gba: &gba,
+            snes: &snes,
+        };
+        let console = make_console("snes");
+        assert!(!runner.debugger_paused(&console, &controllers));
+        assert!(!runner.debugger_open(&console, &controllers));
     }
 
     #[test]
@@ -136,10 +155,12 @@ mod tests {
         let nes = DebuggerController::new(&[], false);
         let gb = GbDebuggerController::new(&[], false);
         let gba = GbaDebuggerController::new(false);
+        let snes = SnesDebuggerController::new(false);
         let controllers = DebuggerControllers {
             nes: &nes,
             gb: &gb,
             gba: &gba,
+            snes: &snes,
         };
         let console = make_console("gba");
         assert!(!runner.debugger_paused(&console, &controllers));

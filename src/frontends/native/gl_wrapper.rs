@@ -280,6 +280,41 @@ impl NativeGlWrapper {
         self.gl_backend.set_gba_watches(watches);
     }
 
+    /// Updates the SNES breakpoint list used by the SNES debugger window.
+    pub fn update_snes_breakpoints(&mut self, breakpoints: &BreakpointList<u32>) {
+        self.gl_backend.update_snes_breakpoints(breakpoints);
+    }
+
+    /// What the SNES debugger window is looking at (memory view, watches).
+    pub fn snes_debugger_view(&self) -> &crate::snes::debugging::snapshot::SnesDebuggerViewState {
+        self.gl_backend.snes_debugger_view()
+    }
+
+    /// The machine state the SNES debugger window draws on the next render.
+    pub fn set_snes_debugger_snapshot(
+        &mut self,
+        snapshot: crate::snes::debugging::snapshot::SnesDebuggerSnapshot,
+    ) {
+        self.gl_backend.set_snes_debugger_snapshot(snapshot);
+    }
+
+    /// Takes the last SNES debugger window action, replacing it with default.
+    pub fn take_snes_debugger_action(
+        &mut self,
+    ) -> crate::snes::debugging::controller::SnesDebuggerUiAction {
+        self.gl_backend.take_snes_debugger_action()
+    }
+
+    /// The SNES debugger's memory watches, for the game's `.debug` file.
+    pub fn snes_watches(&self) -> Vec<crate::gba::debugging::snapshot::Watch> {
+        self.gl_backend.snes_watches()
+    }
+
+    /// Replaces the SNES debugger's memory watches (from the `.debug` file).
+    pub fn set_snes_watches(&mut self, watches: Vec<crate::gba::debugging::snapshot::Watch>) {
+        self.gl_backend.set_snes_watches(watches);
+    }
+
     /// Returns the current watch addresses from the debugger.
     pub fn watch_addresses(&self) -> Vec<u16> {
         self.gl_backend.watch_addresses()
