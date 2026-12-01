@@ -69,13 +69,13 @@ impl SnesWebDebugger {
     }
 
     /// F5 or the bug button: pause and open.
-    pub fn open(&mut self, snes: &Snes) {
+    pub fn open(&mut self, snes: &mut Snes) {
         self.controller.enter_debugger(snes);
     }
 
     /// Continue: close and run on. A step over or run-to still in flight is
     /// given up, so nothing stops the game until a breakpoint does.
-    pub fn continue_run(&mut self, snes: &Snes) {
+    pub fn continue_run(&mut self, snes: &mut Snes) {
         if !self.controller.is_paused() {
             self.controller.enter_debugger(snes);
         }
@@ -83,8 +83,8 @@ impl SnesWebDebugger {
     }
 
     /// The game was reset: see [`SnesDebuggerController::game_reset`].
-    pub fn game_reset(&mut self) {
-        self.controller.game_reset();
+    pub fn game_reset(&mut self, snes: &mut Snes) {
+        self.controller.game_reset(snes);
     }
 
     pub fn step_into(&mut self, snes: &mut Snes) {
@@ -313,7 +313,7 @@ mod tests {
         let mut snes = snes_running(&[NOP, SPIN[0], SPIN[1]]);
         let mut dbg = SnesWebDebugger::default();
         assert!(!dbg.is_open());
-        dbg.open(&snes);
+        dbg.open(&mut snes);
         assert!(dbg.is_open() && dbg.is_paused());
         let before = pc(&snes);
         dbg.run_frame(&mut snes);
@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(snap(&dbg, &snes)["hit"], "PC=008001");
 
         snes.reset(true);
-        dbg.game_reset();
+        dbg.game_reset(&mut snes);
         run_frames(&mut dbg, &mut snes, 1);
 
         assert!(dbg.is_open() && dbg.is_paused());
@@ -366,10 +366,9 @@ mod tests {
 
     #[test]
     fn snapshot_carries_the_desktop_words() {
-        let snes = snes_running(&[NOP, SPIN[0], SPIN[1]]);
+        let mut snes = snes_running(&[NOP, SPIN[0], SPIN[1]]);
         let mut dbg = SnesWebDebugger::default();
-        dbg.open(&snes);
-        let mut snes = snes;
+        dbg.open(&mut snes);
         dbg.step_into(&mut snes);
         let s = snap(&dbg, &snes);
         assert_eq!(
@@ -467,7 +466,7 @@ mod tests {
     fn run_to_irq_waits_while_no_timer_runs_and_a_step_takes_over() {
         let mut snes = snes_running(&SPIN);
         let mut dbg = SnesWebDebugger::default();
-        dbg.open(&snes);
+        dbg.open(&mut snes);
         dbg.run_to(&mut snes, RunToButton::Irq);
         run_frames(&mut dbg, &mut snes, 2);
         assert!(
@@ -486,7 +485,7 @@ mod tests {
     fn a_run_to_reports_its_stop() {
         let mut snes = snes_running(&SPIN);
         let mut dbg = SnesWebDebugger::default();
-        dbg.open(&snes);
+        dbg.open(&mut snes);
         dbg.run_to(&mut snes, RunToButton::NextScanline);
         run_frames(&mut dbg, &mut snes, 1);
         assert!(dbg.is_paused());
@@ -498,9 +497,9 @@ mod tests {
     fn continue_during_a_run_to_lets_the_game_run_on() {
         let mut snes = snes_running(&SPIN);
         let mut dbg = SnesWebDebugger::default();
-        dbg.open(&snes);
+        dbg.open(&mut snes);
         dbg.run_to(&mut snes, RunToButton::NextFrame);
-        dbg.continue_run(&snes);
+        dbg.continue_run(&mut snes);
         run_frames(&mut dbg, &mut snes, 3);
         assert!(!dbg.is_paused(), "the run-to was given up");
         assert!(!dbg.take_stop());

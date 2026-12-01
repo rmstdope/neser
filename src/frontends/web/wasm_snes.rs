@@ -271,7 +271,7 @@ impl WasmSnes {
     #[wasm_bindgen]
     pub fn reset(&mut self, soft_reset: bool) {
         self.web.reset(soft_reset);
-        self.debugger.game_reset();
+        self.debugger.game_reset(self.web.core_mut());
     }
 
     /// Serialize the current emulator state to bytes.
@@ -430,13 +430,13 @@ impl WasmSnes {
     /// F5 or the bug button: pause and open the debugger.
     #[wasm_bindgen]
     pub fn debugger_open(&mut self) {
-        self.debugger.open(self.web.core());
+        self.debugger.open(self.web.core_mut());
     }
 
     /// Continue: close the debugger and run on.
     #[wasm_bindgen]
     pub fn debugger_continue(&mut self) {
-        self.debugger.continue_run(self.web.core());
+        self.debugger.continue_run(self.web.core_mut());
     }
 
     #[wasm_bindgen]

@@ -810,6 +810,16 @@ impl SnesSystemBus {
         self.ppu.borrow()
     }
 
+    /// The APU, read-only, for the debugger's SPC700 window.
+    pub(crate) fn apu_for_debugger(&self) -> std::cell::Ref<'_, SnesApu> {
+        self.apu.borrow()
+    }
+
+    /// The APU, for the debugger's SPC700 stops.
+    pub(crate) fn apu_mut_for_debugger(&mut self) -> &mut SnesApu {
+        self.apu.get_mut()
+    }
+
     /// The debugger's read: the byte at `addr`, or `None` where the memory map has nothing or
     /// where reading would change the machine (`$4210`/`$4211` acknowledge, `$2180` advances,
     /// PPU and joypad-serial reads latch). The CPU I/O registers that read without side

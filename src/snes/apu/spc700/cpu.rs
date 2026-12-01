@@ -446,7 +446,7 @@ impl Spc700 {
         }
     }
 
-    #[cfg(test)]
+    /// Halted by SLEEP or STOP.
     pub(crate) fn is_halted(&self) -> bool {
         self.halted
     }

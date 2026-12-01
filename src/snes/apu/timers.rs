@@ -96,6 +96,12 @@ impl SpcTimers {
         }
     }
 
+    /// Timer `timer` for the debugger: enabled, its up-counter and its target.
+    pub fn debug_view(&self, timer: usize) -> (bool, u8, u8) {
+        let t = &self.timers[timer];
+        (t.enabled, t.stage2, t.target)
+    }
+
     pub fn write_target(&mut self, timer: usize, value: u8) {
         self.timers[timer].target = value;
     }

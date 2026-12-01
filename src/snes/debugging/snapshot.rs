@@ -249,8 +249,19 @@ pub fn disassembly_heading(emulation: bool, m8: bool, x8: bool) -> String {
 
 /// `008122: A9 00     lda #$00`: address, bytes padded to 8, instruction.
 pub fn format_code_line(line: &CodeLine) -> String {
+    format_code_line_with_digits(line, 6)
+}
+
+/// A code line with an address of `digits` hex digits: the 65816's six, the
+/// SPC700's four.
+pub fn format_code_line_with_digits(line: &CodeLine, digits: usize) -> String {
     let bytes: Vec<String> = line.bytes.iter().map(|b| format!("{b:02X}")).collect();
-    format!("{:06X}: {:<8}  {}", line.addr, bytes.join(" "), line.text)
+    format!(
+        "{:0digits$X}: {:<8}  {}",
+        line.addr,
+        bytes.join(" "),
+        line.text
+    )
 }
 
 /// `A: 1234    X: 0010    Y: 0200`: always four digits.

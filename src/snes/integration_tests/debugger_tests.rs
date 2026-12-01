@@ -73,6 +73,55 @@ fn snes_debugger_stops_cputest_at_a_pc_breakpoint_and_steps() {
     assert!(snes.debug_probe().unwrap().in_vblank);
 }
 
+#[test]
+fn snes_debugger_stops_cputest_at_an_spc700_breakpoint_and_steps_the_spc700() {
+    use crate::snes::debugging::spc_snapshot::{SpcDebuggerViewState, format_spc_code_line};
+    // The boot ROM waits for the game at FFCF (`cmp $f4,#$cc ; bne $ffcf`) on every console.
+    const BOOT_WAIT: u16 = 0xFFCF;
+    let mut snes = Snes::new(snes_test_app_context());
+    let rom = std::fs::read(ROM).expect("cputest ROM");
+    snes.load_rom(&rom, ROM).expect("valid ROM");
+
+    let mut dbg = SnesDebuggerController::new(false);
+    dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(BOOT_WAIT));
+    run_until_paused(&mut dbg, &mut snes, 10);
+    assert!(
+        dbg.is_paused() && dbg.is_debugger_open(),
+        "never reached it"
+    );
+    assert_eq!(
+        dbg.spc_hit_breakpoint(),
+        Some(BreakpointKind::Pc(BOOT_WAIT))
+    );
+    assert!(dbg.take_spc_breakpoint_stop());
+
+    let view = SpcDebuggerViewState::default();
+    let snapshot = view.snapshot(&snes, dbg.spc_trace()).unwrap();
+    let current = snapshot.disasm.iter().find(|l| l.is_current).unwrap();
+    assert_eq!(
+        format_spc_code_line(current),
+        "FFCF: 78 CC F4  cmp $f4,#$cc"
+    );
+    assert_eq!(
+        snapshot.register_lines()[7],
+        "Ports out: AA BB 00 00   (to 65816)"
+    );
+
+    let clock = snes.debug_probe().unwrap().master_clock;
+    dbg.spc_step_into(&mut snes);
+    let snapshot = view.snapshot(&snes, dbg.spc_trace()).unwrap();
+    assert_eq!(snapshot.trace.len(), 1);
+    assert_eq!(
+        format_spc_code_line(&snapshot.trace[0]),
+        "FFCF: 78 CC F4  cmp $f4,#$cc"
+    );
+    assert_eq!(snapshot.view.pc, BOOT_WAIT + 3);
+    assert!(
+        snes.debug_probe().unwrap().master_clock > clock,
+        "the console ran alongside"
+    );
+}
+
 /// The PPU Viewer on PeterLemon's 4bpp BG map demo, settled: the snapshot the
 /// desktop takes names the layer the demo draws on and shows its map and
 /// tiles, and the Screen tab's main screen is exactly the frame the game

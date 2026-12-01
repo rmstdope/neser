@@ -255,6 +255,14 @@ impl NativeEventLoop {
                 .as_ref()
                 .map(|gl| gl.snes_watches())
                 .unwrap_or_default();
+            let watches = crate::snes::debugging::controller::SnesDebugWatches {
+                cpu: watches,
+                spc: self
+                    .gl_wrapper
+                    .as_ref()
+                    .map(|gl| gl.spc_window().watches())
+                    .unwrap_or_default(),
+            };
             self.snes_debugger_controller
                 .save_debug_state(snes, &watches);
         }
@@ -296,6 +304,9 @@ impl NativeEventLoop {
             },
             &audio_cell,
         );
+        if self.console.as_snes().is_some() {
+            self.follow_snes_debugger(false);
+        }
         self.audio = audio_cell.into_inner();
         self.sync_from_controller();
         self.console.clear_ready_to_render();
@@ -326,6 +337,21 @@ impl NativeEventLoop {
             } else {
                 audio.resume();
             }
+        }
+    }
+
+    /// Whether the SNES SPC700 window is open and in front, so the keys step the SPC700.
+    fn spc_window_has_focus(&self) -> bool {
+        self.gl_wrapper
+            .as_ref()
+            .is_some_and(|gl| gl.spc_window().has_focus())
+    }
+
+    /// Keep the SNES SPC700 window in step with the debugger (see [`follow_snes_debugger`]).
+    fn follow_snes_debugger(&mut self, continued: bool) {
+        let spc_breakpoint_stop = self.snes_debugger_controller.take_spc_breakpoint_stop();
+        if let Some(ref mut gl) = self.gl_wrapper {
+            follow_snes_debugger(gl.spc_window_mut(), continued, spc_breakpoint_stop);
         }
     }
 
@@ -711,7 +737,8 @@ impl ApplicationHandler for NativeEventLoop {
                     if let Some(snes) = self.console.as_snes() {
                         let watches = self.snes_debugger_controller.load_debug_state(snes);
                         if let Some(ref mut gl) = self.gl_wrapper {
-                            gl.set_snes_watches(watches);
+                            gl.set_snes_watches(watches.cpu);
+                            gl.spc_window_mut().set_watches(watches.spc);
                         }
                     }
                     self.initialized = true;
@@ -875,6 +902,7 @@ impl ApplicationHandler for NativeEventLoop {
                                         ..Default::default()
                                     },
                                 );
+                                self.follow_snes_debugger(true);
                             }
                             self.sync_from_controller();
                         }
@@ -887,14 +915,17 @@ impl ApplicationHandler for NativeEventLoop {
                                 );
                             } else if let Some(gba) = self.console.as_gba() {
                                 self.gba_debugger_controller.toggle_debugger(gba);
-                            } else if let Some(snes) = self.console.as_snes() {
+                            } else if let Some(snes) = self.console.as_snes_mut() {
                                 self.snes_debugger_controller.toggle_debugger(snes);
+                                let closed = !self.snes_debugger_controller.is_debugger_open();
+                                self.follow_snes_debugger(closed);
                             }
                             self.sync_from_controller();
                         }
                         KeyOutcome::StepOver => {
                             // A step takes over from a run-to on its way.
                             self.run_to_wait = None;
+                            let spc_focus = self.spc_window_has_focus();
                             if let Some(nes) = self.console.as_nes_mut() {
                                 self.debugger_controller.step_over(nes);
                             } else if let Some(gb) = self.console.as_gameboy_mut() {
@@ -902,12 +933,18 @@ impl ApplicationHandler for NativeEventLoop {
                             } else if let Some(gba) = self.console.as_gba_mut() {
                                 self.gba_debugger_controller.step_over(gba);
                             } else if let Some(snes) = self.console.as_snes_mut() {
-                                self.snes_debugger_controller.step_over(snes);
+                                step_snes(
+                                    &mut self.snes_debugger_controller,
+                                    snes,
+                                    spc_focus,
+                                    true,
+                                );
                             }
                             self.sync_from_controller();
                         }
                         KeyOutcome::StepInto => {
                             self.run_to_wait = None;
+                            let spc_focus = self.spc_window_has_focus();
                             if let Some(nes) = self.console.as_nes_mut() {
                                 self.debugger_controller.step_into(nes);
                             } else if let Some(gb) = self.console.as_gameboy_mut() {
@@ -915,7 +952,12 @@ impl ApplicationHandler for NativeEventLoop {
                             } else if let Some(gba) = self.console.as_gba_mut() {
                                 self.gba_debugger_controller.step_into(gba);
                             } else if let Some(snes) = self.console.as_snes_mut() {
-                                self.snes_debugger_controller.step_into(snes);
+                                step_snes(
+                                    &mut self.snes_debugger_controller,
+                                    snes,
+                                    spc_focus,
+                                    false,
+                                );
                             }
                             self.sync_from_controller();
                         }
@@ -1161,6 +1203,16 @@ impl ApplicationHandler for NativeEventLoop {
                         {
                             gl.set_snes_debugger_snapshot(snapshot);
                         }
+                        let spc = gl.spc_window_mut();
+                        spc.set_breakpoints(self.snes_debugger_controller.spc_breakpoints());
+                        if self.state.debugger_open
+                            && spc.is_open()
+                            && let Some(snapshot) = spc
+                                .view()
+                                .snapshot(snes, self.snes_debugger_controller.spc_trace())
+                        {
+                            spc.set_snapshot(snapshot);
+                        }
                         if (self.state.debugger_open || self.run_to_wait.is_some())
                             && gl.is_snes_ppu_viewer_visible()
                             && let Some(clock) = snes.debug_probe().map(|p| p.master_clock)
@@ -1235,13 +1287,26 @@ impl ApplicationHandler for NativeEventLoop {
                     && let Some(ref mut gl) = self.gl_wrapper
                 {
                     let snes_action = gl.take_snes_debugger_action();
-                    begun = crate::snes::debugging::ui::run_to_event(&snes_action);
+                    let spc_action = gl.spc_window_mut().take_action();
+                    begun = crate::snes::debugging::ui::run_to_event(&snes_action)
+                        .or_else(|| crate::snes::debugging::spc_ui::spc_run_to_event(&spc_action));
                     other_command = snes_action.step_over
                         || snes_action.step_into
                         || snes_action.continue_run
-                        || snes_action.run_to_next_scanline;
+                        || snes_action.run_to_next_scanline
+                        || spc_action.step_over
+                        || spc_action.step_into
+                        || spc_action.continue_run
+                        || spc_action.run_to_next_scanline;
                     self.snes_debugger_controller
                         .apply_ui_action(snes, snes_action);
+                    self.snes_debugger_controller
+                        .apply_spc_ui_action(snes, spc_action);
+                    follow_snes_debugger(
+                        gl.spc_window_mut(),
+                        snes_action.continue_run || spc_action.continue_run,
+                        self.snes_debugger_controller.take_spc_breakpoint_stop(),
+                    );
                 }
                 self.sync_from_controller();
                 self.run_to_wait = next_wait(
@@ -1468,9 +1533,83 @@ fn nes_catalog_lines(content: &str) -> Vec<String> {
         .collect()
 }
 
+/// The SPC700 window after the debugger acted: F5 or Continue from either
+/// window means back to playing, so it closes with the CPU window; an SPC700
+/// breakpoint (or step) that stopped the game opens it, with focus on it.
+fn follow_snes_debugger(
+    window: &mut crate::snes::debugging::spc_window::SpcWindowState,
+    continued: bool,
+    spc_breakpoint_stop: bool,
+) {
+    if spc_breakpoint_stop {
+        window.open_with_focus();
+    } else if continued {
+        window.close();
+    }
+}
+
+/// F10 (`over`) or F11 on an SNES game: the keys act on the window in front,
+/// so they step the SPC700 while its window has focus and the 65816 otherwise.
+fn step_snes(
+    controller: &mut SnesDebuggerController,
+    snes: &mut crate::snes::console::Snes,
+    spc_focus: bool,
+    over: bool,
+) {
+    match (spc_focus, over) {
+        (true, true) => controller.spc_step_over(snes),
+        (true, false) => controller.spc_step_into(snes),
+        (false, true) => controller.step_over(snes),
+        (false, false) => controller.step_into(snes),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continue_closes_the_spc700_window_and_an_spc700_breakpoint_opens_it_with_focus() {
+        use crate::snes::debugging::spc_window::SpcWindowState;
+        let mut window = SpcWindowState::default();
+        follow_snes_debugger(&mut window, false, true);
+        assert!(
+            window.is_open() && window.has_focus(),
+            "a breakpoint opens it"
+        );
+        follow_snes_debugger(&mut window, false, false);
+        assert!(window.is_open(), "nothing happened, nothing changes");
+        follow_snes_debugger(&mut window, true, false);
+        assert!(!window.is_open(), "Continue closes it");
+        follow_snes_debugger(&mut window, true, false);
+        assert!(
+            !window.is_open(),
+            "and the next F5 opens the CPU window only"
+        );
+    }
+
+    #[test]
+    fn snes_step_keys_step_the_processor_whose_window_is_in_front() {
+        use crate::snes::debugging::test_support::snes_running;
+        for over in [false, true] {
+            let mut snes = snes_running(&[0xEA, 0xEA, 0x80, 0xFE]);
+            snes.load_spc_program_for_test(0x0200, &[0x00, 0x00, 0x2F, 0xFE]);
+            let mut dbg = SnesDebuggerController::new(true);
+            step_snes(&mut dbg, &mut snes, true, over);
+            assert_eq!(
+                snes.spc_debug_view().unwrap().pc,
+                0x0201,
+                "the SPC700 stepped"
+            );
+            assert_eq!(dbg.spc_trace().len(), 1);
+
+            let mut snes = snes_running(&[0xEA, 0xEA, 0x80, 0xFE]);
+            let mut dbg = SnesDebuggerController::new(true);
+            step_snes(&mut dbg, &mut snes, false, over);
+            assert_eq!(dbg.trace().len(), 1, "the 65816 stepped");
+            assert_eq!(snes.debug_probe().unwrap().pc, 0x8001);
+        }
+    }
 
     /// A named check of one shared recording's bytes.
     type RecordingCheck = (&'static str, fn(&[u8]));

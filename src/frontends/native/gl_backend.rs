@@ -25,6 +25,7 @@ use crate::snes::debugging::controller::SnesDebuggerUiAction;
 use crate::snes::debugging::ppu_viewer::{ScreenCache, SnesPpuViewerSnapshot, SnesPpuViewerState};
 use crate::snes::debugging::ppu_viewer_ui::{self as snes_ppu_viewer_ui, SnesPpuViewerTextures};
 use crate::snes::debugging::snapshot::{SnesDebuggerSnapshot, SnesDebuggerViewState};
+use crate::snes::debugging::spc_window::SpcWindowState;
 use crate::snes::debugging::ui::{self as snes_debugger_ui, SnesDebuggerUiState};
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -134,6 +135,8 @@ pub struct GlBackend {
     /// The stop a waiting SNES run-to is drawn over.
     held_snes_debugger_snapshot: Option<SnesDebuggerSnapshot>,
     last_snes_action: SnesDebuggerUiAction,
+    /// The SNES SPC700 window (nr-hhfy.5), opened from the CPU window.
+    spc_window: SpcWindowState,
     last_gba_action: GbaDebuggerUiAction,
     /// The GBA PPU Viewer's choices, kept until the app closes.
     gba_ppu_viewer_state: GbaPpuViewerState,
@@ -686,6 +689,7 @@ impl GlBackend {
             snes_debugger_snapshot: None,
             held_snes_debugger_snapshot: None,
             last_snes_action: SnesDebuggerUiAction::default(),
+            spc_window: SpcWindowState::default(),
             last_gba_action: GbaDebuggerUiAction::default(),
             gba_ppu_viewer_state: GbaPpuViewerState::default(),
             gba_ppu_viewer_textures: GbaPpuViewerTextures::default(),
@@ -723,6 +727,16 @@ impl GlBackend {
         self.debugger_alpha = alpha.clamp(0.1, 1.0);
         self.gba_debugger_alpha = self.debugger_alpha;
         self.snes_debugger_alpha = self.debugger_alpha;
+        self.spc_window.set_alpha(self.debugger_alpha);
+    }
+
+    /// The SNES SPC700 window's state.
+    pub fn spc_window(&self) -> &SpcWindowState {
+        &self.spc_window
+    }
+
+    pub fn spc_window_mut(&mut self) -> &mut SpcWindowState {
+        &mut self.spc_window
     }
 
     // SNES debugger methods
@@ -1050,6 +1064,11 @@ impl GlBackend {
             _ if waiting && console.as_snes().is_some() => self.held_snes_debugger_snapshot.take(),
             _ => None,
         };
+        let spc_debugger_snapshot = if console.as_snes().is_some() {
+            self.spc_window.frame_snapshot(show_debugger, waiting)
+        } else {
+            None
+        };
         let gba_ppu_viewer_snapshot = self.gba_ppu_viewer_snapshot.take().filter(|_| window_up);
         let snes_ppu_viewer_snapshot = self.snes_ppu_viewer_snapshot.take().filter(|_| window_up);
         let cropped_w = self.tex_w;
@@ -1103,6 +1122,8 @@ impl GlBackend {
         let snes_view_state = &mut self.snes_debugger_view_state;
         let snes_ui_state = &mut self.snes_debugger_ui_state;
         let mut snes_debugger_action = None;
+        let spc_window = &mut self.spc_window;
+        let mut spc_debugger_action = None;
         let gba_ppu_viewer_state = &mut self.gba_ppu_viewer_state;
         let gba_ppu_viewer_textures = &mut self.gba_ppu_viewer_textures;
         let snes_ppu_viewer_state = &mut self.snes_ppu_viewer_state;
@@ -1199,16 +1220,33 @@ impl GlBackend {
                             wait_card.as_ref(),
                         ));
                     }
+                    // With the SPC700 window open, a waiting run-to's card sits on it, in
+                    // front, and the CPU window behind is only dimmed.
+                    let card = wait_card
+                        .as_ref()
+                        .map_or(snes_debugger_ui::Wait::None, |card| {
+                            if spc_debugger_snapshot.is_some() {
+                                snes_debugger_ui::Wait::DimOnly
+                            } else {
+                                snes_debugger_ui::Wait::Card(card)
+                            }
+                        });
                     if let Some(snapshot) = snes_debugger_snapshot.as_ref() {
-                        snes_debugger_action = Some(snes_debugger_ui::render(
+                        snes_debugger_action = Some(snes_debugger_ui::render_with(
                             ui,
                             snapshot,
                             snes_debugger_alpha,
                             snes_breakpoints,
                             snes_view_state,
                             snes_ui_state,
-                            wait_card.as_ref(),
+                            card,
                         ));
+                    }
+                    if let Some(snapshot) = spc_debugger_snapshot.as_ref() {
+                        let card = wait_card
+                            .as_ref()
+                            .map_or(snes_debugger_ui::Wait::None, snes_debugger_ui::Wait::Card);
+                        spc_debugger_action = Some(spc_window.draw(ui, snapshot, card));
                     }
                     if let Some(snapshot) = gba_ppu_viewer_snapshot.as_ref() {
                         gba_ppu_viewer_ui::render(
@@ -1225,6 +1263,16 @@ impl GlBackend {
                             snes_ppu_viewer_state,
                             snes_ppu_viewer_textures,
                         );
+                    }
+                    // After every window is drawn, so a press knows what is in front.
+                    if spc_debugger_snapshot.is_some() {
+                        let press = ui.ctx().input(|i| {
+                            i.pointer
+                                .any_pressed()
+                                .then(|| i.pointer.interact_pos())
+                                .flatten()
+                        });
+                        spc_window.note_press(ui.ctx(), press);
                     }
                 });
         self.egui_renderer.paint(egui_paint_data);
@@ -1323,8 +1371,13 @@ impl GlBackend {
             if snes_action.decrease_opacity {
                 self.snes_debugger_alpha = (self.snes_debugger_alpha - 0.1).max(0.1);
             }
+            if snes_action.toggle_spc700 {
+                self.spc_window.toggle();
+            }
             self.last_snes_action = snes_action;
         }
+        self.spc_window
+            .after_frame(spc_debugger_snapshot, spc_debugger_action);
 
         self.render_target.swap_buffers();
 

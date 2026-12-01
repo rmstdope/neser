@@ -5,6 +5,7 @@
 
 use crate::trace_apu;
 
+pub mod debug;
 pub mod dsp;
 pub mod ipl;
 pub mod spc700;
@@ -161,10 +162,11 @@ pub struct SnesApu {
     /// denominator of the SPC-cycles-per-master-clock ratio and the divisor
     /// for audio sample pacing. Region-dependent, see [`spc_per_master_den`].
     spc_per_master_den: i64,
-    /// SPC cycles executed since power-on, for tests that need to observe the
-    /// clock ratio directly.
-    #[cfg(test)]
+    /// SPC cycles executed since power-on: the debugger's `Cycles`, and what
+    /// tests observe the clock ratio by. Not saved: a restored state counts afresh.
     spc_cycles_executed: u64,
+    /// The debugger's SPC700 stops (nr-hhfy.5); `None` unless it arms them.
+    debug: Option<Box<debug::SpcDebug>>,
     dsp: Sdsp,
     dsp_addr: u8,
     sample_acc: f32,
@@ -198,8 +200,8 @@ impl SnesApu {
             timers: SpcTimers::default(),
             spc_cycle_budget: 0,
             spc_per_master_den: den,
-            #[cfg(test)]
             spc_cycles_executed: 0,
+            debug: None,
             dsp: Sdsp::new(),
             dsp_addr: 0,
             sample_acc: 0.0,
@@ -279,49 +281,63 @@ impl SnesApu {
                 self.spc_cycle_budget -= self.spc_per_master_den;
                 continue;
             }
-
-            // Universal per-cycle stepping (#2938): every SPC700 opcode has
-            // a cycle script, so the core executes exactly one bus access
-            // per iteration on the true master-clock grid. The atomic
-            // `Spc700::step` path remains only as the reference for the
-            // script equivalence tests.
-            let consumed_cycles = {
-                let mut bus_view = SpcBusView {
-                    consumed_cycles: 0,
-                    aram: &mut self.aram,
-                    ipl: &self.ipl,
-                    main_to_spc_ports: &mut self.main_to_spc_ports,
-                    main_to_spc_latch: &mut self.main_to_spc_latch,
-                    aux_regs: &mut self.aux_regs,
-                    spc_to_main_ports: &mut self.spc_to_main_ports,
-                    control: &mut self.control,
-                    test: &mut self.test,
-                    timers: &mut self.timers,
-                    dsp: &mut self.dsp,
-                    dsp_addr: &mut self.dsp_addr,
-                    frozen: &mut self.spc_frozen,
-                    tick_timers: true,
-                };
-                self.spc700.step_one_cycle(&mut bus_view);
-                // One micro-op = one bus access, stretched by the TEST
-                // wait states (see SpcBusView::consumed_cycles).
-                i64::from(bus_view.consumed_cycles.max(1))
-            };
-            self.spc_cycle_budget -= consumed_cycles * self.spc_per_master_den;
-            #[cfg(test)]
-            {
-                self.spc_cycles_executed += consumed_cycles as u64;
+            // Held at a debugger stop: the budget is kept, so the SPC700 catches
+            // up the cycles it missed once it is released.
+            if self.debug.is_some() && self.debug_holds_here() {
+                break;
             }
-
-            // A second-half CPU port write becomes SPC-visible at the end of
-            // the next executed SPC cycle (see `write_main_port`).
-            if self.pending_main_port_update {
-                self.main_to_spc_ports = self.main_to_spc_latch;
-                self.pending_main_port_update = false;
-            }
+            self.run_spc_cycle();
         }
 
         self.step_audio_clock();
+    }
+
+    /// Run one SPC700 cycle and charge it to the budget.
+    ///
+    /// Universal per-cycle stepping (#2938): every SPC700 opcode has a cycle
+    /// script, so the core executes exactly one bus access per call on the true
+    /// master-clock grid. The atomic `Spc700::step` path remains only as the
+    /// reference for the script equivalence tests.
+    #[inline]
+    fn run_spc_cycle(&mut self) {
+        let (consumed_cycles, wrote) = {
+            let mut bus_view = SpcBusView {
+                consumed_cycles: 0,
+                aram: &mut self.aram,
+                ipl: &self.ipl,
+                main_to_spc_ports: &mut self.main_to_spc_ports,
+                main_to_spc_latch: &mut self.main_to_spc_latch,
+                aux_regs: &mut self.aux_regs,
+                spc_to_main_ports: &mut self.spc_to_main_ports,
+                control: &mut self.control,
+                test: &mut self.test,
+                timers: &mut self.timers,
+                dsp: &mut self.dsp,
+                dsp_addr: &mut self.dsp_addr,
+                frozen: &mut self.spc_frozen,
+                tick_timers: true,
+                last_write: None,
+            };
+            self.spc700.step_one_cycle(&mut bus_view);
+            // One micro-op = one bus access, stretched by the TEST
+            // wait states (see SpcBusView::consumed_cycles).
+            (
+                i64::from(bus_view.consumed_cycles.max(1)),
+                bus_view.last_write,
+            )
+        };
+        self.spc_cycle_budget -= consumed_cycles * self.spc_per_master_den;
+        self.spc_cycles_executed += consumed_cycles as u64;
+
+        // A second-half CPU port write becomes SPC-visible at the end of
+        // the next executed SPC cycle (see `write_main_port`).
+        if self.pending_main_port_update {
+            self.main_to_spc_ports = self.main_to_spc_latch;
+            self.pending_main_port_update = false;
+        }
+        if let (Some(debug), Some(addr)) = (self.debug.as_deref_mut(), wrote) {
+            debug.note_write(addr);
+        }
     }
 
     /// SPC700 cycles executed since power-on. Lets a test observe the
@@ -368,7 +384,6 @@ impl SnesApu {
 
     /// Read the byte at `addr` from the SPC700 address space without ticking
     /// timers or moving any other state (no read side effects).
-    #[cfg(test)]
     fn peek_opcode_at(&self, addr: u16) -> u8 {
         match addr {
             0x00F4..=0x00F7 => self.main_to_spc_ports[(addr - 0x00F4) as usize],
@@ -400,8 +415,8 @@ impl SnesApu {
             ref timers,
             spc_cycle_budget,
             spc_per_master_den: _, // derived: retuned from the saved video region before restore
-            #[cfg(test)]
-                spc_cycles_executed: _, // transient: test-only counter
+            spc_cycles_executed: _, // transient: the debugger's cycle count, restarted on restore
+            debug: _,              // transient: the debugger's SPC700 stops, disarmed on restore
             ref dsp,
             dsp_addr,
             sample_acc,
@@ -466,6 +481,10 @@ impl SnesApu {
                 aram.len()
             ));
         }
+        // The debugger's cycle count and stops are not saved: a restored machine counts
+        // afresh, and the debugger arms its stops again before it runs.
+        self.spc_cycles_executed = 0;
+        self.debug = None;
         if aram.is_empty() {
             // Backward-compat: older save-states didn't include APU ARAM/control.
             self.aram = [0; ARAM_SIZE];
@@ -552,8 +571,11 @@ impl SnesApu {
     /// CPU write latch), timers restart, the DSP restarts its pipeline with
     /// FLG acting as $E0 (registers otherwise preserved), the SPC clock
     /// re-anchors to the reset instant, and the SPC700 re-runs its reset
-    /// vector fetch. ARAM contents survive, as on hardware.
+    /// vector fetch. ARAM contents survive, as on hardware. The debugger's
+    /// stops are disarmed, and a held SPC700 released: they belong to the run
+    /// before, and the debugger arms them again before it runs.
     pub fn reset(&mut self) {
+        self.debug = None;
         self.main_to_spc_ports = [0; 4];
         self.main_to_spc_latch = [0; 4];
         self.pending_main_port_update = false;
@@ -584,6 +606,7 @@ impl SnesApu {
             dsp_addr: &mut self.dsp_addr,
             frozen: &mut self.spc_frozen,
             tick_timers: true,
+            last_write: None,
         };
         self.spc700.reset(&mut bus_view);
         // The reset vector fetch at $FFFE/$FFFF occupies the first 2 SPC
@@ -702,6 +725,7 @@ impl SnesApu {
             dsp_addr: &mut self.dsp_addr,
             frozen: &mut self.spc_frozen,
             tick_timers: true,
+            last_write: None,
         };
         bus_view.read(addr)
     }
@@ -723,6 +747,7 @@ impl SnesApu {
             dsp_addr: &mut self.dsp_addr,
             frozen: &mut self.spc_frozen,
             tick_timers: true,
+            last_write: None,
         };
         bus_view.write(addr, value);
     }
@@ -744,6 +769,7 @@ impl SnesApu {
             dsp_addr: &mut self.dsp_addr,
             frozen: &mut self.spc_frozen,
             tick_timers: true,
+            last_write: None,
         };
         for _ in 0..cycles {
             bus_view.idle();
@@ -767,6 +793,7 @@ impl SnesApu {
             dsp_addr: &mut self.dsp_addr,
             frozen: &mut self.spc_frozen,
             tick_timers: true,
+            last_write: None,
         };
         bus_view.write(0x00F1, value);
     }
@@ -774,6 +801,21 @@ impl SnesApu {
     #[cfg(test)]
     pub(crate) fn dsp_phase_for_test(&self) -> u8 {
         self.dsp.phase()
+    }
+
+    /// Put `code` in audio RAM at `addr` and start the SPC700 there, between instructions.
+    #[cfg(test)]
+    pub(crate) fn load_spc_program_for_test(&mut self, addr: u16, code: &[u8]) {
+        for (i, &byte) in code.iter().enumerate() {
+            self.aram[usize::from(addr.wrapping_add(i as u16))] = byte;
+        }
+        self.spc700
+            .load_state_for_processor_test(0, 0, 0, 0xEF, addr, 0);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spc700_in_flight_for_test(&self) -> bool {
+        self.spc700.has_in_progress_op()
     }
 
     #[cfg(test)]
@@ -801,6 +843,8 @@ struct SpcBusView<'a> {
     dsp_addr: &'a mut u8,
     frozen: &'a mut bool,
     tick_timers: bool,
+    /// The address the SPC700 wrote in this cycle, for the debugger's Write breakpoints.
+    last_write: Option<u16>,
 }
 
 impl SpcBusView<'_> {
@@ -986,6 +1030,7 @@ impl Spc700Bus for SpcBusView<'_> {
     }
 
     fn write(&mut self, addr: u16, value: u8) {
+        self.last_write = Some(addr);
         if self.internal_speed_freeze(Some(addr)) {
             *self.frozen = true;
         }

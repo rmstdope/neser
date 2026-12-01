@@ -125,6 +125,23 @@ H/V timer interrupt. PC, Cycle (master clocks), Write and Frame breakpoints and 
 beside the game in `<game>.debug` when the app closes, and come back the next time it is opened.
 `neser --debugger path/to/game.sfc` starts paused in it.
 
+The CPU window's `SPC700` button opens a second window, "SNES SPC700 Data", for the audio
+processor; pressing it again closes it. It floats in front of the CPU window and can be moved and
+resized. It has the same layout and actions, over the SPC700: four-digit addresses (`0813`), its
+registers with the four ports each way and the three timers, its run state (`Running`, `Sleeping`,
+`Stopped (until reset)`), and a Memory fold over the 64 KB of audio RAM or the DSP's 128 sound
+registers. F10, F11 and F5 act on the window that has focus (the one last clicked): with the
+SPC700 window in front, a step runs one audio-processor instruction (Step over runs a whole
+`call`, `pcall` or `tcall`) while the rest of the console runs alongside. The console pauses and
+runs as one, so both windows always show the same moment: when the 65816 stops, the SPC700 first
+finishes the instruction it is in, a few of its cycles ahead of the clock, and then waits for the
+clock. Single-stepping the 65816 through a port handshake can therefore see the SPC700 answer a
+little earlier than it would when the game runs freely. Continue from either window, or F5,
+closes both. The SPC700's own `PC`, `Cycle` (SPC700 cycles), `Write` (audio RAM; a write to
+`00F4-00F7` is the SPC700 answering the game) and `Frame` breakpoints work while the windows are
+closed too: one that is reached opens both windows, with focus on the SPC700 window. Its
+breakpoints and watches are kept in the same `<game>.debug` file, on lines that start with `spc`.
+
 In the browser, the same 65816 debugger opens in the panel docked beside the picture, laid out as
 the Game Boy Advance game's panel: F5 or the bug button (switched on under Developer) opens it and
 pauses the game, F10 and F11 step, and reaching a breakpoint opens it. A game's breakpoints and
@@ -135,7 +152,7 @@ tiles, each background's whole map with the part on screen outlined, all 128 spr
 memory, and the main and sub screens with the colour math, windows and brightness in words. On the
 desktop it is a window of its own; in the browser it covers the panel's code and registers while the
 button rows keep working, and it remembers its choices until the page is reloaded. The SPC700
-debugger is not there yet.
+debugger is not there yet in the browser.
 
 ## SNES input
 

@@ -301,6 +301,15 @@ impl NativeGlWrapper {
         self.gl_backend.set_gba_watches(watches);
     }
 
+    /// The SNES SPC700 window's state (nr-hhfy.5).
+    pub fn spc_window(&self) -> &crate::snes::debugging::spc_window::SpcWindowState {
+        self.gl_backend.spc_window()
+    }
+
+    pub fn spc_window_mut(&mut self) -> &mut crate::snes::debugging::spc_window::SpcWindowState {
+        self.gl_backend.spc_window_mut()
+    }
+
     /// Updates the SNES breakpoint list used by the SNES debugger window.
     pub fn update_snes_breakpoints(&mut self, breakpoints: &BreakpointList<u32>) {
         self.gl_backend.update_snes_breakpoints(breakpoints);
