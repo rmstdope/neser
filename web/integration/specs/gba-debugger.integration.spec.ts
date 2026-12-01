@@ -26,6 +26,18 @@ async function openGbaDebugger(page: Page) {
 }
 
 test.describe("The debugger with a GBA game", () => {
+    test("Given the GBA panel, when its × is clicked while the game runs under it, then the panel closes and the game runs on", async ({ page }) => {
+        await openApp(page);
+        const panel = await openGbaDebugger(page);
+        await panel.locator("#gdbg-continue").click();
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Pause (F5)");
+        await expect(panel.locator(".dbg-header-title")).toHaveText("Debugger");
+        await expect(panel.locator(".dbg-header")).toHaveCSS("opacity", "1");
+        await panel.getByRole("button", { name: "Close debugger" }).click();
+        await expect(panel).toBeHidden();
+        await waitForRunningState(page);
+    });
+
     test("Given a GBA game, when F5 is pressed, then the panel opens paused; a Frame breakpoint stops the game there, and after a reload it is kept and stops it again", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);

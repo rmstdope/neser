@@ -3,6 +3,8 @@
 // state comes from the core's snapshot (`WasmGba.debugger_snapshot_json`), so it reads as the
 // desktop does; this file lays it out and keeps what the person typed.
 
+import { debuggerHeaderHtml } from "./debugger_header";
+
 /** One Disassembly line, already in the desktop's words (`T 08000124: 4802      ldr r0, …`). */
 export type GbaCodeLine = { text: string; current: boolean };
 
@@ -241,6 +243,7 @@ function watchHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi): string {
 export function buildGbaDebuggerHtml(snap: GbaDebuggerSnapshot, ui: GbaPanelUi, ppuViewer: string | null = null): string {
     const hit = snap.hit === null ? "" : `<div class="gba-dbg-hit">Paused at breakpoint: ${esc(snap.hit)}</div>`;
     return (
+        debuggerHeaderHtml() +
         hit +
         buttonsHtml(ppuViewer !== null) +
         `<div class="gba-dbg-below">` +

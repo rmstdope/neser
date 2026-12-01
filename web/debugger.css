@@ -40,6 +40,25 @@
   overflow: hidden;
 }
 
+/* The header row (nr-fqll): the title on the left, the × that closes the panel at the right end,
+   one line however narrow. */
+.dbg-header {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  white-space: nowrap;
+}
+
+.dbg-header-title {
+  color: #e6f2ff;
+  font-weight: bold;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .debugger-controls {
   display: flex;
   flex-direction: column;
@@ -999,10 +1018,10 @@
 }
 
 /* ── Running under the panel (nr-fqll): the last stop at half brightness, and a line saying how to
-   stop the game again. The buttons stay bright; the GB/GBA "below" block dims as one layer, so an
+   stop the game again. The header and the buttons stay bright; the GB/GBA "below" block dims as one layer, so an
    open PPU viewer stays an opaque sheet. ── */
 
-.dbg-running > :not(.debugger-controls):not(.dbg-run-line) {
+.dbg-running > :not(.dbg-header):not(.debugger-controls):not(.dbg-run-line) {
   opacity: 0.5;
 }
 

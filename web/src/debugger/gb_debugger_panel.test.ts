@@ -114,6 +114,13 @@ describe("memory regions", () => {
 });
 
 describe("the panel", () => {
+    it("starts with the header row and its ×, above the buttons", () => {
+        const root = render();
+        expect(root.firstElementChild!.className).toBe("dbg-header");
+        expect(root.querySelector(".dbg-header + .debugger-controls")).not.toBeNull();
+        expect(root.querySelectorAll("#dbg-close")).toHaveLength(1);
+    });
+
     it("shows only the buttons that work, in two rows", () => {
         const root = render();
         expect(texts(root, ".debugger-controls-upper button")).toEqual([

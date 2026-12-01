@@ -134,6 +134,7 @@ import { renderDisasmLines } from "./debugger/debugger_disasm";
 import { GbaDebuggerView } from "./debugger/gba_debugger_view";
 import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
 import { debuggerF5Action } from "./debugger/debugger_run";
+import { DEBUGGER_CLOSE_ID, debuggerHeaderHtml, isPressOfDebuggerClose } from "./debugger/debugger_header";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
 import { buildOamHtml } from "./debugger/debugger_oam";
 import { formatWatchEntry, parseWatchAddressInput } from "./debugger/debugger_watch";
@@ -2487,12 +2488,13 @@ function syncPpuViewerScrollState() {
 
 /**
  * Draws the open console's panel. The NES and Game Boy panels are drawn afresh, so focus on the
- * Continue/Pause button is given back after (the GBA view keeps its own focus).
+ * Continue/Pause button or the × is given back after (the GBA view keeps its own focus).
  */
 function updateDebuggerPanel() {
-    const runButtonFocused = document.activeElement?.id === "dbg-continue";
+    const focused = document.activeElement?.id;
+    const kept = focused === "dbg-continue" || focused === DEBUGGER_CLOSE_ID ? focused : null;
     drawDebuggerPanel();
-    if (runButtonFocused) document.getElementById("dbg-continue")?.focus();
+    if (kept) document.getElementById(kept)?.focus();
 }
 
 function drawDebuggerPanel() {
@@ -2524,6 +2526,7 @@ function drawDebuggerPanel() {
     const ppuViewerButtonText = ppuViewerVisible ? "Hide PPU Viewer" : "Show PPU Viewer";
 
     debuggerPanel.innerHTML =
+        debuggerHeaderHtml() +
         `<div class="debugger-controls">` +
         `<div class="debugger-controls-upper">` +
         `<button class="dbg-btn" id="dbg-continue">Continue (F5)</button>` +
@@ -2839,7 +2842,23 @@ function debuggerToggle() {
     debuggerContinueOrPause();
 }
 
-/** The bug button: the one control that closes the panel (the game runs on), and opens it again. */
+/**
+ * The panel's own ×: closes it as the bug button does, and moves focus to the bug button, or to the
+ * picture where the top bar has none, so the game's keys work at once.
+ */
+function debuggerCloseButton() {
+    debuggerClose();
+    const bug = document.getElementById("debugger-open");
+    if (bug && !bug.classList.contains("hidden")) bug.focus();
+    else canvas.focus();
+}
+
+// One listener on the panel, whose contents every redraw replaces.
+debuggerPanel?.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest(`#${DEBUGGER_CLOSE_ID}`)) debuggerCloseButton();
+});
+
+/** The bug button: opens a closed panel, stopped, and closes an open one (the game runs on). */
 function debuggerBugButton() {
     if (refusedWhilePlaying()) return;
     if (!running || !(debuggerCore() || gbaDebugger)) return;
@@ -4659,7 +4678,7 @@ function applySuperScopeKey(snesInst: WasmSnes, action: "turbo" | "pause", press
 }
 
 async function handleKeyDown(event: KeyboardEvent) {
-    if (isEditableKeyboardTarget(event.target) || belongsToOpenDialog(event.target)) {
+    if (isEditableKeyboardTarget(event.target) || belongsToOpenDialog(event.target) || isPressOfDebuggerClose(event)) {
         return;
     }
     // The count before playing together cannot be skipped or interrupted, and adds no shortcut.

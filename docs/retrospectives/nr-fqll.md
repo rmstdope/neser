@@ -27,3 +27,15 @@
 - File a bead for the main-branch failure of `debugger-width.integration.spec.ts:124`.
 
 **Seen before:** No.
+
+## The agreed experience left a panel that could not be closed
+
+**What happened:** The first agreed experience made the bug button the only control that closes the panel, but the bug button is hidden unless "Show debugger button" is on, and F5 opens the panel either way. CI's `web-integration` went red on three `settings-panel.integration.spec.ts` scenarios that closed the panel with F5, and the bead went back to UX for the panel's own ×.
+
+**Why:** Neither the acceptance nor the design considered the setting. The design's *Validation* listed the specs the change touched by name, and `settings-panel` was not among them, though it drives F5.
+
+**Cost:** A red pull request, a second UX round and a second producer pass.
+
+**Prevent by:** When a bead changes what a key or button does, grep the integration specs for that key (`grep -l '"F5"' web/integration/specs`) and list every hit in *Validation*, or run the whole `pnpm run test:integration:web`. In `skills/agree-experience`, when a control is made the only way to do something, ask whether a setting can hide it.
+
+**Seen before:** No.

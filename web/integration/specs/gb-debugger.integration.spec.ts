@@ -35,6 +35,17 @@ async function frameNumber(panel: ReturnType<Page["locator"]>) {
 }
 
 test.describe("The debugger with a Game Boy game", () => {
+    test("Given the Game Boy panel, when its × is clicked while the game runs under it, then the panel closes and the game runs on", async ({ page }) => {
+        const panel = await openGbDebugger(page);
+        await panel.locator("#dbg-continue").click();
+        await expect(panel.locator("#dbg-continue")).toHaveText("Pause (F5)");
+        await expect(panel.locator(".dbg-header-title")).toHaveText("Debugger");
+        await expect(panel.locator(".dbg-header")).toHaveCSS("opacity", "1");
+        await panel.getByRole("button", { name: "Close debugger" }).click();
+        await expect(panel).toBeHidden();
+        await waitForRunningState(page);
+    });
+
     test("Given a Game Boy game, when F5 is pressed, then the panel opens paused with only the buttons that work, steps, and runs on until the bug button closes it", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         const panel = await openGbDebugger(page);
