@@ -159,9 +159,12 @@
   margin-bottom: 2px;
 }
 
+/* Too narrow for a whole row, only the 16 rows scroll sideways, with their own bar right under them;
+   the controls, heading and the rest of the column stay put (nr-93jv). */
 .debugger-hexdump-block {
   display: block;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: hidden;
   color: #7d8fa6;
 }
 
@@ -686,6 +689,12 @@
 .gba-dbg-body .debugger-trace-block,
 .gba-dbg-body .debugger-regs-scroll {
   overflow-x: auto;
+}
+
+/* The GBA and SNES Memory rows share the NES hexdump's class but wrap between their halves inside a
+   column that already scrolls sideways: they never become a scroll box of their own (nr-93jv). */
+.gba-dbg-body .debugger-hexdump-block {
+  overflow: visible;
 }
 
 .gba-dbg-body .debugger-hexdump-controls,
