@@ -293,12 +293,12 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
         expect(await panel.locator(".debugger-regs-scroll").evaluate((el) => el.scrollLeft)).toBe(0);
     });
 
-    test("Given the rows scrolled right, when Step into, Step over, +16, -16, Go, Run to next frame, Run to next scanline and Run to NMI redraw them, then they keep their sideways place", async ({ page }) => {
+    test("Given the rows scrolled right, when Step into, Step over, +16, -16, Go, Run to next frame, Run to next scanline, Run to NMI and Run to IRQ redraw them, then they keep their sideways place", async ({ page }) => {
         const panel = await openNes(page, 1280, 800);
         const place = await scrollRowsRight(panel);
         expect(place).toBeGreaterThan(0);
 
-        for (const id of ["#dbg-step-into", "#dbg-step-over", "#dbg-hexdump-next", "#dbg-hexdump-prev", "#dbg-hexdump-go", "#dbg-run-next-frame", "#dbg-run-next-scanline", "#dbg-run-to-nmi"]) {
+        for (const id of ["#dbg-step-into", "#dbg-step-over", "#dbg-hexdump-next", "#dbg-hexdump-prev", "#dbg-hexdump-go", "#dbg-run-next-frame", "#dbg-run-next-scanline", "#dbg-run-to-nmi", "#dbg-run-to-irq"]) {
             await panel.locator(id).click();
             await expect(panel.locator(`${ROWS} > span`)).toHaveCount(16);
             expect((await rows(panel)).left, `after ${id}`).toBe(place);
