@@ -691,8 +691,8 @@
   overflow-x: auto;
 }
 
-/* The GBA Memory rows share the NES hexdump's class but wrap between their halves inside a column
-   that already scrolls sideways: they never become a scroll box of their own (nr-93jv). */
+/* The GBA and SNES Memory rows share the NES hexdump's class but wrap between their halves inside a
+   column that already scrolls sideways: they never become a scroll box of their own (nr-93jv). */
 .gba-dbg-body .debugger-hexdump-block {
   overflow: visible;
 }
