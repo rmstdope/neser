@@ -133,7 +133,7 @@ import { createGamepadInitToastNotifier } from "./ui/gamepad_init_toast";
 import { renderDisasmLines } from "./debugger/debugger_disasm";
 import { GbaDebuggerView } from "./debugger/gba_debugger_view";
 import { SnesDebuggerView } from "./debugger/snes_debugger_view";
-import type { CpuPanelCore, CpuPanelView } from "./debugger/cpu_debugger_view";
+import { letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
 import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
 import { buildOamHtml } from "./debugger/debugger_oam";
@@ -2725,7 +2725,7 @@ function attachCpuDebugger(romName: string) {
 function closeDebuggerForGame() {
     const core = debuggerCore();
     if (core?.is_debugger_open()) core.debugger_continue();
-    if (cpuDebugger?.core.is_debugger_open()) cpuDebugger.core.debugger_continue();
+    if (cpuDebugger) letGameRun(cpuDebugger.core);
     hideDebuggerPanel();
 }
 
@@ -4148,9 +4148,9 @@ function releasePlayPorts() {
 /** Playing together begins: the lockstep rules, the shared game's controller and its screens. */
 function beginPlaying(role: Role, inputDelay: number) {
     leavePlay();
-    // The shared game runs on both sides alike: no kept breakpoint may stop it here only. They stay
-    // kept in this browser and come back when playing together ends.
-    cpuDebugger?.core.debugger_restore_text("");
+    // The shared game runs on both sides alike: no kept breakpoint, run-to or step over may stop it
+    // here only. Kept breakpoints come back when playing together ends.
+    if (cpuDebugger) setAsideForSharedGame(cpuDebugger.core);
     playRole = role;
     endingHere = false;
     play = createPlay({

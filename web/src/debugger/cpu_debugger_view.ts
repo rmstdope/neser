@@ -38,6 +38,23 @@ export type CpuPanelCore = {
     debugger_restore_text(text: string): void;
 };
 
+/**
+ * Leaving the game, or sharing it: the core lets the game run. A run-to or step over still on its
+ * way leaves the panel closed but its stop armed, so this continues whether or not the panel is open.
+ */
+export function letGameRun(core: CpuPanelCore): void {
+    core.debugger_continue();
+}
+
+/**
+ * Playing together begins: nothing of this side's debugger may stop the shared game here only. Kept
+ * breakpoints stay kept in the browser; the page brings them back when playing together ends.
+ */
+export function setAsideForSharedGame(core: CpuPanelCore): void {
+    letGameRun(core);
+    core.debugger_restore_text("");
+}
+
 /** What the page does with a console's panel. */
 export interface CpuPanelView {
     render(): void;
