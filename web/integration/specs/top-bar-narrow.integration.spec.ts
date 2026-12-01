@@ -509,10 +509,46 @@ test.describe("The top bar in a narrow window", () => {
         await expect(page.locator(".neser-logo-mark")).toBeVisible();
     });
 
-    test("Given a 390 px window, then the bar keeps its 8 px gaps and 12 px edges", async ({ page }) => {
-        await runGameWithDebugger(page, 390);
+    // nr-14iz: the very-narrow switch moved up to just below 480 px, where the widest bar (the
+    // Debugger, a recording, a relayed Play together chip and the SNES badge) fits with its words.
+    for (const width of [390, 450, 470, 479]) {
+        test(`Given the Debugger button, a recording and a relayed Play together chip in a ${width} px window, then the bar is 4 px apart, both chips are dots, and everything fits`, async ({ page }) => {
+            await runGameWithDebugger(page, width);
+            await startRecording(page);
+            await fakeRelayedChip(page);
+            await page.locator("#game-system").evaluate((el) => (el.textContent = "SNES"));
+
+            expect(await barSpacing(page)).toEqual({ gap: 4, left: 8, right: 8 });
+            const icon = await widthOf(page, "#settings-open");
+            expect(await widthOf(page, "#netplay-open")).toBeCloseTo(icon, 0);
+            expect(await widthOf(page, "#record-open")).toBeCloseTo(icon, 0);
+            expect(await shownParts(page, "#netplay-open")).toEqual(["netplay-dot"]);
+            expect(await shownParts(page, "#record-open")).toEqual(["record-dot"]);
+            await expectBarFits(page, WITH_DEBUGGER);
+        });
+    }
+
+    test("Given the Debugger button off and only a recording in a 450 px window, then the bar tightens too and Record is its dot, by window width alone", async ({ page }) => {
+        await page.setViewportSize({ width: 450, height: 700 });
+        await runGame(page);
+        await startRecording(page);
+
+        expect(await barSpacing(page)).toEqual({ gap: 4, left: 8, right: 8 });
+        expect(await widthOf(page, "#record-open")).toBeCloseTo(await widthOf(page, "#settings-open"), 0);
+        expect(await shownParts(page, "#record-open")).toEqual(["record-dot"]);
+        await expectBarFits(page);
+    });
+
+    test("Given the Debugger button, a recording, a relayed Play together chip and the SNES badge in a 480 px window, then the bar keeps its 8 px gaps, 12 px edges and the chips' words, and everything fits", async ({ page }) => {
+        await runGameWithDebugger(page, 480);
+        await startRecording(page);
+        await fakeRelayedChip(page);
+        await page.locator("#game-system").evaluate((el) => (el.textContent = "SNES"));
 
         expect(await barSpacing(page)).toEqual({ gap: 8, left: 12, right: 12 });
+        const icon = await widthOf(page, "#settings-open");
+        expect(await widthOf(page, "#netplay-open")).toBeGreaterThan(icon + 10);
+        expect(await widthOf(page, "#record-open")).toBeGreaterThan(icon + 10);
         await expectBarFits(page, WITH_DEBUGGER);
     });
 
@@ -547,23 +583,23 @@ test.describe("The top bar in a narrow window", () => {
         await expectHintsInside(page, WITH_DEBUGGER);
     });
 
-    test("Given the Debugger button, a recording and a relayed Play together chip in a 340 px window, when each is pointed at, then its whole hint shows inside the window", async ({ page }) => {
-        await runGameWithDebugger(page, 340);
+    test("Given the Debugger button, a recording and a relayed Play together chip in a 450 px window, when each is pointed at, then its whole hint shows inside the window", async ({ page }) => {
+        await runGameWithDebugger(page, 450);
         await startRecording(page);
         await fakeRelayedChip(page);
         await expectHintsInside(page, WITH_DEBUGGER);
     });
 
-    test("Given no game in a 340 px window, when each button is pointed at, then its whole hint shows inside the window, Record's reason too", async ({ page }) => {
-        await page.setViewportSize({ width: 340, height: 700 });
+    test("Given no game in a 450 px window, when each button is pointed at, then its whole hint shows inside the window, Record's reason too", async ({ page }) => {
+        await page.setViewportSize({ width: 450, height: 700 });
         await openApp(page);
         await expect(page.locator("#record-open")).toHaveAttribute("aria-disabled", "true");
         expect(await barSpacing(page)).toEqual({ gap: 4, left: 8, right: 8 });
         await expectHintsInside(page, BUTTONS);
     });
 
-    test("Given a recording with the Debugger button in a 340 px window, then Record is a button-sized red dot whose hint is the time, and a screen reader hears the same name", async ({ page }) => {
-        await runGameWithDebugger(page, 340);
+    test("Given a recording with the Debugger button in a 390 px window, then Record is a button-sized red dot whose hint is the time, and a screen reader hears the same name", async ({ page }) => {
+        await runGameWithDebugger(page, 390);
         await startRecording(page);
 
         const record = page.locator("#record-open");
@@ -574,8 +610,8 @@ test.describe("The top bar in a narrow window", () => {
         await expectBarFits(page, WITH_DEBUGGER);
     });
 
-    test("Given a replay with the Debugger button in a 340 px window, then Record is a button-sized ▶ whose hint is the time and length", async ({ page }) => {
-        await runGameWithDebugger(page, 340);
+    test("Given a replay with the Debugger button in a 390 px window, then Record is a button-sized ▶ whose hint is the time and length", async ({ page }) => {
+        await runGameWithDebugger(page, 390);
         await fakeReplayChip(page);
 
         expect(await widthOf(page, "#record-open")).toBeCloseTo(await widthOf(page, "#settings-open"), 0);
@@ -585,8 +621,8 @@ test.describe("The top bar in a narrow window", () => {
         await expectBarFits(page, WITH_DEBUGGER);
     });
 
-    test("Given a recording and a relayed Play together chip with the Debugger button in a 340 px window, then both are dots, the hint is the full words, and everything fits", async ({ page }) => {
-        await runGameWithDebugger(page, 340);
+    test("Given a recording and a relayed Play together chip with the Debugger button in a 390 px window, then both are dots, the hint is the full words, and everything fits", async ({ page }) => {
+        await runGameWithDebugger(page, 390);
         await startRecording(page);
         await fakeRelayedChip(page);
 
@@ -599,24 +635,24 @@ test.describe("The top bar in a narrow window", () => {
         await expectBarFits(page, WITH_DEBUGGER);
     });
 
-    test("Given a recording in a 390 px window, then the chip is as today, wider than a button, and its hint is Record", async ({ page }) => {
-        await runGameWithDebugger(page, 390);
+    test("Given a recording in a 480 px window, then the chip is as today, wider than a button, and its hint is Record", async ({ page }) => {
+        await runGameWithDebugger(page, 480);
         await startRecording(page);
 
         expect(await widthOf(page, "#record-open")).toBeGreaterThan(await widthOf(page, "#settings-open") + 10);
         expect(await hintText(page, "#record-open")).toBe("Record");
     });
 
-    test("Given a recording, when the window is resized across 380 px, then the spacing and the chip switch at once, both ways", async ({ page }) => {
-        await runGameWithDebugger(page, 390);
+    test("Given a recording, when the window is resized across 480 px, then the spacing and the chip switch at once, both ways", async ({ page }) => {
+        await runGameWithDebugger(page, 490);
         await startRecording(page);
         const icon = await widthOf(page, "#settings-open");
 
-        await page.setViewportSize({ width: 370, height: 700 });
+        await page.setViewportSize({ width: 470, height: 700 });
         expect(await barSpacing(page)).toEqual({ gap: 4, left: 8, right: 8 });
         expect(await widthOf(page, "#record-open")).toBeCloseTo(icon, 0);
 
-        await page.setViewportSize({ width: 390, height: 700 });
+        await page.setViewportSize({ width: 490, height: 700 });
         expect(await barSpacing(page)).toEqual({ gap: 8, left: 12, right: 12 });
         expect(await widthOf(page, "#record-open")).toBeGreaterThan(icon + 10);
     });
