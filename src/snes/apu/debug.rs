@@ -1,6 +1,12 @@
-//! What the SNES debugger's SPC700 window may read of the audio processor
-//! (nr-hhfy.5): its registers and run state, the ports, the timers, and memory
-//! read without side effects. Nothing here changes the machine.
+//! The SNES debugger's view of the audio processor (nr-hhfy.5).
+//!
+//! Reading: the SPC700's registers and run state, the ports, the timers, and
+//! memory, without side effects. Stopping: the debugger arms
+//! [`SpcDebugHooks`], and the APU holds the SPC700 at the first instruction
+//! boundary where one of them applies. A held SPC700 runs no cycles but keeps
+//! its cycle budget, so once released it catches up with the master clock in
+//! one go. The 65816 finishes the step it is in, and then the debugger
+//! pauses the console.
 
 use super::SnesApu;
 
@@ -44,7 +50,173 @@ pub struct SpcDebugView {
     pub timers: [SpcTimerView; 3],
 }
 
+/// What the debugger wants the SPC700 stopped at.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpcDebugHooks {
+    /// Hold before an instruction at any of these addresses.
+    pub pc_breakpoints: Vec<u16>,
+    /// Hold after an instruction that wrote any of these addresses.
+    pub write_breakpoints: Vec<u16>,
+    /// Hold at the first boundary once the cycle count reaches any of these.
+    pub cycle_breakpoints: Vec<u64>,
+    /// Hold when the PC reaches this address: where a step over returns.
+    pub step_over_target: Option<u16>,
+    /// Hold after one instruction has run: a step into.
+    pub step: bool,
+    /// Record each instruction started, for the debugger's trace.
+    pub trace: bool,
+}
+
+/// Why the SPC700 is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpcStop {
+    Pc(u16),
+    Write(u16),
+    Cycle(u64),
+    StepOver,
+    Step,
+}
+
+/// The armed hooks and what they have seen.
+#[derive(Debug, Clone, Default)]
+pub(super) struct SpcDebug {
+    hooks: SpcDebugHooks,
+    held: Option<SpcStop>,
+    /// The PC whose breakpoint the first boundary after a release skips.
+    skip_pc_once: Option<u16>,
+    /// An instruction started since the last release.
+    started: bool,
+    /// A Write breakpoint's address, written by the instruction in flight.
+    pending_write: Option<u16>,
+    /// The cycle count at the last boundary checked.
+    last_boundary_cycles: u64,
+    trace: Vec<(u16, [u8; 3])>,
+}
+
+impl SpcDebug {
+    /// The SPC700 wrote `addr` in the cycle just run.
+    pub(super) fn note_write(&mut self, addr: u16) {
+        if self.hooks.write_breakpoints.contains(&addr) {
+            self.pending_write = Some(addr);
+        }
+    }
+}
+
 impl SnesApu {
+    /// Whether the armed hooks hold the SPC700 before its next cycle. At an
+    /// instruction boundary this judges every hook and, when none applies,
+    /// counts and traces the instruction about to start.
+    pub(super) fn debug_holds_here(&mut self) -> bool {
+        let in_flight = self.spc700.has_in_progress_op();
+        let halted = self.spc700.is_halted();
+        let pc = self.spc700.pc();
+        let cycles = self.spc_cycles_executed;
+        let wants_bytes = self.debug.as_ref().is_some_and(|d| d.hooks.trace);
+        let bytes = if wants_bytes && !in_flight && !halted {
+            [0, 1, 2].map(|i| self.peek_opcode_at(pc.wrapping_add(i)))
+        } else {
+            [0; 3]
+        };
+        let Some(debug) = self.debug.as_deref_mut() else {
+            return false;
+        };
+        if debug.held.is_some() {
+            return true;
+        }
+        if in_flight {
+            return false;
+        }
+        // A write is judged once its instruction has finished, even one that halted.
+        if let Some(addr) = debug.pending_write.take() {
+            debug.held = Some(SpcStop::Write(addr));
+            return true;
+        }
+        if halted {
+            return false;
+        }
+        let skip_pc = debug.skip_pc_once.take() == Some(pc);
+        let hooks = &debug.hooks;
+        let last = debug.last_boundary_cycles;
+        let stop = if !skip_pc && hooks.pc_breakpoints.contains(&pc) {
+            Some(SpcStop::Pc(pc))
+        } else if hooks.step_over_target == Some(pc) && debug.started {
+            Some(SpcStop::StepOver)
+        } else if hooks.step && debug.started {
+            Some(SpcStop::Step)
+        } else {
+            hooks
+                .cycle_breakpoints
+                .iter()
+                .find(|&&target| last < target && target <= cycles)
+                .map(|&target| SpcStop::Cycle(target))
+        };
+        debug.last_boundary_cycles = cycles;
+        if stop.is_some() {
+            debug.held = stop;
+            return true;
+        }
+        debug.started = true;
+        if debug.hooks.trace {
+            debug.trace.push((pc, bytes));
+        }
+        false
+    }
+
+    /// Arm the SPC700's stops with `hooks`, or disarm them (`None`), which
+    /// also releases a held SPC700. Re-arming keeps a hold and the trace.
+    pub fn debug_arm(&mut self, hooks: Option<SpcDebugHooks>) {
+        let Some(hooks) = hooks else {
+            self.debug = None;
+            return;
+        };
+        let cycles = self.spc_cycles_executed;
+        let debug = self.debug.get_or_insert_with(|| {
+            Box::new(SpcDebug {
+                last_boundary_cycles: cycles,
+                ..SpcDebug::default()
+            })
+        });
+        if !hooks.trace {
+            debug.trace.clear();
+        }
+        debug.hooks = hooks;
+    }
+
+    /// Where the SPC700 is held, if it is.
+    pub fn debug_stop(&self) -> Option<SpcStop> {
+        self.debug.as_ref().and_then(|d| d.held)
+    }
+
+    /// Release a held SPC700. A PC breakpoint at its PC is skipped once, so
+    /// it leaves the instruction it stopped at; a step counts afresh.
+    pub fn debug_resume(&mut self) {
+        let pc = self.spc700.pc();
+        let cycles = self.spc_cycles_executed;
+        if let Some(debug) = self.debug.as_deref_mut() {
+            debug.held = None;
+            debug.skip_pc_once = Some(pc);
+            debug.started = false;
+            debug.last_boundary_cycles = cycles;
+        }
+    }
+
+    /// The instructions started since the last call: address and three bytes.
+    pub fn debug_take_trace(&mut self) -> Vec<(u16, [u8; 3])> {
+        self.debug
+            .as_deref_mut()
+            .map(|d| std::mem::take(&mut d.trace))
+            .unwrap_or_default()
+    }
+
+    /// Finish the instruction in flight now, ahead of the master clock; the
+    /// SPC700 then waits for the clock to catch up. A pause for the 65816's
+    /// reasons does this, so the SPC700 is always shown at a boundary.
+    pub fn debug_settle(&mut self) {
+        while !self.spc_frozen && self.spc700.has_in_progress_op() {
+            self.run_spc_cycle();
+        }
+    }
+
     pub fn debug_view(&self) -> SpcDebugView {
         let cpu = &self.spc700;
         let state = if !cpu.is_halted() {
@@ -208,5 +380,251 @@ mod tests {
             apu.debug_ram(0x00FD),
         );
         assert_eq!(apu.capture_state(), before);
+    }
+
+    // ── Stops ──────────────────────────────────────────────────────────
+
+    /// Arm `apu` with `hooks` and release it, as the debugger does before running.
+    fn armed(apu: &mut SnesApu, hooks: SpcDebugHooks) {
+        apu.debug_arm(Some(hooks));
+        apu.debug_resume();
+    }
+
+    fn held(apu: &SnesApu) -> bool {
+        apu.debug_stop().is_some()
+    }
+
+    /// mov a,#$05 ; mov a,#$07 ; bra *
+    const LOADS: [u8; 6] = [0xE8, 0x05, 0xE8, 0x07, 0x2F, 0xFE];
+
+    #[test]
+    fn a_pc_hook_holds_the_spc700_before_the_instruction() {
+        let mut apu = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                pc_breakpoints: vec![0x0202],
+                ..Default::default()
+            },
+        );
+        tick_until(&mut apu, 2_000, held);
+        assert_eq!(apu.debug_stop(), Some(SpcStop::Pc(0x0202)));
+        let v = apu.debug_view();
+        assert_eq!((v.pc, v.a), (0x0202, 0x05), "mov a,#$07 has not run");
+        for _ in 0..1_000 {
+            apu.tick();
+        }
+        assert_eq!(apu.debug_view(), v, "held while the clock runs on");
+    }
+
+    #[test]
+    fn resuming_skips_the_breakpoint_under_the_pc_once_and_catches_up() {
+        let mut apu = running(0x0200, &LOADS);
+        let mut twin = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                pc_breakpoints: vec![0x0202],
+                ..Default::default()
+            },
+        );
+        let mut ticks = 0;
+        while !held(&apu) {
+            apu.tick();
+            twin.tick();
+            ticks += 1;
+        }
+        for _ in 0..500 {
+            apu.tick();
+            twin.tick();
+            ticks += 1;
+        }
+        apu.debug_resume();
+        apu.tick();
+        twin.tick();
+        assert!(!held(&apu));
+        assert_eq!(apu.debug_view().a, 0x07, "mov a,#$07 ran");
+        assert_eq!(
+            apu.debug_view().cycles,
+            twin.debug_view().cycles,
+            "the banked cycles ran at once ({ticks} ticks)"
+        );
+    }
+
+    #[test]
+    fn a_write_hook_holds_after_the_instruction_that_wrote() {
+        // mov $f5,#$bb ; nop ; bra *
+        let mut apu = running(0x0200, &[0x8F, 0xBB, 0xF5, 0x00, 0x2F, 0xFE]);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                write_breakpoints: vec![0x00F5],
+                ..Default::default()
+            },
+        );
+        tick_until(&mut apu, 2_000, held);
+        assert_eq!(apu.debug_stop(), Some(SpcStop::Write(0x00F5)));
+        assert_eq!(apu.debug_view().pc, 0x0203);
+        assert_eq!(apu.debug_view().ports_out[1], 0xBB);
+    }
+
+    #[test]
+    fn a_write_just_before_sleep_still_holds() {
+        // mov $f4,#$aa ; sleep
+        let mut apu = running(0x0200, &[0x8F, 0xAA, 0xF4, 0xEF]);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                write_breakpoints: vec![0x00F4],
+                ..Default::default()
+            },
+        );
+        tick_until(&mut apu, 2_000, held);
+        assert_eq!(apu.debug_stop(), Some(SpcStop::Write(0x00F4)));
+    }
+
+    #[test]
+    fn a_cycle_hook_holds_at_the_first_boundary_past_it() {
+        let mut apu = running(0x0200, &[0x2F, 0xFE]);
+        let target = apu.debug_view().cycles + 41;
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                cycle_breakpoints: vec![target],
+                ..Default::default()
+            },
+        );
+        tick_until(&mut apu, 5_000, held);
+        assert_eq!(apu.debug_stop(), Some(SpcStop::Cycle(target)));
+        let cycles = apu.debug_view().cycles;
+        assert!((target..target + 4).contains(&cycles), "{cycles}");
+    }
+
+    #[test]
+    fn a_step_holds_after_exactly_one_instruction() {
+        let mut apu = running(0x0200, &LOADS);
+        let step = SpcDebugHooks {
+            step: true,
+            ..Default::default()
+        };
+        armed(&mut apu, step.clone());
+        tick_until(&mut apu, 2_000, held);
+        assert_eq!(apu.debug_stop(), Some(SpcStop::Step));
+        assert_eq!(apu.debug_view().pc, 0x0202);
+        armed(&mut apu, step);
+        tick_until(&mut apu, 2_000, held);
+        assert_eq!(apu.debug_view().pc, 0x0204);
+        assert_eq!(apu.debug_view().a, 0x07);
+    }
+
+    #[test]
+    fn a_step_never_holds_a_sleeping_spc700() {
+        let mut apu = running(0x0200, &[0xEF]);
+        tick_until(&mut apu, 2_000, |a| {
+            a.debug_view().state == SpcRunState::Sleeping
+        });
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                step: true,
+                ..Default::default()
+            },
+        );
+        for _ in 0..10_000 {
+            apu.tick();
+        }
+        assert!(!held(&apu));
+    }
+
+    #[test]
+    fn a_step_over_target_holds_when_the_call_returns() {
+        // 0200: call $0300 ; mov a,#$01 ; bra *     0300: mov x,#$02 ; ret
+        let mut apu = running(0x0200, &[0x3F, 0x00, 0x03, 0xE8, 0x01, 0x2F, 0xFE]);
+        apu.aram[0x0300..0x0303].copy_from_slice(&[0xCD, 0x02, 0x6F]);
+        apu.spc700
+            .load_state_for_processor_test(0, 0, 0, 0xEF, 0x0200, 0);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                step_over_target: Some(0x0203),
+                ..Default::default()
+            },
+        );
+        tick_until(&mut apu, 5_000, held);
+        assert_eq!(apu.debug_stop(), Some(SpcStop::StepOver));
+        let v = apu.debug_view();
+        assert_eq!((v.pc, v.x, v.a), (0x0203, 0x02, 0x00));
+    }
+
+    #[test]
+    fn the_trace_lists_each_instruction_started_with_its_bytes() {
+        let mut apu = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                trace: true,
+                ..Default::default()
+            },
+        );
+        tick_until(&mut apu, 2_000, |a| a.debug_view().pc == 0x0206);
+        assert_eq!(
+            apu.debug_take_trace(),
+            vec![
+                (0x0200, [0xE8, 0x05, 0xE8]),
+                (0x0202, [0xE8, 0x07, 0x2F]),
+                (0x0204, [0x2F, 0xFE, 0x00]),
+            ]
+        );
+        assert!(apu.debug_take_trace().is_empty(), "taken");
+    }
+
+    #[test]
+    fn settling_finishes_the_instruction_in_flight_and_then_waits_for_the_clock() {
+        let mut apu = running(0x0200, &LOADS);
+        let mut twin = running(0x0200, &LOADS);
+        while !apu.spc700.has_in_progress_op() {
+            apu.tick();
+            twin.tick();
+        }
+        apu.debug_settle();
+        assert!(!apu.spc700.has_in_progress_op());
+        assert_eq!(apu.debug_view().a, 0x05, "mov a,#$05 finished early");
+        for _ in 0..3_000 {
+            apu.tick();
+            twin.tick();
+        }
+        assert_eq!(apu.debug_view().cycles, twin.debug_view().cycles);
+        assert_eq!(apu.debug_view().pc, twin.debug_view().pc);
+    }
+
+    #[test]
+    fn disarming_lets_a_held_spc700_run_on() {
+        let mut apu = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                pc_breakpoints: vec![0x0202],
+                ..Default::default()
+            },
+        );
+        tick_until(&mut apu, 2_000, held);
+        apu.debug_arm(None);
+        tick_until(&mut apu, 2_000, |a| a.debug_view().a == 0x07);
+        assert!(!held(&apu));
+    }
+
+    #[test]
+    fn hooks_are_not_part_of_the_save_state() {
+        let mut apu = running(0x0200, &LOADS);
+        let twin = apu.clone();
+        apu.debug_arm(Some(SpcDebugHooks {
+            pc_breakpoints: vec![0x0202],
+            trace: true,
+            ..Default::default()
+        }));
+        assert_eq!(apu.capture_state(), twin.capture_state());
+        apu.restore_state(&twin.capture_state()).unwrap();
+        assert_eq!(apu.debug_stop(), None);
+        assert!(apu.debug_take_trace().is_empty(), "a restore disarms");
     }
 }

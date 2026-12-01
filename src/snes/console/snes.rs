@@ -19,6 +19,7 @@ use crate::snes::console::save_state::SnesSaveState;
 use crate::snes::cpu::Cpu;
 
 mod debug_probe;
+mod spc_stops;
 use crate::snes::dsp::{self, DspChip, DspModel, FIRMWARE_FILES, FirmwareTable, ImageProblem};
 use crate::snes::input::InputPorts;
 use crate::snes::ppu::SnesVideoRegion;
