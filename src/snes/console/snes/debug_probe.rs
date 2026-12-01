@@ -89,6 +89,16 @@ impl Snes {
         })
     }
 
+    /// The PPU's video state for the PPU Viewer, or `None` with no game
+    /// loaded; `with_screens` also composes the main and sub screens.
+    pub fn ppu_video_state(
+        &self,
+        with_screens: bool,
+    ) -> Option<crate::snes::ppu::viewer::PpuVideoState> {
+        let cpu = self.cpu.as_ref()?;
+        Some(cpu.bus().ppu_for_debugger().video_state(with_screens))
+    }
+
     /// The byte at a CPU address, read without side effects; `None` where the
     /// memory map has nothing, or where reading would change the machine.
     pub fn debug_peek(&self, addr: u32) -> Option<u8> {
@@ -167,6 +177,22 @@ mod tests {
         assert_eq!(p.irq_mode, 0);
         assert!(p.master_clock >= 186, "the reset startup delay has run");
         assert_eq!(p.instructions, 0);
+    }
+
+    #[test]
+    fn ppu_video_state_reads_the_ppu_after_a_store() {
+        // sep #$20 ; lda #$05 ; sta $2105 (BGMODE = 5) ; nop
+        let mut snes = snes_running(&[0xE2, 0x20, 0xA9, 0x05, 0x8D, 0x05, 0x21, 0xEA]);
+        for _ in 0..3 {
+            snes.run_tick();
+        }
+        let state = snes.ppu_video_state(false).expect("a game is loaded");
+        assert_eq!(state.bg_mode, 5);
+        assert!(state.screens.is_none());
+        assert!(snes.ppu_video_state(true).unwrap().screens.is_some());
+        let none =
+            crate::snes::console::Snes::new(crate::snes::test_support::snes_test_app_context());
+        assert_eq!(none.ppu_video_state(false), None);
     }
 
     #[test]

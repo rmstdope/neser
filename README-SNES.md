@@ -141,7 +141,12 @@ closes both. The SPC700's own `PC`, `Cycle` (SPC700 cycles), `Write` (audio RAM;
 `00F4-00F7` is the SPC700 answering the game) and `Frame` breakpoints work while the windows are
 closed too: one that is reached opens both windows, with focus on the SPC700 window. Its
 breakpoints and watches are kept in the same `<game>.debug` file, on lines that start with `spc`.
-The video viewers and the browser's debugger are not there yet.
+
+In the browser, the same 65816 debugger opens in the panel docked beside the picture, laid out as
+the Game Boy Advance game's panel: F5 or the bug button (switched on under Developer) opens it and
+pauses the game, F10 and F11 step, and reaching a breakpoint opens it. A game's breakpoints and
+watches are kept in that browser, per game, across reloads. The video viewers and the SPC700 are not
+there yet in the browser.
 
 ## SNES input
 

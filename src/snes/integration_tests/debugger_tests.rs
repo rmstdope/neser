@@ -121,3 +121,58 @@ fn snes_debugger_stops_cputest_at_an_spc700_breakpoint_and_steps_the_spc700() {
         "the console ran alongside"
     );
 }
+
+/// The PPU Viewer on PeterLemon's 4bpp BG map demo, settled: the snapshot the
+/// desktop takes names the layer the demo draws on and shows its map and
+/// tiles, and the Screen tab's main screen is exactly the frame the game
+/// shows (a static demo with no colour math, at full brightness).
+#[test]
+fn snes_ppu_viewer_shows_a_peterlemon_bg_demo() {
+    use crate::snes::debugging::ppu_viewer::{
+        ScreenSide, TileFormat, capture, format_layer_info, layer_on, render_layer, render_screen,
+        render_tiles,
+    };
+    const DEMO: &str = "roms/snes/automated_tests/snes_test_roms/PeterLemon/\
+                        SNES-PPU-BGMAP/8x8/4BPP/8x8BGMap4BPP32x328PAL/8x8BGMap4BPP32x328PAL.sfc";
+    let mut snes = Snes::new(snes_test_app_context());
+    let rom = std::fs::read(DEMO).expect("PeterLemon demo ROM");
+    snes.load_rom(&rom, DEMO).expect("valid ROM");
+    let mut dbg = SnesDebuggerController::new(false);
+    for _ in 0..80 {
+        dbg.run_frame(&mut snes, &mut |_| {});
+        snes.clear_ready_to_render();
+    }
+
+    let snap = capture(&snes, true).expect("a game is loaded");
+    let bg = (0..4)
+        .find(|&bg| layer_on(&snap, bg))
+        .expect("the demo draws on a layer");
+    let info = format_layer_info(&snap, bg).expect("the mode has the layer");
+    assert!(info.starts_with(&format!("BG{}: ", bg + 1)), "{info}");
+    let colours = |pixels: &[u8]| {
+        let mut seen: Vec<&[u8]> = pixels.chunks(4).collect();
+        seen.sort();
+        seen.dedup();
+        seen.len()
+    };
+    let map = render_layer(&snap, bg).expect("a picture");
+    assert!(
+        colours(&map.pixels) > 1,
+        "the demo's map is drawn on {info}"
+    );
+    let tiles = render_tiles(&snap, TileFormat::Sixteen, 0);
+    assert!(colours(&tiles.pixels) > 1, "the demo's tiles are drawn");
+
+    let main = render_screen(&snap, ScreenSide::Main).expect("screens were asked for");
+    let shown = snes.screen_snapshot();
+    assert_eq!(shown.len(), main.width * main.height * 3, "a 256×224 frame");
+    let main_rgb: Vec<u8> = main
+        .pixels
+        .chunks(4)
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    assert!(
+        main_rgb == shown,
+        "the main screen is the frame the game shows"
+    );
+}

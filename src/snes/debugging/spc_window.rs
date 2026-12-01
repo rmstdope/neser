@@ -9,6 +9,7 @@
 
 use super::controller::SpcDebuggerUiAction;
 use super::panels::Wait;
+use super::ppu_viewer_ui;
 use super::spc_snapshot::{SpcDebuggerSnapshot, SpcDebuggerViewState};
 use super::spc_ui::{self, SpcDebuggerUiState};
 use crate::gba::debugging::snapshot::Watch;
@@ -172,9 +173,15 @@ impl SpcWindowState {
         out.action
     }
 
-    /// Move focus after a press this frame, wherever it landed.
-    pub(crate) fn note_press(&mut self, press: Option<egui::Pos2>) {
-        self.focused = focus_after_press(press, self.rect, self.focused);
+    /// Move focus after a press this frame, wherever it landed. Call it once
+    /// every window of the frame is drawn: the PPU Viewer floats on the same
+    /// layer order, so a press on it where it covers this window is not ours.
+    pub(crate) fn note_press(&mut self, ctx: &egui::Context, press: Option<egui::Pos2>) {
+        let viewer = egui::Id::new(ppu_viewer_ui::WINDOW_TITLE);
+        let on_viewer =
+            press.is_some_and(|pos| ctx.layer_id_at(pos).is_some_and(|layer| layer.id == viewer));
+        let rect = self.rect.filter(|_| !on_viewer);
+        self.focused = focus_after_press(press, rect, self.focused);
     }
 
     /// After the render: apply the transparency buttons, keep the request for
@@ -203,6 +210,7 @@ impl SpcWindowState {
 mod tests {
     use super::*;
     use crate::snes::debugging::controller::SnesDebuggerController;
+    use crate::snes::debugging::ppu_viewer;
     use crate::snes::debugging::test_support::snes_running;
 
     fn snapshot() -> SpcDebuggerSnapshot {
@@ -250,8 +258,48 @@ mod tests {
         let mut window = SpcWindowState::default();
         window.open_with_focus();
         window.close();
-        window.note_press(None);
+        window.note_press(&egui::Context::default(), None);
         assert!(!window.has_focus());
+    }
+
+    #[test]
+    fn a_press_on_the_ppu_viewer_lying_over_it_does_not_give_it_focus() {
+        let snes = snes_running(&[0x80, 0xFE]);
+        let video = ppu_viewer::capture(&snes, false).unwrap();
+        let mut viewer = ppu_viewer::SnesPpuViewerState::default();
+        viewer.toggle();
+        let mut textures = ppu_viewer_ui::SnesPpuViewerTextures::default();
+        let mut window = SpcWindowState::default();
+        window.open_with_focus();
+        let ctx = egui::Context::default();
+        let mut frame = |window: &mut SpcWindowState, press: Option<egui::Pos2>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                window.draw(ui, &snapshot(), Wait::None);
+                ppu_viewer_ui::render(ui, &video, &mut viewer, &mut textures);
+                window.note_press(ui.ctx(), press);
+            });
+        };
+        for _ in 0..3 {
+            frame(&mut window, None);
+        }
+        let area = |title: &str| {
+            ctx.memory(|m| m.area_rect(egui::Id::new(title)))
+                .expect("drawn")
+        };
+        let spc = area(spc_ui::WINDOW_TITLE);
+        let over = spc.intersect(area(ppu_viewer_ui::WINDOW_TITLE));
+        assert!(over.is_positive(), "the two windows overlap: {over:?}");
+        frame(&mut window, Some(over.center()));
+        assert!(!window.has_focus(), "the viewer is in front there");
+        frame(&mut window, Some(spc.max - egui::vec2(20.0, 20.0)));
+        assert!(window.has_focus(), "its own uncovered corner");
     }
 
     #[test]

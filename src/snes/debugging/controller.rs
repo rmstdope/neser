@@ -29,8 +29,8 @@ use crate::snes::apu::debug::{SpcDebugHooks, SpcStop};
 use crate::snes::console::{Snes, SnesDebugProbe};
 
 /// What the debugger asked for from its window this frame. View-only
-/// requests (memory view, watches, transparency, the SPC700 button) are the
-/// frontend's and [`SnesDebuggerController::apply_ui_action`] ignores them.
+/// requests (memory view, watches, transparency, the SPC700 and PPU Viewer buttons)
+/// are the frontend's and [`SnesDebuggerController::apply_ui_action`] ignores them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SnesDebuggerUiAction {
     pub step_over: bool,
@@ -44,6 +44,8 @@ pub struct SnesDebuggerUiAction {
     pub run_to_irq: bool,
     /// The `SPC700` button: open or close the SPC700 window.
     pub toggle_spc700: bool,
+    /// The PPU Viewer button: open or close the SNES PPU Viewer.
+    pub toggle_ppu_viewer: bool,
     pub increase_opacity: bool,
     pub decrease_opacity: bool,
     pub add_breakpoint: Option<BreakpointKind<u32>>,

@@ -159,9 +159,12 @@
   margin-bottom: 2px;
 }
 
+/* Too narrow for a whole row, only the 16 rows scroll sideways, with their own bar right under them;
+   the controls, heading and the rest of the column stay put (nr-93jv). */
 .debugger-hexdump-block {
   display: block;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: hidden;
   color: #7d8fa6;
 }
 
@@ -688,6 +691,12 @@
   overflow-x: auto;
 }
 
+/* The GBA and SNES Memory rows share the NES hexdump's class but wrap between their halves inside a
+   column that already scrolls sideways: they never become a scroll box of their own (nr-93jv). */
+.gba-dbg-body .debugger-hexdump-block {
+  overflow: visible;
+}
+
 .gba-dbg-body .debugger-hexdump-controls,
 .gba-dbg-body .debugger-watch-controls {
   flex-wrap: wrap;
@@ -727,17 +736,31 @@
 }
 
 /* A Memory row is 57 characters; where the column is narrower it wraps between its two halves of
-   eight bytes, the second indented ten characters so its bytes sit under the first half's (nr-yyph). */
+   eight bytes, the second indented ten characters so its bytes sit under the first half's (nr-yyph).
+   The SNES's six-digit addresses indent it eight (--dbg-mem-indent, set by the markup). */
 .gba-dbg-mem-line {
   white-space: pre-wrap;
-  padding-left: 10ch;
-  text-indent: -10ch;
+  padding-left: var(--dbg-mem-indent, 10ch);
+  text-indent: calc(-1 * var(--dbg-mem-indent, 10ch));
 }
 
 .gba-dbg-mem-half {
   display: inline-block;
   text-indent: 0;
   white-space: pre;
+}
+
+/* ── The SNES panel (nr-hhfy.3): the GBA panel with the desktop's register lines ── */
+
+/* A long Registers line wraps at its spaces in a narrow column (its labels are kept with their values
+   by the markup), and a blank line between groups keeps one line's height. */
+.snes-dbg-reg-line {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.snes-dbg-reg-line:empty::before {
+  content: "\00a0";
 }
 
 /* ── The GBA PPU viewer (nr-f5at.4), over everything under the button rows ── */

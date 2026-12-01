@@ -265,6 +265,27 @@ impl NativeGlWrapper {
         self.gl_backend.set_gba_ppu_viewer_snapshot(snapshot);
     }
 
+    /// Whether the SNES PPU Viewer is open, so the event loop copies video state for it.
+    pub fn is_snes_ppu_viewer_visible(&self) -> bool {
+        self.gl_backend.is_snes_ppu_viewer_visible()
+    }
+
+    /// Whether the next copy for the SNES PPU Viewer must compose the screens (Screen tab
+    /// showing, and the game moved since the last time; `clock` is the master clock now).
+    pub fn snes_ppu_viewer_needs_screens(&self, clock: u64) -> bool {
+        self.gl_backend.snes_ppu_viewer_needs_screens(clock)
+    }
+
+    /// The video state the SNES PPU Viewer draws on the next render, copied at `clock`.
+    pub fn set_snes_ppu_viewer_snapshot(
+        &mut self,
+        snapshot: crate::snes::debugging::ppu_viewer::SnesPpuViewerSnapshot,
+        clock: u64,
+    ) {
+        self.gl_backend
+            .set_snes_ppu_viewer_snapshot(snapshot, clock);
+    }
+
     /// Takes the last GBA debugger window action, replacing it with default.
     pub fn take_gba_debugger_action(&mut self) -> crate::gba::debugging::GbaDebuggerUiAction {
         self.gl_backend.take_gba_debugger_action()

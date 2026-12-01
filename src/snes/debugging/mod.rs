@@ -7,6 +7,9 @@ pub mod input;
 #[cfg(feature = "native")]
 pub(crate) mod panels;
 pub mod persist;
+pub mod ppu_viewer;
+#[cfg(feature = "native")]
+pub mod ppu_viewer_ui;
 pub mod snapshot;
 pub mod spc_disasm;
 pub mod spc_snapshot;

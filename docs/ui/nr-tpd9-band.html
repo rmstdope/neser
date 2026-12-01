@@ -1,0 +1,171 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How does the release news stay clear of the heading on a narrow window? · The release news on a narrow window</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.nb{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;font-family:Inter,system-ui,sans-serif}
+.nb>div{max-width:100%;min-width:0}
+.nb-cap{font:600 12px system-ui;color:#555;margin:0 0 6px}
+.nb-win{max-width:100%;background:#0a111b;color:#dbe6f3;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px #2a3a50}
+.nb-top{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid #1b2738}
+.nb-logo{width:22px;height:22px;border-radius:6px;background:#3d6ea8;color:#fff;font:700 12px system-ui;display:grid;place-items:center}
+.nb-sp{flex:1}
+.nb-ic{width:20px;height:20px;border-radius:6px;border:1px solid #2b3b52}
+.nb-body{padding:10px 12px}
+.nb-hero{position:relative;overflow:hidden;border-radius:16px;padding:16px;background:linear-gradient(160deg,#1d3150,#0e1826 55%);box-shadow:0 0 0 1px rgba(127,176,227,.22);display:flex;flex-direction:column;gap:12px;justify-content:flex-end;min-height:240px}
+.nb-band{height:48px;position:relative;overflow:hidden;flex:none;contain:paint}
+.nb-roll{position:absolute;top:12px;left:100%;white-space:nowrap;font:700 18px ui-monospace,monospace;color:#9fc6ee;text-shadow:0 0 12px rgba(127,176,227,.8);animation:nb-scroll 14s linear infinite}
+.nb-roll i{font-style:normal;display:inline-block;animation:nb-wave 2.4s ease-in-out infinite}
+@keyframes nb-scroll{from{transform:translateX(0)}to{transform:translateX(-200%)}}
+@keyframes nb-wave{0%,100%{transform:translateY(-10px)}50%{transform:translateY(10px)}}
+.nb-still{font:700 14px ui-monospace,monospace;color:#9fc6ee;text-shadow:0 0 10px rgba(127,176,227,.7);margin-bottom:auto}
+.nb-h{margin:0;font-weight:600;font-size:20px;line-height:1.2}
+.nb-lede{margin:0;color:#8a9bb0;font-size:13.5px;line-height:1.45}
+.nb-cta{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.nb-btn{background:linear-gradient(#7fb0e3,#4f86c4);color:#08121e;font:600 13px system-ui;padding:8px 14px;border-radius:10px}
+.nb-hint{font-size:12px;color:#8a9bb0}
+.nb-kbd{display:inline-block;border:1px solid #3a4a60;border-radius:4px;padding:0 4px;font:11px ui-monospace,monospace;color:#cbd8e6}
+.nb-note{font-size:12.5px;color:#444;max-width:300px;line-height:1.5;margin:0}
+.nb-note b{color:#111}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">The release news on a narrow window</div>
+<h1 class="ux-heading">How does the release news stay clear of the heading on a narrow window?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Scrolling, in a band of its own<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Still words below about 400 px</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Scrolling, in a band of its own<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">On a narrow window the card grows about 30–50 px taller so the news has its own strip.</p>
+<p class="ux-why">Recommended: The news looks and moves the same at every width; the strip simply stops the heading from riding up into it.</p>
+</div>
+<div class="ux-draw">
+<div class="nb">
+<div><p class="nb-cap">340 px window</p>
+<div class="nb-win" style="width:340px"><div class="nb-top"><span class="nb-logo">N</span><span class="nb-sp"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span></div>
+<div class="nb-body"><div class="nb-hero">
+<div class="nb-band"><div class="nb-roll"><i>NESER 0.42 is out — for both desktop and web —</i></div></div>
+<h2 class="nb-h">Drop a game anywhere to play</h2>
+<p class="nb-lede">NES, Famicom, Game Boy, Game Boy Color, Game Boy Advance and Super Nintendo files. Nothing leaves your browser.</p>
+<div class="nb-cta"><span class="nb-btn">Choose a file…</span><span class="nb-hint">or press <span class="nb-kbd">O</span></span></div>
+</div></div></div></div>
+<div><p class="nb-cap">400 px window</p>
+<div class="nb-win" style="width:400px"><div class="nb-top"><span class="nb-logo">N</span><span class="nb-sp"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span></div>
+<div class="nb-body"><div class="nb-hero">
+<div class="nb-band"><div class="nb-roll"><i>NESER 0.42 is out — for both desktop and web —</i></div></div>
+<h2 class="nb-h">Drop a game anywhere to play</h2>
+<p class="nb-lede">NES, Famicom, Game Boy, Game Boy Color, Game Boy Advance and Super Nintendo files. Nothing leaves your browser.</p>
+<div class="nb-cta"><span class="nb-btn">Choose a file…</span><span class="nb-hint">or press <span class="nb-kbd">O</span></span></div>
+</div></div></div></div>
+<p class="nb-note"><b>What changes:</b> the news keeps scrolling and waving exactly as today, but always in a strip of its own across the top of the card. The heading starts below that strip, so the two never touch at any width. On a wide window nothing visibly changes — there is already room.</p>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Still words below about 400 px</h2>
+<p class="ux-cost">Players on a phone or narrow window don&#39;t see the news scroll and wave; the card stays about as tall as today.</p>
+</div>
+<div class="ux-draw">
+<div class="nb">
+<div><p class="nb-cap">340 px window</p>
+<div class="nb-win" style="width:340px"><div class="nb-top"><span class="nb-logo">N</span><span class="nb-sp"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span></div>
+<div class="nb-body"><div class="nb-hero">
+<div class="nb-still">NESER 0.42 is out — for both desktop and web</div>
+<h2 class="nb-h">Drop a game anywhere to play</h2>
+<p class="nb-lede">NES, Famicom, Game Boy, Game Boy Color, Game Boy Advance and Super Nintendo files. Nothing leaves your browser.</p>
+<div class="nb-cta"><span class="nb-btn">Choose a file…</span><span class="nb-hint">or press <span class="nb-kbd">O</span></span></div>
+</div></div></div></div>
+<div><p class="nb-cap">400 px window and wider</p>
+<div class="nb-win" style="width:400px"><div class="nb-top"><span class="nb-logo">N</span><span class="nb-sp"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span><span class="nb-ic"></span></div>
+<div class="nb-body"><div class="nb-hero">
+<div class="nb-band"><div class="nb-roll"><i>NESER 0.42 is out — for both desktop and web —</i></div></div>
+<h2 class="nb-h">Drop a game anywhere to play</h2>
+<p class="nb-lede">NES, Famicom, Game Boy, Game Boy Color, Game Boy Advance and Super Nintendo files. Nothing leaves your browser.</p>
+<div class="nb-cta"><span class="nb-btn">Choose a file…</span><span class="nb-hint">or press <span class="nb-kbd">O</span></span></div>
+</div></div></div></div>
+<p class="nb-note"><b>What changes:</b> below about 400 px the news stops moving and sits as plain words on its own line above the heading — the same as players who ask their system for less motion already see. It wraps onto two lines if it must. From 400 px up it scrolls as today, in its own strip.</p>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

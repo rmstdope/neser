@@ -14,6 +14,8 @@ describe("runToWaitWords", () => {
             ["stat", "Running to STAT…", "The game runs on until the next STAT event or a breakpoint."],
             ["hblank", "Running to HBlank…", "The game runs on until the next HBlank event or a breakpoint."],
             ["timer", "Running to Timer…", "The game runs on until the next Timer event or a breakpoint."],
+            ["irq", "Running to IRQ…", "The game runs on until the next IRQ event or a breakpoint."],
+            ["scanline", "Running to next scanline…", "The game runs on until the next scanline or a breakpoint."],
         ];
         for (const [event, title, first] of cases) {
             expect(runToWaitWords(event, false)).toEqual({ tag: null, title, lines: [first, LAST_LINE] });
@@ -25,6 +27,11 @@ describe("runToWaitWords", () => {
             tag: "Paused",
             title: "Running to Timer…",
             lines: ["The game is paused. When it resumes, it runs on until the next Timer event or a breakpoint.", LAST_LINE],
+        });
+        expect(runToWaitWords("irq", true)).toEqual({
+            tag: "Paused",
+            title: "Running to IRQ…",
+            lines: ["The game is paused. When it resumes, it runs on until the next IRQ event or a breakpoint.", LAST_LINE],
         });
         expect(runToWaitWords("frame", true).lines[0]).toBe(
             "The game is paused. When it resumes, it runs on until the next frame or a breakpoint.",

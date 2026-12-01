@@ -711,7 +711,31 @@ pub fn screen_outline(snap: &GbaPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32)
     };
     let (sw, sh) = (SCREEN_W as f32, SCREEN_H as f32);
     let corners = [at(0.0, 0.0), at(sw, 0.0), at(sw, sh), at(0.0, sh)];
-    let (w, h) = (w as f32, h as f32);
+    wrap_outline(corners, (w as f32, h as f32), wraps)
+}
+
+/// The four edges of the quadrilateral `corners` (a screen mapped onto a
+/// layer's map) as line segments in a `size` map. Edges are cut where they
+/// cross the map's border; on a map that wraps each piece is moved back onto
+/// it, on one that doesn't the pieces off it are dropped. Shared with the
+/// SNES PPU Viewer.
+pub(crate) fn wrap_outline(
+    corners: [(f32, f32); 4],
+    size: (f32, f32),
+    wraps: bool,
+) -> Vec<[(f32, f32); 2]> {
+    let (w, h) = size;
+    // On a map that wraps, a screen a whole map away is the same screen:
+    // bring its top-left onto the map first, so the far-border rule below
+    // only ever meets the box's far sides.
+    let corners = if wraps {
+        let min_x = corners.iter().map(|c| c.0).fold(f32::INFINITY, f32::min);
+        let min_y = corners.iter().map(|c| c.1).fold(f32::INFINITY, f32::min);
+        let (sx, sy) = ((min_x / w).floor() * w, (min_y / h).floor() * h);
+        corners.map(|(x, y)| (x - sx, y - sy))
+    } else {
+        corners
+    };
     let mut segments = Vec::new();
     for i in 0..4 {
         let (a, b) = (corners[i], corners[(i + 1) % 4]);
@@ -739,7 +763,17 @@ pub fn screen_outline(snap: &GbaPpuViewerSnapshot, bg: usize) -> Vec<[(f32, f32)
             }
             let mid = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
             if wraps {
-                let shift = ((mid.0 / w).floor() * w, (mid.1 / h).floor() * h);
+                // An edge lying exactly on the far border stays there, so a
+                // screen as wide as the map keeps its right (or bottom) side.
+                let back = |m: f32, size: f32| {
+                    let k = (m / size).floor();
+                    if k > 0.0 && m == k * size {
+                        (k - 1.0) * size
+                    } else {
+                        k * size
+                    }
+                };
+                let shift = (back(mid.0, w), back(mid.1, h));
                 segments.push([
                     (p.0 - shift.0, p.1 - shift.1),
                     (q.0 - shift.0, q.1 - shift.1),
@@ -1557,6 +1591,35 @@ mod outline_tests {
             [(0.0, 160.0), (0.0, 0.0)],
         ] {
             assert!(has(&segments, want), "{want:?} in {segments:?}");
+        }
+    }
+
+    #[test]
+    fn an_outline_as_big_as_its_map_keeps_its_far_sides() {
+        let corners = [(0.0, 0.0), (256.0, 0.0), (256.0, 256.0), (0.0, 256.0)];
+        let segments = wrap_outline(corners, (256.0, 256.0), true);
+        assert!(
+            has(&segments, [(256.0, 0.0), (256.0, 256.0)]),
+            "{segments:?}"
+        );
+        assert!(
+            has(&segments, [(256.0, 256.0), (0.0, 256.0)]),
+            "{segments:?}"
+        );
+        assert!(has(&segments, [(0.0, 256.0), (0.0, 0.0)]), "{segments:?}");
+    }
+
+    #[test]
+    fn an_outline_a_whole_map_away_is_drawn_as_if_it_were_not() {
+        let base = [(0.0, 0.0), (256.0, 0.0), (256.0, 224.0), (0.0, 224.0)];
+        let want = wrap_outline(base, (256.0, 256.0), true);
+        for (dx, dy) in [(0.0, 256.0), (256.0, 0.0), (512.0, 512.0), (-256.0, -256.0)] {
+            let moved = base.map(|(x, y)| (x + dx, y + dy));
+            let got = wrap_outline(moved, (256.0, 256.0), true);
+            assert_eq!(got.len(), want.len(), "moved by ({dx}, {dy}): {got:?}");
+            for seg in &want {
+                assert!(has(&got, *seg), "moved by ({dx}, {dy}): {seg:?} in {got:?}");
+            }
         }
     }
 

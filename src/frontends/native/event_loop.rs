@@ -1213,6 +1213,16 @@ impl ApplicationHandler for NativeEventLoop {
                         {
                             spc.set_snapshot(snapshot);
                         }
+                        if (self.state.debugger_open || self.run_to_wait.is_some())
+                            && gl.is_snes_ppu_viewer_visible()
+                            && let Some(clock) = snes.debug_probe().map(|p| p.master_clock)
+                            && let Some(snapshot) = crate::snes::debugging::ppu_viewer::capture(
+                                snes,
+                                gl.snes_ppu_viewer_needs_screens(clock),
+                            )
+                        {
+                            gl.set_snes_ppu_viewer_snapshot(snapshot, clock);
+                        }
                     }
                     let now = Instant::now();
                     gl.set_run_to_wait(

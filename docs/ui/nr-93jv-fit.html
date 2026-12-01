@@ -1,0 +1,285 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How does a hexdump row that is too wide for its column get read? · Reading each memory row&#39;s characters in the NES debugger on a 1280 px window</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.wrap>div{min-width:0;max-width:100%;overflow-x:auto}
+.wrap{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;font-family:system-ui,sans-serif;color:#334}
+.cap{font-size:13px;margin:0 0 6px;color:#556}
+.panel{background:#09101a;border:1px solid #3d5672;border-radius:14px;padding:8px 10px;color:#b9dcff;font:0.72rem/1.45 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;width:58ch;flex:none;box-sizing:border-box}
+.col{white-space:pre;overflow:hidden;height:34em;position:relative}
+.col pre{margin:0;font:inherit}
+.t{color:#e6f2ff;display:block}
+.div{border-top:1px solid rgba(127,176,227,.25);margin:3px 0}
+.hex{color:#7d8fa6;display:block}
+.ctl{display:flex;gap:4px;margin:2px 0;white-space:normal}
+.ctl b,.ctl i{font-style:normal;font-weight:normal;border:1px solid rgba(127,176,227,.5);border-radius:4px;padding:0 6px;color:#b9dcff}
+.ctl i{width:60px}
+.sx{overflow-x:auto;overflow-y:hidden;white-space:pre;padding-bottom:2px}
+.bar{height:9px;background:#1b2838;border-radius:5px;position:relative;margin:2px 0 4px}
+.bar::after{content:"";position:absolute;top:1px;bottom:1px;left:var(--l,1px);width:73%;background:#5d7896;border-radius:4px}
+.shift{display:block;margin-left:-19ch}
+.colbar{position:absolute;left:0;right:0;bottom:0}
+.vbar{position:absolute;top:0;right:0;width:9px;height:40%;background:#5d7896;border-radius:4px}
+.hl{color:#e6c46f}
+.note{font-size:12px;color:#a33;margin-top:4px;max-width:56ch}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Reading each memory row&#39;s characters in the NES debugger on a 1280 px window</div>
+<h1 class="ux-heading">How does a hexdump row that is too wide for its column get read?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="false" tabindex="-1">A — The column scrolls sideways<span class="ux-tag ux-rec">Recommended</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="true" tabindex="0">B — Only the hexdump scrolls<span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — 8 bytes to a row</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="D" id="ux-tab-D" aria-controls="ux-panel-D" aria-selected="false" tabindex="-1">D — Characters on the next line</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A — The column scrolls sideways<span class="ux-tag ux-rec">Recommended</span></h2>
+<p class="ux-cost">The characters are one sideways scroll away, and Registers and Sprites slide along with the rows.</p>
+<p class="ux-why">Recommended: It is what the Game Boy Advance debugger in Neser already does, and hex viewers keep 16 bytes to a row and scroll.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div><p class="cap">As it opens: a sideways scroll bar along the bottom of the right column</p><div class="panel"><div class="col"><div><pre class="regs"><span class="t">Registers</span>A:00 X:FF Y:00 P:24 SP:FD  PC:8010
+Cycle 27384   Scanline 241   Dot 12</pre><div class="div"></div><div class="ctl"><b>-16</b><b>+16</b><i>8000</i><b>Go</b></div><span class="t">PRG-ROM hexdump @ 8000</span><div class="hex">8000: 78 D8 A9 10 8D 00 20 A2 FF 9A AD 02 20 10 FB AD |x..... ..... ...|
+8010: C7 07 20 51 15 9A 0F 89 F2 C6 DA CA E3 44 BB 31 |.. Q.........D.1|
+8020: 12 45 FD 6F 84 DF 9A D7 C5 B3 D0 76 AC 0E 8F 53 |.E.o.......v...S|
+8030: A7 35 6C 88 91 3F 20 F6 F7 2D B0 22 D2 4D 0A 96 |.5l..? ..-.".M..|
+8040: DA D4 3C 16 17 C1 A9 8E 78 12 9E 03 27 37 10 65 |..&lt;.....x...'7.e|
+8050: D0 95 86 4F 15 AD A0 B8 46 C1 C0 EB C5 34 8A DC |...O....F....4..|
+8060: 20 20 53 55 50 45 52 20 4E 45 53 45 52 20 20 50 |  SUPER NESER  P|
+8070: 52 45 53 53 20 53 54 41 52 54 20 20 28 43 29 31 |RESS START  (C)1|
+8080: 39 38 36 20 4E 49 4E 54 45 4E 44 4F 20 20 47 41 |986 NINTENDO  GA|
+8090: 4D 45 20 4F 56 45 52 20 8A 73 3D 11 61 A1 5D 8E |ME OVER .s=.a.].|
+80A0: AE 2B B0 42 D7 95 8A ED B1 D5 94 D6 D1 12 D3 4F |.+.B...........O|
+80B0: 66 02 F4 DE 71 10 E9 93 AE 74 22 92 3D 7D 17 11 |f...q....t".=}..|
+80C0: 65 DC 19 06 F6 3D 57 99 7A 0A D3 1B 3A AE 40 81 |e....=W.z...:.@.|
+80D0: F4 1F B4 71 65 3E 3D 57 7A 8C 41 03 F9 CC 19 8A |...qe&gt;=Wz.A.....|
+80E0: 7F 89 D8 1A F2 A5 00 1C 40 17 3F 19 23 F7 10 2C |........@.?.#..,|
+80F0: FA A1 50 A1 24 B3 C5 C7 9B B8 87 61 A8 DB 3F 41 |..P.$......a..?A|</div><div class="div"></div><span class="t">Sprites (OAM)</span>00: Y=1F tile=A2 attr=00 X=30
+01: Y=1F tile=A3 attr=00 X=38</div><div class="vbar"></div></div><div class="bar" style=""></div></div></div><div><p class="cap">Scrolled right: the characters, with everything above and below moved along too</p><div class="panel"><div class="col"><div style="margin-left:-19ch"><pre class="regs"><span class="t">Registers</span>A:00 X:FF Y:00 P:24 SP:FD  PC:8010
+Cycle 27384   Scanline 241   Dot 12</pre><div class="div"></div><div class="ctl"><b>-16</b><b>+16</b><i>8000</i><b>Go</b></div><span class="t">PRG-ROM hexdump @ 8000</span><div class="hex">8000: 78 D8 A9 10 8D 00 20 A2 FF 9A AD 02 20 10 FB AD |x..... ..... ...|
+8010: C7 07 20 51 15 9A 0F 89 F2 C6 DA CA E3 44 BB 31 |.. Q.........D.1|
+8020: 12 45 FD 6F 84 DF 9A D7 C5 B3 D0 76 AC 0E 8F 53 |.E.o.......v...S|
+8030: A7 35 6C 88 91 3F 20 F6 F7 2D B0 22 D2 4D 0A 96 |.5l..? ..-.".M..|
+8040: DA D4 3C 16 17 C1 A9 8E 78 12 9E 03 27 37 10 65 |..&lt;.....x...'7.e|
+8050: D0 95 86 4F 15 AD A0 B8 46 C1 C0 EB C5 34 8A DC |...O....F....4..|
+8060: 20 20 53 55 50 45 52 20 4E 45 53 45 52 20 20 50 |  SUPER NESER  P|
+8070: 52 45 53 53 20 53 54 41 52 54 20 20 28 43 29 31 |RESS START  (C)1|
+8080: 39 38 36 20 4E 49 4E 54 45 4E 44 4F 20 20 47 41 |986 NINTENDO  GA|
+8090: 4D 45 20 4F 56 45 52 20 8A 73 3D 11 61 A1 5D 8E |ME OVER .s=.a.].|
+80A0: AE 2B B0 42 D7 95 8A ED B1 D5 94 D6 D1 12 D3 4F |.+.B...........O|
+80B0: 66 02 F4 DE 71 10 E9 93 AE 74 22 92 3D 7D 17 11 |f...q....t".=}..|
+80C0: 65 DC 19 06 F6 3D 57 99 7A 0A D3 1B 3A AE 40 81 |e....=W.z...:.@.|
+80D0: F4 1F B4 71 65 3E 3D 57 7A 8C 41 03 F9 CC 19 8A |...qe&gt;=Wz.A.....|
+80E0: 7F 89 D8 1A F2 A5 00 1C 40 17 3F 19 23 F7 10 2C |........@.?.#..,|
+80F0: FA A1 50 A1 24 B3 C5 C7 9B B8 87 61 A8 DB 3F 41 |..P.$......a..?A|</div><div class="div"></div><span class="t">Sprites (OAM)</span>00: Y=1F tile=A2 attr=00 X=30
+01: Y=1F tile=A3 attr=00 X=38</div><div class="vbar"></div></div><div class="bar" style="--l:26%"></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B">
+<div class="ux-intro">
+<h2 class="ux-name">B — Only the hexdump scrolls<span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">The characters are one sideways scroll away, and the right column gets a second scroll bar of its own.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div><p class="cap">As it opens: a sideways scroll bar right under the 16 rows</p><div class="panel"><div class="col"><pre class="regs"><span class="t">Registers</span>A:00 X:FF Y:00 P:24 SP:FD  PC:8010
+Cycle 27384   Scanline 241   Dot 12</pre><div class="div"></div><div class="ctl"><b>-16</b><b>+16</b><i>8000</i><b>Go</b></div><span class="t">PRG-ROM hexdump @ 8000</span><div style="overflow:hidden"><div class="hex">8000: 78 D8 A9 10 8D 00 20 A2 FF 9A AD 02 20 10 FB AD |x..... ..... ...|
+8010: C7 07 20 51 15 9A 0F 89 F2 C6 DA CA E3 44 BB 31 |.. Q.........D.1|
+8020: 12 45 FD 6F 84 DF 9A D7 C5 B3 D0 76 AC 0E 8F 53 |.E.o.......v...S|
+8030: A7 35 6C 88 91 3F 20 F6 F7 2D B0 22 D2 4D 0A 96 |.5l..? ..-.".M..|
+8040: DA D4 3C 16 17 C1 A9 8E 78 12 9E 03 27 37 10 65 |..&lt;.....x...'7.e|
+8050: D0 95 86 4F 15 AD A0 B8 46 C1 C0 EB C5 34 8A DC |...O....F....4..|
+8060: 20 20 53 55 50 45 52 20 4E 45 53 45 52 20 20 50 |  SUPER NESER  P|
+8070: 52 45 53 53 20 53 54 41 52 54 20 20 28 43 29 31 |RESS START  (C)1|
+8080: 39 38 36 20 4E 49 4E 54 45 4E 44 4F 20 20 47 41 |986 NINTENDO  GA|
+8090: 4D 45 20 4F 56 45 52 20 8A 73 3D 11 61 A1 5D 8E |ME OVER .s=.a.].|
+80A0: AE 2B B0 42 D7 95 8A ED B1 D5 94 D6 D1 12 D3 4F |.+.B...........O|
+80B0: 66 02 F4 DE 71 10 E9 93 AE 74 22 92 3D 7D 17 11 |f...q....t".=}..|
+80C0: 65 DC 19 06 F6 3D 57 99 7A 0A D3 1B 3A AE 40 81 |e....=W.z...:.@.|
+80D0: F4 1F B4 71 65 3E 3D 57 7A 8C 41 03 F9 CC 19 8A |...qe&gt;=Wz.A.....|
+80E0: 7F 89 D8 1A F2 A5 00 1C 40 17 3F 19 23 F7 10 2C |........@.?.#..,|
+80F0: FA A1 50 A1 24 B3 C5 C7 9B B8 87 61 A8 DB 3F 41 |..P.$......a..?A|</div></div><div class="bar" style=""></div><div class="div"></div><span class="t">Sprites (OAM)</span>00: Y=1F tile=A2 attr=00 X=30
+01: Y=1F tile=A3 attr=00 X=38<div class="vbar"></div></div></div></div><div><p class="cap">Scrolled right: only the rows move; Registers and Sprites stay put</p><div class="panel"><div class="col"><pre class="regs"><span class="t">Registers</span>A:00 X:FF Y:00 P:24 SP:FD  PC:8010
+Cycle 27384   Scanline 241   Dot 12</pre><div class="div"></div><div class="ctl"><b>-16</b><b>+16</b><i>8000</i><b>Go</b></div><span class="t">PRG-ROM hexdump @ 8000</span><div style="overflow:hidden"><div class="hex" style="margin-left:-19ch">8000: 78 D8 A9 10 8D 00 20 A2 FF 9A AD 02 20 10 FB AD |x..... ..... ...|
+8010: C7 07 20 51 15 9A 0F 89 F2 C6 DA CA E3 44 BB 31 |.. Q.........D.1|
+8020: 12 45 FD 6F 84 DF 9A D7 C5 B3 D0 76 AC 0E 8F 53 |.E.o.......v...S|
+8030: A7 35 6C 88 91 3F 20 F6 F7 2D B0 22 D2 4D 0A 96 |.5l..? ..-.".M..|
+8040: DA D4 3C 16 17 C1 A9 8E 78 12 9E 03 27 37 10 65 |..&lt;.....x...'7.e|
+8050: D0 95 86 4F 15 AD A0 B8 46 C1 C0 EB C5 34 8A DC |...O....F....4..|
+8060: 20 20 53 55 50 45 52 20 4E 45 53 45 52 20 20 50 |  SUPER NESER  P|
+8070: 52 45 53 53 20 53 54 41 52 54 20 20 28 43 29 31 |RESS START  (C)1|
+8080: 39 38 36 20 4E 49 4E 54 45 4E 44 4F 20 20 47 41 |986 NINTENDO  GA|
+8090: 4D 45 20 4F 56 45 52 20 8A 73 3D 11 61 A1 5D 8E |ME OVER .s=.a.].|
+80A0: AE 2B B0 42 D7 95 8A ED B1 D5 94 D6 D1 12 D3 4F |.+.B...........O|
+80B0: 66 02 F4 DE 71 10 E9 93 AE 74 22 92 3D 7D 17 11 |f...q....t".=}..|
+80C0: 65 DC 19 06 F6 3D 57 99 7A 0A D3 1B 3A AE 40 81 |e....=W.z...:.@.|
+80D0: F4 1F B4 71 65 3E 3D 57 7A 8C 41 03 F9 CC 19 8A |...qe&gt;=Wz.A.....|
+80E0: 7F 89 D8 1A F2 A5 00 1C 40 17 3F 19 23 F7 10 2C |........@.?.#..,|
+80F0: FA A1 50 A1 24 B3 C5 C7 9B B8 87 61 A8 DB 3F 41 |..P.$......a..?A|</div></div><div class="bar" style="--l:26%"></div><div class="div"></div><span class="t">Sprites (OAM)</span>00: Y=1F tile=A2 attr=00 X=30
+01: Y=1F tile=A3 attr=00 X=38<div class="vbar"></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — 8 bytes to a row</h2>
+<p class="ux-cost">Every row is whole, but the 256 bytes take 32 rows instead of 16, and the hexdump is twice as tall.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div><p class="cap">Too narrow for 16: each row holds 8 bytes and its 8 characters</p><div class="panel"><div class="col"><pre class="regs"><span class="t">Registers</span>A:00 X:FF Y:00 P:24 SP:FD  PC:8010
+Cycle 27384   Scanline 241   Dot 12</pre><div class="div"></div><div class="ctl"><b>-16</b><b>+16</b><i>8000</i><b>Go</b></div><span class="t">PRG-ROM hexdump @ 8000</span><div class="hex">8000: 78 D8 A9 10 8D 00 20 A2 |x..... .|
+8008: FF 9A AD 02 20 10 FB AD |.... ...|
+8010: C7 07 20 51 15 9A 0F 89 |.. Q....|
+8018: F2 C6 DA CA E3 44 BB 31 |.....D.1|
+8020: 12 45 FD 6F 84 DF 9A D7 |.E.o....|
+8028: C5 B3 D0 76 AC 0E 8F 53 |...v...S|
+8030: A7 35 6C 88 91 3F 20 F6 |.5l..? .|
+8038: F7 2D B0 22 D2 4D 0A 96 |.-.".M..|
+8040: DA D4 3C 16 17 C1 A9 8E |..&lt;.....|
+8048: 78 12 9E 03 27 37 10 65 |x...'7.e|
+8050: D0 95 86 4F 15 AD A0 B8 |...O....|
+8058: 46 C1 C0 EB C5 34 8A DC |F....4..|
+8060: 20 20 53 55 50 45 52 20 |  SUPER |
+8068: 4E 45 53 45 52 20 20 50 |NESER  P|
+8070: 52 45 53 53 20 53 54 41 |RESS STA|
+8078: 52 54 20 20 28 43 29 31 |RT  (C)1|
+8080: 39 38 36 20 4E 49 4E 54 |986 NINT|
+8088: 45 4E 44 4F 20 20 47 41 |ENDO  GA|
+8090: 4D 45 20 4F 56 45 52 20 |ME OVER |
+8098: 8A 73 3D 11 61 A1 5D 8E |.s=.a.].|
+80A0: AE 2B B0 42 D7 95 8A ED |.+.B....|
+80A8: B1 D5 94 D6 D1 12 D3 4F |.......O|
+80B0: 66 02 F4 DE 71 10 E9 93 |f...q...|
+80B8: AE 74 22 92 3D 7D 17 11 |.t".=}..|
+80C0: 65 DC 19 06 F6 3D 57 99 |e....=W.|
+80C8: 7A 0A D3 1B 3A AE 40 81 |z...:.@.|
+80D0: F4 1F B4 71 65 3E 3D 57 |...qe&gt;=W|
+80D8: 7A 8C 41 03 F9 CC 19 8A |z.A.....|
+80E0: 7F 89 D8 1A F2 A5 00 1C |........|
+80E8: 40 17 3F 19 23 F7 10 2C |@.?.#..,|
+80F0: FA A1 50 A1 24 B3 C5 C7 |..P.$...|
+80F8: 9B B8 87 61 A8 DB 3F 41 |...a..?A|</div><div class="div"></div><span class="t">Sprites (OAM)</span>00: Y=1F tile=A2 attr=00 X=30
+01: Y=1F tile=A3 attr=00 X=38<div class="vbar"></div></div></div></div><div><p class="cap"></p><p class="note">Only when the column is too narrow for a 16-byte row. At wider windows it stays 16 bytes to a row, as today. -16 / +16 still move by 16 bytes (two rows).</p></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-D" aria-labelledby="ux-tab-D" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">D — Characters on the next line</h2>
+<p class="ux-cost">Nothing scrolls, but every row takes two lines, so the hexdump is twice as tall and harder to scan.</p>
+</div>
+<div class="ux-draw">
+<div class="wrap"><div><p class="cap">Too narrow: each row's characters sit on a line of their own under its bytes</p><div class="panel"><div class="col"><pre class="regs"><span class="t">Registers</span>A:00 X:FF Y:00 P:24 SP:FD  PC:8010
+Cycle 27384   Scanline 241   Dot 12</pre><div class="div"></div><div class="ctl"><b>-16</b><b>+16</b><i>8000</i><b>Go</b></div><span class="t">PRG-ROM hexdump @ 8000</span><div class="hex">8000: 78 D8 A9 10 8D 00 20 A2 FF 9A AD 02 20 10 FB AD
+      |x..... ..... ...|
+8010: C7 07 20 51 15 9A 0F 89 F2 C6 DA CA E3 44 BB 31
+      |.. Q.........D.1|
+8020: 12 45 FD 6F 84 DF 9A D7 C5 B3 D0 76 AC 0E 8F 53
+      |.E.o.......v...S|
+8030: A7 35 6C 88 91 3F 20 F6 F7 2D B0 22 D2 4D 0A 96
+      |.5l..? ..-.".M..|
+8040: DA D4 3C 16 17 C1 A9 8E 78 12 9E 03 27 37 10 65
+      |..&lt;.....x...'7.e|
+8050: D0 95 86 4F 15 AD A0 B8 46 C1 C0 EB C5 34 8A DC
+      |...O....F....4..|
+8060: 20 20 53 55 50 45 52 20 4E 45 53 45 52 20 20 50
+      |  SUPER NESER  P|
+8070: 52 45 53 53 20 53 54 41 52 54 20 20 28 43 29 31
+      |RESS START  (C)1|
+8080: 39 38 36 20 4E 49 4E 54 45 4E 44 4F 20 20 47 41
+      |986 NINTENDO  GA|
+8090: 4D 45 20 4F 56 45 52 20 8A 73 3D 11 61 A1 5D 8E
+      |ME OVER .s=.a.].|
+80A0: AE 2B B0 42 D7 95 8A ED B1 D5 94 D6 D1 12 D3 4F
+      |.+.B...........O|
+80B0: 66 02 F4 DE 71 10 E9 93 AE 74 22 92 3D 7D 17 11
+      |f...q....t".=}..|
+80C0: 65 DC 19 06 F6 3D 57 99 7A 0A D3 1B 3A AE 40 81
+      |e....=W.z...:.@.|
+80D0: F4 1F B4 71 65 3E 3D 57 7A 8C 41 03 F9 CC 19 8A
+      |...qe&gt;=Wz.A.....|
+80E0: 7F 89 D8 1A F2 A5 00 1C 40 17 3F 19 23 F7 10 2C
+      |........@.?.#..,|
+80F0: FA A1 50 A1 24 B3 C5 C7 9B B8 87 61 A8 DB 3F 41
+      |..P.$......a..?A|</div><div class="div"></div><span class="t">Sprites (OAM)</span>00: Y=1F tile=A2 attr=00 X=30
+01: Y=1F tile=A3 attr=00 X=38<div class="vbar"></div></div></div></div><div><p class="cap"></p><p class="note">Only when the column is too narrow for a whole row. At wider windows the characters stay at the end of the row, as today.</p></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

@@ -1,0 +1,175 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>With the bug button switched off, how does the panel close? · What Continue does to the debugger panel</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.app{background:#0b1220;border-radius:8px;padding:8px;font:12px ui-monospace,Menlo,monospace;color:#cfe1ff}
+.top{display:flex;align-items:center;gap:8px;background:#111a2b;border-radius:6px;padding:6px 8px;margin-bottom:8px;flex-wrap:wrap}
+.top .t{font:600 13px system-ui;color:#fff;margin-right:auto}
+.chip{border:1px solid #334;border-radius:4px;padding:2px 6px;color:#9fb3d1}
+.bug{border:1px solid #4a6fa5;border-radius:4px;padding:2px 6px;background:#1d3557}
+.bug.on{background:#2b5aa0;border-color:#8ab4ff}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.game{flex:1 1 220px;min-height:150px;background:#1f3a2a;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#a8e6b8;text-align:center}
+.panel{flex:2 1 300px;border:1px solid #2c3a55;border-radius:6px;padding:8px;position:relative}
+.ph{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.ph .n{font:600 12px system-ui;color:#fff;margin-right:auto}
+.x{border:1px solid #4a6fa5;border-radius:4px;padding:0 6px;background:#1d3557;color:#fff}
+.btns{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}
+.b{border:1px solid #4a6fa5;background:#1d3557;padding:2px 5px;border-radius:3px}
+.code{display:flex;gap:24px;flex-wrap:wrap}
+.hl{background:#2b4a7a}
+.note{margin-top:8px;font:13px system-ui;color:#333;background:#fff7d6;border:1px solid #e6d27a;border-radius:6px;padding:6px 8px}
+.call{outline:2px solid #ff6b6b;outline-offset:2px}
+.set{font:13px system-ui;color:#222;border:1px solid #ddd;border-radius:6px;padding:8px;margin-top:8px;background:#fff}
+</style>
+
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">What Continue does to the debugger panel</div>
+<h1 class="ux-heading">With the bug button switched off, how does the panel close?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="false" tabindex="-1">A — Bug button shows while the panel is open</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — F5 closes it when the bug button is off</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="true" tabindex="0">C — A close button in the panel itself<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">A — Bug button shows while the panel is open</h2>
+<p class="ux-cost">The bug button appears in the top bar whenever the panel is open, even with the setting off, and goes again when it closes.</p>
+</div>
+<div class="ux-draw">
+<div class="app">
+ <div class="top"><span class="t">NESER — armwrestler.gba</span><span class="chip">Pause</span><span class="chip">⚙</span><span class="bug on call" title="Debugger · F5">🐞</span></div>
+ <div class="row">
+  <div class="game">game picture<br>(stopped)</div>
+  <div class="panel">
+   <div class="btns"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="b">Run to next frame</span><span class="b">Run to VBlank</span></div>
+   <div class="code"><div>Code<br>&nbsp; 08000F0 mov r0,#4<br><span class="hl">&gt; 08000F4 ldr r1,[r2]</span><br>&nbsp; 08000F8 add r1,r1,#1</div><div>Registers<br>r0 00000004<br>r1 03007F00<br>pc 080000F4</div></div>
+  </div>
+ </div>
+</div>
+<div class="note">Opened with F5, setting off: the bug button (circled) appears, pressed, while the panel is open. Pressing it closes the panel, the game runs on, and the button goes away again. The setting now means "show the bug button when the panel is closed".</div>
+<div class="set">Settings › Developer — Show debugger button <b>[ off ]</b><br><span style="color:#666">Or press F5 at any time</span></div>
+
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — F5 closes it when the bug button is off</h2>
+<p class="ux-cost">F5 does two different things depending on a setting: with the button off it can no longer pause or continue, only open and close.</p>
+</div>
+<div class="ux-draw">
+<div class="app">
+ <div class="top"><span class="t">NESER — armwrestler.gba</span><span class="chip">Pause</span><span class="chip">⚙</span></div>
+ <div class="row">
+  <div class="game">game picture<br>(stopped)</div>
+  <div class="panel">
+   <div class="btns"><span class="b call">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="b">Run to next frame</span><span class="b">Run to VBlank</span></div>
+   <div class="code"><div>Code<br>&nbsp; 08000F0 mov r0,#4<br><span class="hl">&gt; 08000F4 ldr r1,[r2]</span><br>&nbsp; 08000F8 add r1,r1,#1</div><div>Registers<br>r0 00000004<br>r1 03007F00<br>pc 080000F4</div></div>
+  </div>
+ </div>
+</div>
+<div class="note">Setting off, no bug button: F5 closes the panel, as it did before this change. Continue (the button) still runs on with the panel open, but Pause would then be on the button only, not on F5. The F5 help line would have to say both: "Debugger: open, pause, continue (close when the bug button is off)".</div>
+
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C">
+<div class="ux-intro">
+<h2 class="ux-name">C — A close button in the panel itself<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">A second way to close beside the bug button; one more small control in the panel&#39;s top corner.</p>
+<p class="ux-why">Recommended: The usual pattern in browser developer tools and code editors: a panel carries its own ×, whatever else is switched on.</p>
+</div>
+<div class="ux-draw">
+<div class="app">
+ <div class="top"><span class="t">NESER — armwrestler.gba</span><span class="chip">Pause</span><span class="chip">⚙</span></div>
+ <div class="row">
+  <div class="game">game picture<br>(stopped)</div>
+  <div class="panel">
+   <div class="ph"><span class="n">Debugger</span><span class="x call" title="Close debugger">×</span></div>
+   <div class="btns"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="b">Run to next frame</span><span class="b">Run to VBlank</span></div>
+   <div class="code"><div>Code<br>&nbsp; 08000F0 mov r0,#4<br><span class="hl">&gt; 08000F4 ldr r1,[r2]</span><br>&nbsp; 08000F8 add r1,r1,#1</div><div>Registers<br>r0 00000004<br>r1 03007F00<br>pc 080000F4</div></div>
+  </div>
+ </div>
+</div>
+<div class="note">Every panel (NES, Game Boy, GBA) gets a × in its top-right corner, shown always, whether or not the bug button is on. Pressing it closes the panel and the game runs on, exactly like the bug button. Tooltip "Close debugger". F5 still only opens, pauses and continues.</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
