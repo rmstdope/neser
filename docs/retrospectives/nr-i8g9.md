@@ -50,3 +50,20 @@ nr-fqll's was widened to the Super Nintendo panel.
 acceptances for it and amend them in the same sitting.
 
 **Seen before.** nr-gghl.2 (two sibling agreements quoting one shared string, with nr-516e.2).
+
+## A browser test passed locally and failed on both CI attempts
+
+**What happened.** "Run to IRQ pressed twice" expected the first press to raise the panel's frame
+number. CI read the same number (23, then 20 on the retry), and shipping parked the pull request.
+Rogue reproduced it by waiting 1.5 s before F5.
+
+**Why.** The SNES frame count rises as VBlank begins, and F5 holds a running game there, so the
+timer match at line 0 that follows carries the same number. Locally F5 landed before the ROM's
+countdown had ended, so the first match came frames later and the assertion held.
+
+**Cost.** One parked pull request and a fourth builder pass.
+
+**Prevent by.** In a browser spec on the SNES panel, assert where a stop lands (`Scanline:`), and
+count frames only between two stops of the same kind. A Rust controller test already did.
+
+**Seen before.** Nothing found.

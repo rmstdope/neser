@@ -258,16 +258,21 @@ test.describe("The debugger with an SNES game", () => {
         await page.locator("#screen").focus();
         await page.keyboard.press("F5");
         const panel = page.locator("#debugger-panel");
-        const frame = async () => Number(/Frame: (\d+)/.exec((await panel.textContent())!.replace(/\u00a0/g, " "))![1]);
+        const position = async () => {
+            const text = (await panel.textContent())!.replace(/\u00a0/g, " ");
+            return { frame: Number(/Frame: (\d+)/.exec(text)![1]), scanline: Number(/Scanline: (\d+)/.exec(text)![1]) };
+        };
         await expect(panel.locator("#gdbg-continue")).toBeVisible();
-        const opened = await frame();
+        // F5 holds the game as VBlank begins, never on the timer's line 0.
+        expect((await position()).scanline).not.toBe(0);
 
         await panel.locator("[data-gdbg-run='4']").click();
-        await expect.poll(frame).toBeGreaterThan(opened);
-        const first = await frame();
+        // The frame number rises as VBlank begins, so a first match can keep the one F5 showed.
+        await expect.poll(async () => (await position()).scanline).toBe(0);
+        const first = await position();
         await panel.locator("[data-gdbg-run='4']").click();
         // The first match left TIMEUP raised; this press stops at the next frame's.
-        await expect.poll(frame).toBe(first + 1);
+        await expect.poll(position).toEqual({ frame: first.frame + 1, scanline: 0 });
 
         expect(pageErrors).toEqual([]);
         expect(consoleErrors).toEqual([]);
