@@ -26,15 +26,3 @@ const PRESS_KEYS = ["Enter", "NumpadEnter", "Space"];
 export function isPressOfDebuggerClose(event: { code: string; target: EventTarget | null }): boolean {
     return PRESS_KEYS.includes(event.code) && event.target instanceof Element && event.target.id === DEBUGGER_CLOSE_ID;
 }
-
-/**
- * Whether this key press is a focused panel button's own (nr-s1it): while the debugger holds the
- * game, Enter and Space press the button and are no key of the game's.
- */
-export function isPressOfDebuggerButton(event: { code: string; target: EventTarget | null }): boolean {
-    return (
-        PRESS_KEYS.includes(event.code) &&
-        event.target instanceof Element &&
-        event.target.closest("#debugger-panel button") !== null
-    );
-}

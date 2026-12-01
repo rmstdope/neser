@@ -136,7 +136,7 @@ import { SnesDebuggerView } from "./debugger/snes_debugger_view";
 import { letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
 import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
 import { debuggerF5Action } from "./debugger/debugger_run";
-import { DEBUGGER_CLOSE_ID, debuggerHeaderHtml, isPressOfDebuggerButton, isPressOfDebuggerClose } from "./debugger/debugger_header";
+import { DEBUGGER_CLOSE_ID, debuggerHeaderHtml, isPressOfDebuggerClose } from "./debugger/debugger_header";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
 import { newSnesPpuViewerUi } from "./debugger/snes_ppu_viewer";
 import { buildOamHtml } from "./debugger/debugger_oam";
@@ -4761,12 +4761,7 @@ async function handleKeyDown(event: KeyboardEvent) {
 
     // While the debugger holds the game the key still reaches its controller, which the game
     // sees when it next runs, and keeps what it does in the panel (nr-s1it).
-    const held = debuggerHoldsGame();
-    if (held && isPressOfDebuggerButton(event)) {
-        return;
-    }
-
-    applyKeyboardBindings(event, emulator, true, !held);
+    applyKeyboardBindings(event, emulator, true, !debuggerHoldsGame());
 }
 
 function handleKeyUp(event: KeyboardEvent) {

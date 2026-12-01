@@ -620,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn deferred_buttons_come_back_latest_first_released_and_only_once() {
+    fn deferred_buttons_come_back_releases_first_and_once() {
         let mut web = web_gb();
         web.defer_button(0, true);
         web.defer_button(4, true);

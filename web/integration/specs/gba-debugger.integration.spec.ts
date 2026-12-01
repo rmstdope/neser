@@ -78,16 +78,10 @@ test.describe("The debugger with a GBA game", () => {
         await page.keyboard.up("t");
     });
 
-    test("Given a paused GBA game, when a key is held through Continue, or Enter presses a panel button, then the game sees the held key and not the button's (nr-s1it)", async ({ page }) => {
+    test("Given a running GBA game, when a key is held through Pause and Continue, then the game still sees it (nr-s1it)", async ({ page }) => {
         await openApp(page);
         const panel = await watchKeyInput(page);
         const keys = panel.locator(".debugger-watch-value");
-
-        await panel.locator("#gdbg-step-into").focus();
-        await page.keyboard.down("Enter");
-        await expect(panel.locator("#gdbg-trace")).not.toContainText("No instructions traced yet");
-        await expect(keys).toHaveText(NONE_DOWN);
-        await page.keyboard.up("Enter");
 
         await page.locator("#screen").focus();
         await page.keyboard.down("t");
