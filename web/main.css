@@ -1670,8 +1670,10 @@ body:not(.handheld) .app-topbar #fps-counter.fps-short-only[data-tip]:hover::aft
 }
 
 @media (max-width: 900px) {
+  /* minmax(0, …): a bare 1fr track never shrinks below its content, which held both cards at about
+     346 px and made a 340 px window scroll sideways (nr-6vz5). */
   .library {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .library-side {
@@ -1685,6 +1687,36 @@ body:not(.handheld) .app-topbar #fps-counter.fps-short-only[data-tip]:hover::aft
 
   .library-hero h2 {
     font-size: 22px;
+  }
+}
+
+/* A very narrow window (nr-6vz5): below about 380 px, where the top bar tightens (nr-m4cl), the
+   library tightens too: 12 px side margins, a 14 px gap, tighter padding and corners on both cards, a
+   shorter drop card and a 20 px heading. */
+@media (max-width: 380px) {
+  body:not(.handheld) .app-main[data-view="library"] {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  body:not(.handheld) .library,
+  body:not(.handheld) .library-main {
+    gap: 14px;
+  }
+
+  body:not(.handheld) .library-hero {
+    min-height: 240px;
+    padding: 16px;
+    border-radius: 16px;
+  }
+
+  body:not(.handheld) .library-hero h2 {
+    font-size: 20px;
+  }
+
+  body:not(.handheld) .library-side {
+    padding: 12px;
+    border-radius: 16px;
   }
 }
 
