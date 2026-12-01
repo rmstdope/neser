@@ -1,8 +1,8 @@
 //! The waiting card (nr-8q1n): a Run to that has not stopped within half a second says what the
 //! debugger is still waiting for, over the dimmed stop it was pressed at.
 //!
-//! The words and the timing are here, once for the desktop debuggers of the Game Boy and the
-//! Game Boy Advance; the web's twin is `web/src/debugger/run_to_wait.ts`, and both are pinned to the
+//! The words and the timing are here, once for the desktop debuggers of the Game Boy, the
+//! Game Boy Advance and the Super Nintendo; the web's twin is `web/src/debugger/run_to_wait.ts`, and both are pinned to the
 //! bead's agreed words by their tests.
 
 use std::time::{Duration, Instant};
@@ -15,6 +15,8 @@ pub enum RunToEvent {
     Stat,
     HBlank,
     Timer,
+    /// The Super Nintendo's H/V timer interrupt.
+    Irq,
 }
 
 /// How long a Run to may take before the card shows, so a quick one never flashes it.
@@ -36,6 +38,7 @@ pub fn wait_card_words(event: RunToEvent, paused: bool) -> WaitCardWords {
         RunToEvent::Stat => ("STAT", "the next STAT event"),
         RunToEvent::HBlank => ("HBlank", "the next HBlank event"),
         RunToEvent::Timer => ("Timer", "the next Timer event"),
+        RunToEvent::Irq => ("IRQ", "the next IRQ event"),
     };
     let first = if paused {
         format!("The game is paused. When it resumes, it runs on until {until} or a breakpoint.")
@@ -309,6 +312,11 @@ pub(crate) mod tests {
                 RunToEvent::Timer,
                 "Running to Timer…",
                 "The game runs on until the next Timer event or a breakpoint.",
+            ),
+            (
+                RunToEvent::Irq,
+                "Running to IRQ…",
+                "The game runs on until the next IRQ event or a breakpoint.",
             ),
         ];
         for (event, title, first) in cases {
