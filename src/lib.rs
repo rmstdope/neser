@@ -30,6 +30,9 @@ pub mod wasm_lockstep;
 #[cfg(feature = "wasm")]
 #[path = "frontends/web/wasm_snes.rs"]
 pub mod wasm_snes;
+#[cfg(feature = "wasm")]
+#[path = "frontends/web/wasm_snes_debugger.rs"]
+pub mod wasm_snes_debugger;
 #[cfg(all(test, feature = "wasm", target_arch = "wasm32"))]
 #[path = "frontends/web/wasm_tests.rs"]
 mod wasm_tests;

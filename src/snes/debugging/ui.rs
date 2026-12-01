@@ -2,7 +2,8 @@
 //! Advance's: a row of buttons, a folding Breakpoints section, then
 //! Disassembly and CPU Trace on the left, Registers, Memory Watch and Memory
 //! on the right. Only what it shows differs: the 65816's registers, six-digit
-//! addresses, `Run to IRQ` for `Run to Timer`, and no PPU Viewer button yet.
+//! addresses and `Run to IRQ` for `Run to Timer`. Its `PPU Viewer` button
+//! asks for the SNES PPU Viewer ([`super::ppu_viewer_ui`]).
 //!
 //! Drawing reads a [`SnesDebuggerSnapshot`]; what the person changes in the
 //! view (memory address and region, watches) is written straight to the
@@ -175,6 +176,7 @@ fn render_buttons(ui: &mut egui::Ui, action: &mut SnesDebuggerUiAction) {
         action.run_to_vblank |= ui.button("Run to VBlank").clicked();
         action.run_to_hblank |= ui.button("Run to HBlank").clicked();
         action.run_to_irq |= ui.button("Run to IRQ").clicked();
+        action.toggle_ppu_viewer |= ui.button("PPU Viewer").clicked();
         action.decrease_opacity |= ui.button("alpha-").clicked();
         action.increase_opacity |= ui.button("alpha+").clicked();
     });
@@ -585,6 +587,75 @@ mod tests {
     }
 
     #[test]
+    fn ppu_viewer_button_sits_after_run_to_irq_and_asks_for_the_viewer() {
+        let snes = snes_running(&[0xEA]);
+        let dbg = SnesDebuggerController::new(true);
+        let mut view = SnesDebuggerViewState::default();
+        let snapshot = view.snapshot(&snes, dbg.trace()).unwrap();
+        let mut state = SnesDebuggerUiState::default();
+        let ctx = egui::Context::default();
+        let breakpoints = BreakpointList::new();
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut action = SnesDebuggerUiAction::default();
+            let out = ctx.run_ui(input, |ui| {
+                action = render(
+                    ui,
+                    &snapshot,
+                    1.0,
+                    &breakpoints,
+                    &mut view,
+                    &mut state,
+                    None,
+                );
+            });
+            fn find(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => out.push((
+                        t.galley.text().to_string(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| find(s, out)),
+                    _ => {}
+                }
+            }
+            let mut texts = Vec::new();
+            out.shapes.iter().for_each(|c| find(&c.shape, &mut texts));
+            (action, texts)
+        };
+        frame(vec![]);
+        let texts = frame(vec![]).1;
+        let rect = |word: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == word)
+                .unwrap_or_else(|| panic!("{word} not drawn"))
+                .1
+        };
+        let (irq, viewer, alpha) = (rect("Run to IRQ"), rect("PPU Viewer"), rect("alpha-"));
+        assert!(irq.left() < viewer.left() && viewer.left() < alpha.left());
+        let pos = viewer.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![press(true)]);
+        let (clicked, _) = frame(vec![press(false)]);
+        assert!(clicked.toggle_ppu_viewer, "the button is live");
+        assert!(!frame(vec![]).0.toggle_ppu_viewer, "one press, one toggle");
+    }
+
+    #[test]
     fn window_draws_the_agreed_words_and_asks_for_nothing_untouched() {
         let (texts, action) = window_after(&[0xA9, 0x00, 0xEA], 0);
         let has = |s: &str| texts.iter().any(|t| t == s);
@@ -598,6 +669,7 @@ mod tests {
             "Run to VBlank",
             "Run to HBlank",
             "Run to IRQ",
+            "PPU Viewer",
             "alpha-",
             "alpha+",
             "Breakpoints",
@@ -620,7 +692,7 @@ mod tests {
             texts.iter().any(|t| t == "008000: A9 00     lda #$00"),
             "{texts:?}"
         );
-        for absent in ["PPU Viewer", "Banked registers", "Run to Timer"] {
+        for absent in ["Banked registers", "Run to Timer"] {
             assert!(!has(absent), "{absent} should not be drawn");
         }
         assert_eq!(action, SnesDebuggerUiAction::default());

@@ -45,7 +45,7 @@ impl GbaPpuViewerTextures {
     }
 }
 
-fn upload(
+pub(crate) fn upload(
     ctx: &egui::Context,
     slot: &mut Option<egui::TextureHandle>,
     name: &str,
@@ -59,13 +59,13 @@ fn upload(
     }
 }
 
-fn full_uv() -> egui::Rect {
+pub(crate) fn full_uv() -> egui::Rect {
     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
 }
 
 /// A picture `width` wide keeping its aspect, answering hover; returns its
 /// rect and the pointer's position on it in picture pixels.
-fn picture(
+pub(crate) fn picture(
     ui: &mut egui::Ui,
     texture: &egui::TextureHandle,
     width: f32,

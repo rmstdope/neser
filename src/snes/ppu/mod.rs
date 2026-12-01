@@ -10,6 +10,7 @@
 //! - [`framebuffer`] — backdrop rendering and BGR555 -> RGB888 output.
 //! - [`sprites`] — OBJ (sprite) evaluation, line buffer, and over-limit flags.
 //! - [`save_state`] — PPU save-state capture/restore.
+//! - [`viewer`] — the video state copied out for the debugger's PPU Viewer.
 
 mod background;
 mod framebuffer;
@@ -20,6 +21,7 @@ mod registers;
 mod save_state;
 mod sprites;
 mod timing;
+pub mod viewer;
 
 pub(super) use background::{BgColumnFetch, PixelSource, ScreenPixel, ScreenTarget, WindowLayer};
 
