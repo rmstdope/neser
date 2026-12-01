@@ -983,6 +983,81 @@
   outline-offset: -1.5px;
 }
 
+/* ── What the SNES PPU viewer (nr-hhfy.4) adds to the GBA viewer's rules above ── */
+
+/* A picture keeps its shape: the body scrolls, rather than squeezing what is in it. */
+.gppu-body > * {
+  flex-shrink: 0;
+}
+
+/* One 16×16 grid of all colours, each half labelled on its left. */
+.sppu-palettes {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  color: #a9c8ea;
+}
+
+.sppu-palettes > .gppu-grid {
+  flex: 1;
+  min-width: 0;
+}
+
+.sppu-half-labels {
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+}
+
+.sppu-half-label + .sppu-half-label {
+  padding-top: 4px;
+}
+
+/* The line between rows 7 and 8, across the labels and the grid. */
+.sppu-palettes::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - 1px);
+  height: 2px;
+  background: #e6f2ff;
+  pointer-events: none;
+}
+
+/* Side by side while each picture gets the console's 256 dots, else the sub screen stacks under. */
+.sppu-screens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sppu-screen {
+  flex: 1 1 256px;
+  min-width: 0;
+}
+
+.sppu-ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  color: #a9c8ea;
+}
+
+.sppu-ticks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sppu-ticks input {
+  margin: 0;
+}
+
+.sppu-line {
+  color: #e6f2ff;
+}
+
 /* ── The waiting card (nr-8q1n): a Run to still on its way, over the dimmed stop it left ── */
 
 .dbg-waiting > :not(.dbg-wait-card) {

@@ -12,6 +12,7 @@ import {
     type GbaPpuInfo,
     type GbaPpuViewerUi,
 } from "./gba_ppu_viewer";
+import { drawRgba, picturePoint, readOut } from "./ppu_viewer_canvas";
 
 /** What the viewer asks of `WasmGba`. */
 export type GbaPpuViewerCore = {
@@ -30,42 +31,6 @@ export function readGbaPpuInfo(core: GbaPpuViewerCore, ui: GbaPpuViewerUi): GbaP
     } catch {
         return null;
     }
-}
-
-function drawRgba(canvas: HTMLCanvasElement | null, rgba: Uint8Array, width: number, height: number) {
-    if (!canvas) return;
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    if (!context || width === 0 || rgba.length !== width * height * 4) return;
-    const image = context.createImageData(width, height);
-    image.data.set(rgba);
-    context.putImageData(image, 0, 0);
-}
-
-/** Where a pointer is on a picture `width`×`height` drawn at whatever size the panel gives it. */
-function picturePoint(el: HTMLElement, event: MouseEvent, width: number, height: number): [number, number] {
-    const rect = el.getBoundingClientRect();
-    const scale = (offset: number, shown: number, size: number) =>
-        Math.min(size - 1, Math.max(0, Math.floor(shown > 0 ? (offset / shown) * size : offset)));
-    return [scale(event.clientX - rect.left, rect.width, width), scale(event.clientY - rect.top, rect.height, height)];
-}
-
-/**
- * Fills the read-out line from `read` while a mouse moves over `el` or a finger taps it; a mouse
- * leaving puts `none` back, a finger lifting keeps the reading.
- */
-function readOut(panel: HTMLElement, el: HTMLElement, none: string, read: (event: MouseEvent) => string) {
-    const show = (text: string) => {
-        const line = panel.querySelector("#gppu-readout");
-        if (line) line.textContent = text;
-    };
-    const fill = (event: Event) => show(read(event as MouseEvent));
-    el.addEventListener("pointermove", fill);
-    el.addEventListener("pointerdown", fill);
-    el.addEventListener("pointerleave", (event) => {
-        if ((event as PointerEvent).pointerType === "mouse") show(none);
-    });
 }
 
 /** Draws the open viewer's pictures and wires it; `redraw` draws the whole panel again. */
