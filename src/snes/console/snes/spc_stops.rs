@@ -47,6 +47,23 @@ impl Snes {
 }
 
 #[cfg(test)]
+impl Snes {
+    /// Start the SPC700 on `code` placed at `addr`, between instructions.
+    pub(crate) fn load_spc_program_for_test(&mut self, addr: u16, code: &[u8]) {
+        if let Some(apu) = self.apu_mut() {
+            apu.load_spc_program_for_test(addr, code);
+        }
+    }
+
+    /// Whether the SPC700 is in the middle of an instruction.
+    pub(crate) fn spc_in_flight_for_test(&self) -> bool {
+        self.cpu
+            .as_ref()
+            .is_some_and(|cpu| cpu.bus().apu_for_debugger().spc700_in_flight_for_test())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use crate::platform::emulator::Emulator;
     use crate::snes::apu::debug::{SpcDebugHooks, SpcStop};
@@ -83,7 +100,6 @@ mod tests {
         let mut snes = snes_running(&[0x80, 0xFE]);
         snes.run_tick();
         snes.spc_settle();
-        let cpu = snes.cpu.as_ref().unwrap();
-        assert!(!cpu.bus().apu_for_debugger().spc700_in_flight_for_test());
+        assert!(!snes.spc_in_flight_for_test());
     }
 }

@@ -801,6 +801,16 @@ impl SnesApu {
         self.dsp.phase()
     }
 
+    /// Put `code` in audio RAM at `addr` and start the SPC700 there, between instructions.
+    #[cfg(test)]
+    pub(crate) fn load_spc_program_for_test(&mut self, addr: u16, code: &[u8]) {
+        for (i, &byte) in code.iter().enumerate() {
+            self.aram[usize::from(addr.wrapping_add(i as u16))] = byte;
+        }
+        self.spc700
+            .load_state_for_processor_test(0, 0, 0, 0xEF, addr, 0);
+    }
+
     #[cfg(test)]
     pub(crate) fn spc700_in_flight_for_test(&self) -> bool {
         self.spc700.has_in_progress_op()

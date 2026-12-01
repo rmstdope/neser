@@ -255,6 +255,10 @@ impl NativeEventLoop {
                 .as_ref()
                 .map(|gl| gl.snes_watches())
                 .unwrap_or_default();
+            let watches = crate::snes::debugging::controller::SnesDebugWatches {
+                cpu: watches,
+                spc: Vec::new(),
+            };
             self.snes_debugger_controller
                 .save_debug_state(snes, &watches);
         }
@@ -711,7 +715,7 @@ impl ApplicationHandler for NativeEventLoop {
                     if let Some(snes) = self.console.as_snes() {
                         let watches = self.snes_debugger_controller.load_debug_state(snes);
                         if let Some(ref mut gl) = self.gl_wrapper {
-                            gl.set_snes_watches(watches);
+                            gl.set_snes_watches(watches.cpu);
                         }
                     }
                     self.initialized = true;
@@ -887,7 +891,7 @@ impl ApplicationHandler for NativeEventLoop {
                                 );
                             } else if let Some(gba) = self.console.as_gba() {
                                 self.gba_debugger_controller.toggle_debugger(gba);
-                            } else if let Some(snes) = self.console.as_snes() {
+                            } else if let Some(snes) = self.console.as_snes_mut() {
                                 self.snes_debugger_controller.toggle_debugger(snes);
                             }
                             self.sync_from_controller();

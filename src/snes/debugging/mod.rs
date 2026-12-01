@@ -4,6 +4,7 @@
 pub mod controller;
 pub mod disasm;
 pub mod input;
+pub mod persist;
 pub mod snapshot;
 pub mod spc_disasm;
 #[cfg(test)]

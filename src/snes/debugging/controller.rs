@@ -1,7 +1,9 @@
 //! SNES debugger controller: pause and continue, step into and over,
 //! breakpoints and the run-to buttons, driving a [`Snes`] one CPU step at a
 //! time while any of them is armed. The desktop twin of
-//! [`crate::gba::debugging::controller`], with the same behaviour.
+//! [`crate::gba::debugging::controller`], with the same behaviour, for both
+//! of the console's processors: the 65816 (nr-hhfy.1) and the SPC700 audio
+//! processor (nr-hhfy.5). The console pauses and runs as one.
 //!
 //! One `Snes::run_tick` is one CPU step: an instruction, an interrupt entry,
 //! one idle cycle of a WAI or one tick of a stopped (STP) processor. A PC
@@ -9,18 +11,26 @@
 //! Frame and Write breakpoints, and every run-to, are judged after each step.
 //! With nothing armed, [`SnesDebuggerController::run_frame`] runs the plain
 //! emulation loop, so a closed debugger costs nothing.
+//!
+//! The SPC700's breakpoints and steps are armed in the APU
+//! ([`crate::snes::apu::debug`]), which holds the SPC700 at an instruction
+//! boundary; the 65816 finishes its step, and the console pauses after it.
+//! Every other pause settles the SPC700 at its next boundary, so both windows
+//! always show an instruction boundary of each processor.
 
 use super::disasm::line_at;
+use super::persist::{self, SnesDebugFile};
+use super::spc_disasm::spc_line_at;
 use super::trace::{CpuTrace, TraceEntry};
-use crate::gba::debugging::persist;
 use crate::gba::debugging::snapshot::Watch;
 use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList, EvalContext};
 use crate::platform::emulator::Emulator;
+use crate::snes::apu::debug::{SpcDebugHooks, SpcStop};
 use crate::snes::console::{Snes, SnesDebugProbe};
 
 /// What the debugger asked for from its window this frame. View-only
-/// requests (memory view, watches, transparency) are the frontend's and
-/// [`SnesDebuggerController::apply_ui_action`] ignores them.
+/// requests (memory view, watches, transparency, the SPC700 button) are the
+/// frontend's and [`SnesDebuggerController::apply_ui_action`] ignores them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SnesDebuggerUiAction {
     pub step_over: bool,
@@ -32,12 +42,40 @@ pub struct SnesDebuggerUiAction {
     pub run_to_hblank: bool,
     /// Run to the next H/V timer interrupt.
     pub run_to_irq: bool,
+    /// The `SPC700` button: open or close the SPC700 window.
+    pub toggle_spc700: bool,
     pub increase_opacity: bool,
     pub decrease_opacity: bool,
     pub add_breakpoint: Option<BreakpointKind<u32>>,
     pub remove_breakpoint: Option<usize>,
     pub enable_breakpoint: Option<usize>,
     pub disable_breakpoint: Option<usize>,
+}
+
+/// What the SPC700 window asked for this frame: its steps step the SPC700,
+/// its run-tos are the console's, its breakpoints are the SPC700's.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SpcDebuggerUiAction {
+    pub step_over: bool,
+    pub step_into: bool,
+    pub continue_run: bool,
+    pub run_to_next_frame: bool,
+    pub run_to_next_scanline: bool,
+    pub run_to_vblank: bool,
+    pub run_to_hblank: bool,
+    pub increase_opacity: bool,
+    pub decrease_opacity: bool,
+    pub add_breakpoint: Option<BreakpointKind<u16>>,
+    pub remove_breakpoint: Option<usize>,
+    pub enable_breakpoint: Option<usize>,
+    pub disable_breakpoint: Option<usize>,
+}
+
+/// Both processors' memory watches, as the `.debug` file keeps them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SnesDebugWatches {
+    pub cpu: Vec<Watch>,
+    pub spc: Vec<Watch>,
 }
 
 /// A one-shot stop armed by a run-to button. It lives here, not in the
@@ -85,6 +123,15 @@ pub struct SnesDebuggerController {
     trace: CpuTrace,
     last_cycles: u64,
     last_frame: u64,
+    spc_breakpoints: BreakpointList<u16>,
+    /// Return address an SPC700 step over is running to.
+    spc_step_over_target: Option<u16>,
+    /// The SPC700 breakpoint that stopped the game, until it steps or runs on.
+    spc_hit: Option<BreakpointKind<u16>>,
+    /// An SPC700 breakpoint stopped the game since the frontend last asked.
+    spc_breakpoint_stop: bool,
+    /// The SPC700's executed instructions; recorded whenever `trace` is.
+    spc_trace: CpuTrace,
 }
 
 impl SnesDebuggerController {
@@ -93,6 +140,8 @@ impl SnesDebuggerController {
     pub fn new(debugger_enabled: bool) -> Self {
         let mut trace = CpuTrace::default();
         trace.set_enabled(debugger_enabled);
+        let mut spc_trace = CpuTrace::default();
+        spc_trace.set_enabled(debugger_enabled);
         Self {
             paused: debugger_enabled,
             debugger_open: debugger_enabled,
@@ -105,6 +154,11 @@ impl SnesDebuggerController {
             trace,
             last_cycles: 0,
             last_frame: 0,
+            spc_breakpoints: BreakpointList::new(),
+            spc_step_over_target: None,
+            spc_hit: None,
+            spc_breakpoint_stop: false,
+            spc_trace,
         }
     }
 
@@ -124,73 +178,127 @@ impl SnesDebuggerController {
         &mut self.breakpoints
     }
 
-    /// The breakpoint the game is stopped at; `None` once it steps, runs on
-    /// or was stopped by anything else (F5, a step, a run-to).
+    pub fn spc_breakpoints(&self) -> &BreakpointList<u16> {
+        &self.spc_breakpoints
+    }
+
+    pub fn spc_breakpoints_mut(&mut self) -> &mut BreakpointList<u16> {
+        &mut self.spc_breakpoints
+    }
+
+    /// The 65816 breakpoint the game is stopped at; `None` once it steps,
+    /// runs on or was stopped by anything else (F5, a step, a run-to).
     pub fn hit_breakpoint(&self) -> Option<BreakpointKind<u32>> {
         self.hit
     }
 
-    /// Instructions executed since the debugger last opened.
+    /// The SPC700 breakpoint the game is stopped at, as [`Self::hit_breakpoint`].
+    pub fn spc_hit_breakpoint(&self) -> Option<BreakpointKind<u16>> {
+        self.spc_hit
+    }
+
+    /// Whether an SPC700 breakpoint stopped the game since the last call:
+    /// the frontend then opens the SPC700 window and puts focus on it.
+    pub fn take_spc_breakpoint_stop(&mut self) -> bool {
+        std::mem::take(&mut self.spc_breakpoint_stop)
+    }
+
+    /// 65816 instructions executed since the debugger last opened.
     pub fn trace(&self) -> &CpuTrace {
         &self.trace
     }
 
-    // ── The game's .debug file ─────────────────────────────────────────
-
-    /// Read the breakpoints from the `.debug` file beside the game and
-    /// return its watches (none when there is no file).
-    pub fn load_debug_state(&mut self, snes: &Snes) -> Vec<Watch> {
-        let Some((breakpoints, watches)) = snes.debug_path().and_then(|p| persist::load(&p)) else {
-            return Vec::new();
-        };
-        self.breakpoints = breakpoints;
-        watches
+    /// SPC700 instructions executed since the debugger last opened.
+    pub fn spc_trace(&self) -> &CpuTrace {
+        &self.spc_trace
     }
 
-    /// Write the breakpoints and `watches` to the `.debug` file beside the
-    /// game, or remove it when both are empty.
-    pub fn save_debug_state(&self, snes: &Snes, watches: &[Watch]) {
+    // ── The game's .debug file ─────────────────────────────────────────
+
+    /// Read both processors' breakpoints from the `.debug` file beside the
+    /// game and return their watches (none when there is no file).
+    pub fn load_debug_state(&mut self, snes: &Snes) -> SnesDebugWatches {
+        let Some(file) = snes.debug_path().and_then(|p| persist::load(&p)) else {
+            return SnesDebugWatches::default();
+        };
+        self.breakpoints = file.cpu_breakpoints;
+        self.spc_breakpoints = file.spc_breakpoints;
+        SnesDebugWatches {
+            cpu: file.cpu_watches,
+            spc: file.spc_watches,
+        }
+    }
+
+    /// Write both processors' breakpoints and `watches` to the `.debug` file
+    /// beside the game, or remove it when there is nothing to keep.
+    pub fn save_debug_state(&self, snes: &Snes, watches: &SnesDebugWatches) {
         if let Some(path) = snes.debug_path() {
-            persist::save(&path, &self.breakpoints, watches);
+            persist::save(
+                &path,
+                &SnesDebugFile {
+                    cpu_breakpoints: self.breakpoints.clone(),
+                    cpu_watches: watches.cpu.clone(),
+                    spc_breakpoints: self.spc_breakpoints.clone(),
+                    spc_watches: watches.spc.clone(),
+                },
+            );
         }
     }
 
     // ── Open and close ─────────────────────────────────────────────────
 
     /// Open the debugger and pause (F5, or a breakpoint reached). Any step
-    /// over or run-to in flight ends, and the trace starts recording afresh.
-    pub fn enter_debugger(&mut self, _snes: &Snes) {
-        self.stop(false, None);
+    /// over or run-to in flight ends, and the traces start recording afresh.
+    pub fn enter_debugger(&mut self, snes: &mut Snes) {
+        self.stop(snes, false, Stop::default());
     }
 
-    fn stop(&mut self, keep_trace: bool, hit: Option<BreakpointKind<u32>>) {
-        self.hit = hit;
+    fn stop(&mut self, snes: &mut Snes, keep_trace: bool, stop: Stop) {
+        self.hit = stop.hit;
+        self.spc_hit = stop.spc_hit;
+        self.spc_breakpoint_stop |= stop.spc_hit.is_some();
         self.step_over_target = None;
+        self.spc_step_over_target = None;
         self.run_to = None;
         if !keep_trace {
             self.trace.clear();
+            self.spc_trace.clear();
         }
         self.trace.set_enabled(true);
+        self.spc_trace.set_enabled(true);
         self.paused = true;
         self.debugger_open = true;
+        self.settle_spc(snes);
+    }
+
+    /// Leave the SPC700 at an instruction boundary, its trace taken and its
+    /// stops armed for the next run (stepping off).
+    fn settle_spc(&mut self, snes: &mut Snes) {
+        snes.spc_settle();
+        self.take_spc_trace(snes);
+        self.arm_spc(snes, false);
     }
 
     /// Whether a step over or run-to is on its way: the game runs, heading for its stop.
     fn heading_for_stop(&self) -> bool {
-        !self.paused && (self.step_over_target.is_some() || self.run_to.is_some())
+        !self.paused
+            && (self.step_over_target.is_some()
+                || self.spc_step_over_target.is_some()
+                || self.run_to.is_some())
     }
 
     /// A step, run-to or Continue asked for while a step over or run-to is on its way takes
     /// over: the game stops where it is, keeping the trace stepped so far.
-    fn take_over(&mut self) {
+    fn take_over(&mut self, snes: &mut Snes) {
         if self.heading_for_stop() {
-            self.stop(true, None);
+            self.stop(snes, true, Stop::default());
         }
     }
 
-    /// Close the debugger and let the game run on. A breakpoint under the PC
-    /// is skipped once, so Continue leaves the instruction it stopped at.
-    pub fn continue_from_debugger(&mut self, snes: &Snes) {
+    /// Close the debugger and let the game run on. A breakpoint under either
+    /// processor's PC is skipped once, so Continue leaves the instruction it
+    /// stopped at.
+    pub fn continue_from_debugger(&mut self, snes: &mut Snes) {
         if let Some(probe) = snes.debug_probe() {
             let pc = probe.pc24();
             if self.breakpoints.has_enabled_pc_breakpoint_at(pc) {
@@ -200,13 +308,17 @@ impl SnesDebuggerController {
             self.last_frame = probe.frame;
         }
         self.trace.set_enabled(false);
+        self.spc_trace.set_enabled(false);
         self.hit = None;
+        self.spc_hit = None;
         self.paused = false;
         self.debugger_open = false;
+        self.arm_spc(snes, false);
+        snes.spc_resume();
     }
 
     /// F5: open and pause when closed, continue when open.
-    pub fn toggle_debugger(&mut self, snes: &Snes) {
+    pub fn toggle_debugger(&mut self, snes: &mut Snes) {
         if self.debugger_open {
             self.continue_from_debugger(snes);
         } else {
@@ -216,32 +328,36 @@ impl SnesDebuggerController {
 
     // ── Stepping ───────────────────────────────────────────────────────
 
-    /// Execute one instruction and stay paused. A processor waiting after WAI
-    /// runs until it wakes and executes again; one stopped by STP runs on.
-    /// Either way, at most for one frame.
+    /// Execute one 65816 instruction and stay paused. A processor waiting
+    /// after WAI runs until it wakes and executes again; one stopped by STP
+    /// runs on. Either way, at most for one frame. The SPC700 runs alongside.
     pub fn step_into(&mut self, snes: &mut Snes) {
-        self.take_over();
+        self.take_over(snes);
         if !self.paused {
             return;
         }
         self.hit = None;
+        self.spc_hit = None;
         let Some(start) = snes.debug_probe() else {
             return;
         };
+        self.arm_spc(snes, false);
+        snes.spc_resume();
         loop {
             if self.run_one_step(snes) {
-                return;
+                break;
             }
             if snes.debug_probe().is_none_or(|p| p.frame > start.frame) {
-                return;
+                break;
             }
         }
+        self.settle_spc(snes);
     }
 
     /// Step past a call: for `JSR`, `JSL`, `BRK` and `COP`, run until the
     /// instruction after it; anything else is a step into.
     pub fn step_over(&mut self, snes: &mut Snes) {
-        self.take_over();
+        self.take_over(snes);
         if !self.paused {
             return;
         }
@@ -255,61 +371,139 @@ impl SnesDebuggerController {
         }
     }
 
-    fn run_to(&mut self, snes: &Snes, target: RunTo) {
+    /// Execute one SPC700 instruction and stay paused; the rest of the
+    /// console runs alongside, a 65816 step at a time. An SPC700 halted by
+    /// SLEEP or STOP runs until it executes again, at most for one frame.
+    pub fn spc_step_into(&mut self, snes: &mut Snes) {
+        self.take_over(snes);
+        if !self.paused {
+            return;
+        }
+        self.hit = None;
+        self.spc_hit = None;
+        let Some(start) = snes.debug_probe() else {
+            return;
+        };
+        self.arm_spc(snes, true);
+        snes.spc_resume();
+        loop {
+            self.run_one_step(snes);
+            if let Some(stop) = snes.spc_stop() {
+                self.spc_hit = spc_breakpoint(stop);
+                break;
+            }
+            if snes.debug_probe().is_none_or(|p| p.frame > start.frame) {
+                break;
+            }
+        }
+        self.settle_spc(snes);
+    }
+
+    /// Step past an SPC700 call: for `call`, `pcall` and `tcall`, run until
+    /// the instruction after it; anything else is an SPC700 step into.
+    pub fn spc_step_over(&mut self, snes: &mut Snes) {
+        self.take_over(snes);
+        if !self.paused {
+            return;
+        }
+        match spc_call_return_address(snes) {
+            Some(return_addr) => {
+                self.spc_step_over_target = Some(return_addr);
+                self.continue_from_debugger(snes);
+            }
+            None => self.spc_step_into(snes),
+        }
+    }
+
+    fn run_to(&mut self, snes: &mut Snes, target: RunTo) {
         self.continue_from_debugger(snes);
         self.run_to_level = snes.debug_probe().is_some_and(|p| target.level(&p));
         self.run_to = Some(target);
     }
 
-    /// Apply what the debugger window asked for this frame.
+    /// Apply what the CPU window asked for this frame.
     pub fn apply_ui_action(&mut self, snes: &mut Snes, action: SnesDebuggerUiAction) {
-        if action.continue_run
-            || action.step_over
-            || action.step_into
-            || action.run_to_next_frame
-            || action.run_to_next_scanline
-            || action.run_to_vblank
-            || action.run_to_hblank
-            || action.run_to_irq
-        {
-            self.take_over();
+        let moves = Moves {
+            step_over: action.step_over,
+            step_into: action.step_into,
+            continue_run: action.continue_run,
+            run_to_next_frame: action.run_to_next_frame,
+            run_to_next_scanline: action.run_to_next_scanline,
+            run_to_vblank: action.run_to_vblank,
+            run_to_hblank: action.run_to_hblank,
+            run_to_irq: action.run_to_irq,
+        };
+        if self.apply_moves(snes, moves, Self::step_over, Self::step_into) {
+            apply_edits(
+                &mut self.breakpoints,
+                action.add_breakpoint,
+                action.remove_breakpoint,
+                action.enable_breakpoint,
+                action.disable_breakpoint,
+            );
+        }
+    }
+
+    /// Apply what the SPC700 window asked for this frame.
+    pub fn apply_spc_ui_action(&mut self, snes: &mut Snes, action: SpcDebuggerUiAction) {
+        let moves = Moves {
+            step_over: action.step_over,
+            step_into: action.step_into,
+            continue_run: action.continue_run,
+            run_to_next_frame: action.run_to_next_frame,
+            run_to_next_scanline: action.run_to_next_scanline,
+            run_to_vblank: action.run_to_vblank,
+            run_to_hblank: action.run_to_hblank,
+            run_to_irq: false,
+        };
+        if self.apply_moves(snes, moves, Self::spc_step_over, Self::spc_step_into) {
+            apply_edits(
+                &mut self.spc_breakpoints,
+                action.add_breakpoint,
+                action.remove_breakpoint,
+                action.enable_breakpoint,
+                action.disable_breakpoint,
+            );
+        }
+    }
+
+    /// Carry out a window's step, run-to or Continue, stepping with `over`
+    /// and `into`. Returns whether the debugger was open for it, so the
+    /// window's breakpoint edits apply.
+    fn apply_moves(
+        &mut self,
+        snes: &mut Snes,
+        moves: Moves,
+        over: fn(&mut Self, &mut Snes),
+        into: fn(&mut Self, &mut Snes),
+    ) -> bool {
+        if moves.any() {
+            self.take_over(snes);
         }
         if !self.debugger_open {
-            return;
+            return false;
         }
         let probe = snes.debug_probe();
-        if action.step_over {
-            self.step_over(snes);
-        } else if action.step_into {
-            self.step_into(snes);
-        } else if action.run_to_next_frame {
+        if moves.step_over {
+            over(self, snes);
+        } else if moves.step_into {
+            into(self, snes);
+        } else if moves.run_to_next_frame {
             let next = probe.map_or(1, |p| p.frame + 1);
             self.run_to(snes, RunTo::Frame(next));
-        } else if action.run_to_next_scanline {
+        } else if moves.run_to_next_scanline {
             let line = probe.map_or(0, |p| p.scanline);
             self.run_to(snes, RunTo::Scanline(line));
-        } else if action.run_to_vblank {
+        } else if moves.run_to_vblank {
             self.run_to(snes, RunTo::VBlank);
-        } else if action.run_to_hblank {
+        } else if moves.run_to_hblank {
             self.run_to(snes, RunTo::HBlank);
-        } else if action.run_to_irq {
+        } else if moves.run_to_irq {
             self.run_to(snes, RunTo::Irq);
-        } else if action.continue_run {
+        } else if moves.continue_run {
             self.continue_from_debugger(snes);
         }
-
-        if let Some(kind) = action.add_breakpoint {
-            self.breakpoints.add(kind);
-        }
-        if let Some(index) = action.remove_breakpoint {
-            self.breakpoints.remove(index);
-        }
-        if let Some(index) = action.enable_breakpoint {
-            self.breakpoints.enable(index);
-        }
-        if let Some(index) = action.disable_breakpoint {
-            self.breakpoints.disable(index);
-        }
+        true
     }
 
     // ── Running ────────────────────────────────────────────────────────
@@ -321,12 +515,15 @@ impl SnesDebuggerController {
             return;
         }
         let armed = self.is_armed();
+        self.arm_spc(snes, false);
         // While a step over or run-to is in flight, whatever stops it keeps
         // the trace stepped so far; any other stop opens the debugger afresh.
-        let keep_trace = self.step_over_target.is_some() || self.run_to.is_some();
+        let keep_trace = self.step_over_target.is_some()
+            || self.spc_step_over_target.is_some()
+            || self.run_to.is_some();
         while !snes.is_ready_to_render() {
             if armed && let Some(stop) = self.stops_before_step(snes) {
-                self.stop(keep_trace, stop.hit);
+                self.stop(snes, keep_trace, stop);
                 return;
             }
             if armed {
@@ -336,7 +533,7 @@ impl SnesDebuggerController {
             }
             audio_drain(snes);
             if armed && let Some(stop) = self.stops_after_step(snes) {
-                self.stop(keep_trace, stop.hit);
+                self.stop(snes, keep_trace, stop);
                 return;
             }
         }
@@ -345,8 +542,32 @@ impl SnesDebuggerController {
     /// Whether anything can stop the game, so frames run the checked path.
     pub fn is_armed(&self) -> bool {
         self.breakpoints.iter().any(|bp| bp.enabled)
+            || self.spc_breakpoints.iter().any(|bp| bp.enabled)
             || self.step_over_target.is_some()
+            || self.spc_step_over_target.is_some()
             || self.run_to.is_some()
+    }
+
+    /// Arm the APU with the SPC700's enabled breakpoints, its step over and,
+    /// while stepping, a one-instruction step; disarm it when none applies.
+    fn arm_spc(&self, snes: &mut Snes, step: bool) {
+        let mut hooks = SpcDebugHooks {
+            step_over_target: self.spc_step_over_target,
+            step,
+            trace: self.spc_trace.is_enabled(),
+            ..Default::default()
+        };
+        for bp in self.spc_breakpoints.iter().filter(|bp| bp.enabled) {
+            match bp.kind {
+                BreakpointKind::Pc(addr) => hooks.pc_breakpoints.push(addr),
+                BreakpointKind::WriteAddress(addr) => hooks.write_breakpoints.push(addr),
+                BreakpointKind::Cycle(n) => hooks.cycle_breakpoints.push(n),
+                // Frame breakpoints are the console's, judged after each step.
+                BreakpointKind::Frame(_) | BreakpointKind::GbInterrupt(_) => {}
+            }
+        }
+        let idle = hooks == SpcDebugHooks::default();
+        snes.spc_arm((!idle).then_some(hooks));
     }
 
     /// One CPU step, traced while the debugger is open. Returns whether an
@@ -358,6 +579,7 @@ impl SnesDebuggerController {
         };
         let line = self.trace.is_enabled().then(|| decode_at_pc(snes, &before));
         let _ = snes.run_tick();
+        self.take_spc_trace(snes);
         let Some(after) = snes.debug_probe() else {
             return true;
         };
@@ -373,6 +595,22 @@ impl SnesDebuggerController {
         executed || after.pc24() != before.pc24()
     }
 
+    /// Move the SPC700 instructions the APU traced into the SPC700 trace.
+    fn take_spc_trace(&mut self, snes: &mut Snes) {
+        for (pc, raw) in snes.spc_take_trace() {
+            if !self.spc_trace.is_enabled() {
+                continue;
+            }
+            let read = |addr: u16| raw[usize::from(addr.wrapping_sub(pc)).min(2)];
+            let line = spc_line_at(&read, pc);
+            self.spc_trace.push(TraceEntry {
+                pc: line.addr,
+                bytes: line.bytes,
+                text: line.text,
+            });
+        }
+    }
+
     fn stops_before_step(&mut self, snes: &Snes) -> Option<Stop> {
         let probe = snes.debug_probe()?;
         let pc = probe.pc24();
@@ -384,7 +622,7 @@ impl SnesDebuggerController {
         let hit = (!ignored && !halted && self.breakpoints.has_enabled_pc_breakpoint_at(pc))
             .then_some(BreakpointKind::Pc(pc));
         let step_over_done = self.step_over_target == Some(pc) && !halted;
-        (hit.is_some() || step_over_done).then_some(Stop { hit })
+        (hit.is_some() || step_over_done).then_some(Stop { hit, spc_hit: None })
     }
 
     fn stops_after_step(&mut self, snes: &Snes) -> Option<Stop> {
@@ -397,6 +635,7 @@ impl SnesDebuggerController {
             frame: probe.frame,
             ..Default::default()
         };
+        let prev_frame = self.last_frame;
         self.last_cycles = probe.master_clock;
         self.last_frame = probe.frame;
 
@@ -416,6 +655,17 @@ impl SnesDebuggerController {
                     }
             })
             .map(|bp| bp.kind);
+        let spc_held = snes.spc_stop();
+        let spc_frame = self
+            .spc_breakpoints
+            .iter()
+            .find(|bp| {
+                bp.enabled
+                    && matches!(bp.kind, BreakpointKind::Frame(target)
+                        if prev_frame < target && probe.frame >= target)
+            })
+            .map(|bp| bp.kind);
+        let spc_hit = spc_held.and_then(spc_breakpoint).or(spc_frame);
         let run_to_hit = match self.run_to {
             Some(RunTo::Frame(target)) => probe.frame >= target,
             Some(RunTo::Scanline(from)) => probe.scanline != from,
@@ -427,13 +677,87 @@ impl SnesDebuggerController {
             }
             None => false,
         };
-        (hit.is_some() || run_to_hit).then_some(Stop { hit })
+        (hit.is_some() || spc_held.is_some() || spc_hit.is_some() || run_to_hit)
+            .then_some(Stop { hit, spc_hit })
     }
 }
 
-/// Why the game stops here: `hit` names the breakpoint, if one did it.
+/// Why the game stops here: `hit` and `spc_hit` name the breakpoint, if one did it.
+#[derive(Default)]
 struct Stop {
     hit: Option<BreakpointKind<u32>>,
+    spc_hit: Option<BreakpointKind<u16>>,
+}
+
+/// A window's step, run-to and Continue requests, whichever window sent them.
+#[derive(Clone, Copy)]
+struct Moves {
+    step_over: bool,
+    step_into: bool,
+    continue_run: bool,
+    run_to_next_frame: bool,
+    run_to_next_scanline: bool,
+    run_to_vblank: bool,
+    run_to_hblank: bool,
+    run_to_irq: bool,
+}
+
+impl Moves {
+    fn any(&self) -> bool {
+        self.step_over
+            || self.step_into
+            || self.continue_run
+            || self.run_to_next_frame
+            || self.run_to_next_scanline
+            || self.run_to_vblank
+            || self.run_to_hblank
+            || self.run_to_irq
+    }
+}
+
+/// A window's breakpoint edits, applied to its processor's list.
+fn apply_edits<A: crate::platform::debugging::breakpoints::BreakpointAddr>(
+    list: &mut BreakpointList<A>,
+    add: Option<BreakpointKind<A>>,
+    remove: Option<usize>,
+    enable: Option<usize>,
+    disable: Option<usize>,
+) {
+    if let Some(kind) = add {
+        list.add(kind);
+    }
+    if let Some(index) = remove {
+        list.remove(index);
+    }
+    if let Some(index) = enable {
+        list.enable(index);
+    }
+    if let Some(index) = disable {
+        list.disable(index);
+    }
+}
+
+/// The SPC700 breakpoint a hold names; a step's hold names none.
+fn spc_breakpoint(stop: SpcStop) -> Option<BreakpointKind<u16>> {
+    match stop {
+        SpcStop::Pc(addr) => Some(BreakpointKind::Pc(addr)),
+        SpcStop::Write(addr) => Some(BreakpointKind::WriteAddress(addr)),
+        SpcStop::Cycle(n) => Some(BreakpointKind::Cycle(n)),
+        SpcStop::StepOver | SpcStop::Step => None,
+    }
+}
+
+/// Where an SPC700 step over the instruction at its PC stops, if it is a
+/// call: `call` (three bytes), `pcall` (two), `tcall` (one).
+fn spc_call_return_address(snes: &Snes) -> Option<u16> {
+    let pc = snes.spc_debug_view()?.pc;
+    let len = match snes.spc_peek_code(pc)? {
+        0x3F => 3,
+        0x4F => 2,
+        op if op & 0x0F == 0x01 => 1,
+        _ => return None,
+    };
+    Some(pc.wrapping_add(len))
 }
 
 /// An address with the WRAM's low mirror (`00-3F/80-BF:0000-1FFF`) folded onto
@@ -529,11 +853,11 @@ mod tests {
 
     #[test]
     fn toggle_opens_paused_then_continues_closed() {
-        let snes = snes_running(&LOOP);
+        let mut snes = snes_running(&LOOP);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.toggle_debugger(&snes);
+        dbg.toggle_debugger(&mut snes);
         assert!(dbg.is_paused() && dbg.is_debugger_open());
-        dbg.toggle_debugger(&snes);
+        dbg.toggle_debugger(&mut snes);
         assert!(!dbg.is_paused() && !dbg.is_debugger_open());
     }
 
@@ -541,7 +865,7 @@ mod tests {
     fn opening_starts_an_empty_trace_and_a_step_fills_it() {
         let mut snes = snes_running(&[0xA9, 0x05, NOP, 0x80, 0xFE]);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         assert!(dbg.trace().is_empty());
         dbg.step_into(&mut snes);
         assert_eq!(pc(&snes), CODE + 2);
@@ -550,8 +874,8 @@ mod tests {
         assert_eq!(entry.pc, CODE);
         assert_eq!(entry.bytes, vec![0xA9, 0x05]);
         assert_eq!(entry.text, "lda #$05");
-        dbg.continue_from_debugger(&snes);
-        dbg.enter_debugger(&snes);
+        dbg.continue_from_debugger(&mut snes);
+        dbg.enter_debugger(&mut snes);
         assert!(dbg.trace().is_empty(), "reopening starts the trace afresh");
     }
 
@@ -577,7 +901,7 @@ mod tests {
         run_until_paused(&mut dbg, &mut snes, 1);
         assert_eq!(pc(&snes), CODE);
         let clock = probe(&snes).master_clock;
-        dbg.continue_from_debugger(&snes);
+        dbg.continue_from_debugger(&mut snes);
         run_until_paused(&mut dbg, &mut snes, 1);
         assert!(dbg.is_paused());
         assert_eq!(pc(&snes), CODE, "the loop came back and stopped again");
@@ -662,7 +986,7 @@ mod tests {
         code.push(0x60); // rts
         let mut snes = snes_running(&code);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         dbg.step_over(&mut snes);
         run_until_paused(&mut dbg, &mut snes, 2);
         assert!(dbg.is_paused() && dbg.is_debugger_open());
@@ -677,7 +1001,7 @@ mod tests {
         code.push(0x6B); // rtl
         let mut snes = snes_running(&code);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         dbg.step_over(&mut snes);
         run_until_paused(&mut dbg, &mut snes, 2);
         assert_eq!(pc(&snes), CODE + 4);
@@ -688,7 +1012,7 @@ mod tests {
     fn step_over_a_plain_instruction_is_a_step_into() {
         let mut snes = snes_running(&[NOP, 0x80, 0xFE]);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         dbg.step_over(&mut snes);
         assert!(dbg.is_paused());
         assert_eq!(pc(&snes), CODE + 1);
@@ -701,7 +1025,7 @@ mod tests {
         code.push(0x60);
         let mut snes = snes_running(&code);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.toggle_debugger(&snes);
+        dbg.toggle_debugger(&mut snes);
         dbg.step_into(&mut snes);
         dbg.step_over(&mut snes);
         run_until_paused(&mut dbg, &mut snes, 2);
@@ -750,7 +1074,7 @@ mod tests {
         // ... wai ; lda #$01 ; bra *
         let mut snes = snes_running(&v_irq_then(&[0xCB, 0xA9, 0x01, 0x80, 0xFE]));
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         for _ in 0..5 {
             dbg.step_into(&mut snes);
         }
@@ -782,7 +1106,7 @@ mod tests {
         assert_eq!(pc(&snes), lda);
         assert_eq!(probe(&snes).a & 0xFF, 0x20, "lda #$01 has not run yet");
         assert_eq!(dbg.hit_breakpoint(), Some(BreakpointKind::Pc(lda)));
-        dbg.continue_from_debugger(&snes);
+        dbg.continue_from_debugger(&mut snes);
         dbg.run_frame(&mut snes, &mut |_| {});
         assert_eq!(probe(&snes).a & 0xFF, 0x01, "Continue runs it");
     }
@@ -791,7 +1115,7 @@ mod tests {
     fn step_into_after_stp_runs_one_frame_and_changes_nothing() {
         let mut snes = snes_running(&[0xDB]);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         dbg.step_into(&mut snes);
         assert!(probe(&snes).stopped);
         let before = probe(&snes);
@@ -810,7 +1134,7 @@ mod tests {
     fn run_to_next_scanline_stops_when_the_line_changes() {
         let mut snes = snes_running(&LOOP);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         let before = probe(&snes).scanline;
         dbg.apply_ui_action(&mut snes, action(|a| a.run_to_next_scanline = true));
         assert!(!dbg.is_debugger_open());
@@ -829,7 +1153,7 @@ mod tests {
     fn run_to_next_frame_stops_when_the_frame_count_advances() {
         let mut snes = snes_running(&LOOP);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         let before = probe(&snes).frame;
         dbg.apply_ui_action(&mut snes, action(|a| a.run_to_next_frame = true));
         run_until_paused(&mut dbg, &mut snes, 3);
@@ -841,7 +1165,7 @@ mod tests {
     fn run_to_vblank_stops_as_vblank_begins() {
         let mut snes = snes_running(&LOOP);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         dbg.apply_ui_action(&mut snes, action(|a| a.run_to_vblank = true));
         run_until_paused(&mut dbg, &mut snes, 3);
         let p = probe(&snes);
@@ -853,7 +1177,7 @@ mod tests {
     fn run_to_hblank_stops_as_hblank_begins() {
         let mut snes = snes_running(&LOOP);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         dbg.apply_ui_action(&mut snes, action(|a| a.run_to_hblank = true));
         run_until_paused(&mut dbg, &mut snes, 2);
         let p = probe(&snes);
@@ -865,7 +1189,7 @@ mod tests {
     fn run_to_irq_stops_when_the_h_v_timer_fires() {
         let mut snes = snes_running(&v_irq_then(&LOOP));
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         for _ in 0..4 {
             dbg.step_into(&mut snes);
         }
@@ -881,7 +1205,7 @@ mod tests {
     fn waiting_for_an_irq() -> (SnesDebuggerController, Snes) {
         let mut snes = snes_running(&LOOP);
         let mut dbg = SnesDebuggerController::new(false);
-        dbg.enter_debugger(&snes);
+        dbg.enter_debugger(&mut snes);
         dbg.apply_ui_action(&mut snes, action(|a| a.run_to_irq = true));
         run_until_paused(&mut dbg, &mut snes, 3);
         assert!(!dbg.is_debugger_open(), "still on its way");
@@ -985,6 +1309,10 @@ mod tests {
         dbg.breakpoints_mut()
             .add(BreakpointKind::WriteAddress(0x7E_0010));
         dbg.breakpoints_mut().disable(1);
+        let watches = SnesDebugWatches {
+            cpu: watches,
+            spc: Vec::new(),
+        };
         dbg.save_debug_state(&snes, &watches);
         assert!(dir.path().join("game.debug").exists());
 
@@ -1000,5 +1328,242 @@ mod tests {
         dbg.run_frame(&mut snes, &mut |_| {});
         assert!(snes.is_ready_to_render());
         assert!(!dbg.is_paused());
+    }
+
+    // ── The SPC700 ─────────────────────────────────────────────────────
+
+    fn spc(snes: &Snes) -> crate::snes::apu::debug::SpcDebugView {
+        snes.spc_debug_view().expect("a game is loaded")
+    }
+
+    /// A console whose SPC700 runs `code` from `$0200` and whose 65816 loops.
+    fn spc_running(code: &[u8]) -> Snes {
+        let mut snes = snes_running(&LOOP);
+        snes.load_spc_program_for_test(0x0200, code);
+        snes
+    }
+
+    fn spc_action(set: fn(&mut SpcDebuggerUiAction)) -> SpcDebuggerUiAction {
+        let mut action = SpcDebuggerUiAction::default();
+        set(&mut action);
+        action
+    }
+
+    #[test]
+    fn an_spc_write_breakpoint_stops_the_console_as_the_boot_rom_answers() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.spc_breakpoints_mut()
+            .add(BreakpointKind::WriteAddress(0x00F4));
+        assert!(dbg.is_armed());
+        run_until_paused(&mut dbg, &mut snes, 5);
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        assert_eq!(
+            dbg.spc_hit_breakpoint(),
+            Some(BreakpointKind::WriteAddress(0x00F4))
+        );
+        assert_eq!(dbg.hit_breakpoint(), None, "no 65816 breakpoint");
+        assert!(
+            dbg.take_spc_breakpoint_stop(),
+            "the SPC700 window is to open"
+        );
+        assert!(!dbg.take_spc_breakpoint_stop(), "once");
+        assert_eq!(spc(&snes).pc, 0xFFCC);
+        assert_eq!(spc(&snes).ports_out, [0xAA, 0, 0, 0]);
+    }
+
+    /// The boot ROM's wait for the 65816: `cmp $f4,#$cc ; bne $ffcf`.
+    const BOOT_WAIT: u16 = 0xFFCF;
+
+    #[test]
+    fn an_spc_pc_breakpoint_stops_before_it_and_continue_leaves_it_once() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(BOOT_WAIT));
+        run_until_paused(&mut dbg, &mut snes, 5);
+        assert_eq!(spc(&snes).pc, BOOT_WAIT);
+        assert_eq!(
+            dbg.spc_hit_breakpoint(),
+            Some(BreakpointKind::Pc(BOOT_WAIT))
+        );
+        let cycles = spc(&snes).cycles;
+        dbg.continue_from_debugger(&mut snes);
+        run_until_paused(&mut dbg, &mut snes, 2);
+        assert!(dbg.is_paused(), "the wait loop came round again");
+        assert_eq!(spc(&snes).pc, BOOT_WAIT);
+        assert!(spc(&snes).cycles > cycles);
+    }
+
+    #[test]
+    fn spc_step_into_runs_one_spc_instruction_and_the_console_alongside() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(BOOT_WAIT));
+        run_until_paused(&mut dbg, &mut snes, 5);
+        let clock = probe(&snes).master_clock;
+        dbg.spc_step_into(&mut snes);
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        assert_eq!(spc(&snes).pc, BOOT_WAIT + 3, "cmp ran; bne is next");
+        assert_eq!(dbg.spc_trace().last().unwrap().text, "cmp $f4,#$cc");
+        assert!(probe(&snes).master_clock > clock, "the 65816 ran too");
+        assert_eq!(dbg.spc_hit_breakpoint(), None);
+        dbg.spc_step_into(&mut snes);
+        assert_eq!(spc(&snes).pc, BOOT_WAIT, "bne went back");
+    }
+
+    #[test]
+    fn spc_step_into_while_sleeping_or_stopped_runs_one_frame_and_changes_nothing() {
+        for halt in [0xEF, 0xFF] {
+            let mut snes = spc_running(&[halt]);
+            let mut dbg = SnesDebuggerController::new(false);
+            dbg.enter_debugger(&mut snes);
+            dbg.spc_step_into(&mut snes);
+            assert_ne!(
+                spc(&snes).state,
+                crate::snes::apu::debug::SpcRunState::Running
+            );
+            let before = (spc(&snes), probe(&snes).frame);
+            dbg.spc_step_into(&mut snes);
+            let after = spc(&snes);
+            assert!(dbg.is_paused());
+            assert_eq!(probe(&snes).frame, before.1 + 1, "one frame ran");
+            assert_eq!(
+                (after.pc, after.a, after.state),
+                (before.0.pc, before.0.a, before.0.state)
+            );
+        }
+    }
+
+    #[test]
+    fn spc_step_over_a_call_stops_where_it_returns() {
+        // 0200: call $0300 ; mov a,#$01 ; bra *     0300: mov x,#$02 ; ret
+        let mut code = vec![0x3F, 0x00, 0x03, 0xE8, 0x01, 0x2F, 0xFE];
+        code.resize(0x100, 0x00);
+        code.extend_from_slice(&[0xCD, 0x02, 0x6F]);
+        let mut snes = spc_running(&code);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&mut snes);
+        dbg.spc_step_over(&mut snes);
+        run_until_paused(&mut dbg, &mut snes, 2);
+        assert!(dbg.is_paused() && dbg.is_debugger_open());
+        let v = spc(&snes);
+        assert_eq!((v.pc, v.x, v.a), (0x0203, 0x02, 0x00));
+    }
+
+    #[test]
+    fn spc_step_over_a_plain_instruction_is_a_step_into() {
+        let mut snes = spc_running(&[0x00, 0x2F, 0xFE]);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&mut snes);
+        dbg.spc_step_over(&mut snes);
+        assert!(dbg.is_paused());
+        assert_eq!(spc(&snes).pc, 0x0201);
+    }
+
+    #[test]
+    fn every_pause_leaves_the_spc700_between_instructions() {
+        let mut snes = snes_running(&[NOP, NOP, NOP, 0x80, 0xFE]);
+        let mut dbg = SnesDebuggerController::new(false);
+        let apu_in_flight = |snes: &Snes| snes.spc_in_flight_for_test();
+        dbg.enter_debugger(&mut snes);
+        for _ in 0..3 {
+            dbg.step_into(&mut snes);
+            assert!(!apu_in_flight(&snes));
+        }
+    }
+
+    #[test]
+    fn an_spc_frame_breakpoint_stops_when_that_frame_is_reached() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.spc_breakpoints_mut().add(BreakpointKind::Frame(2));
+        run_until_paused(&mut dbg, &mut snes, 4);
+        assert!(dbg.is_paused());
+        assert_eq!(probe(&snes).frame, 2);
+        assert_eq!(dbg.spc_hit_breakpoint(), Some(BreakpointKind::Frame(2)));
+    }
+
+    #[test]
+    fn continue_from_the_spc_window_closes_the_debugger_and_runs_on() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(true);
+        dbg.apply_spc_ui_action(&mut snes, spc_action(|a| a.continue_run = true));
+        assert!(!dbg.is_paused() && !dbg.is_debugger_open());
+    }
+
+    #[test]
+    fn a_run_to_from_the_spc_window_is_the_consoles() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(true);
+        let before = probe(&snes).frame;
+        dbg.apply_spc_ui_action(&mut snes, spc_action(|a| a.run_to_next_frame = true));
+        run_until_paused(&mut dbg, &mut snes, 3);
+        assert!(dbg.is_paused());
+        assert_eq!(probe(&snes).frame, before + 1);
+    }
+
+    #[test]
+    fn spc_ui_actions_add_toggle_and_remove_spc_breakpoints() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(true);
+        let add = |kind| SpcDebuggerUiAction {
+            add_breakpoint: Some(kind),
+            ..Default::default()
+        };
+        dbg.apply_spc_ui_action(&mut snes, add(BreakpointKind::Pc(0x0813)));
+        dbg.apply_spc_ui_action(&mut snes, add(BreakpointKind::WriteAddress(0x00F5)));
+        assert_eq!(dbg.spc_breakpoints().len(), 2);
+        assert!(
+            dbg.breakpoints().is_empty(),
+            "the 65816's list is untouched"
+        );
+        dbg.apply_spc_ui_action(
+            &mut snes,
+            SpcDebuggerUiAction {
+                disable_breakpoint: Some(1),
+                ..Default::default()
+            },
+        );
+        assert!(!dbg.spc_breakpoints().iter().nth(1).unwrap().enabled);
+        dbg.apply_spc_ui_action(
+            &mut snes,
+            SpcDebuggerUiAction {
+                remove_breakpoint: Some(0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(dbg.spc_breakpoints().len(), 1);
+    }
+
+    #[test]
+    fn both_processors_breakpoints_and_watches_come_back_from_the_debug_file() {
+        use crate::gba::debugging::snapshot::{Watch, WatchSize};
+        let dir = tempfile::tempdir().unwrap();
+        let rom_path = dir.path().join("game.sfc");
+        let mut snes = snes_with_rom(&lorom_with_code(&LOOP, false));
+        snes.load_rom(&lorom_with_code(&LOOP, false), rom_path.to_str().unwrap())
+            .unwrap();
+        let watches = SnesDebugWatches {
+            cpu: vec![Watch {
+                address: 0x7E_0010,
+                size: WatchSize::Half,
+            }],
+            spc: vec![Watch {
+                address: 0x00F5,
+                size: WatchSize::Byte,
+            }],
+        };
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(0x00_8124));
+        dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(0x0813));
+        dbg.spc_breakpoints_mut()
+            .add(BreakpointKind::WriteAddress(0x00F5));
+        dbg.spc_breakpoints_mut().disable(1);
+        dbg.save_debug_state(&snes, &watches);
+
+        let mut reopened = SnesDebuggerController::new(false);
+        assert_eq!(reopened.load_debug_state(&snes), watches);
+        assert_eq!(reopened.breakpoints(), dbg.breakpoints());
+        assert_eq!(reopened.spc_breakpoints(), dbg.spc_breakpoints());
     }
 }
