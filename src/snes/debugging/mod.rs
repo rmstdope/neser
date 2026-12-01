@@ -4,6 +4,7 @@
 pub mod controller;
 pub mod disasm;
 pub mod input;
+pub mod ppu_viewer;
 pub mod snapshot;
 #[cfg(test)]
 pub(crate) mod test_support;
