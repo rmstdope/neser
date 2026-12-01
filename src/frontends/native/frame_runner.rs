@@ -18,6 +18,14 @@ pub(crate) struct DebuggerControllers<'a> {
     pub(crate) snes: &'a SnesDebuggerController,
 }
 
+/// The same controllers, for running a frame.
+pub(crate) struct DebuggerControllersMut<'a> {
+    pub(crate) nes: &'a mut DebuggerController,
+    pub(crate) gb: &'a mut GbDebuggerController,
+    pub(crate) gba: &'a mut GbaDebuggerController,
+    pub(crate) snes: &'a mut SnesDebuggerController,
+}
+
 impl NativeFrameRunner {
     pub(crate) fn new() -> Self {
         Self
@@ -53,12 +61,15 @@ impl NativeFrameRunner {
         &self,
         console: &mut Console,
         tracing: &Tracing,
-        debugger_controller: &mut DebuggerController,
-        gb_debugger_controller: &mut GbDebuggerController,
-        gba_debugger_controller: &mut GbaDebuggerController,
-        snes_debugger_controller: &mut SnesDebuggerController,
+        controllers: DebuggerControllersMut<'_>,
         audio_cell: &RefCell<Option<NativeAudio>>,
     ) {
+        let DebuggerControllersMut {
+            nes: debugger_controller,
+            gb: gb_debugger_controller,
+            gba: gba_debugger_controller,
+            snes: snes_debugger_controller,
+        } = controllers;
         if let Some(nes) = console.as_nes_mut() {
             debugger_controller.run_frame(nes, tracing, &mut |nes| {
                 if let Some(ref mut audio) = *audio_cell.borrow_mut() {

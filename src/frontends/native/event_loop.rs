@@ -5,7 +5,9 @@
 
 use crate::frontends::native::app_state::NativeAppState;
 use crate::frontends::native::audio::NativeAudio;
-use crate::frontends::native::frame_runner::{DebuggerControllers, NativeFrameRunner};
+use crate::frontends::native::frame_runner::{
+    DebuggerControllers, DebuggerControllersMut, NativeFrameRunner,
+};
 use crate::frontends::native::gamepad::{GamepadChange, GamepadManager};
 use crate::frontends::native::gl_wrapper::NativeGlWrapper;
 use crate::frontends::native::keyboard::{self, KeyOutcome};
@@ -286,10 +288,12 @@ impl NativeEventLoop {
         self.frame_runner.run_frame(
             &mut self.console,
             &self.tracing,
-            &mut self.debugger_controller,
-            &mut self.gb_debugger_controller,
-            &mut self.gba_debugger_controller,
-            &mut self.snes_debugger_controller,
+            DebuggerControllersMut {
+                nes: &mut self.debugger_controller,
+                gb: &mut self.gb_debugger_controller,
+                gba: &mut self.gba_debugger_controller,
+                snes: &mut self.snes_debugger_controller,
+            },
             &audio_cell,
         );
         self.audio = audio_cell.into_inner();
