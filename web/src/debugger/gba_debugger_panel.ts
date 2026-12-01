@@ -20,6 +20,7 @@ import {
 } from "./cpu_debugger_panel";
 
 export { BREAKPOINT_KINDS, WATCH_SIZES } from "./cpu_debugger_panel";
+
 /** One Disassembly line, already in the desktop's words (`T 08000124: 4802      ldr r0, …`). */
 export type { CodeLine as GbaCodeLine } from "./cpu_debugger_panel";
 

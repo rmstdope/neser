@@ -53,6 +53,16 @@ function texts(root: HTMLElement, selector: string): string[] {
     return Array.from(root.querySelectorAll(selector)).map((el) => el.textContent ?? "");
 }
 
+describe("the SNES debugger panel's header row (nr-fqll)", () => {
+    it("is the panel's first row, above the hit line and the buttons", () => {
+        const root = render(snapshot({ hit: "PC=008001" }));
+        expect(root.firstElementChild!.className).toBe("dbg-header");
+        expect(root.querySelector(".dbg-header-title")?.textContent).toBe("Debugger");
+        expect(root.querySelector("#dbg-close")?.getAttribute("aria-label")).toBe("Close debugger");
+        expect(root.querySelector(".dbg-header + .gba-dbg-hit + .debugger-controls")).not.toBeNull();
+    });
+});
+
 describe("the SNES debugger panel's buttons", () => {
     it("ends the top row with PPU Viewer, after a gap, lit only while the viewer is open", () => {
         for (const viewer of [null, '<div class="gppu-overlay"></div>']) {
@@ -100,7 +110,7 @@ describe("the breakpoint line", () => {
     it("names the breakpoint that stopped the game, above the buttons", () => {
         const root = render(snapshot({ hit: "PC=008124" }));
         expect(texts(root, ".gba-dbg-hit")).toEqual(["Paused at breakpoint: PC=008124"]);
-        expect(root.firstElementChild?.classList.contains("gba-dbg-hit")).toBe(true);
+        expect(root.querySelector(".dbg-header")?.nextElementSibling?.classList.contains("gba-dbg-hit")).toBe(true);
     });
 
     it("is not there when nothing hit", () => {

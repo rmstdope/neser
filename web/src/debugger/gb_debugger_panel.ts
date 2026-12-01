@@ -4,6 +4,8 @@
  * wires its buttons; everything a person reads is decided here.
  */
 
+import { debuggerHeaderHtml } from "./debugger_header";
+
 /** The CPU and timing values the Registers section shows. */
 export interface GbRegs {
     af: number; bc: number; de: number; hl: number; sp: number; pc: number;
@@ -264,6 +266,7 @@ export function buildGbDebuggerPanelHtml(
 ): string {
     const registers = gbRegisterLines(snap.regs).map((line) => `<span>${esc(line)}</span>`).join("\n");
     return (
+        debuggerHeaderHtml() +
         buttonsHtml(ppuViewer !== null) +
         `<div class="gb-dbg-below">` +
         breakpointsHtml(snap, ui) +

@@ -317,6 +317,7 @@ test.describe("Phase 3 extended UX", () => {
         await waitForPausedState(page);
         const debuggerRow = panel.locator(".help-shortcut").filter({ hasText: "Debugger" });
         await expect(debuggerRow.locator("kbd")).toHaveText(["F5"]);
+        await expect(debuggerRow).toContainText("Debugger: open, pause, continue");
         await expect(panel.locator("#help-chips button")).toHaveText(["NES · Player 1", "Player 2", "GB", "GBA", "SNES"]);
         await expect(panel.locator("#help-chips button").first()).toHaveAttribute("aria-pressed", "true");
         await expect(panel.locator("#help-gamepad-note")).toHaveText("Plug in a gamepad and press any button to use it instead.");
@@ -350,7 +351,7 @@ test.describe("Phase 3 extended UX", () => {
         await expect(panel).toBeHidden();
     });
 
-    test("Given emulator is running, when debugger is toggled with shortcut, then panel visibility changes without browser errors", async ({ page }) => {
+    test("Given an NES game running, when F5 is pressed, then the panel opens stopped, and F5 then continues and pauses with the panel left open", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
 
         await startFromBundledRom(page);
@@ -362,15 +363,50 @@ test.describe("Phase 3 extended UX", () => {
         await page.keyboard.press("F5");
 
         await expect(debuggerPanel).toBeVisible();
-        await expect(debuggerPanel.locator("#dbg-continue")).toBeVisible();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Continue (F5)");
 
         await page.keyboard.press("F5");
 
-        await expect(debuggerPanel).toBeHidden();
+        await expect(debuggerPanel).toBeVisible();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Pause (F5)");
+        await expect(debuggerPanel.locator("#dbg-step-over")).toBeDisabled();
+        await expect(debuggerPanel.locator(".dbg-run-line")).toHaveText("Running. Pause (F5) stops it where it is.");
+        await expect(debuggerPanel.locator(".debugger-body")).toHaveCSS("opacity", "0.5");
         await waitForRunningState(page);
+
+        await page.keyboard.press("F5");
+        await expect(debuggerPanel).toBeVisible();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Continue (F5)");
+        await expect(debuggerPanel.locator(".dbg-run-line")).toHaveCount(0);
+        await expect(debuggerPanel.locator(".debugger-body")).toHaveCSS("opacity", "1");
+
+        // The button pauses and continues too, and keeps focus as the NES panel is drawn again.
+        const button = debuggerPanel.locator("#dbg-continue");
+        await button.focus();
+        await button.press("Enter");
+        await expect(button).toHaveText("Pause (F5)");
+        await expect(button).toBeFocused();
+        await button.press("Enter");
+        await expect(button).toHaveText("Continue (F5)");
+        await expect(button).toBeFocused();
 
         expect(consoleErrors).toHaveLength(0);
         expect(pageErrors).toHaveLength(0);
+    });
+
+    test("Given an NES game running under the open panel, when Run to next frame is pressed, then it stops there and the CPU Trace goes on recording", async ({ page }) => {
+        await startFromBundledRom(page);
+        await page.keyboard.press("F5");
+        const debuggerPanel = page.locator(DEBUGGER_PANEL_SELECTOR);
+        await debuggerPanel.locator("#dbg-continue").click();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Pause (F5)");
+
+        await debuggerPanel.locator("#dbg-run-next-frame").click();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Continue (F5)");
+        const traced = debuggerPanel.locator(".debugger-trace-row");
+        await expect(traced.first()).toBeVisible();
+        await debuggerPanel.locator("#dbg-step-into").click();
+        await expect(traced.first()).toBeVisible();
     });
 
     for (const { width, gamepad } of [

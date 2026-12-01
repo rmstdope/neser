@@ -45,6 +45,13 @@ function texts(root: HTMLElement, selector: string): string[] {
 }
 
 describe("the GBA debugger panel's buttons", () => {
+    it("sit under the header row and its ×", () => {
+        const root = render(snapshot());
+        expect(root.firstElementChild!.className).toBe("dbg-header");
+        expect(root.querySelector(".dbg-header + .debugger-controls")).not.toBeNull();
+        expect(root.querySelectorAll("#dbg-close")).toHaveLength(1);
+    });
+
     it("has the two rows of the NES panel with the GBA run-to buttons", () => {
         const root = render(snapshot());
         expect(texts(root, ".debugger-controls-upper button")).toEqual([
@@ -122,11 +129,11 @@ describe("the Breakpoints row", () => {
 });
 
 describe("stopped at a breakpoint", () => {
-    it("reads Paused at breakpoint at the very top, above the buttons", () => {
+    it("reads Paused at breakpoint under the header, above the buttons", () => {
         const root = render(snapshot({ hit: "PC 08000124" }));
-        const first = root.firstElementChild as HTMLElement;
-        expect(first.classList.contains("gba-dbg-hit")).toBe(true);
-        expect(first.textContent).toBe("Paused at breakpoint: PC 08000124");
+        const line = root.querySelector(".dbg-header + .gba-dbg-hit") as HTMLElement;
+        expect(line.textContent).toBe("Paused at breakpoint: PC 08000124");
+        expect(line.nextElementSibling!.className).toBe("debugger-controls");
     });
 
     it("shows no such line otherwise", () => {
@@ -292,9 +299,9 @@ describe("the PPU viewer in the panel", () => {
         expect(below.querySelector(".debugger-controls")).toBeNull();
     });
 
-    it("leaves the breakpoint line at the top of the panel", () => {
+    it("leaves the breakpoint line above the buttons, outside the viewer", () => {
         const root = open("PC 08000124");
-        expect(root.firstElementChild!.classList.contains("gba-dbg-hit")).toBe(true);
+        expect(root.querySelector(".dbg-header + .gba-dbg-hit")).not.toBeNull();
         expect(root.querySelector(".gba-dbg-below .gba-dbg-hit")).toBeNull();
     });
 

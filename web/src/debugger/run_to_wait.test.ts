@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RUN_TO_CARD_DELAY_MS, RunToWait, runToWaitWords, type RunToEvent } from "./run_to_wait";
 
-const LAST_LINE = "Continue (F5) lets it run freely.";
+const LAST_LINE = "Pause (F5) stops it where it is.";
 
 describe("runToWaitWords", () => {
     it("says what each Run to waits for, in the agreed words", () => {
@@ -138,5 +138,33 @@ describe("RunToWait", () => {
         wait.start("hblank");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
         expect(panel.querySelector(".gba-dbg-below .dbg-wait-card")).not.toBeNull();
+    });
+
+    it("puts the running state on the panel when the page says the game runs, even on the NES panel with no below", () => {
+        let running = true;
+        const nes = document.createElement("div");
+        nes.innerHTML =
+            `<div class="debugger-controls"><button id="dbg-continue">Continue (F5)</button></div>` +
+            `<div class="debugger-body">Code</div>`;
+        const nesWait = new RunToWait(nes, () => false, () => running);
+        nesWait.decorate();
+        expect(nes.querySelector("#dbg-continue")!.textContent).toBe("Pause (F5)");
+        expect(nes.classList.contains("dbg-running")).toBe(true);
+        expect(nes.querySelector(".dbg-run-line")).not.toBeNull();
+        running = false;
+        nesWait.decorate();
+        expect(nes.querySelector("#dbg-continue")!.textContent).toBe("Continue (F5)");
+        expect(nes.querySelector(".dbg-run-line")).toBeNull();
+    });
+
+    it("shows no running line while its own Run to is on its way", () => {
+        const runningWait = new RunToWait(panel, () => false, () => true);
+        runningWait.start("timer");
+        expect(panel.querySelector(".dbg-run-line")).toBeNull();
+        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
+        expect(panel.querySelector(".dbg-run-line")).toBeNull();
+        expect(card()).not.toBeNull();
+        runningWait.end();
+        expect(panel.querySelector(".dbg-run-line")).not.toBeNull();
     });
 });

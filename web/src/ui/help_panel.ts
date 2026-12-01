@@ -17,7 +17,7 @@ export const HELP_SHORTCUTS: readonly { keys: string[]; action: string }[] = [
     { keys: ["F4"], action: "Next filter" },
     { keys: ["F8"], action: "Next palette / colours" },
     { keys: ["Ctrl", "F"], action: "Fullscreen" },
-    { keys: ["F5"], action: "Debugger" },
+    { keys: ["F5"], action: "Debugger: open, pause, continue" },
     { keys: ["F10", "F11"], action: "Step over / into" },
 ];
 

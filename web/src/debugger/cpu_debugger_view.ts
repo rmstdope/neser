@@ -1,14 +1,16 @@
 // The browser's CPU debugger panel at work, for every console that has it (the GBA's, nr-f5at.3,
 // and the SNES's, nr-hhfy.3): draws it from the core's snapshot, wires its buttons and boxes to
 // the core, and keeps the game's breakpoints and watches in this browser. A console's view adds
-// its own markup and controls through the hooks. The page decides when the panel shows; Continue
-// is handed back to it, since closing the panel and running the game on is the page's.
+// its own markup and controls through the hooks. The page decides when the panel shows;
+// Continue/Pause is handed back to it, since whether the game runs or stops is the page's (nr-fqll).
 
 import { writeDebugText, writeFoldOpen, readDebugText, type CpuPanelUi } from "./cpu_debugger_panel";
 import type { RunToEvent, RunToWait } from "./run_to_wait";
 
 /** What every console's panel asks of its core (`WasmGba`, `WasmSnes`). */
 export type CpuDebuggerCore = {
+    is_debugger_open(): boolean;
+    debugger_open(): void;
     debugger_snapshot_json(): string;
     debugger_step_into(): void;
     debugger_step_over(): void;
@@ -167,12 +169,20 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         this.runToWait?.decorate();
     }
 
-    /** A run-to button pressed: its card, if it gets one, shows after its own half second. */
+    /**
+     * A run-to button pressed: its card, if it gets one, shows after its own half second. Pressed
+     * while the game runs, the game is held first, since the core runs to an event only from a stop
+     * (nr-fqll); it then runs on from wherever it was, and the panel is not drawn again: it keeps
+     * showing the last stop until the next one.
+     */
     private runTo(index: number): void {
+        const held = this.core.is_debugger_open();
+        if (!held) this.core.debugger_open();
         this.core.debugger_run_to(index);
         const event = this.runToEvents[index] ?? null;
         if (event === null) this.runToWait?.end();
         else this.runToWait?.start(event);
+        if (held) this.render();
     }
 
     private focusedSelector(): string | null {
@@ -234,7 +244,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
             this.runToWait?.end();
             this.core.debugger_step_into();
         });
-        click("[data-gdbg-run]", (el) => this.runTo(index(el, "data-gdbg-run")));
+        on("[data-gdbg-run]", "click", (el) => this.runTo(index(el, "data-gdbg-run")));
 
         // Breakpoints
         click("#gdbg-bp-toggle", () => {

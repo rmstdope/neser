@@ -2,8 +2,9 @@
 //! debugger is still waiting for, over the dimmed stop it was pressed at.
 //!
 //! The words and the timing are here, once for the desktop debuggers of the Game Boy, the
-//! Game Boy Advance and the Super Nintendo; the web's twin is `web/src/debugger/run_to_wait.ts`, and both are pinned to the
-//! bead's agreed words by their tests.
+//! Game Boy Advance and the Super Nintendo. The web's twin is `web/src/debugger/run_to_wait.ts`;
+//! its last line differs, since the browser's Continue became Pause there (nr-fqll). Each side's
+//! tests pin its own agreed words.
 
 use std::time::{Duration, Instant};
 

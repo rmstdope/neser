@@ -16,7 +16,11 @@ class FakeCore implements SnesDebuggerCore {
     watches: { address: string; size: number; value: string }[] = [];
     noGame = false;
     restored = "";
+    /** Whether the debugger holds the game; false stands for a game running under the panel. */
+    held = true;
 
+    is_debugger_open(): boolean { return this.held; }
+    debugger_open() { this.held = true; this.calls.push("open"); }
     debugger_snapshot_json(): string {
         if (this.noGame) return "null";
         const snap: SnesDebuggerSnapshot = {
@@ -135,6 +139,24 @@ describe("the SNES debugger panel at work", () => {
         click("#gdbg-step-over");
         click("[data-gdbg-run='4']");
         expect(core.calls).toEqual(["step_into", "step_over", "run_to 4"]);
+    });
+
+    it("holds a running game before a run-to, and keeps showing the last stop (nr-fqll)", () => {
+        view().render();
+        const shown = panel.querySelector("#gdbg-continue");
+        core.held = false;
+        click("[data-gdbg-run='4']");
+        expect(core.calls).toEqual(["open", "run_to 4"]);
+        // The same elements: the panel was not drawn again with values from the middle of the run.
+        expect(panel.querySelector("#gdbg-continue")).toBe(shown);
+    });
+
+    it("draws the panel again after a run-to pressed at a stop", () => {
+        view().render();
+        const shown = panel.querySelector("#gdbg-continue");
+        click("[data-gdbg-run='0']");
+        expect(core.calls).toEqual(["run_to 0"]);
+        expect(panel.querySelector("#gdbg-continue")).not.toBe(shown);
     });
 
     it("keeps the game's breakpoints under the SNES key, and brings them back", () => {

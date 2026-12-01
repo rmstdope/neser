@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { collectBrowserErrors } from "../helpers/browser-errors.helpers";
 import {
     closeSettings,
     loadRomFromFileInput,
@@ -118,8 +119,8 @@ test.describe("Settings panel, firmware and debugger", () => {
         const dock = (await panel.boundingBox())!;
         expect(dock.x).toBeGreaterThanOrEqual(picture.x + picture.width);
 
-        await page.locator("#screen").focus();
-        await page.keyboard.press("F5");
+        // F5 never closes the panel (nr-fqll): the bug button does.
+        await bug.click();
         await expect(panel).toBeHidden();
         await expect(bug).toHaveAttribute("aria-pressed", "false");
 
@@ -229,8 +230,7 @@ test.describe("Settings panel, firmware and debugger", () => {
         await expect(page.locator("#debugger-panel")).toBeVisible();
         expect((await page.locator("#screen").boundingBox())!.width).toBeLessThan(full * 0.7);
 
-        await page.locator("#screen").focus();
-        await page.keyboard.press("F5");
+        await page.locator("#dbg-close").click();
         await expect(page.locator("#debugger-panel")).toBeHidden();
         expect((await page.locator("#screen").boundingBox())!.width).toBe(full);
     });
@@ -255,10 +255,77 @@ test.describe("Settings panel, firmware and debugger", () => {
         await openDebuggerIn(page, 850, 720);
         const plus = page.locator("#screen-plus");
         await expect(plus).toBeDisabled();
-        await page.locator("#screen").focus();
-        await page.keyboard.press("F5");
+        await page.locator("#dbg-close").click();
         await expect(page.locator("#debugger-panel")).toBeHidden();
         await expect(plus).toBeEnabled();
+    });
+
+    test("Given the bug button switched off, when the panel's × is clicked, then the panel closes, the game runs on and the picture has focus", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openDebuggerIn(page, 1280, 800);
+        await expect(page.locator("#debugger-open")).toBeHidden();
+        await expect(page.locator(".dbg-header-title")).toHaveText("Debugger");
+        const close = page.getByRole("button", { name: "Close debugger" });
+        await expect(close).toHaveAttribute("title", "Close debugger");
+
+        // Closing from a stop lets the game run on.
+        await close.click();
+        await expect(page.locator("#debugger-panel")).toBeHidden();
+        await expect(page.locator("#screen")).toBeFocused();
+        await waitForRunningState(page);
+
+        // And from a game running under the open panel, where F5 opens it again, stopped.
+        await page.keyboard.press("F5");
+        await expect(page.locator("#dbg-continue")).toHaveText("Continue (F5)");
+        await page.keyboard.press("F5");
+        await expect(page.locator("#dbg-continue")).toHaveText("Pause (F5)");
+        await expect(page.locator(".dbg-header")).toHaveCSS("opacity", "1");
+        await close.click();
+        await expect(page.locator("#debugger-panel")).toBeHidden();
+        await expect(page.locator("#screen")).toBeFocused();
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
+
+    for (const key of ["Enter", "Space"]) {
+        test(`Given a game running under the open panel, when ${key} presses the focused ×, then the panel closes and the game is not paused`, async ({ page }) => {
+            await openApp(page);
+            await openSettings(page, "Developer");
+            await page.getByLabel("Show debugger button").check();
+            await closeSettings(page);
+            await loadRomFromFileInput(page);
+            await waitForRunningState(page);
+            await page.locator("#screen").focus();
+            await page.keyboard.press("F5");
+            await page.keyboard.press("F5");
+            await expect(page.locator("#dbg-continue")).toHaveText("Pause (F5)");
+
+            // Tab from the × goes on to the buttons under it, and back.
+            const close = page.locator("#dbg-close");
+            await close.focus();
+            await page.keyboard.press("Tab");
+            await expect(page.locator("#dbg-continue")).toBeFocused();
+            await page.keyboard.press("Shift+Tab");
+            await expect(close).toBeFocused();
+
+            await page.keyboard.press(key);
+            await expect(page.locator("#debugger-panel")).toBeHidden();
+            await expect(page.locator("#debugger-open")).toBeFocused();
+            await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "false");
+            await waitForRunningState(page);
+        });
+    }
+
+    test("Given the narrowest window, when the debugger opens, then the header stays one line with the × at its right end", async ({ page }) => {
+        await openDebuggerIn(page, 380, 720);
+        const header = (await page.locator(".dbg-header").boundingBox())!;
+        const title = (await page.locator(".dbg-header-title").boundingBox())!;
+        const close = (await page.locator("#dbg-close").boundingBox())!;
+        expect(header.height).toBeLessThan(close.height * 1.5);
+        expect(title.x).toBeLessThan(close.x);
+        expect(header.x + header.width - (close.x + close.width)).toBeLessThan(2);
+        // It sits above the Continue / Step / Run to buttons.
+        expect((await page.locator("#dbg-continue").boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height);
     });
 
     test("Given the open panel over a running game, when the backdrop is clicked, then it closes and the game carries on", async ({ page }) => {

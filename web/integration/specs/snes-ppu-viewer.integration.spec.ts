@@ -136,9 +136,17 @@ test.describe("The PPU viewer with an SNES game", () => {
         await expect(panel.locator("#gppu-tab-sprites")).toHaveAttribute("aria-selected", "true");
         await expect(viewer(panel).locator(".gppu-sprite.gppu-picked")).toHaveAttribute("data-sprite", "5");
 
-        // Continue closes the panel and the viewer with it; F5 brings both back as they were.
+        // Continue and F5 leave the panel and the viewer open (nr-fqll).
         await panel.locator("#gdbg-continue").click();
-        await expect(panel.locator("#gdbg-continue")).toBeHidden();
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Pause (F5)");
+        await expect(viewer(panel)).toBeVisible();
+        await page.keyboard.press("F5");
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Continue (F5)");
+        await expect(viewer(panel)).toBeVisible();
+
+        // The × closes the panel and the viewer with it; F5 brings both back as they were.
+        await panel.locator("#dbg-close").click();
+        await expect(panel).toBeHidden();
         await pressF5(page);
         await expect(toggle).toHaveAttribute("aria-pressed", "true");
         await expect(viewer(panel).locator(".gppu-sprite.gppu-picked")).toHaveAttribute("data-sprite", "5");

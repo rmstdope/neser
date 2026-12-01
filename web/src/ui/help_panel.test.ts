@@ -95,7 +95,7 @@ describe("renderHelpShortcuts", () => {
             ["F4", "Next filter"],
             ["F8", "Next palette / colours"],
             ["Ctrl F", "Fullscreen"],
-            ["F5", "Debugger"],
+            ["F5", "Debugger: open, pause, continue"],
             ["F10 F11", "Step over / into"],
         ]);
         expect(HELP_SHORTCUTS).toHaveLength(9);

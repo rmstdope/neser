@@ -135,6 +135,8 @@ import { GbaDebuggerView } from "./debugger/gba_debugger_view";
 import { SnesDebuggerView } from "./debugger/snes_debugger_view";
 import { letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
 import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
+import { debuggerF5Action } from "./debugger/debugger_run";
+import { DEBUGGER_CLOSE_ID, debuggerHeaderHtml, isPressOfDebuggerClose } from "./debugger/debugger_header";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
 import { newSnesPpuViewerUi } from "./debugger/snes_ppu_viewer";
 import { buildOamHtml } from "./debugger/debugger_oam";
@@ -236,10 +238,11 @@ if (!screenWrap) {
 }
 const debuggerPanel = document.getElementById("debugger-panel");
 /**
- * A Game Boy or GBA run-to still on its way (nr-8q1n): after half a second its card sits over the
- * dimmed stop the panel still shows. A stop, Continue, a step or leaving the game ends it.
+ * A Game Boy, GBA or SNES run-to still on its way (nr-8q1n): after half a second its card sits over the
+ * dimmed stop the panel still shows. A stop, Pause, a step or leaving the game ends it. Every
+ * decorate also puts on the running state (nr-fqll) while the panel shows a game running.
  */
-const runToWait = debuggerPanel ? new RunToWait(debuggerPanel, () => paused) : null;
+const runToWait = debuggerPanel ? new RunToWait(debuggerPanel, () => paused, () => debuggerShowsRunning()) : null;
 
 // Use WebGL for rendering with filter support
 const gl = canvas.getContext("webgl", SCREEN_CONTEXT_ATTRIBUTES)!;
@@ -2485,8 +2488,19 @@ function syncPpuViewerScrollState() {
     });
 }
 
-/** Redraws the docked panel; `opening` when it was hidden until now, so the hexdump rows start at the left. */
+/**
+ * Redraws the docked panel; `opening` when it was hidden until now, so the hexdump rows start at the
+ * left. The NES and Game Boy panels are drawn afresh, so focus on the Continue/Pause button or the ×
+ * is given back after (the GBA and SNES view keeps its own focus).
+ */
 function updateDebuggerPanel(opening = false) {
+    const focused = document.activeElement?.id;
+    const kept = focused === "dbg-continue" || focused === DEBUGGER_CLOSE_ID ? focused : null;
+    drawDebuggerPanel(opening);
+    if (kept) document.getElementById(kept)?.focus();
+}
+
+function drawDebuggerPanel(opening: boolean) {
     const gb = gbCore();
     if (gb) {
         updateGbDebuggerPanel(gb);
@@ -2516,6 +2530,7 @@ function updateDebuggerPanel(opening = false) {
 
     const hexdumpScrollLeft = hexdumpScrollLeftToKeep(debuggerPanel, opening);
     debuggerPanel.innerHTML =
+        debuggerHeaderHtml() +
         `<div class="debugger-controls">` +
         `<div class="debugger-controls-upper">` +
         `<button class="dbg-btn" id="dbg-continue">Continue (F5)</button>` +
@@ -2558,6 +2573,7 @@ function updateDebuggerPanel(opening = false) {
     wireDebuggerButtons();
     renderPpuViewerCanvases();
     syncPpuViewerScrollState();
+    runToWait?.decorate();
 }
 
 function wireDebuggerButtons() {
@@ -2566,7 +2582,7 @@ function wireDebuggerButtons() {
     }
     wire("dbg-step-over", debuggerStepOver);
     wire("dbg-step-into", debuggerStepInto);
-    wire("dbg-continue", debuggerClose);
+    wire("dbg-continue", debuggerContinueOrPause);
     wire("dbg-run-next-frame", debuggerRunToNextFrame);
     wire("dbg-run-next-scanline", debuggerRunToNextScanline);
     wire("dbg-run-to-nmi", debuggerRunToNmi);
@@ -2668,14 +2684,16 @@ function showDebuggerPanel() {
     // far enough for its top to show, so F5 visibly does something.
     if (opening) window.scrollBy(0, scrollToShowDockedDebugger(debuggerPanel.getBoundingClientRect().top, window.innerHeight));
     updateDebuggerButton();
-    setStatus("Debugger paused");
+    // A panel control pressed while the game runs under the panel (the NES hexdump, its PPU viewer)
+    // redraws it without stopping the game, so the status still says it runs (nr-fqll).
+    if (debuggerHeld()) setStatus("Debugger paused");
 }
 
 function hideDebuggerPanel() {
     if (debuggerPanel) {
         debuggerPanel.classList.add("hidden");
     }
-    // Continue, F5, the bug button or leaving the game: nothing is waited for any more.
+    // The bug button or leaving the game: nothing is waited for any more.
     runToWait?.end();
     // A hidden panel shows no stop, so a breakpoint the game reaches again within the very next
     // frame (before a frame ever sees it running) still brings the panel back.
@@ -2701,9 +2719,31 @@ function debuggerPanelShown(): boolean {
     return debuggerPanel !== null && !debuggerPanel.classList.contains("hidden");
 }
 
-/** Whether the debugger holds the game, so its keys go to the panel and not to the game. */
+/** The running game's core, of whichever console, as far as pausing and continuing it goes. */
+function debuggedCore(): CpuPanelCore | WasmNes | WasmGb | null {
+    return cpuDebugger?.core ?? debuggerCore();
+}
+
+/** Whether the debugger has the game stopped. */
+function debuggerHeld(): boolean {
+    return !!debuggedCore()?.is_debugger_open();
+}
+
+/**
+ * Whether the panel shows a game the debugger is not holding: after Continue, or while a step over
+ * or Run to is on its way (nr-fqll). The panel then reads Pause (F5) and greys its steps.
+ */
+function debuggerShowsRunning(): boolean {
+    return debuggerPanelShown() && !debuggerHeld();
+}
+
+/**
+ * Whether the debugger holds the game, so its keys go to the panel and not to the game: stopped, or
+ * a Game Boy, GBA or SNES Run to on its way with the panel open. Running freely after Continue, the game
+ * has its keys.
+ */
 function debuggerHoldsGame(): boolean {
-    return !!debuggerCore()?.is_debugger_open() || ((!!gbCore() || !!cpuDebugger) && debuggerPanelShown());
+    return debuggerHeld() || ((!!gbCore() || !!cpuDebugger) && debuggerPanelShown() && !!runToWait?.waiting);
 }
 
 /**
@@ -2724,11 +2764,11 @@ function attachCpuDebugger(romName: string) {
     const storage = browserStorage();
     if (emulator.kind === "gba") {
         const gba = emulator.inst;
-        const view = new GbaDebuggerView(debuggerPanel, gba, romName, storage, debuggerClose, gbaPpuViewerUi, runToWait);
+        const view = new GbaDebuggerView(debuggerPanel, gba, romName, storage, debuggerContinueOrPause, gbaPpuViewerUi, runToWait);
         cpuDebugger = { view, core: gba };
     } else if (emulator.kind === "snes") {
         const snes = emulator.inst;
-        cpuDebugger = { view: new SnesDebuggerView(debuggerPanel, snes, romName, storage, debuggerClose, runToWait, snesPpuViewerUi), core: snes };
+        cpuDebugger = { view: new SnesDebuggerView(debuggerPanel, snes, romName, storage, debuggerContinueOrPause, runToWait, snesPpuViewerUi), core: snes };
     }
     if (!playing()) cpuDebugger?.view.restore();
 }
@@ -2754,7 +2794,7 @@ function debuggerOpen() {
     showDebuggerPanel();
 }
 
-/** Continue, F5 or the bug button: the panel closes and the game runs on. */
+/** The bug button on an open panel: the panel closes and the game runs on. */
 function debuggerClose() {
     const core = debuggerCore();
     if (cpuDebugger) {
@@ -2770,12 +2810,79 @@ function debuggerClose() {
     }
 }
 
+/**
+ * Continue (nr-fqll): the game runs on and the panel stays open, showing the last stop dimmed. It
+ * is not drawn again: nothing refreshes until the next stop.
+ */
+function debuggerContinue() {
+    const core = debuggedCore();
+    if (!core) return;
+    core.debugger_continue();
+    // The next stop, even within the very next frame, draws the panel again.
+    gbDebuggerDrawnStopped = false;
+    runToWait?.decorate();
+    if (paused) {
+        setStatus("Paused");
+    } else {
+        resumeFrameLoop();
+    }
+}
+
+/**
+ * Pause (nr-fqll): the game stops where it is, dropping any Run to or step over on its way, and the
+ * panel shows that stop at full brightness.
+ */
+function debuggerPause() {
+    const core = debuggedCore();
+    if (!core) return;
+    runToWait?.end();
+    core.debugger_open();
+    showDebuggerPanel();
+}
+
+/** The Continue/Pause button, and F5 with the panel open: never closes the panel. */
+function debuggerContinueOrPause() {
+    if (!running || !debuggedCore()) return;
+    switch (debuggerF5Action(debuggerPanelShown(), debuggerHeld())) {
+        case "open":
+            debuggerOpen();
+            break;
+        case "continue":
+            debuggerContinue();
+            break;
+        case "pause":
+            debuggerPause();
+            break;
+    }
+}
+
+/** F5: opens a closed panel, stopped; on an open one, pauses or continues. */
 function debuggerToggle() {
     if (refusedWhilePlaying()) return;
-    if (!running || !(debuggerCore() || cpuDebugger)) return;
-    // A Game Boy, GBA or SNES panel left open over a step over or run-to still on its way closes too, and
-    // the game runs on freely: Continue drops the stop it was heading for.
-    if (debuggerHoldsGame() || debuggerPanelShown()) {
+    debuggerContinueOrPause();
+}
+
+/**
+ * The panel's own ×: closes it as the bug button does, and moves focus to the bug button, or to the
+ * picture where the top bar has none, so the game's keys work at once.
+ */
+function debuggerCloseButton() {
+    debuggerClose();
+    const bug = document.getElementById("debugger-open");
+    if (bug && !bug.classList.contains("hidden")) bug.focus();
+    else canvas.focus();
+}
+
+// One listener on the panel, whose contents every redraw replaces.
+debuggerPanel?.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest(`#${DEBUGGER_CLOSE_ID}`)) debuggerCloseButton();
+});
+
+/** The bug button: opens a closed panel, stopped, and closes an open one (the game runs on). */
+function debuggerBugButton() {
+    if (refusedWhilePlaying()) return;
+    if (!running || !debuggedCore()) return;
+    if (debuggerPanelShown()) {
         debuggerClose();
     } else {
         debuggerOpen();
@@ -2786,7 +2893,6 @@ function debuggerToggle() {
 function cpuDebuggerStep(step: (core: CpuPanelCore) => void): boolean {
     if (!cpuDebugger) return false;
     const { core, view } = cpuDebugger;
-    // Mid step over or run-to the panel is up and the game runs: the step takes over from it.
     if (!core.is_debugger_open() && !debuggerPanelShown()) {
         core.debugger_open();
         view.opened();
@@ -2800,13 +2906,13 @@ function cpuDebuggerStep(step: (core: CpuPanelCore) => void): boolean {
 function debuggerStepOver() {
     // A game shared by playing together is never held by one side's debugger, as F5 is refused.
     if (refusedWhilePlaying()) return;
-    if (!running) return;
+    // Running under the open panel, the steps are greyed and F10 and F11 wait with them (nr-fqll).
+    if (!running || debuggerShowsRunning()) return;
     if (cpuDebuggerStep((core) => core.debugger_step_over())) return;
     const core = debuggerCore();
     if (!core) return;
-    // A Game Boy game steps only while the panel shows: held, or on a step over or run-to's way,
-    // which the step takes over from.
-    if (core instanceof WasmGb && !core.is_debugger_open() && !debuggerPanelShown()) return;
+    // A Game Boy game steps only while the debugger holds it.
+    if (core instanceof WasmGb && !core.is_debugger_open()) return;
     runToWait?.end();
     core.debugger_step_over();
     showDebuggerPanel();
@@ -2814,11 +2920,11 @@ function debuggerStepOver() {
 
 function debuggerStepInto() {
     if (refusedWhilePlaying()) return;
-    if (!running) return;
+    if (!running || debuggerShowsRunning()) return;
     if (cpuDebuggerStep((core) => core.debugger_step_into())) return;
     const core = debuggerCore();
     if (!core) return;
-    if (core instanceof WasmGb && !core.is_debugger_open() && !debuggerPanelShown()) return;
+    if (core instanceof WasmGb && !core.is_debugger_open()) return;
     runToWait?.end();
     core.debugger_step_into();
     showDebuggerPanel();
@@ -2841,29 +2947,31 @@ function cyclePaletteAction() {
     updatePaletteButton();
 }
 
-function debuggerRunToNextFrame() {
-    const core = debuggerCore();
-    if (!core || !running) return;
-    core.debugger_run_to_next_frame();
+/**
+ * An NES Run to button. Pressed while the game runs under the panel, the game is held first: only
+ * opening the debugger turns the core's CPU Trace on (nr-fqll).
+ */
+function nesRunTo(run: (core: WasmNes) => void) {
+    if (!nes || !running) return;
+    if (!nes.is_debugger_open()) nes.debugger_open();
+    run(nes);
     showDebuggerPanel();
+}
+
+function debuggerRunToNextFrame() {
+    nesRunTo((core) => core.debugger_run_to_next_frame());
 }
 
 function debuggerRunToNextScanline() {
-    if (!nes || !running) return;
-    nes.debugger_run_to_next_scanline();
-    showDebuggerPanel();
+    nesRunTo((core) => core.debugger_run_to_next_scanline());
 }
 
 function debuggerRunToNmi() {
-    if (!nes || !running) return;
-    nes.debugger_run_to_nmi();
-    showDebuggerPanel();
+    nesRunTo((core) => core.debugger_run_to_nmi());
 }
 
 function debuggerRunToIrq() {
-    if (!nes || !running) return;
-    nes.debugger_run_to_irq();
-    showDebuggerPanel();
+    nesRunTo((core) => core.debugger_run_to_irq());
 }
 
 function debuggerTogglePpuViewer() {
@@ -3076,9 +3184,12 @@ function wireGbDebuggerPanel(gb: WasmGb) {
         if (gb.is_debugger_open()) handler();
     };
     const redraw = () => updateGbDebuggerPanel(gb);
-    // Pressed while a step over or run-to is on its way, a run-to takes over from it.
+    // Pressed while a step over or run-to is on its way, a run-to takes over from it. Pressed while
+    // the game runs freely, the game is held first, since the core runs to an event only from a
+    // stop (nr-fqll); it then runs on from wherever it was.
     const runTo = (event: RunToEvent, start: () => void) => () => {
         if (!running) return;
+        if (!gb.is_debugger_open()) gb.debugger_open();
         start();
         if (gb.is_debugger_open()) return;
         runToWait?.start(event);
@@ -3086,7 +3197,7 @@ function wireGbDebuggerPanel(gb: WasmGb) {
         if (!paused) resumeFrameLoop();
     };
 
-    onClick("dbg-continue", debuggerClose);
+    onClick("dbg-continue", debuggerContinueOrPause);
     onClick("dbg-step-over", debuggerStepOver);
     onClick("dbg-step-into", debuggerStepInto);
     onClick("dbg-toggle-ppu-viewer", () => {
@@ -3736,7 +3847,7 @@ debuggerButtonSwitch.addEventListener("change", () => {
     writeDebuggerButton(browserStorage(), debuggerButtonSwitch.checked);
     updateDebuggerButton();
 });
-document.getElementById("debugger-open")!.addEventListener("click", () => debuggerToggle());
+document.getElementById("debugger-open")!.addEventListener("click", () => debuggerBugButton());
 
 /** The bug button shows while switched on and an NES or Game Boy game runs, pressed while the panel is open. */
 function updateDebuggerButton() {
@@ -4597,7 +4708,7 @@ function applySuperScopeKey(snesInst: WasmSnes, action: "turbo" | "pause", press
 }
 
 async function handleKeyDown(event: KeyboardEvent) {
-    if (isEditableKeyboardTarget(event.target) || belongsToOpenDialog(event.target)) {
+    if (isEditableKeyboardTarget(event.target) || belongsToOpenDialog(event.target) || isPressOfDebuggerClose(event)) {
         return;
     }
     // The count before playing together cannot be skipped or interrupted, and adds no shortcut.
@@ -5232,11 +5343,12 @@ async function hardResetAction() {
 }
 
 /**
- * A SNES panel up over a reset: its core holds the restarted game (nr-famo), so nothing is waited
- * for any more and the panel is drawn again.
+ * A SNES panel up over a reset: a core that was stopped, or on its way to a stop, holds the
+ * restarted game (nr-famo), so nothing is waited for any more and the panel is drawn again. A game
+ * running freely under the panel runs on, and the panel keeps its last stop (nr-fqll).
  */
 function showSnesDebuggerAfterReset() {
-    if (emulator?.kind !== "snes" || !debuggerPanelShown()) return;
+    if (emulator?.kind !== "snes" || !debuggerPanelShown() || !debuggerHeld()) return;
     runToWait?.end();
     updateDebuggerPanel();
 }

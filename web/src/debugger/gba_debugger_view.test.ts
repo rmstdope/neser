@@ -32,6 +32,10 @@ class FakeCore implements GbaDebuggerCore {
         };
         return JSON.stringify(snap);
     }
+    /** Whether the debugger holds the game; false stands for a game running under the panel. */
+    held = true;
+    is_debugger_open(): boolean { return this.held; }
+    debugger_open() { this.held = true; this.calls.push("open"); }
     debugger_step_into() { this.calls.push("step_into"); }
     debugger_step_over() { this.calls.push("step_over"); }
     debugger_run_to(button: number) { this.calls.push(`run_to ${button}`); }
@@ -182,6 +186,12 @@ describe("the GBA debugger view", () => {
         click("#gdbg-step-into");
         click("[data-gdbg-run='3']");
         expect(core.calls).toEqual(["step_over", "step_into", "run_to 3"]);
+    });
+
+    it("holds a running game before a run-to, so it runs on from wherever it is (nr-fqll)", () => {
+        core.held = false;
+        click("[data-gdbg-run='0']");
+        expect(core.calls).toEqual(["open", "run_to 0"]);
     });
 
     it("opens and folds the Breakpoints row and remembers it for every game", () => {
