@@ -1,0 +1,197 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>With many breakpoints, how far does the list grow? · Adding and switching breakpoints while the PPU Viewer is open</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.pn{max-width:600px;margin:0 auto;background:#090f19;border:1px solid rgba(127,176,227,.35);border-radius:14px;padding:8px 10px;color:#b9dcff;font:12px/1.45 "JetBrains Mono",ui-monospace,Menlo,monospace;display:flex;flex-direction:column;height:540px;box-sizing:border-box;position:relative}
+.pn .hit{color:#ffd27a;margin-bottom:4px}
+.pn .row{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
+.pn .b{border:1px solid rgba(127,176,227,.45);border-radius:5px;padding:2px 7px;background:#142236;color:#d6ebff;white-space:nowrap}
+.pn .b.on{background:#2a5a8c;color:#fff}
+.pn .sp{flex:1}
+.pn .fold{color:#e6f2ff;border-bottom:1px solid rgba(127,176,227,.25);padding-bottom:4px;margin-bottom:6px}
+.pn .bp{display:flex;align-items:center;gap:6px;padding:1px 0}
+.pn .bp .l{flex:1}
+.pn .x{border:1px solid rgba(127,176,227,.45);border-radius:4px;padding:0 5px;background:#142236}
+.pn .add{display:flex;gap:4px;margin-top:4px}
+.pn .add span{border:1px solid rgba(127,176,227,.45);border-radius:4px;padding:1px 6px;background:#0d1828}
+.pn .add .in{flex:1}
+.pn .viewer{flex:1;min-height:0;display:flex;flex-direction:column;background:#090f19}
+.pn .tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid rgba(127,176,227,.35)}
+.pn .t{padding:3px 10px;color:#a9c8ea}
+.pn .t.s{border:1px solid rgba(127,176,227,.35);border-bottom:none;border-radius:4px 4px 0 0;background:rgba(30,50,78,.9);color:#fff}
+.pn .ctl{margin:6px 0;display:flex;gap:6px;flex-wrap:wrap}
+.pn .pic{flex:1;min-height:40px;border:1px solid rgba(127,176,227,.25);background:
+ repeating-linear-gradient(90deg,transparent 0 15px,rgba(127,176,227,.12) 15px 16px),
+ repeating-linear-gradient(0deg,transparent 0 15px,rgba(127,176,227,.12) 15px 16px),
+ linear-gradient(135deg,#1d3b2a,#3a2a52 40%,#5a3a20 70%,#1b2f4a)}
+.pn .fold.rel{position:relative}
+.pn .drop{position:absolute;left:0;right:0;top:100%;margin-top:2px;background:#0e1a2a;border:1px solid rgba(127,176,227,.6);border-radius:6px;padding:6px 8px;box-shadow:0 8px 20px rgba(0,0,0,.6);z-index:2}
+.pn .anc{position:relative;display:inline-flex}
+.pn .pop{position:absolute;right:0;top:100%;margin-top:4px;width:min(300px,78vw);background:#0e1a2a;border:1px solid rgba(127,176,227,.6);border-radius:6px;padding:6px 8px;box-shadow:0 8px 20px rgba(0,0,0,.6);z-index:2}
+.cap{max-width:600px;margin:8px auto 0;color:#555;font:13px/1.4 system-ui,sans-serif}
+.pn .lst{display:flex;flex-direction:column}
+.pn .lst.cap6{max-height:118px;overflow-y:scroll;border:1px solid rgba(127,176,227,.25);border-radius:4px;padding:0 4px}
+.pn .empty{color:#7d8fa6}
+.pn .err{color:#ff8a8a}
+.pn .short .pic{flex:0 0 18px;min-height:0}
+.pn .gone .pic{display:none}
+.pn .gone .ctl{display:none}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Adding and switching breakpoints while the PPU Viewer is open</div>
+<h1 class="ux-heading">With many breakpoints, how far does the list grow?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Stops at six, then scrolls<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Stops at six only with the viewer up</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — Grows as far as it needs</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Stops at six, then scrolls<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Past six breakpoints you scroll the list to reach the rest. Applies with the viewer closed too, so the code column also keeps its room.</p>
+<p class="ux-why">Recommended: The pictures (and the code) always keep most of the panel; a short scrolling list is the usual way a list inside a tool panel behaves.</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+ <div class="hit">Paused at breakpoint: PC=008124</div>
+ <div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">PPU Viewer</span></div>
+ <div class="row"><span class="b">Run to next frame</span><span class="b">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to HBlank</span><span class="b">Run to IRQ</span></div>
+ <div class="fold">▾ Breakpoints (14)
+  <div class="lst cap6"><div class="bp"><input type="checkbox" checked><span class="l">PC 008124</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 2100</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00A3F0</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Frame 120</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 420B</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00C000</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Cycle 1234567</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">PC 01FF00</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Write 2118</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 008000</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 4300</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00E5D2</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Frame 600</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">PC 02A010</span><span class="x">X</span></div></div>
+  <div class="add"><span>PC ▾</span><span class="in">&nbsp;</span><span>Add</span></div>
+ </div>
+ <div class="viewer ">
+  <div class="tabs"><span class="t s">Tiles</span><span class="t">Backgrounds</span><span class="t">Sprites</span><span class="t">Palettes</span><span class="t">Screen</span></div>
+  <div class="ctl"><span>Format: 4 ▾</span><span>Palette: 0 ▾</span></div>
+  <div class="pic"></div>
+ </div>
+</div>
+<p class="cap">Fourteen breakpoints: about six show, the list scrolls on its own, and the viewer keeps the rest of the panel.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Stops at six only with the viewer up</h2>
+<p class="ux-cost">The list behaves two ways: capped while the viewer is open, growing freely when it&#39;s closed (as today).</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+ <div class="hit">Paused at breakpoint: PC=008124</div>
+ <div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">PPU Viewer</span></div>
+ <div class="row"><span class="b">Run to next frame</span><span class="b">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to HBlank</span><span class="b">Run to IRQ</span></div>
+ <div class="fold">▾ Breakpoints (14)
+  <div class="lst cap6"><div class="bp"><input type="checkbox" checked><span class="l">PC 008124</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 2100</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00A3F0</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Frame 120</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 420B</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00C000</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Cycle 1234567</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">PC 01FF00</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Write 2118</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 008000</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 4300</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00E5D2</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Frame 600</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">PC 02A010</span><span class="x">X</span></div></div>
+  <div class="add"><span>PC ▾</span><span class="in">&nbsp;</span><span>Add</span></div>
+ </div>
+ <div class="viewer ">
+  <div class="tabs"><span class="t s">Tiles</span><span class="t">Backgrounds</span><span class="t">Sprites</span><span class="t">Palettes</span><span class="t">Screen</span></div>
+  <div class="ctl"><span>Format: 4 ▾</span><span>Palette: 0 ▾</span></div>
+  <div class="pic"></div>
+ </div>
+</div>
+<p class="cap">Looks the same as A while the viewer is open. With the viewer closed the list grows as it does today and pushes the code and registers down.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — Grows as far as it needs</h2>
+<p class="ux-cost">With many breakpoints the pictures shrink to nothing; only the viewer&#39;s tabs are left.</p>
+</div>
+<div class="ux-draw">
+<div class="pn">
+ <div class="hit">Paused at breakpoint: PC=008124</div>
+ <div class="row"><span class="b">Continue (F5)</span><span class="b">Step over (F10)</span><span class="b">Step into (F11)</span><span class="sp"></span><span class="b on">PPU Viewer</span></div>
+ <div class="row"><span class="b">Run to next frame</span><span class="b">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to HBlank</span><span class="b">Run to IRQ</span></div>
+ <div class="fold">▾ Breakpoints (14)
+  <div class="lst "><div class="bp"><input type="checkbox" checked><span class="l">PC 008124</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 2100</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00A3F0</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Frame 120</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 420B</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00C000</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Cycle 1234567</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">PC 01FF00</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Write 2118</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 008000</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">Write 4300</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">PC 00E5D2</span><span class="x">X</span></div><div class="bp"><input type="checkbox" checked><span class="l">Frame 600</span><span class="x">X</span></div><div class="bp"><input type="checkbox"><span class="l">PC 02A010</span><span class="x">X</span></div></div>
+  <div class="add"><span>PC ▾</span><span class="in">&nbsp;</span><span>Add</span></div>
+ </div>
+ <div class="viewer gone">
+  <div class="tabs"><span class="t s">Tiles</span><span class="t">Backgrounds</span><span class="t">Sprites</span><span class="t">Palettes</span><span class="t">Screen</span></div>
+  <div class="ctl"><span>Format: 4 ▾</span><span>Palette: 0 ▾</span></div>
+  <div class="pic"></div>
+ </div>
+</div>
+<p class="cap">The list shows every breakpoint. Fourteen of them leave no room for the pictures — fold the row to get them back.</p>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
