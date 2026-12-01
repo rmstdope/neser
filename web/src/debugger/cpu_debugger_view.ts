@@ -61,6 +61,8 @@ export function setAsideForSharedGame(core: CpuPanelCore): void {
 export interface CpuPanelView {
     render(): void;
     opened(): void;
+    /** The panel closes; the next opening starts afresh where the console says so. */
+    closed(): void;
     restore(): void;
 }
 
@@ -105,7 +107,8 @@ const PPU_BODY = ".gppu-body";
 const KEYED = ["data-gdbg-watch-addr", "data-gdbg-watch-size", "data-gdbg-bp-enable"];
 
 export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements CpuPanelView {
-    readonly ui: Ui;
+    /** What the person opened or typed on the view drawn now (`uiFor`). */
+    ui: Ui;
     private readonly foldKey: string;
     private readonly debugKey: string;
     private readonly runToEvents: (RunToEvent | null)[];
@@ -144,6 +147,28 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
     /** The panel opens. */
     opened(): void {}
 
+    closed(): void {}
+
+    /** What was opened or typed on the view this snapshot draws, for a console with more than one. */
+    protected uiFor(_snap: Snap): Ui {
+        return this.ui;
+    }
+
+    /** Whether the PPU viewer lies over the view this snapshot draws. */
+    protected ppuViewerShown(_snap: Snap): boolean {
+        return this.ppuViewer?.ui.open ?? false;
+    }
+
+    /** `PPU Viewer` pressed. */
+    protected togglePpuViewer(): void {
+        if (this.ppuViewer) this.ppuViewer.ui.open = !this.ppuViewer.ui.open;
+    }
+
+    /** Stops a running game so that a run-to can be asked of it. */
+    protected holdForRunTo(): void {
+        this.core.debugger_open();
+    }
+
     /** Brings back the breakpoints and watches kept for this game. */
     restore(): void {
         const text = readDebugText(this.storage, this.debugKey);
@@ -159,7 +184,11 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         }
         if (snap === null) return;
         const focused = this.focusedSelector();
-        const viewer = this.ppuViewer?.ui.open ? this.ppuViewer.read() : null;
+        const ui = this.uiFor(snap);
+        // Whether the Breakpoints row is open is one setting, whichever view is drawn.
+        ui.breakpointsOpen = this.ui.breakpointsOpen;
+        this.ui = ui;
+        const viewer = this.ppuViewerShown(snap) ? (this.ppuViewer?.read() ?? null) : null;
         // The viewer keeps its scroll across the redraw.
         const scroll = this.panel.querySelector(PPU_BODY)?.scrollTop ?? 0;
         this.panel.innerHTML = this.html(snap, viewer?.html ?? null);
@@ -182,7 +211,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
      */
     private runTo(index: number): void {
         const held = this.core.is_debugger_open();
-        if (!held) this.core.debugger_open();
+        if (!held) this.holdForRunTo();
         this.core.debugger_run_to(index);
         const event = this.runToEvents[index] ?? null;
         if (event === null) this.runToWait?.end();
@@ -352,8 +381,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         click("#gdbg-watch-add", addWatch);
         onEnter("#gdbg-watch-addr", addWatch);
 
-        const ppu = this.ppuViewer;
-        if (ppu) click("#gdbg-ppu", () => (ppu.ui.open = !ppu.ui.open));
+        if (this.ppuViewer) click("#gdbg-ppu", () => this.togglePpuViewer());
 
         this.wireExtra({ on, click });
     }

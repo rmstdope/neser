@@ -433,6 +433,13 @@ impl WasmSnes {
         self.debugger.open(self.web.core_mut());
     }
 
+    /// The panel's `SPC700` button: every other `debugger_*` call then acts
+    /// on the audio processor (`true`) or the 65816 (nr-hhfy.6).
+    #[wasm_bindgen]
+    pub fn debugger_show_spc700(&mut self, shown: bool) {
+        self.debugger.show_spc700(shown);
+    }
+
     /// Continue: close the debugger and run on.
     #[wasm_bindgen]
     pub fn debugger_continue(&mut self) {

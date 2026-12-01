@@ -18,13 +18,23 @@ class FakeCore implements SnesDebuggerCore {
     restored = "";
     /** Whether the debugger holds the game; false stands for a game running under the panel. */
     held = true;
+    /** Which processor the core shows. */
+    spc700 = false;
+    /** Set to have the next open settle onto an SPC700 breakpoint, which shows it. */
+    openHitsSpc700 = false;
 
     is_debugger_open(): boolean { return this.held; }
-    debugger_open() { this.held = true; this.calls.push("open"); }
+    debugger_open() {
+        this.held = true;
+        this.calls.push("open");
+        if (this.openHitsSpc700) this.spc700 = true;
+    }
+    debugger_show_spc700(shown: boolean) { this.spc700 = shown; }
     debugger_snapshot_json(): string {
         if (this.noGame) return "null";
         const snap: SnesDebuggerSnapshot = {
-            heading: "Disassembly — emulation · A 8-bit · X/Y 8-bit",
+            spc700: this.spc700,
+            heading: this.spc700 ? "Disassembly" : "Disassembly — emulation · A 8-bit · X/Y 8-bit",
             disasm: [{ text: "008000: EA        nop", current: true }],
             trace: [],
             register_lines: ["A: 0000    X: 0000    Y: 0000", "", "P: 34  Flags: nvMXdIzc  E: emulation"],
@@ -376,5 +386,124 @@ describe("the SNES panel's PPU viewer at work", () => {
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
         expect(find(".gba-dbg-below.dbg-waiting > .dbg-wait-card")).not.toBeNull();
         expect(find(".gba-dbg-below > .gppu-overlay")).not.toBeNull();
+    });
+});
+
+describe("the SNES panel's SPC700 view at work (nr-hhfy.6)", () => {
+    let panel: HTMLElement;
+    let core: FakeCore;
+    let storage: Storage;
+    let viewer: SnesPpuViewerUi;
+    let view: SnesDebuggerView;
+
+    const find = (selector: string) => panel.querySelector(selector) as HTMLElement;
+    const click = (selector: string) => find(selector).click();
+    const pressed = (selector: string) => find(selector).getAttribute("aria-pressed");
+    const type = (selector: string, text: string) => {
+        const box = find(selector) as HTMLInputElement;
+        box.value = text;
+        box.dispatchEvent(new Event("input"));
+    };
+    const value = (selector: string) => (find(selector) as HTMLInputElement).value;
+
+    beforeEach(() => {
+        panel = document.createElement("div");
+        document.body.append(panel);
+        core = new FakeCore();
+        storage = memoryStorage();
+        viewer = newSnesPpuViewerUi();
+        view = new SnesDebuggerView(panel, core, "game.sfc", storage, () => {}, null, viewer);
+        view.render();
+    });
+    afterEach(() => {
+        panel.remove();
+    });
+
+    it("SPC700 shows the audio processor and, pressed again, the 65816, keeping focus", () => {
+        find("#gdbg-spc700").focus();
+        click("#gdbg-spc700");
+        expect(core.spc700).toBe(true);
+        expect(pressed("#gdbg-spc700")).toBe("true");
+        expect(find(".debugger-disasm-title").textContent).toBe("Disassembly");
+        expect(document.activeElement?.id).toBe("gdbg-spc700");
+        click("#gdbg-spc700");
+        expect(core.spc700).toBe(false);
+        expect(pressed("#gdbg-spc700")).toBe("false");
+    });
+
+    it("takes the open PPU viewer's place, and brings it back as it was on leaving", () => {
+        click("#gdbg-ppu");
+        click("#gppu-tab-sprites");
+        click("[data-sprite='7']");
+        core.ppuAsked = [];
+        click("#gdbg-spc700");
+        expect(panel.querySelector(".gppu-overlay")).toBeNull();
+        expect(pressed("#gdbg-ppu")).toBe("false");
+        expect(core.ppuAsked).toEqual([]);
+        click("#gdbg-spc700");
+        expect(pressed("#gdbg-ppu")).toBe("true");
+        expect(find(".gppu-picked").getAttribute("data-sprite")).toBe("7");
+    });
+
+    it("brings the viewer back when a stop returns to the 65816", () => {
+        click("#gdbg-ppu");
+        click("#gdbg-spc700");
+        core.spc700 = false;
+        view.render();
+        expect(panel.querySelector(".gppu-overlay")).not.toBeNull();
+    });
+
+    it("gives way to the viewer when a stop switches to the SPC700", () => {
+        click("#gdbg-ppu");
+        core.spc700 = true;
+        view.render();
+        expect(panel.querySelector(".gppu-overlay")).toBeNull();
+        expect(pressed("#gdbg-spc700")).toBe("true");
+        expect(pressed("#gdbg-ppu")).toBe("false");
+    });
+
+    it("PPU Viewer on the SPC700 view goes to the 65816 with the viewer open", () => {
+        for (const open of [false, true]) {
+            viewer.open = open;
+            core.spc700 = true;
+            view.render();
+            click("#gdbg-ppu");
+            expect(core.spc700).toBe(false);
+            expect(pressed("#gdbg-ppu")).toBe("true");
+            expect(pressed("#gdbg-spc700")).toBe("false");
+            expect(panel.querySelector(".gppu-overlay")).not.toBeNull();
+            expect(panel.querySelector("[data-gdbg-run='4']")?.textContent).toBe("Run to IRQ");
+        }
+    });
+
+    it("keeps what was typed apart for each processor, with the Breakpoints fold shared", () => {
+        click("#gdbg-bp-toggle");
+        type("#gdbg-mem-addr", "1234567");
+        click("#gdbg-spc700");
+        expect(find("#gdbg-bp-toggle").getAttribute("aria-expanded")).toBe("true");
+        expect(value("#gdbg-mem-addr")).toBe("7E0000");
+        type("#gdbg-bp-value", "08");
+        click("#gdbg-bp-toggle");
+        click("#gdbg-spc700");
+        expect(find("#gdbg-bp-toggle").getAttribute("aria-expanded")).toBe("false");
+        expect(value("#gdbg-mem-addr")).toBe("1234567");
+        click("#gdbg-bp-toggle");
+        expect(value("#gdbg-bp-value")).toBe("");
+        click("#gdbg-spc700");
+        expect(value("#gdbg-bp-value")).toBe("08");
+        expect(storage.getItem(BREAKPOINTS_OPEN_STORAGE_KEY)).toBe("open");
+    });
+
+    it("a run-to pressed while the game runs keeps the view drawn, whatever holding it hit", () => {
+        core.held = false;
+        core.openHitsSpc700 = true;
+        click("[data-gdbg-run='0']");
+        expect(core.spc700).toBe(false);
+    });
+
+    it("shows the 65816 again for the next opening once closed", () => {
+        click("#gdbg-spc700");
+        view.closed();
+        expect(core.spc700).toBe(false);
     });
 });

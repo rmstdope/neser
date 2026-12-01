@@ -28,6 +28,7 @@ const ROW = "7E0000: 00 01 3F 00 00 00 00 00 10 11 12 13 14 15 16 17";
 
 function snapshot(over: Partial<SnesDebuggerSnapshot> = {}): SnesDebuggerSnapshot {
     return {
+        spc700: false,
         heading: "Disassembly — native · A 8-bit · X/Y 16-bit",
         disasm: [
             { text: "008120: EA        nop", current: false },
@@ -64,7 +65,7 @@ describe("the SNES debugger panel's header row (nr-fqll)", () => {
 });
 
 describe("the SNES debugger panel's buttons", () => {
-    it("ends the top row with PPU Viewer, after a gap, lit only while the viewer is open", () => {
+    it("ends the top row with SPC700 and PPU Viewer, after a gap, PPU Viewer lit only while the viewer is open", () => {
         for (const viewer of [null, '<div class="gppu-overlay"></div>']) {
             const root = document.createElement("div");
             root.innerHTML = buildSnesDebuggerHtml(snapshot(), newCpuPanelUi(), viewer);
@@ -72,10 +73,14 @@ describe("the SNES debugger panel's buttons", () => {
                 "Continue (F5)",
                 "Step over (F10)",
                 "Step into (F11)",
+                "SPC700",
                 "PPU Viewer",
             ]);
             const button = root.querySelector("#gdbg-ppu")!;
-            expect(button.previousElementSibling!.classList.contains("dbg-spacer")).toBe(true);
+            const spc = root.querySelector("#gdbg-spc700")!;
+            expect(button.previousElementSibling).toBe(spc);
+            expect(spc.previousElementSibling!.classList.contains("dbg-spacer")).toBe(true);
+            expect(spc.getAttribute("aria-pressed")).toBe("false");
             expect(button.getAttribute("aria-pressed")).toBe(String(viewer !== null));
         }
     });
@@ -196,6 +201,85 @@ describe("the Memory Watch", () => {
         expect(texts(root, ".debugger-watch-value")).toEqual(["= ----"]);
         expect(texts(root, "#gdbg-watch-size option")).toEqual(["8", "16", "32"]);
         expect(texts(root, "#gdbg-watch-add")).toEqual(["Add"]);
+    });
+});
+
+const SPC_REGISTER_LINES = [
+    "A: 01    X: 00    Y: 02    SP: EF",
+    "YA: 0201         PC: 0813",
+    "",
+    "PSW: 02  Flags: nvpbhiZc",
+    "",
+    "Cycles: 1048576  Frame: 60",
+    "Ports in:  01 00 00 00   (from 65816)",
+    "Ports out: AA BB 00 00   (to 65816)",
+    "Timers: T0 on 1F/20 · T1 off · T2 off",
+    "State: Running",
+];
+
+const AUDIO_ROW = "0200: 20 CD EF 00 00 00 00 00 10 11 12 13 14 15 16 17";
+const DSP_ROW = "00: 7F 7F 00 00 00 00 00 00 10 11 12 13 14 15 16 17";
+
+function spcSnapshot(over: Partial<SnesDebuggerSnapshot> = {}): SnesDebuggerSnapshot {
+    return snapshot({
+        spc700: true,
+        heading: "Disassembly",
+        disasm: [{ text: "0813: 68 01     cmp a,#$01", current: true }],
+        register_lines: SPC_REGISTER_LINES,
+        memory: { region: 0, base: "0200", lines: [AUDIO_ROW] },
+        ...over,
+    });
+}
+
+describe("the SPC700 view (nr-hhfy.6)", () => {
+    it("lights SPC700, leaves PPU Viewer unlit and has no Run to IRQ", () => {
+        const root = render(spcSnapshot({ hit: "PC=0813" }));
+        expect(texts(root, ".debugger-controls-upper button")).toEqual([
+            "Continue (F5)",
+            "Step over (F10)",
+            "Step into (F11)",
+            "SPC700",
+            "PPU Viewer",
+        ]);
+        expect(root.querySelector("#gdbg-spc700")!.getAttribute("aria-pressed")).toBe("true");
+        expect(root.querySelector("#gdbg-ppu")!.getAttribute("aria-pressed")).toBe("false");
+        expect(texts(root, ".debugger-controls-lower button")).toEqual([
+            "Run to next frame",
+            "Run to next scanline",
+            "Run to VBlank",
+            "Run to HBlank",
+        ]);
+        expect(texts(root, ".gba-dbg-hit")).toEqual(["Paused at breakpoint: PC=0813"]);
+    });
+
+    it("has the same panels, with the SPC700's heading and code", () => {
+        const root = render(spcSnapshot());
+        expect(texts(root, ".debugger-disasm-title")).toEqual(["Disassembly", "CPU Trace"]);
+        expect(texts(root, ".debugger-regs-title")).toEqual(["Registers", "Memory", "Memory Watch"]);
+        expect(texts(root, ".disasm-current")).toEqual(["0813: 68 01     cmp a,#$01"]);
+        expect(texts(root, "#gdbg-trace")).toEqual(["No instructions traced yet"]);
+    });
+
+    it("shows the desktop's register lines, every space after a label kept with it", () => {
+        const lines = texts(render(spcSnapshot()), ".snes-dbg-reg-line");
+        expect(lines.map((line) => line.replace(/\u00a0/g, " "))).toEqual(SPC_REGISTER_LINES);
+        expect(lines[6]).toBe("Ports in:\u00a0\u00a001 00 00 00   (from 65816)");
+    });
+
+    it("picks among Audio RAM and the sound registers", () => {
+        const root = render(spcSnapshot());
+        expect(texts(root, "#gdbg-mem-region option")).toEqual(["Audio RAM", "Sound registers (DSP)"]);
+    });
+
+    it("splits a memory row after eight bytes, behind a four-digit or a two-digit address", () => {
+        const audio = render(spcSnapshot());
+        expect(texts(audio, ".gba-dbg-mem-half")).toEqual(["0200: 20 CD EF 00 00 00 00 00", "10 11 12 13 14 15 16 17"]);
+        const indent = (root: HTMLElement) =>
+            (root.querySelector(".debugger-hexdump-block") as HTMLElement).style.getPropertyValue("--dbg-mem-indent");
+        expect(indent(audio)).toBe("6ch");
+        const dsp = render(spcSnapshot({ memory: { region: 1, base: "0000", lines: [DSP_ROW] } }));
+        expect(texts(dsp, ".gba-dbg-mem-half")).toEqual(["00: 7F 7F 00 00 00 00 00 00", "10 11 12 13 14 15 16 17"]);
+        expect(indent(dsp)).toBe("4ch");
     });
 });
 

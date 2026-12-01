@@ -787,8 +787,10 @@
 
 /* ── The GBA PPU viewer (nr-f5at.4), over everything under the button rows ── */
 
-/* PPU Viewer lit while the viewer is open (docs/ui/nr-f5at.4-button.html, A). */
+/* PPU Viewer lit while the viewer is open (docs/ui/nr-f5at.4-button.html, A), and the SNES
+   panel's SPC700 while the audio processor is shown (docs/ui/nr-hhfy.6-view.html, A). */
 #gdbg-ppu[aria-pressed="true"],
+#gdbg-spc700[aria-pressed="true"],
 .gppu-btn[aria-pressed="true"] {
   background: #2b5c93;
   color: #fff;
