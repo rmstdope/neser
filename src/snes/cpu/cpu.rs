@@ -676,6 +676,11 @@ impl<B: SnesBus> Cpu<B> {
         self.e = true;
         self.p |= FLAG_ACCUM_WIDTH | FLAG_INDEX_WIDTH | FLAG_INTERRUPT;
         self.p &= !FLAG_DECIMAL;
+        // X=1 forces the index registers' upper 8 bits to 00h (fullsnes "Index
+        // Register Flag (X)"), and /RESET clears D (fullsnes 65XX exceptions table).
+        self.x &= 0x00FF;
+        self.y &= 0x00FF;
+        self.d = 0x0000;
         self.pbr = 0x00;
         self.dbr = 0x00;
         self.s = 0x01FF;
@@ -13539,6 +13544,28 @@ mod interrupt_dispatch_tests {
             0x0100,
             "stack high byte forced to $01 in emulation"
         );
+    }
+
+    #[test]
+    fn reset_clears_index_high_bytes() {
+        // fullsnes "Index Register Flag (X)": with X=1 the upper 8 bits of X and Y
+        // are forcefully set to 00h; /RESET sets X (and E). nr-j4y0.
+        let mut cpu = native();
+        cpu.p &= !FLAG_INDEX_WIDTH;
+        cpu.x = 0x8218;
+        cpu.y = 0x1234;
+        cpu.do_reset();
+        assert_eq!(cpu.x, 0x0018, "X high byte cleared on RESET");
+        assert_eq!(cpu.y, 0x0034, "Y high byte cleared on RESET");
+    }
+
+    #[test]
+    fn reset_clears_direct_page_register() {
+        // fullsnes 65XX exceptions table: "/RESET ... D=0000". nr-j4y0.
+        let mut cpu = native();
+        cpu.d = 0x1234;
+        cpu.do_reset();
+        assert_eq!(cpu.d, 0x0000, "D cleared on RESET");
     }
 
     #[test]
