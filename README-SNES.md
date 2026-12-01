@@ -151,8 +151,18 @@ Both debuggers have a `PPU Viewer` button that opens the "SNES PPU Viewer": the 
 tiles, each background's whole map with the part on screen outlined, all 128 sprites, the colour
 memory, and the main and sub screens with the colour math, windows and brightness in words. On the
 desktop it is a window of its own; in the browser it covers the panel's code and registers while the
-button rows keep working, and it remembers its choices until the page is reloaded. The SPC700
-debugger is not there yet in the browser.
+button rows keep working, and it remembers its choices until the page is reloaded.
+
+The browser panel debugs the SPC700 too: its `SPC700` button, just before `PPU Viewer`, turns
+everything under the button rows over to the audio processor, with the desktop window's registers,
+disassembly, trace, breakpoints, Memory and Memory Watch; pressing it again goes back. The panel
+shows one processor at a time, and F10, F11, the step buttons and the lists act on the one shown;
+there is no Run to IRQ for the SPC700. At most one of `SPC700` and `PPU Viewer` is lit: the viewer
+waits while the SPC700 is shown and comes back on leaving it. An SPC700 breakpoint switches the
+panel to the SPC700, a 65816 one back to the 65816, and a closed panel opens on the 65816 unless a
+breakpoint says otherwise. While the game runs under the panel both views show the last stop's code
+and registers. The SPC700's breakpoints and watches are kept in the browser per game, apart from the
+65816's.
 
 ## SNES input
 

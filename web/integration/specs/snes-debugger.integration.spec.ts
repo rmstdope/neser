@@ -30,7 +30,7 @@ test.describe("The debugger with an SNES game", () => {
         await openApp(page);
         const panel = await openSnesDebugger(page);
 
-        await expect(panel.locator(".debugger-controls-upper button")).toHaveText(["Continue (F5)", "Step over (F10)", "Step into (F11)", "PPU Viewer"]);
+        await expect(panel.locator(".debugger-controls-upper button")).toHaveText(["Continue (F5)", "Step over (F10)", "Step into (F11)", "SPC700", "PPU Viewer"]);
         await expect(panel.locator(".debugger-controls-lower button")).toHaveText([
             "Run to next frame",
             "Run to next scanline",
@@ -301,5 +301,135 @@ test.describe("The debugger with an SNES game", () => {
         await panel.locator("#gdbg-bp-toggle").click();
         const kept = await page.evaluate(() => [localStorage.getItem("neser.snesBreakpointsOpen"), localStorage.getItem("neser.gbaBreakpointsOpen")]);
         expect(kept).toEqual(["open", null]);
+    });
+
+    // The boot ROM answers $AA $BB and then spins at $FFCF, waiting for a game that never talks to it.
+    test("Given the SPC700 view, when an SPC700 breakpoint stops the game, then the panel switches to it from the 65816's open viewer, and leaving the SPC700 brings the viewer back; its lists are kept across a reload", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        const panel = await openSnesDebugger(page);
+        const spc = panel.locator("#gdbg-spc700");
+        const ppu = panel.locator("#gdbg-ppu");
+        const viewer = panel.locator(".gppu-overlay");
+
+        await ppu.click();
+        await expect(viewer).toBeVisible();
+        await spc.click();
+        await expect(spc).toHaveAttribute("aria-pressed", "true");
+        await expect(ppu).toHaveAttribute("aria-pressed", "false");
+        await expect(viewer).toHaveCount(0);
+        await expect(panel.locator(".debugger-controls-lower button")).toHaveText([
+            "Run to next frame",
+            "Run to next scanline",
+            "Run to VBlank",
+            "Run to HBlank",
+        ]);
+        await expect(panel.locator(".debugger-disasm-title")).toHaveText(["Disassembly", "CPU Trace"]);
+        await expect(panel.locator(".disasm-current")).toHaveText(/^[0-9A-F]{4}: /);
+        await expect(panel.locator(".snes-dbg-reg-line")).toHaveCount(10);
+        await expect(panel.locator(".snes-dbg-reg-line").last()).toHaveText(/State:.Running/);
+        await expect(panel.locator("#gdbg-mem-region option")).toHaveText(["Audio RAM", "Sound registers (DSP)"]);
+        await expect(panel.locator("#gdbg-mem-addr")).toHaveValue("0000");
+
+        await page.keyboard.press("F11");
+        await expect(panel.locator("#gdbg-trace .debugger-trace-row")).toHaveText(/^[0-9A-F]{4}: /);
+
+        await panel.locator("#gdbg-mem-region").selectOption("1");
+        await expect(panel.locator(".gba-dbg-mem-line")).toHaveCount(8);
+        await panel.locator("#gdbg-mem-addr").fill("80");
+        await panel.locator("#gdbg-mem-addr").press("Enter");
+        await expect(panel.locator(".gba-dbg-error")).toHaveText("Invalid");
+
+        await panel.locator("#gdbg-watch-addr").fill("00F4");
+        await panel.locator("#gdbg-watch-addr").press("Enter");
+        await panel.locator("#gdbg-bp-toggle").click();
+        await panel.locator("#gdbg-bp-value").fill("FFCF");
+        await panel.locator("#gdbg-bp-value").press("Enter");
+        await expect(panel.locator(".gba-dbg-bp-label")).toHaveText("PC=FFCF");
+
+        // Back on the 65816, with the viewer as it was; the SPC700's breakpoint is still armed.
+        await spc.click();
+        await expect(viewer).toBeVisible();
+        await expect(ppu).toHaveAttribute("aria-pressed", "true");
+        await panel.locator("#gdbg-continue").click();
+        const hit = panel.locator(".gba-dbg-hit");
+        await expect(hit).toHaveText("Paused at breakpoint: PC=FFCF");
+        await expect(spc).toHaveAttribute("aria-pressed", "true");
+        await expect(viewer).toHaveCount(0);
+        await expect(panel.locator(".disasm-current")).toContainText("FFCF:");
+        await spc.click();
+        await expect(viewer).toBeVisible();
+        await expect(hit).toHaveCount(0);
+
+        // Switched off, so a closed panel stays closed; reopening starts on the 65816.
+        await spc.click();
+        await panel.locator("[data-gdbg-bp-enable='0']").uncheck();
+        await panel.locator("#dbg-close").click();
+        await expect(panel).toBeHidden();
+        await page.keyboard.press("F5");
+        await expect(spc).toHaveAttribute("aria-pressed", "false");
+        await expect(viewer).toBeVisible();
+        await spc.click();
+        await panel.locator("[data-gdbg-bp-enable='0']").check();
+
+        await openApp(page);
+        await loadSnesRom(page);
+        await expect(hit).toHaveText("Paused at breakpoint: PC=FFCF");
+        await expect(spc).toHaveAttribute("aria-pressed", "true");
+        await expect(panel.locator(".gba-dbg-bp-label")).toHaveText("PC=FFCF");
+        await expect(panel.locator("[data-gdbg-watch-addr='0']")).toHaveValue("00F4");
+        await spc.click();
+        await expect(panel.locator(".gba-dbg-bp-empty")).toHaveText("No breakpoints");
+
+        expect(pageErrors).toEqual([]);
+        expect(consoleErrors).toEqual([]);
+    });
+
+    test("Given the SPC700 view under a running game, when the views are switched and Run to VBlank is pressed on a paused game, then each shows the last stop, Pause keeps the SPC700 and the card says what it waits for", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        const panel = await openSnesDebugger(page);
+        const spc = panel.locator("#gdbg-spc700");
+        const below = panel.locator(".gba-dbg-below");
+        await spc.click();
+        await page.keyboard.press("F11");
+        const spcStop = await panel.locator(".snes-dbg-reg-lines").textContent();
+
+        await panel.locator("#gdbg-continue").click();
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Pause (F5)");
+        await spc.click();
+        await expect(spc).toHaveAttribute("aria-pressed", "false");
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Pause (F5)");
+        await expect(panel.locator("#gdbg-step-into")).toBeDisabled();
+        await expect(panel.locator(".dbg-run-line")).toHaveCount(1);
+        await spc.click();
+        await expect(below).toHaveCSS("opacity", "0.5");
+        expect(await panel.locator(".snes-dbg-reg-lines").textContent()).toBe(spcStop);
+
+        await page.keyboard.press("F5");
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Continue (F5)");
+        await expect(spc).toHaveAttribute("aria-pressed", "true");
+
+        await page.locator("#pause").click();
+        await panel.locator("[data-gdbg-run='2']").click();
+        const card = panel.locator(".gba-dbg-below > .dbg-wait-card");
+        await expect(card.locator(".dbg-wait-title")).toHaveText("Running to VBlank…");
+        await expect(card.locator(".dbg-wait-paused")).toHaveText("Paused");
+        await expect(card.locator("p")).toHaveText([
+            "The game is paused. When it resumes, it runs on until the next VBlank event or a breakpoint.",
+            "Pause (F5) stops it where it is.",
+        ]);
+        await page.locator("#pause").click();
+        await expect(card).toHaveCount(0);
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Continue (F5)");
+        await expect(spc).toHaveAttribute("aria-pressed", "true");
+
+        // A narrow window: the buttons wrap inside the panel, and Memory rows wrap between halves.
+        await page.setViewportSize({ width: 390, height: 844 });
+        const overflow = await panel.evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(overflow).toBeLessThanOrEqual(0);
+
+        expect(pageErrors).toEqual([]);
+        expect(consoleErrors).toEqual([]);
     });
 });

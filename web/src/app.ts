@@ -2777,7 +2777,10 @@ function attachCpuDebugger(romName: string) {
 function closeDebuggerForGame() {
     const core = debuggerCore();
     if (core?.is_debugger_open()) core.debugger_continue();
-    if (cpuDebugger) letGameRun(cpuDebugger.core);
+    if (cpuDebugger) {
+        letGameRun(cpuDebugger.core);
+        cpuDebugger.view.closed();
+    }
     hideDebuggerPanel();
 }
 
@@ -2804,6 +2807,7 @@ function debuggerClose() {
     } else {
         return;
     }
+    cpuDebugger?.view.closed();
     hideDebuggerPanel();
     if (!paused) {
         resumeFrameLoop();

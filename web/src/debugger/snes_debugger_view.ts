@@ -1,9 +1,11 @@
 // The SNES debugger panel at work (nr-hhfy.3): the CPU panel every console shares
 // (`cpu_debugger_view.ts`) drawn with the SNES panel's markup and its PPU viewer (nr-hhfy.4),
-// keeping its fold and each game's breakpoints and watches under its own keys.
+// keeping its fold and each game's breakpoints and watches under its own keys. The panel shows
+// the 65816 or, behind the SPC700 button, the audio processor (nr-hhfy.6): the core says which,
+// since a breakpoint switches it, and acts on that one.
 
 import { readFoldOpen, newCpuPanelUi, type CpuPanelUi } from "./cpu_debugger_panel";
-import { CpuDebuggerView, type CpuDebuggerCore, type PanelStorage } from "./cpu_debugger_view";
+import { CpuDebuggerView, type CpuDebuggerCore, type PanelStorage, type Wiring } from "./cpu_debugger_view";
 import {
     BREAKPOINTS_OPEN_STORAGE_KEY,
     buildSnesDebuggerHtml,
@@ -19,9 +21,17 @@ export type SnesDebuggerCore = SnesPpuViewerCore &
     CpuDebuggerCore & {
         /** Whether the game has the H/V timer interrupt turned off ($4200 bits 4–5). */
         debugger_irq_timer_off(): boolean;
+        /** Every other debugger call then acts on the SPC700 (`true`) or the 65816. */
+        debugger_show_spc700(shown: boolean): void;
     };
 
 export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSnapshot> {
+    private readonly viewer: SnesPpuViewerUi;
+    /** What is typed on the 65816's view and on the SPC700's, kept apart. */
+    private readonly uis: [cpu: CpuPanelUi, spc700: CpuPanelUi];
+    /** Whether the panel as drawn shows the SPC700. */
+    private spc700 = false;
+
     constructor(
         panel: HTMLElement,
         private readonly snes: SnesDebuggerCore,
@@ -49,6 +59,46 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
                 },
             },
         });
+        this.viewer = viewer;
+        this.uis = [this.ui, newCpuPanelUi()];
+    }
+
+    /** The next opening starts on the 65816. */
+    override closed(): void {
+        this.snes.debugger_show_spc700(false);
+    }
+
+    protected override uiFor(snap: SnesDebuggerSnapshot): CpuPanelUi {
+        this.spc700 = snap.spc700;
+        return this.uis[snap.spc700 ? 1 : 0];
+    }
+
+    /** The viewer lies over the 65816's view only; on the SPC700's it waits, still open. */
+    protected override ppuViewerShown(snap: SnesDebuggerSnapshot): boolean {
+        return !snap.spc700 && super.ppuViewerShown(snap);
+    }
+
+    /** On the SPC700's view, PPU Viewer goes to the 65816 with the viewer open. */
+    protected override togglePpuViewer(): void {
+        if (!this.spc700) {
+            super.togglePpuViewer();
+            return;
+        }
+        this.snes.debugger_show_spc700(false);
+        this.viewer.open = true;
+    }
+
+    /**
+     * Holding a running game can settle it onto a breakpoint the run-to then leaves at once; the
+     * panel is not drawn again, so the core must go on acting on the view it shows.
+     */
+    protected override holdForRunTo(): void {
+        super.holdForRunTo();
+        this.snes.debugger_show_spc700(this.spc700);
+    }
+
+    protected override wireExtra({ click }: Wiring): void {
+        click("#gdbg-spc700", () => this.snes.debugger_show_spc700(!this.spc700));
     }
 
     protected override runToRuledOut(event: RunToEvent): (() => boolean) | null {

@@ -86,9 +86,13 @@ export function hitHtml(hit: string | null): string {
     return hit === null ? "" : `<div class="gba-dbg-hit">Paused at breakpoint: ${esc(hit)}</div>`;
 }
 
-/** The PPU Viewer button at the right end of the top row, lit while the viewer is open. */
-export function ppuButtonHtml(open: boolean): string {
+/**
+ * The PPU Viewer button at the right end of the top row, lit while the viewer is open, after any
+ * button `before` it in the same group (the SNES's SPC700).
+ */
+export function ppuButtonHtml(open: boolean, before = ""): string {
     return `<span class="dbg-spacer"></span>` +
+        before +
         `<button class="dbg-btn" id="gdbg-ppu" aria-pressed="${open}">PPU Viewer</button>`;
 }
 
