@@ -234,11 +234,13 @@ impl SnesApu {
             return;
         }
         let last = debug.last_boundary_cycles;
+        // A halted SPC700 reaches no boundary, so what it sleeps past is not
+        // judged here either, as in the tick loop.
         let crossed = debug
             .hooks
             .cycle_breakpoints
             .iter()
-            .find(|&&target| last < target && target <= cycles)
+            .find(|&&target| !halted && last < target && target <= cycles)
             .copied();
         debug.last_boundary_cycles = cycles;
         if let Some(addr) = debug.pending_write.take() {
@@ -529,6 +531,25 @@ mod tests {
         apu.debug_settle();
         assert!(apu.debug_view().cycles >= target, "the settle crossed it");
         assert_eq!(apu.debug_stop(), Some(SpcStop::Cycle(target)));
+    }
+
+    #[test]
+    fn a_settle_reports_no_cycle_breakpoint_a_sleeping_spc700_passed() {
+        // sleep
+        let mut apu = running(0x0200, &[0xEF]);
+        armed(&mut apu, SpcDebugHooks::default());
+        tick_until(&mut apu, 2_000, |a| {
+            a.spc700.is_halted() && !a.spc700.has_in_progress_op()
+        });
+        let target = apu.debug_view().cycles + 5;
+        apu.debug_arm(Some(SpcDebugHooks {
+            cycle_breakpoints: vec![target],
+            ..Default::default()
+        }));
+        tick_until(&mut apu, 2_000, |a| a.debug_view().cycles > target);
+        assert_eq!(apu.debug_stop(), None, "asleep, it never stops");
+        apu.debug_settle();
+        assert_eq!(apu.debug_stop(), None, "nor at a later pause");
     }
 
     #[test]
