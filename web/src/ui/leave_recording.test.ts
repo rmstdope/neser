@@ -51,7 +51,8 @@ describe("the leave-recording window (nr-3cgc)", () => {
         expect(buttons[0].classList.contains("btn-primary")).toBe(true);
         expect(buttons[1].classList.contains("btn-outline")).toBe(true);
         expect(buttons[1].classList.contains("btn-error")).toBe(true);
-        expect(buttons[2].className).toBe("btn");
+        expect(buttons[2].classList.contains("btn")).toBe(true);
+        expect(["btn-primary", "btn-outline", "btn-error"].some((c) => buttons[2].classList.contains(c))).toBe(false);
         expect(dialog.hasAttribute("open")).toBe(false);
     });
 

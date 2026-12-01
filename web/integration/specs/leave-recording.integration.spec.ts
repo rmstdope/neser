@@ -48,6 +48,10 @@ test.describe("Opening another game while a run records", () => {
 
         await expectAsking(page, "dmg-acid2");
         await waitForPausedState(page);
+        // The game is paused, so the time spent in the window doesn't count.
+        const clockWhenAsked = await page.locator(RECORD_BUTTON).textContent();
+        await page.waitForTimeout(2_500);
+        await expect(page.locator(RECORD_BUTTON)).toHaveText(clockWhenAsked!);
 
         let downloaded = false;
         page.on("download", () => (downloaded = true));
@@ -120,6 +124,14 @@ test.describe("Opening another game while a run records", () => {
         await expect(page.locator(RECORD_BUTTON)).toHaveText(/^Recording \d\d:\d\d$/);
         await expect(page.locator("#screen")).toBeFocused();
         await waitForRunningState(page);
+    });
+
+    test("Given a recording, when a game is picked in the library's Continue playing row, then the window asks", async ({ page }) => {
+        await recordGame(page);
+        await page.locator("#library-open").click();
+        await page.getByRole("button", { name: "Play cpu again" }).click();
+
+        await expectAsking(page, "cpu");
     });
 
     test("Given a recording, when a game file is dropped on the page, then the window asks", async ({ page }) => {
