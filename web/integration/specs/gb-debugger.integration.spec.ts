@@ -35,7 +35,7 @@ async function frameNumber(panel: ReturnType<Page["locator"]>) {
 }
 
 test.describe("The debugger with a Game Boy game", () => {
-    test("Given a Game Boy game, when F5 is pressed, then the panel opens paused with only the buttons that work, and steps and closes", async ({ page }) => {
+    test("Given a Game Boy game, when F5 is pressed, then the panel opens paused with only the buttons that work, steps, and runs on until the bug button closes it", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         const panel = await openGbDebugger(page);
         await expect(page.locator("#debugger-open")).toBeVisible();
@@ -59,7 +59,11 @@ test.describe("The debugger with a Game Boy game", () => {
         await page.keyboard.press("F10");
         await expect.poll(() => panel.locator(".debugger-trace-row").count()).toBeGreaterThanOrEqual(2);
 
+        // F5 lets the game run on and leaves the panel open (nr-fqll); only the bug button closes it.
         await page.keyboard.press("F5");
+        await expect(panel).toBeVisible();
+        await expect(panel.locator("#dbg-continue")).toHaveText("Pause (F5)");
+        await page.locator("#debugger-open").click();
         await expect(panel).toBeHidden();
         await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "false");
         await waitForRunningState(page);
@@ -91,9 +95,9 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(panel.locator(".debugger-watch-value")).toHaveText([/^= [0-9A-F]{2}$/]);
 
         await panel.locator("#dbg-continue").click();
-        await expect(panel).toBeHidden();
         await expect(panel).toBeVisible();
-        expect(await frameNumber(panel)).toBe(target);
+        await expect.poll(() => frameNumber(panel)).toBe(target);
+        await expect(panel.locator("#dbg-continue")).toHaveText("Continue (F5)");
         await expect(panel.locator(".disasm-current")).toHaveCount(1);
 
         await page.reload();
@@ -129,26 +133,83 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "true");
     });
 
-    test("Given a Run to Timer that never lands, when F5 is pressed, then the panel closes and the game runs on without reopening it", async ({ page }) => {
+    test("Given a Run to Timer that never lands, when F5 is pressed, then the Run to is dropped and the game stops where it is", async ({ page }) => {
         // dmg-acid2 never enables the timer interrupt, so the run-to is still on its way.
         const panel = await openGbDebugger(page);
+        const frame = await frameNumber(panel);
         await panel.locator("#dbg-gb-run-to-timer").click();
-        await expect(panel).toBeVisible();
-        await page.locator("#screen").focus();
-        await page.keyboard.press("F5");
-        await expect(panel).toBeHidden();
-        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "false");
-        await page.waitForTimeout(1000);
-        await expect(panel).toBeHidden();
-        await waitForRunningState(page);
-        // Opening again shows no breakpoint the run-to left behind.
+        await expect(panel.locator("#dbg-continue")).toHaveText("Pause (F5)");
+        await expect(panel.locator(".dbg-wait-card")).toBeVisible();
         await page.locator("#screen").focus();
         await page.keyboard.press("F5");
         await expect(panel).toBeVisible();
+        await expect(page.locator("#debugger-open")).toHaveAttribute("aria-pressed", "true");
+        await expect(panel.locator("#dbg-continue")).toHaveText("Continue (F5)");
+        await expect(panel.locator(".dbg-wait-card")).toHaveCount(0);
+        await expect(panel.locator(".dbg-run-line")).toHaveCount(0);
+        // Stopped where it is, with fresh values, and held there: nothing runs on freely.
+        const stopped = await frameNumber(panel);
+        expect(stopped).toBeGreaterThan(frame);
+        await page.waitForTimeout(500);
+        expect(await frameNumber(panel)).toBe(stopped);
         await expect(panel.locator(".gb-dbg-bp-row")).toHaveCount(0);
     });
 
-    test("Given a Run to Timer that never lands, when half a second passes, then a waiting card sits over the dimmed stop; pausing says so, and Step into takes over", async ({ page }) => {
+    test("Given the panel open and stopped, when Continue is pressed, then the game runs on under the dimmed last stop until Pause stops it where it is", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        const panel = await openGbDebugger(page);
+        const button = panel.locator("#dbg-continue");
+        const line = panel.locator(".dbg-run-line");
+        const stop = await panel.locator(".debugger-regs-block").textContent();
+        const frame = await frameNumber(panel);
+
+        await button.focus();
+        await button.press("Enter");
+        await expect(panel).toBeVisible();
+        await expect(button).toHaveText("Pause (F5)");
+        await expect(button).toBeFocused();
+        await expect(panel.locator("#dbg-step-over")).toBeDisabled();
+        await expect(panel.locator("#dbg-step-into")).toBeDisabled();
+        await expect(panel.locator("#dbg-gb-run-to-vblank")).toBeEnabled();
+        await expect(line).toHaveText("Running. Pause (F5) stops it where it is.");
+        await expect(panel.locator(".gb-dbg-below")).toHaveCSS("opacity", "0.5");
+        await expect(panel.locator(".debugger-controls")).toHaveCSS("opacity", "1");
+        await waitForRunningState(page);
+        // Nothing refreshes live: the last stop stays as it was.
+        await page.waitForTimeout(300);
+        await expect(panel.locator(".debugger-regs-block")).toHaveText(stop!);
+
+        // The game's own Pause: the line says so.
+        await page.locator("#pause").click();
+        await waitForPausedState(page);
+        await expect(line.locator(".dbg-wait-paused")).toHaveText("Paused");
+        await expect(line.locator(".dbg-run-text")).toHaveText("The game is paused. When it resumes, it runs freely. Pause (F5) stops it where it is.");
+        await page.locator("#pause").click();
+        await waitForRunningState(page);
+        await expect(line.locator(".dbg-wait-paused")).toHaveCount(0);
+
+        // Pause stops it where it is, at full brightness with fresh values; focus stays on the button.
+        await button.focus();
+        await button.press("Enter");
+        await expect(button).toHaveText("Continue (F5)");
+        await expect(button).toBeFocused();
+        await expect(line).toHaveCount(0);
+        await expect(panel.locator(".gb-dbg-below")).toHaveCSS("opacity", "1");
+        await expect(panel.locator("#dbg-step-over")).toBeEnabled();
+        expect(await frameNumber(panel)).toBeGreaterThan(frame);
+
+        // A Run to pressed while running runs on from wherever the game is to that event.
+        await button.press("Enter");
+        await expect(button).toHaveText("Pause (F5)");
+        await page.waitForTimeout(200);
+        await panel.locator("#dbg-run-next-frame").click();
+        await expect(button).toHaveText("Continue (F5)");
+        await expect(panel.locator(".disasm-current")).toHaveCount(1);
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
+
+    test("Given a Run to Timer that never lands, when half a second passes, then a waiting card sits over the dimmed stop; pausing says so, the steps are greyed, and Pause stops it", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         // dmg-acid2 never starts its timer, so the run to Timer waits for ever.
         const panel = await openGbDebugger(page);
@@ -159,7 +220,7 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(card.locator(".dbg-wait-title")).toHaveText("Running to Timer…");
         await expect(card.locator("p")).toHaveText([
             "The game runs on until the next Timer event or a breakpoint.",
-            "Continue (F5) lets it run freely.",
+            "Pause (F5) stops it where it is.",
         ]);
         await expect(card.locator("button")).toHaveCount(0);
         // The old stop stays under it, dimmed.
@@ -177,7 +238,10 @@ test.describe("The debugger with a Game Boy game", () => {
         await waitForRunningState(page);
         await expect(card.locator(".dbg-wait-paused")).toHaveCount(0);
 
-        await panel.locator("#dbg-step-into").click();
+        await expect(panel.locator("#dbg-continue")).toHaveText("Pause (F5)");
+        await expect(panel.locator("#dbg-step-into")).toBeDisabled();
+        await expect(panel.locator(".dbg-run-line")).toHaveCount(0);
+        await panel.locator("#dbg-continue").click();
         await expect(card).toHaveCount(0);
         await expect(panel.locator(".gb-dbg-below")).not.toHaveClass(/dbg-waiting/);
         await expect(panel.locator(".disasm-current")).toHaveCount(1);

@@ -107,8 +107,8 @@ test.describe("The PPU viewer with a Game Boy game", () => {
         await panel.locator("#dbg-gb-ppu-tab-sprites").click();
         await panel.locator("#dbg-gb-ppu-sprite-7").click();
 
-        // Continue closes the viewer with the debugger.
-        await panel.locator("#dbg-continue").click();
+        // Closing the debugger (the bug button) closes the viewer with it.
+        await page.locator("#debugger-open").click();
         await expect(panel).toBeHidden();
         await page.locator("#screen").focus();
         await page.keyboard.press("F5");

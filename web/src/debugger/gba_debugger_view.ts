@@ -1,7 +1,7 @@
 // The GBA debugger panel at work (nr-f5at.3): draws it from the core's snapshot, wires its
 // buttons and boxes to the core, and keeps the game's breakpoints and watches in this browser.
-// The page decides when the panel shows; Continue is handed back to it, since closing the panel
-// and running the game on is the page's.
+// The page decides when the panel shows; Continue/Pause is handed back to it, since whether the
+// game runs or stops is the page's (nr-fqll).
 
 import {
     buildGbaDebuggerHtml,
@@ -19,6 +19,8 @@ import type { RunToEvent, RunToWait } from "./run_to_wait";
 
 /** What the panel asks of `WasmGba`. */
 export type GbaDebuggerCore = GbaPpuViewerCore & {
+    is_debugger_open(): boolean;
+    debugger_open(): void;
     debugger_snapshot_json(): string;
     debugger_step_into(): void;
     debugger_step_over(): void;
@@ -95,8 +97,13 @@ export class GbaDebuggerView {
         this.runToWait?.decorate();
     }
 
-    /** A run-to button pressed: its card, if it gets one, shows after its own half second. */
+    /**
+     * A run-to button pressed: its card, if it gets one, shows after its own half second. Pressed
+     * while the game runs, the game is held first, since the core runs to an event only from a stop
+     * (nr-fqll); it then runs on from wherever it was.
+     */
     private runTo(index: number): void {
+        if (!this.core.is_debugger_open()) this.core.debugger_open();
         this.core.debugger_run_to(index);
         const event = RUN_TO_EVENTS[index] ?? null;
         if (event === null) this.runToWait?.end();

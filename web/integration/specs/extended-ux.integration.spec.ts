@@ -317,6 +317,7 @@ test.describe("Phase 3 extended UX", () => {
         await waitForPausedState(page);
         const debuggerRow = panel.locator(".help-shortcut").filter({ hasText: "Debugger" });
         await expect(debuggerRow.locator("kbd")).toHaveText(["F5"]);
+        await expect(debuggerRow).toContainText("Debugger: open, pause, continue");
         await expect(panel.locator("#help-chips button")).toHaveText(["NES · Player 1", "Player 2", "GB", "GBA", "SNES"]);
         await expect(panel.locator("#help-chips button").first()).toHaveAttribute("aria-pressed", "true");
         await expect(panel.locator("#help-gamepad-note")).toHaveText("Plug in a gamepad and press any button to use it instead.");
@@ -350,7 +351,7 @@ test.describe("Phase 3 extended UX", () => {
         await expect(panel).toBeHidden();
     });
 
-    test("Given emulator is running, when debugger is toggled with shortcut, then panel visibility changes without browser errors", async ({ page }) => {
+    test("Given an NES game running, when F5 is pressed, then the panel opens stopped, and F5 then continues and pauses with the panel left open", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
 
         await startFromBundledRom(page);
@@ -362,12 +363,22 @@ test.describe("Phase 3 extended UX", () => {
         await page.keyboard.press("F5");
 
         await expect(debuggerPanel).toBeVisible();
-        await expect(debuggerPanel.locator("#dbg-continue")).toBeVisible();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Continue (F5)");
 
         await page.keyboard.press("F5");
 
-        await expect(debuggerPanel).toBeHidden();
+        await expect(debuggerPanel).toBeVisible();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Pause (F5)");
+        await expect(debuggerPanel.locator("#dbg-step-over")).toBeDisabled();
+        await expect(debuggerPanel.locator(".dbg-run-line")).toHaveText("Running. Pause (F5) stops it where it is.");
+        await expect(debuggerPanel.locator(".debugger-body")).toHaveCSS("opacity", "0.5");
         await waitForRunningState(page);
+
+        await page.keyboard.press("F5");
+        await expect(debuggerPanel).toBeVisible();
+        await expect(debuggerPanel.locator("#dbg-continue")).toHaveText("Continue (F5)");
+        await expect(debuggerPanel.locator(".dbg-run-line")).toHaveCount(0);
+        await expect(debuggerPanel.locator(".debugger-body")).toHaveCSS("opacity", "1");
 
         expect(consoleErrors).toHaveLength(0);
         expect(pageErrors).toHaveLength(0);
