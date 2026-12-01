@@ -367,6 +367,15 @@ test.describe("Play together", () => {
         await host.locator("#screen").click();
         await host.keyboard.press("F6");
         await expect(host.locator(".neser-toast")).toHaveText("Not available while playing together");
+        // F10 and F11 are refused as F5 is, each with its own toast: one side's debugger never holds
+        // the shared game.
+        // Counted once F6's toast has gone (3 s), so nothing expires between the presses and the count.
+        const refusals = host.locator(".neser-toast", { hasText: "Not available while playing together" });
+        await expect(refusals).toHaveCount(0, { timeout: 5_000 });
+        await host.keyboard.press("F10");
+        await host.keyboard.press("F11");
+        await expect(refusals).toHaveCount(2);
+        await expect(host.locator("#debugger-panel")).toBeHidden();
         await joiner.locator("#stop").click({ force: true });
         await waitForPlaying(joiner);
         await joiner.keyboard.press("h");

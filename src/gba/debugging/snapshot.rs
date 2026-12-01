@@ -56,6 +56,11 @@ impl WatchSize {
     pub fn from_label(label: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|s| s.label() == label)
     }
+
+    /// A size picker's bits (8, 16, 32) as a watch size; anything else reads a byte.
+    pub fn from_bits(bits: u8) -> Self {
+        Self::from_label(&bits.to_string()).unwrap_or_default()
+    }
 }
 
 /// One Memory Watch row.
@@ -676,6 +681,14 @@ mod tests {
         let labels: Vec<_> = WatchSize::ALL.iter().map(|s| s.label()).collect();
         assert_eq!(labels, ["8", "16", "32"]);
         assert_eq!(WatchSize::default(), WatchSize::Byte);
+    }
+
+    #[test]
+    fn a_size_pickers_bits_are_a_watch_size_and_anything_else_a_byte() {
+        assert_eq!(WatchSize::from_bits(8), WatchSize::Byte);
+        assert_eq!(WatchSize::from_bits(16), WatchSize::Half);
+        assert_eq!(WatchSize::from_bits(32), WatchSize::Word);
+        assert_eq!(WatchSize::from_bits(12), WatchSize::Byte);
     }
 
     #[test]

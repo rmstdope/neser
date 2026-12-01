@@ -179,7 +179,7 @@ impl GbaWebDebugger {
         };
         self.view.add_watch(Watch {
             address,
-            size: watch_size(bits),
+            size: WatchSize::from_bits(bits),
         });
         true
     }
@@ -194,7 +194,7 @@ impl GbaWebDebugger {
     }
 
     pub fn watch_set_size(&mut self, index: usize, bits: u8) {
-        self.view.set_watch_size(index, watch_size(bits));
+        self.view.set_watch_size(index, WatchSize::from_bits(bits));
     }
 
     pub fn watch_remove(&mut self, index: usize) {
@@ -283,11 +283,6 @@ impl GbaWebDebugger {
         })
         .to_string()
     }
-}
-
-/// A size picker's bits as a watch size; anything else reads a byte.
-fn watch_size(bits: u8) -> WatchSize {
-    WatchSize::from_label(&bits.to_string()).unwrap_or_default()
 }
 
 #[cfg(test)]
