@@ -136,6 +136,9 @@ impl SnesWebDebugger {
             self.controller.enter_debugger(snes);
         }
         self.controller.continue_from_debugger(snes);
+        // Giving up a step over or run-to can settle the SPC700 onto a
+        // breakpoint: the released game has nothing to show for it.
+        self.controller.take_spc_breakpoint_stop();
     }
 
     /// The game was reset: see [`SnesDebuggerController::game_reset`].
@@ -1064,6 +1067,24 @@ mod tests {
         run_frames(&mut dbg, &mut snes, 1);
         dbg.open(&mut snes);
         assert_eq!(snap(&dbg, &snes)["spc700"], true);
+    }
+
+    #[test]
+    fn closing_onto_an_spc700_breakpoint_leaves_the_next_opening_on_the_65816() {
+        let (mut dbg, mut snes) = on_the_spc700();
+        assert!(dbg.add_breakpoint(0, "0202"));
+        dbg.show_spc700(false);
+        dbg.run_to(&mut snes, RunToButton::Irq);
+        // The panel closes while the SPC700 is in the instruction before the
+        // breakpoint: settling it for the close reaches the breakpoint.
+        while !snes.spc_in_flight_for_test() {
+            snes.run_tick();
+        }
+        dbg.continue_run(&mut snes);
+        dbg.open(&mut snes);
+        let s = snap(&dbg, &snes);
+        assert_eq!(s["spc700"], false);
+        assert_eq!(s["hit"], Value::Null);
     }
 
     #[test]
