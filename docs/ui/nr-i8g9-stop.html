@@ -1,0 +1,152 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>When the game never clears the timer interrupt, what does Run to IRQ do? · Run to IRQ in an SNES game that never clears the timer interrupt</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.p{background:#09101a;color:#d8e2ee;font:13px/1.4 ui-monospace,Menlo,monospace;border-radius:6px;padding:10px;max-width:640px;position:relative}
+.btns{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
+.b{background:#1e324e;border:1px solid #3c6496;border-radius:3px;padding:2px 7px;font-size:12px}
+.b.on{background:#3c6496;color:#fff}
+.hit{background:rgba(233,182,95,.15);border-left:3px solid #e9b65f;padding:4px 8px;margin-bottom:8px;color:#f5d49a}
+.below{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:10px;min-height:150px}
+.dim>.code,.dim>.regs{opacity:.35}
+.code div{white-space:pre}.code .pc{background:#2a4a70}
+.regs div{white-space:pre}.hl{color:#ffd27a}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 16px));box-sizing:border-box;padding:12px 14px;background:#132238;border:1px solid #3c6496;border-radius:6px;font-family:system-ui,sans-serif}
+.card .t{color:#b9dcff;font-weight:bold;font-size:1.15em;margin-bottom:6px}.card p{margin:4px 0}
+.cap{font:13px system-ui,sans-serif;color:#555;margin:14px 0 6px}
+@media (max-width:520px){.below{grid-template-columns:1fr}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Run to IRQ in an SNES game that never clears the timer interrupt</div>
+<h1 class="ux-heading">When the game never clears the timer interrupt, what does Run to IRQ do?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Stops at every timer match<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Stops, and says the flag was already raised</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — Doesn&#39;t stop; the card says why</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Stops at every timer match<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Nothing new to read; the flag still showing 1 in the registers is the only sign it was already raised.</p>
+<p class="ux-why">Recommended: Same as real hardware and as every other Run to button: it stops where the event happens, and says nothing extra.</p>
+</div>
+<div class="ux-draw">
+<div class="cap">After pressing Run to IRQ, the game stops on the next scanline where the H/V timer matches:</div>
+<div class="p">
+<div class="btns"><span class="b">Step over</span><span class="b">Step into</span><span class="b">Continue</span><span class="b">Run to next frame</span><span class="b">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to HBlank</span><span class="b on">Run to IRQ</span></div>
+<div class="below"><div class="code"><div>00:8012  LDA $10</div><div class="pc">00:8014  INC A</div><div>00:8015  STA $10</div><div>00:8017  BRA $8012</div></div>
+<div class="regs"><div>NMITIMEN $4200  31</div><div class="hl">TIMEUP   $4211  80  (raised)</div><div>H-pos  220   V-pos  100</div><div>Frame 1843</div></div></div>
+</div>
+<div class="cap">Press it again and it stops at the next match (one frame later here), even though the flag never dropped.</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Stops, and says the flag was already raised</h2>
+<p class="ux-cost">One more line of words to agree and keep in step on desktop and web.</p>
+</div>
+<div class="ux-draw">
+<div class="cap">Same stop as A, plus a line above the buttons when the flag was already raised before the match:</div>
+<div class="p">
+<div class="hit">Stopped at the H/V timer match. The timer IRQ flag was already raised; the game hasn't read $4211 since the last one.</div>
+<div class="btns"><span class="b">Step over</span><span class="b">Step into</span><span class="b">Continue</span><span class="b">Run to next frame</span><span class="b">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to HBlank</span><span class="b on">Run to IRQ</span></div>
+<div class="below"><div class="code"><div>00:8012  LDA $10</div><div class="pc">00:8014  INC A</div><div>00:8015  STA $10</div><div>00:8017  BRA $8012</div></div>
+<div class="regs"><div>NMITIMEN $4200  31</div><div class="hl">TIMEUP   $4211  80  (raised)</div><div>H-pos  220   V-pos  100</div><div>Frame 1843</div></div></div>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — Doesn&#39;t stop; the card says why</h2>
+<p class="ux-cost">In these games Run to IRQ stays useless. The card only explains why it waits.</p>
+</div>
+<div class="ux-draw">
+<div class="cap">The game keeps running and the waiting card explains why the stop will never come:</div>
+<div class="p">
+<div class="btns"><span class="b">Step over</span><span class="b">Step into</span><span class="b">Continue</span><span class="b">Run to next frame</span><span class="b">Run to next scanline</span><span class="b">Run to VBlank</span><span class="b">Run to HBlank</span><span class="b on">Run to IRQ</span></div>
+<div class="below dim"><div class="code"><div>00:8012  LDA $10</div><div class="pc">00:8014  INC A</div><div>00:8015  STA $10</div><div>00:8017  BRA $8012</div></div>
+<div class="regs"><div>NMITIMEN $4200  31</div><div class="hl">TIMEUP   $4211  80  (raised)</div><div>H-pos  220   V-pos  100</div><div>Frame 1843</div></div>
+<div class="card"><div class="t">Running to IRQ…</div><p>The timer IRQ flag is still raised from an earlier match. The game hasn't read $4211, so it can't fire again.</p><p>Continue (F5) lets it run freely.</p></div></div>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
