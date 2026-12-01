@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it } from "vitest";
-import { debuggerHeaderHtml, isPressOfDebuggerClose } from "./debugger_header";
+import { debuggerHeaderHtml, isPressOfDebuggerButton, isPressOfDebuggerClose } from "./debugger_header";
 
 function drawn(): HTMLElement {
     const root = document.createElement("div");
@@ -35,5 +35,30 @@ describe("the debugger panel's header row", () => {
         expect(isPressOfDebuggerClose({ code: "F5", target: close })).toBe(false);
         expect(isPressOfDebuggerClose({ code: "Space", target: root })).toBe(false);
         expect(isPressOfDebuggerClose({ code: "Space", target: null })).toBe(false);
+    });
+});
+
+describe("a press of a debugger panel button", () => {
+    function panel(): HTMLElement {
+        const root = document.createElement("div");
+        root.id = "debugger-panel";
+        root.innerHTML = `<button id="step"><span id="label">Step</span></button><div id="code"></div>`;
+        document.body.replaceChildren(root);
+        return root;
+    }
+
+    it.each(["Space", "Enter", "NumpadEnter"])("takes %s on a button in the panel as the button's", (code) => {
+        const button = panel().querySelector("#step");
+        expect(isPressOfDebuggerButton({ code, target: button })).toBe(true);
+    });
+
+    it("leaves other keys, other targets and buttons outside the panel to the game", () => {
+        const root = panel();
+        const outside = document.createElement("button");
+        document.body.append(outside);
+        expect(isPressOfDebuggerButton({ code: "ArrowRight", target: root.querySelector("#step") })).toBe(false);
+        expect(isPressOfDebuggerButton({ code: "Enter", target: root.querySelector("#code") })).toBe(false);
+        expect(isPressOfDebuggerButton({ code: "Enter", target: outside })).toBe(false);
+        expect(isPressOfDebuggerButton({ code: "Enter", target: null })).toBe(false);
     });
 });

@@ -201,12 +201,33 @@ impl WasmGb {
     ///
     /// Uses NES-convention IDs: A=0, B=1, Select=2, Start=3, Up=4, Down=5, Left=6, Right=7.
     /// Only controller port 1 is used (Game Boy has a single joypad).
+    ///
+    /// While the debugger holds the game the change waits until the game next runs: a press
+    /// raises the joypad interrupt at once, so one let go again meanwhile must not reach it.
     #[wasm_bindgen]
     pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
+        if controller != 1 || button >= 8 {
+            return;
+        }
+        if self.debugger.is_open() {
+            self.web.defer_button(button, pressed);
+        } else {
+            self.apply_button(button, pressed);
+        }
+    }
+
+    fn apply_button(&mut self, button: u8, pressed: bool) {
         // While a run is armed the press waits for the next frame (nr-516e.2).
-        if controller == 1 && button < 8 && !self.web.hold_player_button(1, button, pressed) {
+        if !self.web.hold_player_button(1, button, pressed) {
             self.web
                 .with_player_pads(|gb| gb.set_button(button, pressed));
+        }
+    }
+
+    /// The game is about to run: it gets the keys the player changed while it was held.
+    fn apply_deferred_buttons(&mut self) {
+        for (button, pressed) in self.web.take_deferred_buttons() {
+            self.apply_button(button, pressed);
         }
     }
 
@@ -238,24 +259,28 @@ impl WasmGb {
     /// Close the debugger and let the game run on.
     #[wasm_bindgen]
     pub fn debugger_continue(&mut self) {
+        self.apply_deferred_buttons();
         self.debugger.continue_run(self.web.core_mut());
     }
 
     /// Run one instruction.
     #[wasm_bindgen]
     pub fn debugger_step_into(&mut self) {
+        self.apply_deferred_buttons();
         self.debugger.step_into(self.web.core_mut());
     }
 
     /// Run one instruction, or a whole CALL/RST until it returns.
     #[wasm_bindgen]
     pub fn debugger_step_over(&mut self) {
+        self.apply_deferred_buttons();
         self.debugger.step_over(self.web.core_mut());
     }
 
     /// Run until the next frame starts.
     #[wasm_bindgen]
     pub fn debugger_run_to_next_frame(&mut self) {
+        self.apply_deferred_buttons();
         self.debugger.run_to_next_frame(self.web.core_mut());
     }
 
@@ -265,6 +290,7 @@ impl WasmGb {
     #[wasm_bindgen]
     pub fn debugger_run_to_interrupt(&mut self, name: &str) {
         if let Some(kind) = GbInterruptKind::parse(name) {
+            self.apply_deferred_buttons();
             self.debugger.run_to_interrupt(self.web.core_mut(), kind);
         }
     }

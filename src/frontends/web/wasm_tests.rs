@@ -3035,3 +3035,86 @@ fn snes_debugger_stops_at_a_breakpoint_and_keeps_its_text() {
         "002100"
     );
 }
+
+// ── Keys while the debugger holds the game (nr-s1it) ─────────────────────────
+
+fn running_gb() -> WasmGb {
+    let mut gb = WasmGb::new();
+    gb.load_rom(&idling_gb_rom(0x00), "test.gb").unwrap();
+    gb.render_frame_rgba();
+    gb
+}
+
+#[wasm_bindgen_test]
+fn gb_debugger_a_key_pressed_and_let_go_while_held_leaves_nothing_behind() {
+    let mut gb = running_gb();
+    gb.debugger_open();
+    let flags = gb_interrupt_flags(&gb);
+    assert_eq!(flags & 0x10, 0, "precondition: no joypad interrupt yet");
+    gb.set_button(1, 3, true);
+    gb.set_button(1, 3, false);
+    gb.debugger_continue();
+    assert_eq!(gb.game_boy_mut().get_joypad_button_states(), 0);
+    assert_eq!(gb_interrupt_flags(&gb) & 0x10, 0);
+}
+
+#[wasm_bindgen_test]
+fn gb_debugger_a_key_held_reaches_the_game_when_it_next_runs() {
+    type Run = (&'static str, fn(&mut WasmGb));
+    let runs: [Run; 5] = [
+        ("continue", WasmGb::debugger_continue),
+        ("step into", WasmGb::debugger_step_into),
+        ("step over", WasmGb::debugger_step_over),
+        ("next frame", WasmGb::debugger_run_to_next_frame),
+        ("interrupt", |gb| gb.debugger_run_to_interrupt("vblank")),
+    ];
+    for (name, run) in runs {
+        let mut gb = running_gb();
+        gb.debugger_open();
+        gb.set_button(1, 3, true);
+        assert_eq!(
+            gb.game_boy_mut().get_joypad_button_states(),
+            0,
+            "{name}: nothing reaches the game while it is held"
+        );
+        run(&mut gb);
+        assert_eq!(gb.game_boy_mut().get_joypad_button_states(), 0x08, "{name}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn gb_debugger_a_key_let_go_while_held_is_released_when_the_game_runs() {
+    let mut gb = running_gb();
+    gb.set_button(1, 7, true);
+    gb.debugger_open();
+    gb.set_button(1, 7, false);
+    gb.debugger_continue();
+    assert_eq!(gb.game_boy_mut().get_joypad_button_states(), 0);
+}
+
+/// The GBA buttons the game sees: ids 0 to 7, then L and R.
+fn gba_pads(gba: &WasmGba) -> (u8, u8) {
+    use crate::platform::emulator::Emulator;
+    gba.web_console().core().autorun_input()
+}
+
+#[wasm_bindgen_test]
+fn gba_debugger_keys_reach_the_game_only_when_it_next_runs() {
+    type Run = (&'static str, fn(&mut WasmGba));
+    let runs: [Run; 4] = [
+        ("continue", WasmGba::debugger_continue),
+        ("step into", WasmGba::debugger_step_into),
+        ("step over", WasmGba::debugger_step_over),
+        ("next frame", |gba| gba.debugger_run_to(0)),
+    ];
+    for (name, run) in runs {
+        let mut gba = gba_running_header();
+        gba.set_button(1, 7, true);
+        gba.debugger_open();
+        gba.set_button(1, 7, false);
+        gba.set_button(1, 0, true);
+        assert_eq!(gba_pads(&gba), (0x80, 0), "{name}: held, nothing changes");
+        run(&mut gba);
+        assert_eq!(gba_pads(&gba), (0x01, 0), "{name}");
+    }
+}

@@ -25,7 +25,79 @@ async function openGbaDebugger(page: Page) {
     return panel;
 }
 
+/**
+ * Watches KEYINPUT, where the game reads its buttons: a bit is 0 while its button is down
+ * (A is bit 0, Start bit 3, Right bit 4).
+ */
+async function watchKeyInput(page: Page) {
+    const panel = await openGbaDebugger(page);
+    await panel.locator("#gdbg-watch-size").selectOption("16");
+    await panel.locator("#gdbg-watch-addr").fill("04000130");
+    await panel.locator("#gdbg-watch-addr").press("Enter");
+    await expect(panel.locator(".debugger-watch-value")).toHaveCount(1);
+    // Focus off the box, so keys are the game's again.
+    await page.locator("#screen").focus();
+    return panel;
+}
+
+const NONE_DOWN = /03FF/;
+const RIGHT_DOWN = /03EF/;
+const A_DOWN = /03FE/;
+
 test.describe("The debugger with a GBA game", () => {
+    test("Given a paused GBA game, when keys are pressed and let go, then each step runs the game with the keys held then (nr-s1it)", async ({ page }) => {
+        await openApp(page);
+        const panel = await watchKeyInput(page);
+        const keys = panel.locator(".debugger-watch-value");
+        await page.keyboard.press("F11");
+        await expect(keys).toHaveText(NONE_DOWN);
+
+        await page.keyboard.down("d");
+        await page.keyboard.press("F11");
+        await expect(keys).toHaveText(RIGHT_DOWN);
+
+        await page.keyboard.up("d");
+        await page.keyboard.press("F11");
+        await expect(keys).toHaveText(NONE_DOWN);
+    });
+
+    test("Given a key held when the GBA game pauses, when it is let go with focus in a debugger text box, then the game gets the release, and typing in the box presses nothing (nr-s1it)", async ({ page }) => {
+        await openApp(page);
+        const panel = await watchKeyInput(page);
+        const keys = panel.locator(".debugger-watch-value");
+        await page.keyboard.down("d");
+        await page.keyboard.press("F11");
+        await expect(keys).toHaveText(RIGHT_DOWN);
+
+        await panel.locator("#gdbg-watch-addr").focus();
+        await page.keyboard.up("d");
+        // "t" is the GBA's A on the keyboard: typed into the box, it is only text.
+        await page.keyboard.down("t");
+        await panel.locator("#gdbg-step-into").click();
+        await expect(keys).toHaveText(NONE_DOWN);
+        await page.keyboard.up("t");
+    });
+
+    test("Given a paused GBA game, when a key is held through Continue, or Enter presses a panel button, then the game sees the held key and not the button's (nr-s1it)", async ({ page }) => {
+        await openApp(page);
+        const panel = await watchKeyInput(page);
+        const keys = panel.locator(".debugger-watch-value");
+
+        await panel.locator("#gdbg-step-into").focus();
+        await page.keyboard.down("Enter");
+        await expect(panel.locator("#gdbg-trace")).not.toContainText("No instructions traced yet");
+        await expect(keys).toHaveText(NONE_DOWN);
+        await page.keyboard.up("Enter");
+
+        await page.locator("#screen").focus();
+        await page.keyboard.down("t");
+        await page.keyboard.press("F5");
+        await expect(panel.locator("#gdbg-continue")).toHaveText("Pause (F5)");
+        await page.keyboard.press("F5");
+        await expect(keys).toHaveText(A_DOWN);
+        await page.keyboard.up("t");
+    });
+
     test("Given the GBA panel, when its × is clicked while the game runs under it, then the panel closes and the game runs on", async ({ page }) => {
         await openApp(page);
         const panel = await openGbaDebugger(page);
