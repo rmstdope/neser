@@ -107,8 +107,9 @@ test.describe("The debugger with a Game Boy game", () => {
 
         await panel.locator("#dbg-continue").click();
         await expect(panel).toBeVisible();
-        await expect.poll(() => frameNumber(panel)).toBe(target);
-        await expect(panel.locator("#dbg-continue")).toHaveText("Continue (F5)");
+        // Twenty frames take longer than the default five seconds on a loaded machine.
+        await expect(panel.locator("#dbg-continue")).toHaveText("Continue (F5)", { timeout: 20_000 });
+        expect(await frameNumber(panel)).toBe(target);
         await expect(panel.locator(".disasm-current")).toHaveCount(1);
 
         await page.reload();

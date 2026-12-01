@@ -51,3 +51,15 @@
 **Prevent by:** When a design lets a control be pressed from a state it could not be pressed from before, read every core call that the old state implied, per console, and add a test that presses it from the new state on each console.
 
 **Seen before:** No.
+
+## A scenario that waits for a stop failed only on a loaded machine
+
+**What happened:** The Game Boy frame-breakpoint scenario failed 2 of 30 repeats with the panel still on the stop it was continued from: twenty frames had not run within the default five-second poll. It passed 15 of 15 once it waited up to 20 s for the button to read Continue (F5).
+
+**Why:** Load average about 60 on 18 cores (other worktrees compiling); each repeat took 10 to 47 s.
+
+**Cost:** About 30 minutes of repeat runs.
+
+**Prevent by:** In a spec that waits for the game to reach a stop, wait on the button reading Continue (F5) with an explicit timeout, not on a machine value under the default one.
+
+**Seen before:** The load flakes above.
