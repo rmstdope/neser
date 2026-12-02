@@ -413,6 +413,14 @@ impl SnesSystemBus {
         true
     }
 
+    /// /RES drives the programmable I/O port back to its reset value $FF (fullsnes "4201h -
+    /// WRIO", reset value FFh), re-arming the $2137 software latch that a game may have shut
+    /// off by writing bit 7 low. A 0-to-1 change never latches.
+    pub fn reset_wrio(&mut self) {
+        self.ppu.borrow_mut().write_register(0x4201, 0xFF);
+        self.input.get_mut().write_wrio(0xFF);
+    }
+
     /// Returns the SPC7110 to its power-on banks and registers on the /RES line (soft and hard
     /// reset alike, as Mesen2 `Spc7110::Reset`); the clock keeps running. No-op without one.
     pub fn reset_spc7110(&mut self) {
