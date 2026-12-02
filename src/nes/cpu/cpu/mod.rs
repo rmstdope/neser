@@ -113,6 +113,9 @@ pub struct Cpu {
     /// Which rule that skipped cycle follows for NMI. A debug setting, not machine state:
     /// left out of save states and kept across reset.
     branch_nmi_rule: BranchNmiRule,
+    /// Whether a DMC fetch clocks the joypad it aliases (`RegionParams`), fixed at
+    /// power-on with the region.
+    dma_clocks_aliased_joypad: bool,
 
     // DMC DMA state machine
     dmc_dma_phase: DmcDmaPhase,
@@ -263,6 +266,7 @@ impl Cpu {
 
             skip_interrupt_latch_this_cycle: false,
             branch_nmi_rule: BranchNmiRule::Nesdev,
+            dma_clocks_aliased_joypad: tv_system.region().dma_clocks_aliased_joypad,
 
             // DMC DMA state machine
             dmc_dma_phase: DmcDmaPhase::Idle,

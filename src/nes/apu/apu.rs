@@ -26,6 +26,9 @@ pub struct FrameCounterState {
     pub irq_flag: bool,
     pub irq_assert_cycles_remaining: u8,
     pub block_frame_counter: bool,
+    /// No longer used: the 5-step sequence no longer alternates its length (nr-xyiu).
+    /// Kept so the postcard layout of save-state version 8 still loads; always written
+    /// false and ignored on restore. Drop it with the next `SAVESTATE_VERSION` bump.
     pub five_step_extra_cycle: bool,
     pub pending_write: Option<u8>,
     pub write_delay: u8,
@@ -752,7 +755,7 @@ impl Apu {
                 irq_flag: self.frame_counter.get_irq_flag(),
                 irq_assert_cycles_remaining: self.frame_counter.irq_assert_cycles_remaining(),
                 block_frame_counter: self.frame_counter.block_frame_counter(),
-                five_step_extra_cycle: self.frame_counter.five_step_extra_cycle(),
+                five_step_extra_cycle: false,
                 pending_write: self.frame_counter.pending_write(),
                 write_delay: self.frame_counter.write_delay(),
                 pending_write_on_odd_cpu_cycle: self.frame_counter.pending_write_on_odd_cpu_cycle(),
@@ -788,7 +791,6 @@ impl Apu {
             state.frame_counter.irq_flag,
             state.frame_counter.irq_assert_cycles_remaining,
             state.frame_counter.block_frame_counter,
-            state.frame_counter.five_step_extra_cycle,
             state.frame_counter.pending_write,
             state.frame_counter.write_delay,
             state.frame_counter.pending_write_on_odd_cpu_cycle,
@@ -911,7 +913,6 @@ mod tests {
         apu.frame_counter
             .debug_set_pending_immediate_clock(true, false);
         apu.frame_counter.debug_set_irq_assert_cycles_remaining(2);
-        apu.frame_counter.debug_set_five_step_extra_cycle(true);
 
         apu.dmc.debug_set_dma_pending(true);
         apu.dmc.debug_set_transfer_start_delay(2);
@@ -952,7 +953,6 @@ mod tests {
             restored.frame_counter.debug_irq_assert_cycles_remaining(),
             2
         );
-        assert!(restored.frame_counter.debug_five_step_extra_cycle());
 
         assert!(restored.dmc.dma_pending());
         assert_eq!(restored.dmc.debug_transfer_start_delay(), 2);

@@ -6,6 +6,26 @@ impl Cpu {
         is_controller_read && (dmc_address & 0x1F) == (read_address & 0x1F)
     }
 
+    /// The joypad register a DMC get activates besides its own address, when the CPU
+    /// is halted on a $4000-$401F read: the 2A03 takes bits 15-5 from the 6502 core
+    /// and bits 4-0 from the DMA address (NESdev "DMA", Register conflicts). A fetch
+    /// that names the very register being read is `should_skip_first_input_clock`'s
+    /// case instead: one contiguous read, no extra clock. A region whose CPU does not
+    /// clock the aliased joypad (the PAL 2A07, `RegionParams`) gets `None`.
+    pub(super) fn other_joypad_activated_by_dma(
+        clocks_aliased_joypad: bool,
+        read_address: u16,
+        dmc_address: u16,
+    ) -> Option<u16> {
+        let activated = 0x4000 | (dmc_address & 0x1F);
+        let halted_on_2a03_page = (read_address & 0xFFE0) == 0x4000;
+        (clocks_aliased_joypad
+            && halted_on_2a03_page
+            && matches!(activated, 0x4016 | 0x4017)
+            && activated != read_address)
+            .then_some(activated)
+    }
+
     /// If an OAM DMA is pending (triggered by a write to $4014), execute it and
     /// return the number of CPU cycles consumed.
     ///
@@ -126,7 +146,17 @@ impl Cpu {
 
                     if let Some(addr) = dma_addr {
                         self.before_cpu_cycle(false);
-                        let value = self.bus.borrow_mut().read(addr, false);
+                        let value = match Self::other_joypad_activated_by_dma(
+                            self.dma_clocks_aliased_joypad,
+                            read_address,
+                            addr,
+                        ) {
+                            Some(joypad) => self
+                                .bus
+                                .borrow_mut()
+                                .read_dma_with_joypad_conflict(addr, joypad),
+                            None => self.bus.borrow_mut().read(addr, false),
+                        };
                         self.after_cpu_cycle(false);
                         self.apu.borrow_mut().dmc_mut().complete_dma_read(value);
                     }
