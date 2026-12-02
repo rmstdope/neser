@@ -784,6 +784,9 @@ impl SnesSystemBus {
         if let Some(offset) = self.obc1_offset(addr) {
             return obc1::read(&self.sram.borrow(), offset);
         }
+        if let (Some(srtc), Some(offset)) = (&self.srtc, self.srtc_port(addr)) {
+            return srtc.borrow_mut().read(u32::from(offset), open_bus);
+        }
         if let Some(byte) = self.sdd1_read(addr, open_bus, false) {
             return byte;
         }
@@ -971,6 +974,12 @@ impl SnesSystemBus {
         }
         if let Some(offset) = self.obc1_offset(addr) {
             obc1::write(&mut self.sram.borrow_mut(), offset, value);
+            return;
+        }
+        if self.srtc_port(addr).is_some() {
+            if let Some(srtc) = self.srtc.as_mut() {
+                srtc.get_mut().write(addr & 1, value);
+            }
             return;
         }
         if self.sdd1_write(addr, value) {
@@ -2941,6 +2950,23 @@ mod tests {
                 "bank {bank:02X}"
             );
         }
+    }
+
+    #[test]
+    fn srtc_ports_are_reachable_by_dma_on_the_a_bus() {
+        let mut bus = SnesSystemBus::new(srtc_test_cart());
+        for nibble in [
+            0x0E, 0x04, 0x0D, 0x0E, 0x00, 6, 3, 5, 2, 4, 1, 7, 2, 3, 8, 9, 9, 0x0D,
+        ] {
+            bus.dma_write_a_bus(0x00_2801, nibble);
+        }
+        assert_eq!(bus.dma_read_a_bus(0x00_2800, 0xA0) & 0x0F, 15);
+        assert_eq!(bus.dma_read_a_bus(0x00_2800, 0xA0) & 0x0F, 6);
+        assert_eq!(
+            bus.read(0x00_2800) & 0x0F,
+            3,
+            "the DMA reads moved the index"
+        );
     }
 
     #[test]
