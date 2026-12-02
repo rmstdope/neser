@@ -740,7 +740,8 @@ fn tick_pixel_output(ppu: &mut Ppu) {
 /// findings, ref Mesen2 NesPpu.cpp `_updateVramAddrDelay`).
 ///
 /// The v increment after a $2007 read or write lands here too, at the end of
-/// the first PPU cycle after the access (ref Mesen2 `_needVideoRamIncrement`).
+/// the first PPU cycle after the access (ref Mesen2 `_needVideoRamIncrement`),
+/// and a $2007 write made during rendering at the end of the fifth (nr-p4zo).
 fn tick_delayed_updates(ppu: &mut Ppu) {
     ppu.ignore_vram_read = ppu.ignore_vram_read.saturating_sub(1);
     ppu.apply_pending_vram_increment();
@@ -755,6 +756,14 @@ fn tick_delayed_updates(ppu: &mut Ppu) {
             );
         }
         _ => ppu.update_vram_addr_delay -= 1,
+    }
+    match ppu.ppudata_write_delay {
+        0 => {}
+        1 => {
+            ppu.ppudata_write_delay = 0;
+            ppu.land_ppudata_write();
+        }
+        _ => ppu.ppudata_write_delay -= 1,
     }
 }
 

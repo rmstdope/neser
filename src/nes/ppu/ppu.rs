@@ -172,6 +172,14 @@ pub struct Ppu {
     /// that was not (nr-6wgi; Mesen2 NesPpu.cpp `_ignoreVramRead`). Not saved in save
     /// states, like `vram_increment_pending`.
     ignore_vram_read: u8,
+    /// PPU dots left until a $2007 write made during rendering lands, counting down from 5
+    /// (0: none pending). It lands at the end of the fifth dot after the CPU write, at the bus
+    /// address of that moment (nr-p4zo; Mesen2 NesPpu.cpp `_ppuMemoryDataWriteStateMachine`).
+    /// Not saved in save states, like `update_vram_addr_delay`.
+    ppudata_write_delay: u8,
+    /// The CPU's value of the pending $2007 write: what lands if the bus then carries a palette
+    /// address or rendering has stopped.
+    ppudata_write_latch: u8,
     /// A $2007 read or write has happened and its v increment is still due: the
     /// increment lands one PPU cycle later, after that cycle's pixel is drawn, so a
     /// forced-blank pixel drawn right after the access still shows the colour at the
@@ -332,6 +340,8 @@ impl Ppu {
             bus_address: 0,
             skipped_last_prerender_dot: false,
             ignore_vram_read: 0,
+            ppudata_write_delay: 0,
+            ppudata_write_latch: 0,
             pending_vram_addr: 0,
             vram_increment_pending: false,
         }
@@ -390,6 +400,7 @@ impl Ppu {
         self.bus_address = 0;
         self.skipped_last_prerender_dot = false;
         self.ignore_vram_read = 0;
+        self.ppudata_write_delay = 0;
     }
 
     pub fn io_bus(&self) -> u8 {
@@ -752,12 +763,17 @@ impl Ppu {
         self.apply_pending_vram_increment();
         self.land_pending_vram_addr();
         self.registers.set_io_bus(value); // Update I/O bus
-        let addr = self.registers.v();
-        // Outside rendering the write puts v on the bus. While rendering the bus keeps the
-        // fetches' address, which the mapper does not hear again (nr-6gs).
-        if !self.is_actively_rendering() {
-            self.drive_bus(addr, PpuBusAccess::Ppudata);
+        self.vram_increment_pending = true;
+        // While rendering the bus keeps the fetches' address, which the mapper does not hear
+        // again (nr-6gs), and the write lands there five dots later (`land_ppudata_write`).
+        if self.is_actively_rendering() {
+            self.ppudata_write_latch = value;
+            self.ppudata_write_delay = 5;
+            return;
         }
+        // Outside rendering the write puts v on the bus and lands there now.
+        let addr = self.registers.v();
+        self.drive_bus(addr, PpuBusAccess::Ppudata);
         match addr {
             0x0000..=0x1FFF => {
                 // CHR memory - routes through mapper for ROM/RAM handling
@@ -767,18 +783,39 @@ impl Ppu {
                 self.memory
                     .write_nametable_mapped(addr, value, &self.cartridge);
             }
-            // While rendering, the write lands at whatever address the fetches put on the bus.
-            // For CHR and nametables above, NESER approximates that with v; palette RAM answers
-            // only to a $3Fxx bus address, which the fetches never produce, so a palette write
-            // is dropped (nr-sjt). Before the first fetch after rendering turns on, a $3Fxx v
-            // can still be on the bus and Mesen2 would write palette RAM; NESER drops it.
-            0x3F00..=0x3FFF if !self.is_actively_rendering() => {
-                self.memory.write_palette(addr, value);
-            }
-            _ => {}
+            _ => self.memory.write_palette(addr, value),
         }
+    }
 
-        self.vram_increment_pending = true;
+    /// Land a $2007 write made during rendering, five dots after it (nr-p4zo). It goes to the
+    /// address on the PPU bus now, not to v. NESDev (PPU registers: PPUDATA) says only that it
+    /// reaches "an unpredictable address in VRAM"; where and what follow Mesen2 NesPpu.cpp
+    /// `_ppuMemoryDataWriteStateMachine`, whose own comment calls the value "not confirmed,
+    /// based on Visual NES": palette RAM takes the CPU's value, but only from a $3Fxx bus
+    /// address, which the fetches never produce (nr-sjt), so only a $3Fxx v still parked there
+    /// when rendering turned on reaches it; anything else takes the bus address's low byte
+    /// while rendering goes on, and the CPU's value if rendering has stopped meanwhile. Unlike
+    /// Mesen2, which moves v when the write lands, NESER still moves v one dot after the
+    /// access; the two differ only when the window spans the dot-257 copy from t, or a second
+    /// $2007 access comes within it.
+    pub(super) fn land_ppudata_write(&mut self) {
+        let addr = self.bus_address;
+        let value = self.ppudata_write_latch;
+        if addr >= 0x3F00 {
+            self.memory.write_palette(addr, value);
+            return;
+        }
+        let value = if self.is_actively_rendering() {
+            (addr & 0xFF) as u8
+        } else {
+            value
+        };
+        if addr < 0x2000 {
+            self.memory.write_chr(addr, value, &self.cartridge);
+        } else {
+            self.memory
+                .write_nametable_mapped(addr, value, &self.cartridge);
+        }
     }
 
     /// Apply the v increment still due from the last $2007 access, if any.
@@ -969,11 +1006,8 @@ impl Ppu {
     ///
     /// While it is, the PPU address bus carries the rendering fetches, so PPUADDR and
     /// PPUDATA accesses do not tell the mapper about `v` (nr-6gs). A PPUDATA read refills its
-    /// buffer from the latest fetch address (nr-6wgi). A PPUDATA write still goes to `v`, an
-    /// approximation (Mesen2 writes to the current fetch address), except that one aimed at
-    /// palette RAM is dropped, since the fetches never put `$3Fxx` on the bus (nr-sjt). Only
-    /// a `$3Fxx` v left on the bus when rendering turns on, before the first fetch, would let
-    /// Mesen2 write palette RAM there; NESER drops that write too.
+    /// buffer from the latest fetch address (nr-6wgi). A PPUDATA write lands five dots later
+    /// at the bus address, not at `v` (nr-p4zo, `land_ppudata_write`).
     pub(crate) fn is_actively_rendering(&self) -> bool {
         self.registers.is_rendering_enabled() && self.is_on_rendering_scanline()
     }
@@ -1187,6 +1221,8 @@ impl Ppu {
         self.bus_address = state.registers.v & 0x3FFF;
         self.skipped_last_prerender_dot = false;
         self.ignore_vram_read = 0;
+        // A $2007 write still pending belongs to the replaced session.
+        self.ppudata_write_delay = 0;
         // Restore timing
         self.timing.restore_state(
             state.timing.scanline,
@@ -3230,8 +3266,48 @@ mod tests {
         assert_eq!(ppu.registers.data_buffer(), 0x31, "honoured, and from v");
     }
 
+    // nr-p4zo: The Three Stooges writes $04 through $2007 on the pre-render line at dot 88 with
+    // rendering on and v = $3B0A. NESDev (PPU registers: PPUDATA) says only that such a write
+    // goes "to an unpredictable address in VRAM". Mesen2 (NesPpu.cpp
+    // `_ppuMemoryDataWriteStateMachine`) lands it five dots after the CPU write, at the PPU bus
+    // address, and stores that address's low byte instead of the CPU's value ("not confirmed,
+    // based on Visual NES"). NESER follows that unconfirmed choice; it wrote $04 at v, so one
+    // background tile differed from Mesen2 from frame 1135 on.
     #[test]
-    fn test_ppudata_write_during_rendering_still_reaches_chr_at_v() {
+    fn test_ppudata_write_during_rendering_lands_five_dots_later_at_the_bus_with_its_low_byte() {
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        for addr in 0x2000..0x3000 {
+            ppu.memory.write_nametable(addr, 0xAB);
+        }
+        ppu.write_mask(0x18);
+        ppu.run_ppu_cycles(261 * 341 + 88); // pre-render line, dot 88
+        assert!(ppu.is_actively_rendering());
+        let mut state = ppu.debug_state();
+        state.registers.v = 0x3B0A;
+        ppu.set_debug_state(state);
+
+        ppu.write_data(0x04);
+        ppu.run_ppu_cycles(4);
+        let bus_before_landing = ppu.bus_address();
+        assert_eq!(
+            ppu.memory.read_nametable(bus_before_landing),
+            0xAB,
+            "nothing written in the first four dots"
+        );
+        ppu.run_ppu_cycles(1);
+
+        let bus = ppu.bus_address();
+        assert!((0x2000..0x3000).contains(&bus), "bus {bus:04X}");
+        assert_eq!(ppu.memory.read_nametable(bus), (bus & 0xFF) as u8);
+        assert_eq!(
+            ppu.memory.read_nametable(0x2B0A),
+            0xAB,
+            "v's tile untouched"
+        );
+    }
+
+    #[test]
+    fn test_ppudata_write_during_rendering_reaches_chr_at_the_bus_address() {
         let chr_writes = Rc::new(RefCell::new(Vec::new()));
         let cart = Rc::new(RefCell::new(Cartridge::from_mapper_for_test(Box::new(
             A12PrimingSpyMapper {
@@ -3243,14 +3319,17 @@ mod tests {
         let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
         ppu.set_cartridge(cart);
         ppu.write_mask(0x18);
-        ppu.run_ppu_cycles(10 * 341 + 40);
+        ppu.run_ppu_cycles(10 * 341 + 41);
         assert!(ppu.is_actively_rendering());
 
         let mut state = ppu.debug_state();
         state.registers.v = 0x1330;
         ppu.set_debug_state(state);
         ppu.write_data(0x55);
-        assert_eq!(*chr_writes.borrow(), vec![(0x1330, 0x55)]);
+        ppu.run_ppu_cycles(5);
+        let bus = ppu.bus_address();
+        assert!(bus < 0x2000, "a pattern fetch is on the bus: {bus:04X}");
+        assert_eq!(*chr_writes.borrow(), vec![(bus, (bus & 0xFF) as u8)]);
     }
 
     // nr-sjt: Capcom 30-in-1 turns rendering on at dot 69 of the pre-render line, then points
@@ -3271,8 +3350,48 @@ mod tests {
         state.registers.v = 0x3F01;
         ppu.set_debug_state(state);
         ppu.write_data(0x21);
+        ppu.run_ppu_cycles(5); // the write lands at the fetch address on the bus (nr-p4zo)
 
         assert_eq!(ppu.memory.read_palette(0x3F01), before);
+    }
+
+    /// A PPU at line 10, dot 41 with rendering on, which has just taken a $2007 write of
+    /// `value`, then, one dot later, has v set to `v` and rendering turned off, which parks v
+    /// on the bus before the write lands (nr-p4zo).
+    fn ppu_with_rendering_stopped_before_a_ppudata_write_lands(v: u16, value: u8) -> Ppu {
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        ppu.write_mask(0x18);
+        ppu.run_ppu_cycles(10 * 341 + 41);
+        assert!(ppu.is_actively_rendering());
+        ppu.write_data(value);
+        ppu.run_ppu_cycles(1); // the v increment lands
+        let mut state = ppu.debug_state();
+        state.registers.v = v;
+        ppu.set_debug_state(state);
+        ppu.write_mask(0x00);
+        assert_eq!(ppu.bus_address(), v);
+        ppu
+    }
+
+    // nr-p4zo: when rendering stops before a $2007 write made during rendering lands, it
+    // lands at the bus address with the CPU's value, not the address's low byte (Mesen2
+    // NesPpu.cpp `_ppuMemoryDataWriteStateMachine`, an unconfirmed choice after Visual NES).
+    #[test]
+    fn test_ppudata_write_landing_after_rendering_stopped_writes_the_cpu_value_at_the_bus() {
+        let mut ppu = ppu_with_rendering_stopped_before_a_ppudata_write_lands(0x2105, 0x55);
+        ppu.run_ppu_cycles(3);
+        assert_eq!(ppu.memory.read_nametable(0x2105), 0x00, "not yet");
+        ppu.run_ppu_cycles(1);
+        assert_eq!(ppu.memory.read_nametable(0x2105), 0x55);
+    }
+
+    // nr-p4zo: a $3Fxx address on the bus when a $2007 write made during rendering lands puts
+    // the CPU's value in palette RAM (Mesen2 NesPpu.cpp `_ppuMemoryDataWriteStateMachine`).
+    #[test]
+    fn test_ppudata_write_landing_with_a_palette_address_on_the_bus_writes_palette_ram() {
+        let mut ppu = ppu_with_rendering_stopped_before_a_ppudata_write_lands(0x3F01, 0x21);
+        ppu.run_ppu_cycles(4);
+        assert_eq!(ppu.memory.read_palette(0x3F01), 0x21);
     }
 
     // nr-6wgi: Super Spy Hunter's EOR ($EF),Y crosses a page, so the CPU reads $2F37 and then

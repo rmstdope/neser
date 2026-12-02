@@ -1,6 +1,6 @@
 import { test, expect, Page } from "@playwright/test";
 import { collectBrowserErrors } from "../helpers/browser-errors.helpers";
-import { closeSettings, openApp, openSettings, waitForPausedState, waitForRunningState } from "../helpers/lifecycle.helpers";
+import { closeSettings, openApp, openSettings, releaseCapturedMouse, waitForPausedState, waitForRunningState } from "../helpers/lifecycle.helpers";
 import { makeMinimalSnesRomBytes, makeSnesTimerRomBytes } from "../helpers/snes_rom.helpers";
 
 // The minimal ROM runs `nop` at $00:8000, then spins on `bra` at $00:8001, with no interrupt enabled.
@@ -12,8 +12,13 @@ async function loadSnesRom(page: Page, rom: Buffer = makeMinimalSnesRomBytes(), 
         buffer: rom,
     });
     // A breakpoint the browser kept stops the game at once, and the controls show that stop (nr-4k3v).
-    if (stopsAtOnce) await waitForPausedState(page);
-    else await waitForRunningState(page);
+    // Loading captured the mouse either way; waitForRunningState gives it back, but a stopped game
+    // needs its own Escape, or wherever Chromium grants the lock (CI's Linux) every later click lands
+    // on the game instead of the panel and times out (nr-157p).
+    if (stopsAtOnce) {
+        await waitForPausedState(page);
+        await releaseCapturedMouse(page);
+    } else await waitForRunningState(page);
 }
 
 /** Runs the game and opens the debugger with F5. */
