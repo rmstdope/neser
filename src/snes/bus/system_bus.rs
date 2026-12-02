@@ -18,6 +18,7 @@ use crate::snes::sa1::{
     SnesCartAccess, decode_mirror_offset,
 };
 use crate::snes::sdd1::Sdd1;
+use crate::snes::srtc::{Srtc, SrtcTime};
 use crate::snes::upd77c25::{Upd77c25, Upd77c25Firmware};
 use crate::trace_apu;
 use std::cell::{Cell, RefCell};
@@ -127,6 +128,10 @@ pub struct SnesSystemBus {
     /// answers `$4800-$4807`. A `RefCell` because DMA reads advance its decompression on the
     /// `&self` read paths. `None` for cartridges without one.
     sdd1: Option<RefCell<Sdd1>>,
+    /// The Sharp S-RTC clock, whose ports answer at `$2800-$2801` of the system banks. A
+    /// `RefCell` because a `$2800` read advances its read index on the `&self` read paths.
+    /// `None` for cartridges without one.
+    srtc: Option<RefCell<Srtc>>,
     /// The DSP's uPD77C25, present when the cartridge has a DSP and firmware was supplied.
     /// A `RefCell` because reading its DR port advances the transfer while the bus read path
     /// takes `&self`.
@@ -167,6 +172,8 @@ pub struct SnesBusOptions {
     /// The DSP-1 firmware for a DSP cartridge (`Snes::load_rom` resolves it). `None` leaves a
     /// DSP cartridge without its chip.
     pub dsp_firmware: Option<Rc<Upd77c25Firmware>>,
+    /// The time an S-RTC cartridge's clock starts at (`Snes::load_rom` passes the host's).
+    pub rtc_start: SrtcTime,
 }
 
 impl Default for SnesBusOptions {
@@ -182,6 +189,7 @@ impl Default for SnesBusOptions {
             video_region: SnesVideoRegion::Ntsc,
             ram_init_mode: RamInitMode::Zero,
             dsp_firmware: None,
+            rtc_start: SrtcTime::default(),
         }
     }
 }
@@ -228,6 +236,8 @@ impl SnesSystemBus {
             .then(|| RefCell::new(Gsu::new(Rc::clone(&rom), Rc::clone(&sram))));
         let sdd1 = (cartridge.enhancement_chip() == Some(EnhancementChip::Sdd1))
             .then(|| RefCell::new(Sdd1::new(Rc::clone(&rom))));
+        let srtc = (cartridge.enhancement_chip() == Some(EnhancementChip::Srtc))
+            .then(|| RefCell::new(Srtc::new(options.rtc_start, video_region)));
         let dsp = options
             .dsp_firmware
             .as_ref()
@@ -268,6 +278,7 @@ impl SnesSystemBus {
             obc1,
             gsu,
             sdd1,
+            srtc,
             dsp,
             dsp_lorom_first_bank,
             #[cfg(test)]
@@ -407,6 +418,14 @@ impl SnesSystemBus {
         (0x6000..=0x7FFF)
             .contains(&offset)
             .then_some(offset & 0x1FFF)
+    }
+
+    /// The S-RTC port (`$2800` read, `$2801` write) `addr` selects, when this cartridge has the
+    /// chip (fullsnes "S-RTC I/O Ports": `002800h`/`002801h`; ares maps `00-3f,80-bf:2800-2801`).
+    fn srtc_port(&self, addr: u32) -> Option<u16> {
+        self.srtc.as_ref()?;
+        let offset = Self::decode_system_offset(addr)?;
+        matches!(offset, 0x2800 | 0x2801).then_some(offset & 1)
     }
 
     /// Resets the DSP-1 on the /RES line, soft and hard reset alike (fullsnes "Reset (Vector
@@ -830,6 +849,9 @@ impl SnesSystemBus {
         if let Some(index) = Self::decode_wram_index(addr) {
             return Some(self.wram[index]);
         }
+        if let (Some(srtc), Some(offset)) = (&self.srtc, self.srtc_port(addr)) {
+            return Some(srtc.borrow().peek(u32::from(offset), self.mdr.get()));
+        }
         if let Some(offset @ 0x2000..=0x5FFF) = Self::decode_system_offset(addr) {
             return match offset {
                 0x420C | 0x420D | 0x4214..=0x421F | 0x4300..=0x437F => self.read_mmio(addr),
@@ -877,6 +899,9 @@ impl SnesSystemBus {
         }
         if let Some(offset) = self.obc1_offset(addr) {
             return obc1::read(&self.sram.borrow(), offset);
+        }
+        if let (Some(srtc), Some(offset)) = (&self.srtc, self.srtc_port(addr)) {
+            return srtc.borrow().peek(u32::from(offset), self.mdr.get());
         }
         if let (Some(dsp), Some(is_sr)) = (&self.dsp, self.dsp_port(addr)) {
             return dsp.borrow().peek(is_sr);
@@ -1300,6 +1325,7 @@ impl SnesSystemBus {
             obc1: _, // transient: cartridge board; the OBC1 keeps its registers in sram
             ref gsu,
             ref sdd1,
+            ref srtc,
             ref dsp,
             dsp_lorom_first_bank: _, // transient: cartridge board
             #[cfg(test)]
@@ -1325,6 +1351,7 @@ impl SnesSystemBus {
             dsp: dsp.as_ref().map(|dsp| dsp.borrow().capture_state()),
             gsu: gsu.as_ref().map(|gsu| gsu.borrow().capture_state()),
             sdd1: sdd1.as_ref().map(|sdd1| sdd1.borrow().capture_state()),
+            srtc: srtc.as_ref().map(|srtc| srtc.borrow().capture_state()),
             pending_gpdma,
             pending_hdma,
         }
@@ -1415,6 +1442,7 @@ impl SnesSystemBus {
             ref dsp,
             ref gsu,
             ref sdd1,
+            ref srtc,
             pending_gpdma,
             pending_hdma,
         } = state;
@@ -1479,6 +1507,9 @@ impl SnesSystemBus {
         }
         if let (Some(sdd1), Some(sdd1_state)) = (self.sdd1.as_mut(), sdd1.as_ref()) {
             sdd1.get_mut().restore_state(sdd1_state);
+        }
+        if let (Some(srtc), Some(srtc_state)) = (self.srtc.as_mut(), srtc.as_ref()) {
+            srtc.get_mut().restore_state(srtc_state);
         }
         self.pending_gpdma = pending_gpdma;
         self.pending_hdma = pending_hdma;
@@ -1919,6 +1950,9 @@ impl SnesSystemBus {
         if let Some(cx4) = &mut self.cx4 {
             cx4.tick_master_clock();
         }
+        if let Some(srtc) = &mut self.srtc {
+            srtc.get_mut().tick_master_clock();
+        }
         if let Some(dsp) = &mut self.dsp {
             dsp.get_mut().tick_master_clock();
         }
@@ -2052,6 +2086,13 @@ impl SnesBus for SnesSystemBus {
             self.mdr.set(value);
             return value;
         }
+        if let Some(offset) = self.srtc_port(addr) {
+            let value = self.srtc.as_ref().map_or(0, |srtc| {
+                srtc.borrow_mut().read(u32::from(offset), self.mdr.get())
+            });
+            self.mdr.set(value);
+            return value;
+        }
 
         if let Some(byte) = self.sa1_snes_vector_override_byte(addr) {
             self.mdr.set(byte);
@@ -2148,6 +2189,12 @@ impl SnesBus for SnesSystemBus {
     fn write(&mut self, addr: u32, value: u8) {
         self.note_sa1_snes_access(addr);
         if self.write_mmio(addr, value) {
+            return;
+        }
+        if self.srtc_port(addr).is_some() {
+            if let Some(srtc) = self.srtc.as_mut() {
+                srtc.get_mut().write(addr & 1, value);
+            }
             return;
         }
 
@@ -2854,6 +2901,87 @@ mod tests {
         restored.restore_state(&saved).expect("restore");
         restored.write(0x00_7FF3, 0xE1);
         assert_eq!(restored.read(0x00_780F), 0xE1, "Attr of object 3 at $7800");
+    }
+
+    /// A 128 KB LoROM cartridge with chipset `$55` (ROM + RAM + battery + S-RTC), as Daikaijuu
+    /// Monogatari II declares it, and 8 KiB SRAM.
+    fn srtc_test_cart() -> Cartridge {
+        let mut rom = vec![0u8; 0x20000];
+        let base = 0x7FC0;
+        rom[base..base + 21].copy_from_slice(b"SYSTEM BUS TEST      ");
+        rom[base + 0x3C] = 0x00;
+        rom[base + 0x3D] = 0x80;
+        rom[base + 0x15] = 0x20;
+        rom[base + 0x16] = 0x55;
+        rom[base + 0x17] = 0x07;
+        rom[base + 0x18] = 0x03;
+        Cartridge::from_bytes(&rom).expect("valid S-RTC test cartridge")
+    }
+
+    /// fullsnes "S-RTC Communication": set 1998-03-27 14:25:36 (digits low first).
+    fn srtc_set_time(bus: &mut SnesSystemBus, bank: u32) {
+        for nibble in [
+            0x0E, 0x04, 0x0D, 0x0E, 0x00, 6, 3, 5, 2, 4, 1, 7, 2, 3, 8, 9, 9, 0x0D,
+        ] {
+            bus.write((bank << 16) | 0x2801, nibble);
+        }
+    }
+
+    #[test]
+    fn srtc_ports_answer_at_2800_and_2801_of_every_system_bank() {
+        for bank in [0x00, 0x3F, 0x80, 0xBF] {
+            let mut bus = SnesSystemBus::new(srtc_test_cart());
+            srtc_set_time(&mut bus, bank);
+            let frame: Vec<u8> = (0..15)
+                .map(|_| bus.read((bank << 16) | 0x2800) & 0x0F)
+                .collect();
+            assert_eq!(
+                frame,
+                [15, 6, 3, 5, 2, 4, 1, 7, 2, 3, 8, 9, 9, 5, 15],
+                "bank {bank:02X}"
+            );
+        }
+    }
+
+    #[test]
+    fn srtc_ports_are_open_bus_on_other_cartridges() {
+        let mut bus = SnesSystemBus::new(obc1_test_cart());
+        bus.write(0x00_2801, 0x0E);
+        bus.mdr.set(0x5A);
+        assert_eq!(bus.read(0x00_2800), 0x5A);
+    }
+
+    #[test]
+    fn srtc_debugger_read_does_not_advance_the_read_index() {
+        let mut bus = SnesSystemBus::new(srtc_test_cart());
+        srtc_set_time(&mut bus, 0);
+        assert_eq!(bus.read_for_debugger(0x00_2800) & 0x0F, 15);
+        assert_eq!(bus.read_for_debugger(0x00_2800) & 0x0F, 15);
+        assert_eq!(bus.read(0x00_2800) & 0x0F, 15);
+        assert_eq!(bus.read(0x00_2800) & 0x0F, 6);
+    }
+
+    #[test]
+    fn srtc_runs_on_the_bus_master_clock() {
+        let mut bus = SnesSystemBus::new(srtc_test_cart());
+        let before = bus.capture_state().srtc;
+        assert!(before.is_some());
+        for _ in 0..10 {
+            bus.tick();
+        }
+        assert_ne!(bus.capture_state().srtc, before);
+    }
+
+    #[test]
+    fn srtc_time_survives_a_save_state() {
+        let mut bus = SnesSystemBus::new(srtc_test_cart());
+        srtc_set_time(&mut bus, 0);
+        bus.read(0x00_2800);
+        let saved = bus.capture_state();
+        let mut restored = SnesSystemBus::new(srtc_test_cart());
+        restored.restore_state(&saved).expect("restore");
+        assert_eq!(restored.read(0x00_2800) & 0x0F, 6);
+        assert!(restored.capture_state().srtc.is_some());
     }
 
     /// A 2 MiB S-DD1 cartridge (map mode $32) whose ROM byte at offset `i` is `i ^ (i >> 16)`,

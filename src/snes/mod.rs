@@ -18,6 +18,7 @@ pub mod obc1;
 pub mod ppu;
 pub mod sa1;
 pub mod sdd1;
+pub mod srtc;
 pub mod upd77c25;
 
 #[cfg(test)]

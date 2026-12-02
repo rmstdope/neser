@@ -17,7 +17,7 @@ Use `neser --help` for the complete current CLI reference.
 Enhancement chips: the SA-1 (Super Mario RPG and others), the Capcom CX4 (Mega Man X2 and
 X3), the OBC1 (Metal Combat: Falcon's Revenge, played with the Super Scope on port 2), the
 Super FX GSU-1 and GSU-2 (Star Fox, Yoshi's Island, Doom), the S-DD1 decompressor (Star
-Ocean, Street Fighter Alpha 2), the DSP-1 (Super Mario Kart, Pilotwings), the DSP-2
+Ocean, Street Fighter Alpha 2), the S-RTC clock (Daikaijuu Monogatari II), the DSP-1 (Super Mario Kart, Pilotwings), the DSP-2
 (Dungeon Master), the DSP-3 (SD Gundam GX) and the DSP-4 (Top Gear 3000) are emulated.
 Cartridges with any other enhancement chip load, but show a warning that the chip is not
 implemented yet, and may not run correctly.
