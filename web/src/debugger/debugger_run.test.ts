@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
     CONTINUE_LABEL,
     PAUSE_LABEL,
+    barPauseAction,
+    controlsPaused,
     debuggerF5Action,
     decorateDebuggerRun,
     runningLineWords,
@@ -18,14 +20,26 @@ describe("the running state's words (nr-fqll)", () => {
     });
 
     it("says how to stop a running game", () => {
-        expect(runningLineWords(false)).toEqual({ tag: null, text: "Running. Pause (F5) stops it where it is." });
+        expect(runningLineWords()).toEqual({ text: "Running. Pause (F5) stops it where it is." });
     });
 
-    it("says the game is paused while it is", () => {
-        expect(runningLineWords(true)).toEqual({
-            tag: "Paused",
-            text: "The game is paused. When it resumes, it runs freely. Pause (F5) stops it where it is.",
-        });
+});
+
+describe("one pause (nr-4k3v)", () => {
+    it("shows the controls stopped when the flag is set or an open debugger holds the game", () => {
+        expect(controlsPaused(false, false, false)).toBe(false);
+        expect(controlsPaused(true, false, false)).toBe(true);
+        expect(controlsPaused(false, true, true)).toBe(true);
+        expect(controlsPaused(false, true, false)).toBe(false);
+        // A closed panel shows no stop, whatever the core says.
+        expect(controlsPaused(false, false, true)).toBe(false);
+    });
+
+    it("routes the bar's Pause like F5 while the panel is open, and toggles the flag otherwise", () => {
+        expect(barPauseAction(false, false)).toBe("toggle");
+        expect(barPauseAction(false, true)).toBe("toggle");
+        expect(barPauseAction(true, true)).toBe("continue");
+        expect(barPauseAction(true, false)).toBe("pause");
     });
 });
 
@@ -94,7 +108,7 @@ describe.each(SHAPES)("decorateDebuggerRun on the $name panel", (shape) => {
 
     it("leaves the header row and its × alone while running", () => {
         const header = q(".dbg-header").outerHTML;
-        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false, paused: false });
+        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false });
         expect(q(".dbg-header").outerHTML).toBe(header);
         expect(panel.firstElementChild).toBe(q(".dbg-header"));
     });
@@ -102,7 +116,7 @@ describe.each(SHAPES)("decorateDebuggerRun on the $name panel", (shape) => {
     it("turns the same button into Pause (F5), keeping its focus, and greys the steps while running", () => {
         const button = q<HTMLButtonElement>(shape.button);
         button.focus();
-        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false, paused: false });
+        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false });
         expect(q(shape.button)).toBe(button);
         expect(button.textContent).toBe("Pause (F5)");
         expect(document.activeElement).toBe(button);
@@ -111,28 +125,18 @@ describe.each(SHAPES)("decorateDebuggerRun on the $name panel", (shape) => {
     });
 
     it("dims the last stop and says it runs on, in one line at the panel's end", () => {
-        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false, paused: false });
-        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false, paused: false });
+        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false });
+        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false });
         expect(panel.classList.contains("dbg-running")).toBe(true);
         expect(lines()).toHaveLength(1);
         const line = lines()[0] as HTMLElement;
         expect(panel.lastElementChild).toBe(line);
         expect(line.getAttribute("role")).toBe("status");
         expect(line.textContent).toBe("Running. Pause (F5) stops it where it is.");
-        expect(line.querySelector(".dbg-wait-paused")).toBeNull();
-    });
-
-    it("carries the Paused tag while the game is paused", () => {
-        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false, paused: true });
-        const line = lines()[0] as HTMLElement;
-        expect(line.querySelector(".dbg-wait-paused")!.textContent).toBe("Paused");
-        expect(line.querySelector(".dbg-run-text")!.textContent).toBe(
-            "The game is paused. When it resumes, it runs freely. Pause (F5) stops it where it is.",
-        );
     });
 
     it("leaves the running line and the dimming to the waiting card while a Run to is on its way", () => {
-        decorateDebuggerRun(panel, { running: true, runToOnItsWay: true, paused: false });
+        decorateDebuggerRun(panel, { running: true, runToOnItsWay: true });
         expect(q(shape.button).textContent).toBe("Pause (F5)");
         for (const step of shape.steps) expect(q<HTMLButtonElement>(step).disabled).toBe(true);
         expect(panel.classList.contains("dbg-running")).toBe(false);
@@ -140,8 +144,8 @@ describe.each(SHAPES)("decorateDebuggerRun on the $name panel", (shape) => {
     });
 
     it("comes back to Continue (F5) at full brightness when stopped", () => {
-        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false, paused: false });
-        decorateDebuggerRun(panel, { running: false, runToOnItsWay: false, paused: false });
+        decorateDebuggerRun(panel, { running: true, runToOnItsWay: false });
+        decorateDebuggerRun(panel, { running: false, runToOnItsWay: false });
         expect(q(shape.button).textContent).toBe("Continue (F5)");
         for (const step of shape.steps) expect(q<HTMLButtonElement>(step).disabled).toBe(false);
         expect(panel.classList.contains("dbg-running")).toBe(false);

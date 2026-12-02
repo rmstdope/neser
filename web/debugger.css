@@ -1111,17 +1111,6 @@
   overflow-wrap: anywhere;
 }
 
-.dbg-wait-paused {
-  display: inline-block;
-  margin-bottom: 6px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: rgba(233, 182, 95, 0.22);
-  border: 1px solid rgba(233, 182, 95, 0.6);
-  color: #f5d49a;
-  font-size: 0.9em;
-}
-
 .dbg-wait-title {
   margin: 0 0 6px;
   color: #b9dcff;
@@ -1152,10 +1141,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.4;
-}
-
-.dbg-run-line .dbg-wait-paused {
-  margin: 0 6px 0 0;
 }
 
 /* Why the run cannot stop (nr-i8g9): the SNES timer interrupt is off. */
