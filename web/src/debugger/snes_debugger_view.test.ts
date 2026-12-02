@@ -277,7 +277,6 @@ describe("the SNES debugger panel at work", () => {
         click("[data-gdbg-run='1']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
         expect(panel.querySelector(".dbg-wait-title")?.textContent).toBe("Running to next scanline…");
-        expect(panel.querySelector(".dbg-wait-paused")).toBeNull();
     });
 });
 

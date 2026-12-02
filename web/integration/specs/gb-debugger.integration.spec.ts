@@ -228,7 +228,6 @@ test.describe("The debugger with a Game Boy game", () => {
         await page.locator("#pause").click();
         await waitForRunningState(page);
         await expect(button).toHaveText("Pause (F5)");
-        await expect(line.locator(".dbg-wait-paused")).toHaveCount(0);
 
         // Pause stops it where it is, at full brightness with fresh values; focus stays on the button.
         await button.focus();
@@ -251,7 +250,7 @@ test.describe("The debugger with a Game Boy game", () => {
         expect(pageErrors).toEqual([]);
     });
 
-    test("Given a Run to Timer that never lands, when half a second passes, then a waiting card sits over the dimmed stop; pausing says so, the steps are greyed, and Pause stops it", async ({ page }) => {
+    test("Given a Run to Timer that never lands, when half a second passes, then a waiting card sits over the dimmed stop, the controls' Pause drops it, and Pause stops it", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         // dmg-acid2 never starts its timer, so the run to Timer waits for ever.
         const panel = await openGbDebugger(page);

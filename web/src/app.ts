@@ -2206,6 +2206,14 @@ function barPauseResume() {
     pauseResume();
 }
 
+/** The game's own pause is let go: the debugger took it over, and Continue or closing runs the game. */
+function releaseBarPause() {
+    if (!paused) return;
+    paused = false;
+    updateAutorunControls();
+    updateEmulationButtons();
+}
+
 /** The game's own pause, toggled; the windows that pause the game use it to put it back as found. */
 function pauseResume() {
     // Playing together, Pause pauses both games and Resume resumes both; once it has ended, the
@@ -2839,9 +2847,9 @@ function debuggerClose() {
     }
     cpuDebugger?.view.closed();
     hideDebuggerPanel();
-    if (!paused) {
-        resumeFrameLoop();
-    }
+    // Closing lets the game run on, whatever stopped it (nr-4k3v).
+    releaseBarPause();
+    resumeFrameLoop();
 }
 
 /**
@@ -2855,11 +2863,10 @@ function debuggerContinue() {
     // The next stop, even within the very next frame, draws the panel again.
     gbDebuggerDrawnStopped = false;
     runToWait?.decorate();
-    if (paused) {
-        setStatus("Paused");
-    } else {
-        resumeFrameLoop();
-    }
+    // One pause (nr-4k3v): a pause the bar made before the debugger opened is the debugger's stop
+    // now, so Continue lets the game run and leaves no second pause behind.
+    releaseBarPause();
+    resumeFrameLoop();
     syncPauseDisplay();
 }
 

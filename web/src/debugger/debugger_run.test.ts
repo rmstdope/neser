@@ -133,7 +133,6 @@ describe.each(SHAPES)("decorateDebuggerRun on the $name panel", (shape) => {
         expect(panel.lastElementChild).toBe(line);
         expect(line.getAttribute("role")).toBe("status");
         expect(line.textContent).toBe("Running. Pause (F5) stops it where it is.");
-        expect(line.querySelector(".dbg-wait-paused")).toBeNull();
     });
 
     it("leaves the running line and the dimming to the waiting card while a Run to is on its way", () => {

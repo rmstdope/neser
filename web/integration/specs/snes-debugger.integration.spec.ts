@@ -418,7 +418,6 @@ test.describe("The debugger with an SNES game", () => {
         await panel.locator("[data-gdbg-run='4']").click();
         const card = panel.locator(".gba-dbg-below > .dbg-wait-card");
         await expect(card.locator(".dbg-wait-title")).toHaveText("Running to IRQ…");
-        await expect(card.locator(".dbg-wait-paused")).toHaveCount(0);
         await expect(card.locator("p").last()).toHaveText("Pause (F5) stops it where it is.");
         // The controls show the Run to as running; their Pause stops it, as Pause (F5) does.
         await expect(page.locator("#pause")).toHaveText("Pause");
@@ -511,7 +510,8 @@ test.describe("The debugger with an SNES game", () => {
         await waitForRunningState(page);
         await expect(cont).toHaveText("Pause (F5)");
 
-        // A step is a stop, and the controls follow it.
+        // A stop the game reaches by itself turns the controls to Resume, as the reload cases show;
+        // a step from a stop keeps them there.
         await page.keyboard.press("F5");
         await waitForPausedState(page);
         await panel.locator("#gdbg-step-into").click();
@@ -521,6 +521,36 @@ test.describe("The debugger with an SNES game", () => {
         await page.locator("#dbg-close").click();
         await waitForRunningState(page);
         await expect(panel).toBeHidden();
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
+    });
+
+    test("Given a game paused on the controls, when the debugger opens and Continue is pressed, then the game runs and no second pause is left; closing from a stop does the same (nr-4k3v)", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        await loadSnesRom(page);
+        await page.locator("#pause").click();
+        await waitForPausedState(page);
+        await page.locator("#screen").focus();
+        await page.keyboard.press("F5");
+        const panel = page.locator("#debugger-panel");
+        const cont = panel.locator("#gdbg-continue");
+        await expect(cont).toHaveText("Continue (F5)");
+        await waitForPausedState(page);
+
+        await cont.click();
+        await waitForRunningState(page);
+        await expect(cont).toHaveText("Pause (F5)");
+
+        // Paused on the controls again with the panel closed, then opened and closed from a stop.
+        await page.locator("#dbg-close").click();
+        await page.locator("#pause").click();
+        await waitForPausedState(page);
+        await page.locator("#screen").focus();
+        await page.keyboard.press("F5");
+        await expect(cont).toHaveText("Continue (F5)");
+        await page.locator("#dbg-close").click();
+        await waitForRunningState(page);
         expect(consoleErrors).toEqual([]);
         expect(pageErrors).toEqual([]);
     });
