@@ -673,6 +673,96 @@ fn test_dmc_dma_halting_4017_read_clocks_the_pad_twice() {
     assert_eq!(second, 0, "the next read must return Select");
 }
 
+/// Halts a read of `halted_port` with a DMC DMA fetching from `dmc_address` out of a
+/// 17-byte sample of $FF bytes, with only A held on `other_port`. Returns the next
+/// read of `other_port`'s bit 0 and the byte the DMC unit received.
+fn halt_joypad_read_with_dmc_fetch_at(
+    halted_port: u16,
+    other_port: u16,
+    dmc_address: u16,
+) -> (u8, u8) {
+    let (ppu, apu, memory) = create_test_memory();
+    let mut cpu = Cpu::new(
+        TimingMode::Ntsc,
+        Rc::clone(&memory),
+        Rc::clone(&ppu),
+        Rc::clone(&apu),
+    );
+    fake_cartridge(&mut cpu, &[0xFF; 0x40]);
+    let pad = if other_port == 0x4016 { 1 } else { 2 };
+    cpu.bus
+        .borrow_mut()
+        .set_button(pad, crate::nes::input::Button::A, true);
+    cpu.bus.borrow_mut().write(0x4016, 1, false);
+    cpu.bus.borrow_mut().write(0x4016, 0, false);
+    {
+        let mut apu = apu.borrow_mut();
+        apu.dmc_mut().write_sample_address(0x00);
+        apu.dmc_mut().write_sample_length(0x01); // 17 bytes, not a single-byte sample
+        apu.write_enable(0b0001_0000);
+        let mut state = apu.dmc_mut().capture_state();
+        state.current_address = dmc_address;
+        apu.dmc_mut().restore_state(&state);
+        apu.dmc_mut().debug_set_transfer_start_delay(0);
+        apu.dmc_mut().debug_set_dma_pending(true);
+    }
+
+    let _ = cpu.read(halted_port);
+    let dmc_byte = apu
+        .borrow_mut()
+        .dmc_mut()
+        .capture_state()
+        .sample_buffer
+        .expect("the DMC fetch filled the sample buffer");
+    (cpu.read(other_port) & 1, dmc_byte)
+}
+
+/// The 2A03 decodes its registers from bits 15-5 of the 6502 core's address and
+/// bits 4-0 of the DMA address. Halted on $4017, a DMC fetch from $C016 also reads
+/// $4016, so pad 1 is clocked once and the game's next $4016 read loses A (NESdev
+/// "DMA", Register conflicts; Mesen2 `ProcessDmaRead`). Blades of Steel's attract
+/// demo read its pads under DPCM this way and diverged from Mesen2 (nr-xyiu).
+#[test]
+fn test_dmc_fetch_aliasing_4016_while_4017_read_is_halted_clocks_pad_1() {
+    let (next_bit, _) = halt_joypad_read_with_dmc_fetch_at(0x4017, 0x4016, 0xC016);
+    assert_eq!(
+        next_bit, 0,
+        "A was clocked out by the DMC fetch; B (released) follows"
+    );
+}
+
+/// The mirror case NESdev's examples spell out: halted on $4016, a fetch from $C017
+/// gives JOYPAD2 one extra read (nr-xyiu).
+#[test]
+fn test_dmc_fetch_aliasing_4017_while_4016_read_is_halted_clocks_pad_2() {
+    let (next_bit, _) = halt_joypad_read_with_dmc_fetch_at(0x4016, 0x4017, 0xC017);
+    assert_eq!(
+        next_bit, 0,
+        "A was clocked out by the DMC fetch; B (released) follows"
+    );
+}
+
+/// A fetch whose low 5 bits name neither joypad register leaves the other pad alone.
+#[test]
+fn test_dmc_fetch_not_aliasing_a_joypad_leaves_the_other_pad_unclocked() {
+    let (next_bit, dmc_byte) = halt_joypad_read_with_dmc_fetch_at(0x4017, 0x4016, 0xC000);
+    assert_eq!(next_bit, 1, "pad 1 still returns A");
+    assert_eq!(dmc_byte, 0xFF, "the DMC gets the ROM byte untouched");
+}
+
+/// The aliased joypad drives its bits onto the bus while the ROM drives the sample
+/// byte, a bus conflict in which driven 0s win; the open-bus bits keep the ROM's
+/// value (NESdev "DMA", Register conflicts: "corrupting the DMA read"; Mesen2 ANDs the
+/// driven bits the same way). With A held, pad 1 drives bit 0 high and bits 1-4 low.
+#[test]
+fn test_dmc_fetch_aliasing_a_joypad_gets_the_bus_conflict_value() {
+    let (_, dmc_byte) = halt_joypad_read_with_dmc_fetch_at(0x4017, 0x4016, 0xC016);
+    assert_eq!(
+        dmc_byte, 0xE1,
+        "$FF from ROM AND pad 1's driven bits 4-0 (00001)"
+    );
+}
+
 #[test]
 fn test_should_skip_first_input_clock_for_aliasing_4016_read() {
     assert!(Cpu::should_skip_first_input_clock(0x4016, 0xC016));

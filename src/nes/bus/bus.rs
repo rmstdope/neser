@@ -490,6 +490,24 @@ impl Bus {
         value
     }
 
+    /// A DMA read of `dma_addr` that also activates the joypad register `joypad_addr`
+    /// ($4016 or $4017): the 2A03 decodes its registers from the 6502 core's address
+    /// bits 15-5, held at $40xx while it is halted on a $4000-$401F read, and the DMA
+    /// address bits 4-0 (NESdev "DMA", Register conflicts). The joypad is clocked once
+    /// and drives its bits against the external byte; driven 0s win, and the joypad's
+    /// open-bus bits keep the external value (Mesen2 `ProcessDmaRead`).
+    pub fn read_dma_with_joypad_conflict(&mut self, dma_addr: u16, joypad_addr: u16) -> u8 {
+        let open_bus = self.open_bus;
+        // With the bus floating high, the joypad's open-bus bits read as 1 and only its
+        // driven bits can pull the result low.
+        self.open_bus = 0xFF;
+        let joypad = self.read_from_devices(joypad_addr, false).unwrap_or(0xFF);
+        self.open_bus = open_bus;
+        let value = self.read(dma_addr, false) & joypad;
+        self.open_bus = value;
+        value
+    }
+
     fn read_from_devices(&mut self, addr: u16, is_dummy_read: bool) -> Option<u8> {
         for device in self.devices.iter_mut() {
             if device.address_range().contains(&addr)
