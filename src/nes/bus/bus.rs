@@ -508,6 +508,17 @@ impl Bus {
         value
     }
 
+    /// A DMA read of `dma_addr` that also activates $4015, as `read_dma_with_joypad_conflict`
+    /// activates a joypad: the 2A03 reads its status register internally, with the read's
+    /// side effect (the frame IRQ flag clears), and takes that value in place of the byte
+    /// on the external bus (NESdev "DMA", Register conflicts). The external read still
+    /// happens and leaves its byte on the bus (Mesen2 `ProcessDmaRead`).
+    pub fn read_dma_with_status_conflict(&mut self, dma_addr: u16) -> u8 {
+        let status = self.read(0x4015, false);
+        let _ = self.read(dma_addr, false);
+        status
+    }
+
     fn read_from_devices(&mut self, addr: u16, is_dummy_read: bool) -> Option<u8> {
         for device in self.devices.iter_mut() {
             if device.address_range().contains(&addr)
