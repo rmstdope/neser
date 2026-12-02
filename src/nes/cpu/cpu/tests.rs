@@ -681,13 +681,17 @@ fn halt_joypad_read_with_dmc_fetch_at(
     other_port: u16,
     dmc_address: u16,
 ) -> (u8, u8) {
-    let (ppu, apu, memory) = create_test_memory();
-    let mut cpu = Cpu::new(
-        TimingMode::Ntsc,
-        Rc::clone(&memory),
-        Rc::clone(&ppu),
-        Rc::clone(&apu),
-    );
+    halt_joypad_read_with_dmc_fetch_on(TimingMode::Ntsc, halted_port, other_port, dmc_address)
+}
+
+fn halt_joypad_read_with_dmc_fetch_on(
+    timing: TimingMode,
+    halted_port: u16,
+    other_port: u16,
+    dmc_address: u16,
+) -> (u8, u8) {
+    let (ppu, apu, memory) = create_test_memory_for(timing);
+    let mut cpu = Cpu::new(timing, Rc::clone(&memory), Rc::clone(&ppu), Rc::clone(&apu));
     fake_cartridge(&mut cpu, &[0xFF; 0x40]);
     let pad = if other_port == 0x4016 { 1 } else { 2 };
     cpu.bus
@@ -760,6 +764,49 @@ fn test_dmc_fetch_aliasing_a_joypad_gets_the_bus_conflict_value() {
     assert_eq!(
         dmc_byte, 0xE1,
         "$FF from ROM AND pad 1's driven bits 4-0 (00001)"
+    );
+}
+
+/// The PAL 2A07 does not clock the other joypad when the DMA address matches it in
+/// its low 5 bits (NESdev "DMA", Register conflicts: "Unlike NTSC"; nr-xyiu review).
+#[test]
+fn test_pal_dmc_fetch_aliasing_4016_while_4017_read_is_halted_leaves_pad_1_unclocked() {
+    let (next_bit, _) = halt_joypad_read_with_dmc_fetch_on(TimingMode::Pal, 0x4017, 0x4016, 0xC016);
+    assert_eq!(next_bit, 1, "pad 1 still returns A");
+}
+
+/// Any halted read in $4000-$401F keeps the core's address bits on the 2A03 page, so
+/// a fetch aliasing a joypad activates it there too; a halted read anywhere else, or
+/// a fetch naming the register being read, activates nothing extra.
+#[test]
+fn test_other_joypad_activated_by_dma_needs_a_halted_2a03_page_read() {
+    assert_eq!(
+        Cpu::other_joypad_activated_by_dma(false, 0x4015, 0xC016),
+        Some(0x4016)
+    );
+    assert_eq!(
+        Cpu::other_joypad_activated_by_dma(false, 0x4016, 0xC017),
+        Some(0x4017)
+    );
+    assert_eq!(
+        Cpu::other_joypad_activated_by_dma(false, 0x8000, 0xC016),
+        None
+    );
+    assert_eq!(
+        Cpu::other_joypad_activated_by_dma(false, 0x4020, 0xC016),
+        None
+    );
+    assert_eq!(
+        Cpu::other_joypad_activated_by_dma(false, 0x4016, 0xC016),
+        None
+    );
+    assert_eq!(
+        Cpu::other_joypad_activated_by_dma(false, 0x4017, 0xC015),
+        None
+    );
+    assert_eq!(
+        Cpu::other_joypad_activated_by_dma(true, 0x4017, 0xC016),
+        None
     );
 }
 

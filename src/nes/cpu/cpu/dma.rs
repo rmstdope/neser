@@ -10,14 +10,19 @@ impl Cpu {
     /// is halted on a $4000-$401F read: the 2A03 takes bits 15-5 from the 6502 core
     /// and bits 4-0 from the DMA address (NESdev "DMA", Register conflicts). A fetch
     /// that names the very register being read is `should_skip_first_input_clock`'s
-    /// case instead: one contiguous read, no extra clock.
+    /// case instead: one contiguous read, no extra clock. The PAL 2A07 does not clock
+    /// the other joypad this way ("Unlike NTSC", same section), so it gets `None`.
     pub(super) fn other_joypad_activated_by_dma(
+        pal_2a07: bool,
         read_address: u16,
         dmc_address: u16,
     ) -> Option<u16> {
         let activated = 0x4000 | (dmc_address & 0x1F);
         let halted_on_2a03_page = (read_address & 0xFFE0) == 0x4000;
-        (halted_on_2a03_page && matches!(activated, 0x4016 | 0x4017) && activated != read_address)
+        (!pal_2a07
+            && halted_on_2a03_page
+            && matches!(activated, 0x4016 | 0x4017)
+            && activated != read_address)
             .then_some(activated)
     }
 
@@ -141,7 +146,11 @@ impl Cpu {
 
                     if let Some(addr) = dma_addr {
                         self.before_cpu_cycle(false);
-                        let value = match Self::other_joypad_activated_by_dma(read_address, addr) {
+                        let value = match Self::other_joypad_activated_by_dma(
+                            self.pal_2a07,
+                            read_address,
+                            addr,
+                        ) {
                             Some(joypad) => self
                                 .bus
                                 .borrow_mut()
