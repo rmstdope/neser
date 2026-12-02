@@ -74,7 +74,7 @@ default = ["native"]
 # filename collision between the bin and lib wasm outputs and produce an empty
 # pkg/neser.js with no wasm-bindgen exports).
 frontend = []
-wry-ui = ["native", "dep:wry"]
+wry-ui = ["native", "dep:wry", "dep:gtk"]
 native = [
 	"frontend",
 	"dep:winit",
@@ -179,3 +179,6 @@ incremental = true
 [profile.dev.package."*"]
 opt-level = 3
 incremental = false
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.18", optional = true }

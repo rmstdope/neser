@@ -1427,6 +1427,7 @@ impl ApplicationHandler for NativeEventLoop {
                     .add_toast(format!("Hello from TypeScript in a webview ({n})"));
             }
             let t = self.app_context.borrow_mut().take_toasts();
+            ui.pump();
             ui.push_toasts(&t);
             if let Some(gl) = &self.gl_wrapper {
                 let w = gl.winit_window();

@@ -3480,6 +3480,7 @@ dependencies = [
  "glow 0.14.2",
  "glutin",
  "glutin-winit",
+ "gtk",
  "hound",
  "image",
  "js-sys",
