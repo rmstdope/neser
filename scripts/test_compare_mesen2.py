@@ -33,6 +33,7 @@ from scripts.reference_capture.compare_mesen2 import (
     mesen2_wall_clock_limit,
     neser_cartridge_lines,
     remove_mesen2_leftovers,
+    stale_binary_warning,
     system_for,
     testrunner_pattern,
 )
@@ -280,6 +281,49 @@ FAKE_NESER = textwrap.dedent(
 )
 
 
+class TestStaleBinaryWarning(unittest.TestCase):
+    """A NESER binary older than HEAD is warned about, naming both times (nr-b67o)."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.binary = Path(self.tmp.name) / "neser"
+        self.binary.write_text("")
+
+    def test_binary_older_than_head_names_both_times(self) -> None:
+        os.utime(self.binary, (1_000_000_000, 1_000_000_000))
+        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000):
+            warning = stale_binary_warning(self.binary)
+        self.assertIsNotNone(warning)
+        self.assertIn("2001-09-09 01:46:40", warning or "")
+        self.assertIn("2023-11-14 22:13:20", warning or "")
+
+    def test_binary_newer_than_head_is_silent(self) -> None:
+        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_000_000_000):
+            self.assertIsNone(stale_binary_warning(self.binary))
+
+    def test_warning_says_when_it_can_be_ignored(self) -> None:
+        os.utime(self.binary, (1_000_000_000, 1_000_000_000))
+        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000):
+            warning = stale_binary_warning(self.binary)
+        self.assertIn("If cargo rebuilds nothing", warning or "")
+
+    def test_a_bare_command_name_is_looked_up_on_path(self) -> None:
+        self.binary.chmod(0o755)
+        os.utime(self.binary, (1_000_000_000, 1_000_000_000))
+        with (
+            mock.patch.dict(os.environ, {"PATH": self.tmp.name}),
+            mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000),
+        ):
+            self.assertIn(str(self.binary), stale_binary_warning(Path("neser")) or "")
+
+    def test_unknown_head_or_missing_binary_is_silent(self) -> None:
+        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=None):
+            self.assertIsNone(stale_binary_warning(self.binary))
+        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=2_000_000_000):
+            self.assertIsNone(stale_binary_warning(self.binary.with_name("absent")))
+
+
 class TestCompareMesen2EndToEnd(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -390,6 +434,19 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
         self.assertIn("frame 120: 0 differing pixels", out)
         for name in ("neser-60.png", "mesen2-60.png", "neser-120.png", "mesen2-120.png"):
             self.assertTrue((self.out / name).is_file(), name)
+
+    def test_stale_binary_is_warned_about_before_any_frame_is_compared(self) -> None:
+        os.utime(self.neser, (1_000_000_000, 1_000_000_000))
+        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000):
+            code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARNING: NESER binary", out)
+        self.assertLess(out.index("WARNING"), out.index("frame 60:"))
+
+    def test_fresh_binary_prints_no_warning(self) -> None:
+        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_000_000_000):
+            _, out = self.run_main()
+        self.assertNotIn("WARNING", out)
 
     def test_differing_frames_exit_one(self) -> None:
         code, out = self.run_main(env={"FAKE_NESER_DIFFERS": "1"})
