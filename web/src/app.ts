@@ -2147,7 +2147,6 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
     paused = false;
     if (isTouchDevice()) document.body.classList.add("touch-running");
     if (isHandheldDevice()) updateHandheldCanvasSize();
-    setStatus("Running...");
     updateAutorunControls();
     updateEmulationButtons();
     updateSaveStateButtons();
@@ -2175,7 +2174,6 @@ function scheduleFrameLoop() {
 function resumeFrameLoop() {
     lastFrameTime = 0;
     frameLimiter.reset();
-    setStatus("Running...");
     scheduleFrameLoop();
 }
 
@@ -2719,9 +2717,6 @@ function showDebuggerPanel() {
     // far enough for its top to show, so F5 visibly does something.
     if (opening) window.scrollBy(0, scrollToShowDockedDebugger(debuggerPanel.getBoundingClientRect().top, window.innerHeight));
     updateDebuggerButton();
-    // A panel control pressed while the game runs under the panel (the NES hexdump, its PPU viewer)
-    // redraws it without stopping the game, so the status still says it runs (nr-fqll).
-    if (debuggerHeld()) setStatus("Debugger paused");
     // The controls show the stop as any pause (nr-4k3v).
     syncPauseDisplay();
 }
