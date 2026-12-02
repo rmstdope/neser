@@ -2131,6 +2131,16 @@ fn gb_tiles_texture_uv(is_cgb: bool) -> egui::Rect {
     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(max_x, 1.0))
 }
 
+impl GlBackend {
+    /// Re-bind the game's GL context on this thread. Spike: a webview built
+    /// or pumped on the same thread (WebKitGTK) can leave another context current.
+    pub fn make_current(&self) {
+        if let Err(e) = self.render_target.make_current() {
+            eprintln!("make_current failed: {e}");
+        }
+    }
+}
+
 impl Drop for GlBackend {
     fn drop(&mut self) {
         // Best-effort: make current and clean up GL resources.

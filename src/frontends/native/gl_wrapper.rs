@@ -170,6 +170,11 @@ impl NativeGlWrapper {
         })
     }
 
+    /// Re-bind the game's GL context on this thread (spike, see `GlBackend::make_current`).
+    pub fn make_current(&self) {
+        self.gl_backend.make_current();
+    }
+
     pub fn winit_window(&self) -> &Window {
         &self.render_target_window
     }

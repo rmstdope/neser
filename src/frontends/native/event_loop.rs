@@ -729,6 +729,8 @@ impl ApplicationHandler for NativeEventLoop {
                         Ok(u) => self.wry_ui = Some(u),
                         Err(e) => eprintln!("wry ui failed: {e}"),
                     }
+                    // WebKitGTK init leaves another GL context current; rebind ours.
+                    gl.make_current();
                 }
                 self.gl_wrapper = Some(gl);
                 self.sync_gb_palette_with_filter(true);
@@ -1430,6 +1432,7 @@ impl ApplicationHandler for NativeEventLoop {
             ui.pump();
             ui.push_toasts(&t);
             if let Some(gl) = &self.gl_wrapper {
+                gl.make_current();
                 let w = gl.winit_window();
                 let sz = w.inner_size().to_logical::<u32>(w.scale_factor());
                 ui.resize(sz.width, sz.height);
