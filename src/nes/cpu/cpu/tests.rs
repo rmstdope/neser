@@ -781,31 +781,31 @@ fn test_pal_dmc_fetch_aliasing_4016_while_4017_read_is_halted_leaves_pad_1_unclo
 #[test]
 fn test_other_joypad_activated_by_dma_needs_a_halted_2a03_page_read() {
     assert_eq!(
-        Cpu::other_joypad_activated_by_dma(false, 0x4015, 0xC016),
+        Cpu::other_joypad_activated_by_dma(true, 0x4015, 0xC016),
         Some(0x4016)
     );
     assert_eq!(
-        Cpu::other_joypad_activated_by_dma(false, 0x4016, 0xC017),
+        Cpu::other_joypad_activated_by_dma(true, 0x4016, 0xC017),
         Some(0x4017)
     );
     assert_eq!(
-        Cpu::other_joypad_activated_by_dma(false, 0x8000, 0xC016),
+        Cpu::other_joypad_activated_by_dma(true, 0x8000, 0xC016),
         None
     );
     assert_eq!(
-        Cpu::other_joypad_activated_by_dma(false, 0x4020, 0xC016),
+        Cpu::other_joypad_activated_by_dma(true, 0x4020, 0xC016),
         None
     );
     assert_eq!(
-        Cpu::other_joypad_activated_by_dma(false, 0x4016, 0xC016),
+        Cpu::other_joypad_activated_by_dma(true, 0x4016, 0xC016),
         None
     );
     assert_eq!(
-        Cpu::other_joypad_activated_by_dma(false, 0x4017, 0xC015),
+        Cpu::other_joypad_activated_by_dma(true, 0x4017, 0xC015),
         None
     );
     assert_eq!(
-        Cpu::other_joypad_activated_by_dma(true, 0x4017, 0xC016),
+        Cpu::other_joypad_activated_by_dma(false, 0x4017, 0xC016),
         None
     );
 }

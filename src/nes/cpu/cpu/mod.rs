@@ -113,9 +113,9 @@ pub struct Cpu {
     /// Which rule that skipped cycle follows for NMI. A debug setting, not machine state:
     /// left out of save states and kept across reset.
     branch_nmi_rule: BranchNmiRule,
-    /// A PAL 2A07, fixed at power-on: its DMA does not clock the other joypad when the
-    /// fetch address aliases it (NESdev "DMA", Register conflicts; nr-xyiu).
-    pal_2a07: bool,
+    /// Whether a DMC fetch clocks the joypad it aliases (`RegionParams`), fixed at
+    /// power-on with the region.
+    dma_clocks_aliased_joypad: bool,
 
     // DMC DMA state machine
     dmc_dma_phase: DmcDmaPhase,
@@ -266,7 +266,7 @@ impl Cpu {
 
             skip_interrupt_latch_this_cycle: false,
             branch_nmi_rule: BranchNmiRule::Nesdev,
-            pal_2a07: tv_system == TimingMode::Pal,
+            dma_clocks_aliased_joypad: tv_system.region().dma_clocks_aliased_joypad,
 
             // DMC DMA state machine
             dmc_dma_phase: DmcDmaPhase::Idle,
