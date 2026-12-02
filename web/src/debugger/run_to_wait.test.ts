@@ -18,32 +18,14 @@ describe("runToWaitWords", () => {
             ["scanline", "Running to next scanline…", "The game runs on until the next scanline or a breakpoint."],
         ];
         for (const [event, title, first] of cases) {
-            expect(runToWaitWords(event, false)).toEqual({ tag: null, title, lines: [first, LAST_LINE], amberFirst: false });
+            expect(runToWaitWords(event)).toEqual({ title, lines: [first, LAST_LINE], amberFirst: false });
         }
     });
 
-    it("says the game is paused while it is, keeping the title", () => {
-        expect(runToWaitWords("timer", true)).toEqual({
-            tag: "Paused",
-            title: "Running to Timer…",
-            lines: ["The game is paused. When it resumes, it runs on until the next Timer event or a breakpoint.", LAST_LINE],
-            amberFirst: false,
-        });
-        expect(runToWaitWords("irq", true)).toEqual({
-            tag: "Paused",
-            title: "Running to IRQ…",
-            lines: ["The game is paused. When it resumes, it runs on until the next IRQ event or a breakpoint.", LAST_LINE],
-            amberFirst: false,
-        });
-        expect(runToWaitWords("frame", true).lines[0]).toBe(
-            "The game is paused. When it resumes, it runs on until the next frame or a breakpoint.",
-        );
-    });
 });
 
 describe("RunToWait", () => {
     let panel: HTMLElement;
-    let paused: boolean;
     let wait: RunToWait;
 
     /** The panel as the GB page draws it: the buttons, then everything below them. */
@@ -59,8 +41,7 @@ describe("RunToWait", () => {
     beforeEach(() => {
         vi.useFakeTimers();
         panel = document.createElement("div");
-        paused = false;
-        wait = new RunToWait(panel, () => paused);
+        wait = new RunToWait(panel);
         draw();
     });
     afterEach(() => vi.useRealTimers());
@@ -87,21 +68,6 @@ describe("RunToWait", () => {
         expect(card()!.hasAttribute("tabindex")).toBe(false);
         expect(card()!.querySelector("button, a, input")).toBeNull();
         expect(card()!.getAttribute("role")).toBe("status");
-    });
-
-    it("says Paused while the game is, and runs on again once resumed", () => {
-        wait.start("stat");
-        vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
-        paused = true;
-        wait.decorate();
-        expect(card()!.querySelector(".dbg-wait-paused")!.textContent).toBe("Paused");
-        expect(card()!.querySelector("p")!.textContent).toBe(
-            "The game is paused. When it resumes, it runs on until the next STAT event or a breakpoint.",
-        );
-        paused = false;
-        wait.decorate();
-        expect(card()!.querySelector(".dbg-wait-paused")).toBeNull();
-        expect(panel.querySelectorAll(".dbg-wait-card")).toHaveLength(1);
     });
 
     it("comes back after the panel is drawn again", () => {
@@ -140,16 +106,12 @@ describe("RunToWait", () => {
     const NORMAL = "The game runs on until the next IRQ event or a breakpoint.";
     const first = () => card()!.querySelector("p")!;
 
-    it("says why while the timer interrupt is off, running and paused", () => {
+    it("says why while the timer interrupt is off, running", () => {
         wait.start("irq", () => true);
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
         expect(first().textContent).toBe(TIMER_OFF);
         expect(first().className).toBe("dbg-wait-why");
         expect(card()!.querySelectorAll("p")[1].textContent).toBe("Pause (F5) stops it where it is.");
-        paused = true;
-        wait.decorate();
-        expect(card()!.querySelector(".dbg-wait-paused")!.textContent).toBe("Paused");
-        expect(first().textContent).toBe(TIMER_OFF);
     });
 
     it("follows the game turning the timer on and off", () => {
@@ -197,7 +159,7 @@ describe("RunToWait", () => {
         nes.innerHTML =
             `<div class="debugger-controls"><button id="dbg-continue">Continue (F5)</button></div>` +
             `<div class="debugger-body">Code</div>`;
-        const nesWait = new RunToWait(nes, () => false, () => running);
+        const nesWait = new RunToWait(nes, () => running);
         nesWait.decorate();
         expect(nes.querySelector("#dbg-continue")!.textContent).toBe("Pause (F5)");
         expect(nes.classList.contains("dbg-running")).toBe(true);
@@ -209,7 +171,7 @@ describe("RunToWait", () => {
     });
 
     it("shows no running line while its own Run to is on its way", () => {
-        const runningWait = new RunToWait(panel, () => false, () => true);
+        const runningWait = new RunToWait(panel, () => true);
         runningWait.start("timer");
         expect(panel.querySelector(".dbg-run-line")).toBeNull();
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);

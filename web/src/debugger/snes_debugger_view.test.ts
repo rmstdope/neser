@@ -242,7 +242,7 @@ describe("the SNES debugger panel at work", () => {
 
     it("puts the Running to IRQ card up after half a second, and a step takes it down", () => {
         vi.useFakeTimers();
-        const wait = new RunToWait(panel, () => false);
+        const wait = new RunToWait(panel);
         const v = view(wait);
         v.render();
         click("[data-gdbg-run='4']");
@@ -258,7 +258,7 @@ describe("the SNES debugger panel at work", () => {
     it("says on the Run to IRQ card that the game has the timer off, and only there", () => {
         vi.useFakeTimers();
         core.timerOff = true;
-        const wait = new RunToWait(panel, () => false);
+        const wait = new RunToWait(panel);
         view(wait).render();
         click("[data-gdbg-run='4']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
@@ -272,12 +272,12 @@ describe("the SNES debugger panel at work", () => {
 
     it("gives Run to next scanline its own card words", () => {
         vi.useFakeTimers();
-        const wait = new RunToWait(panel, () => true);
+        const wait = new RunToWait(panel);
         view(wait).render();
         click("[data-gdbg-run='1']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
         expect(panel.querySelector(".dbg-wait-title")?.textContent).toBe("Running to next scanline…");
-        expect(panel.querySelector(".dbg-wait-paused")?.textContent).toBe("Paused");
+        expect(panel.querySelector(".dbg-wait-paused")).toBeNull();
     });
 });
 
@@ -413,7 +413,7 @@ describe("the SNES panel's PPU viewer at work", () => {
 
     it("lays the waiting card over the viewer during a Run to", () => {
         vi.useFakeTimers();
-        newView(new RunToWait(panel, () => false)).render();
+        newView(new RunToWait(panel)).render();
         click("#gdbg-ppu");
         click("[data-gdbg-run='4']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);

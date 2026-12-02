@@ -210,21 +210,24 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(panel.locator(".debugger-regs-block")).toHaveText(stop!);
         await expect(panel.locator(".debugger-trace-row")).toHaveCount(traced);
         await expect(button).toHaveText("Pause (F5)");
-        // Space on the focused Pause button pauses only the game, never pressing the button.
+        // Space is the game controls' Pause: with the panel open it is F5's Pause (nr-4k3v).
         await button.focus();
         await page.keyboard.press("Space");
         await waitForPausedState(page);
-        await expect(button).toHaveText("Pause (F5)");
+        await expect(button).toHaveText("Continue (F5)");
+        await expect(line).toHaveCount(0);
         await page.keyboard.press("Space");
         await waitForRunningState(page);
+        await expect(button).toHaveText("Pause (F5)");
 
-        // The game's own Pause: the line says so.
+        // The bar's Pause is the same pause: it stops the game and the panel shows it.
         await page.locator("#pause").click();
         await waitForPausedState(page);
-        await expect(line.locator(".dbg-wait-paused")).toHaveText("Paused");
-        await expect(line.locator(".dbg-run-text")).toHaveText("The game is paused. When it resumes, it runs freely. Pause (F5) stops it where it is.");
+        await expect(button).toHaveText("Continue (F5)");
+        await expect(panel.locator("#dbg-step-over")).toBeEnabled();
         await page.locator("#pause").click();
         await waitForRunningState(page);
+        await expect(button).toHaveText("Pause (F5)");
         await expect(line.locator(".dbg-wait-paused")).toHaveCount(0);
 
         // Pause stops it where it is, at full brightness with fresh values; focus stays on the button.
@@ -267,19 +270,17 @@ test.describe("The debugger with a Game Boy game", () => {
         await expect(panel.locator(".gb-dbg-below")).toHaveClass(/dbg-waiting/);
         await expect(panel.locator(".gb-dbg-body")).toHaveCSS("opacity", "0.35");
 
+        // Pause on the game controls drops the Run to and stops the game, as Pause (F5) does.
         await page.locator("#pause").click();
         await waitForPausedState(page);
-        await expect(card.locator(".dbg-wait-paused")).toHaveText("Paused");
-        await expect(card.locator("p").first()).toHaveText(
-            "The game is paused. When it resumes, it runs on until the next Timer event or a breakpoint.",
-        );
+        await expect(card).toHaveCount(0);
+        await expect(panel.locator("#dbg-continue")).toHaveText("Continue (F5)");
         await page.locator("#pause").click();
         await waitForRunningState(page);
-        await expect(card.locator(".dbg-wait-paused")).toHaveCount(0);
 
         await expect(panel.locator("#dbg-continue")).toHaveText("Pause (F5)");
         await expect(panel.locator("#dbg-step-into")).toBeDisabled();
-        await expect(panel.locator(".dbg-run-line")).toHaveCount(0);
+        await expect(panel.locator(".dbg-run-line")).toHaveCount(1);
         await panel.locator("#dbg-continue").click();
         await expect(card).toHaveCount(0);
         await expect(panel.locator(".gb-dbg-below")).not.toHaveClass(/dbg-waiting/);

@@ -447,7 +447,7 @@ describe("the GBA debugger view while a Run to is on its way", () => {
 
     beforeEach(() => {
         vi.useFakeTimers();
-        wait = new RunToWait(panel, () => false);
+        wait = new RunToWait(panel);
         view = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => continued++, newGbaPpuViewerUi(), wait);
         view.render();
     });

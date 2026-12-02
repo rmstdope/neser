@@ -1,17 +1,19 @@
 import { test, expect, Page } from "@playwright/test";
 import { collectBrowserErrors } from "../helpers/browser-errors.helpers";
-import { closeSettings, openApp, openSettings, waitForRunningState } from "../helpers/lifecycle.helpers";
+import { closeSettings, openApp, openSettings, waitForPausedState, waitForRunningState } from "../helpers/lifecycle.helpers";
 import { makeMinimalSnesRomBytes, makeSnesTimerRomBytes } from "../helpers/snes_rom.helpers";
 
 // The minimal ROM runs `nop` at $00:8000, then spins on `bra` at $00:8001, with no interrupt enabled.
 
-async function loadSnesRom(page: Page, rom: Buffer = makeMinimalSnesRomBytes()) {
+async function loadSnesRom(page: Page, rom: Buffer = makeMinimalSnesRomBytes(), stopsAtOnce = false) {
     await page.locator("#rom").setInputFiles({
         name: "debugger.sfc",
         mimeType: "application/octet-stream",
         buffer: rom,
     });
-    await waitForRunningState(page);
+    // A breakpoint the browser kept stops the game at once, and the controls show that stop (nr-4k3v).
+    if (stopsAtOnce) await waitForPausedState(page);
+    else await waitForRunningState(page);
 }
 
 /** Runs the game and opens the debugger with F5. */
@@ -63,7 +65,7 @@ test.describe("The debugger with an SNES game", () => {
 
         // A fresh page: only what this browser kept comes back, and stops the game on its own.
         await openApp(page);
-        await loadSnesRom(page);
+        await loadSnesRom(page, makeMinimalSnesRomBytes(), true);
         await expect(panel.locator(".gba-dbg-hit")).toHaveText("Paused at breakpoint: PC=008001");
         await expect(panel.locator("#gdbg-bp-toggle")).toHaveText("▾ Breakpoints (1)");
 
@@ -373,7 +375,7 @@ test.describe("The debugger with an SNES game", () => {
         await panel.locator("[data-gdbg-bp-enable='0']").check();
 
         await openApp(page);
-        await loadSnesRom(page);
+        await loadSnesRom(page, makeMinimalSnesRomBytes(), true);
         await expect(hit).toHaveText("Paused at breakpoint: PC=FFCF");
         await expect(spc).toHaveAttribute("aria-pressed", "true");
         await expect(panel.locator(".gba-dbg-bp-label")).toHaveText("PC=FFCF");
@@ -385,7 +387,7 @@ test.describe("The debugger with an SNES game", () => {
         expect(consoleErrors).toEqual([]);
     });
 
-    test("Given the SPC700 view under a running game, when the views are switched and Run to VBlank is pressed on a paused game, then each shows the last stop, Pause keeps the SPC700 and the card says what it waits for", async ({ page }) => {
+    test("Given the SPC700 view under a running game, when the views are switched and Run to IRQ is pressed on a stopped game, then each shows the last stop, Pause keeps the SPC700 and the card says what it waits for", async ({ page }) => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);
         const panel = await openSnesDebugger(page);
@@ -410,19 +412,20 @@ test.describe("The debugger with an SNES game", () => {
         await expect(panel.locator("#gdbg-continue")).toHaveText("Continue (F5)");
         await expect(spc).toHaveAttribute("aria-pressed", "true");
 
-        await page.locator("#pause").click();
-        await panel.locator("[data-gdbg-run='2']").click();
+        // This game never turns its timer interrupt on, so a Run to IRQ keeps waiting.
+        await spc.click();
+        await expect(spc).toHaveAttribute("aria-pressed", "false");
+        await panel.locator("[data-gdbg-run='4']").click();
         const card = panel.locator(".gba-dbg-below > .dbg-wait-card");
-        await expect(card.locator(".dbg-wait-title")).toHaveText("Running to VBlank…");
-        await expect(card.locator(".dbg-wait-paused")).toHaveText("Paused");
-        await expect(card.locator("p")).toHaveText([
-            "The game is paused. When it resumes, it runs on until the next VBlank event or a breakpoint.",
-            "Pause (F5) stops it where it is.",
-        ]);
+        await expect(card.locator(".dbg-wait-title")).toHaveText("Running to IRQ…");
+        await expect(card.locator(".dbg-wait-paused")).toHaveCount(0);
+        await expect(card.locator("p").last()).toHaveText("Pause (F5) stops it where it is.");
+        // The controls show the Run to as running; their Pause stops it, as Pause (F5) does.
+        await expect(page.locator("#pause")).toHaveText("Pause");
         await page.locator("#pause").click();
         await expect(card).toHaveCount(0);
         await expect(panel.locator("#gdbg-continue")).toHaveText("Continue (F5)");
-        await expect(spc).toHaveAttribute("aria-pressed", "true");
+        await waitForPausedState(page);
 
         // A narrow window: the buttons wrap inside the panel, and Memory rows wrap between halves.
         await page.setViewportSize({ width: 390, height: 844 });
@@ -477,5 +480,48 @@ test.describe("The debugger with an SNES game", () => {
 
         expect(pageErrors).toEqual([]);
         expect(consoleErrors).toEqual([]);
+    });
+
+    test("Given an SNES game, when the debugger opens, continues, stops and closes, then the game controls and the debugger always agree on whether it runs (nr-4k3v)", async ({ page }) => {
+        const { consoleErrors, pageErrors } = collectBrowserErrors(page);
+        await openApp(page);
+        const panel = await openSnesDebugger(page);
+        const cont = panel.locator("#gdbg-continue");
+
+        // Opening stops the game: the controls say Resume, as for any pause.
+        await waitForPausedState(page);
+        await expect(cont).toHaveText("Continue (F5)");
+
+        // Resume on the controls is Continue (F5).
+        await page.locator("#pause").click();
+        await waitForRunningState(page);
+        await expect(cont).toHaveText("Pause (F5)");
+        await expect(panel.locator(".dbg-run-line")).toHaveText("Running. Pause (F5) stops it where it is.");
+        await expect(panel.locator("#gdbg-step-over")).toBeDisabled();
+
+        // Pause on the controls is Pause (F5): stopped, fresh, steps usable.
+        await page.locator("#pause").click();
+        await waitForPausedState(page);
+        await expect(cont).toHaveText("Continue (F5)");
+        await expect(panel.locator("#gdbg-step-over")).toBeEnabled();
+        await expect(panel.locator(".dbg-run-line")).toHaveCount(0);
+
+        // Continue in the debugger leaves no second pause behind.
+        await cont.click();
+        await waitForRunningState(page);
+        await expect(cont).toHaveText("Pause (F5)");
+
+        // A step is a stop, and the controls follow it.
+        await page.keyboard.press("F5");
+        await waitForPausedState(page);
+        await panel.locator("#gdbg-step-into").click();
+        await waitForPausedState(page);
+
+        // Closing from a stop lets the game run on, and the controls go back to Pause.
+        await page.locator("#dbg-close").click();
+        await waitForRunningState(page);
+        await expect(panel).toBeHidden();
+        expect(consoleErrors).toEqual([]);
+        expect(pageErrors).toEqual([]);
     });
 });

@@ -15,8 +15,6 @@ export type RunToEvent = "frame" | "scanline" | "vblank" | "stat" | "hblank" | "
 export const RUN_TO_CARD_DELAY_MS = 500;
 
 export interface RunToWaitWords {
-    /** "Paused" while the game is paused. */
-    tag: string | null;
     title: string;
     lines: [string, string];
     /** The first line says why the run cannot stop, and is drawn in amber. */
@@ -37,14 +35,11 @@ const EVENTS: Record<RunToEvent, [name: string, until: string]> = {
     irq: ["IRQ", "the next IRQ event"],
 };
 
-export function runToWaitWords(event: RunToEvent, paused: boolean, irqTimerOff = false): RunToWaitWords {
+export function runToWaitWords(event: RunToEvent, irqTimerOff = false): RunToWaitWords {
     const [name, until] = EVENTS[event];
-    const first = paused
-        ? `The game is paused. When it resumes, it runs on until ${until} or a breakpoint.`
-        : `The game runs on until ${until} or a breakpoint.`;
+    const first = `The game runs on until ${until} or a breakpoint.`;
     const amberFirst = irqTimerOff && event === "irq";
     return {
-        tag: paused ? "Paused" : null,
         title: `Running to ${name}…`,
         lines: [amberFirst ? IRQ_TIMER_OFF : first, "Pause (F5) stops it where it is."],
         amberFirst,
@@ -61,12 +56,6 @@ function cardElement(doc: Document, words: RunToWaitWords): HTMLElement {
     card.className = CARD;
     // Announced once by a screen reader; never focused, and nothing on it to press.
     card.setAttribute("role", "status");
-    if (words.tag !== null) {
-        const tag = doc.createElement("span");
-        tag.className = "dbg-wait-paused";
-        tag.textContent = words.tag;
-        card.append(tag);
-    }
     const title = doc.createElement("div");
     title.className = "dbg-wait-title";
     title.textContent = words.title;
@@ -98,7 +87,6 @@ export class RunToWait {
 
     constructor(
         private readonly panel: HTMLElement,
-        private readonly isPaused: () => boolean,
         private readonly isRunning: () => boolean = () => false,
     ) {}
 
@@ -138,7 +126,6 @@ export class RunToWait {
         decorateDebuggerRun(this.panel, {
             running: this.isRunning(),
             runToOnItsWay: this.waiting,
-            paused: this.isPaused(),
         });
         const below = this.panel.querySelector<HTMLElement>(BELOW);
         if (!below) return;
@@ -149,7 +136,7 @@ export class RunToWait {
         if (!show) return;
         const timerOff = this.irqTimerOff?.();
         this.drawnTimerOff = timerOff ?? null;
-        const words = runToWaitWords(this.event!, this.isPaused(), timerOff);
+        const words = runToWaitWords(this.event!, timerOff);
         below.append(cardElement(this.panel.ownerDocument, words));
     }
 }

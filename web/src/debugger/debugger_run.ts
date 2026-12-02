@@ -9,15 +9,12 @@ export const CONTINUE_LABEL = "Continue (F5)";
 export const PAUSE_LABEL = "Pause (F5)";
 
 export interface RunningLineWords {
-    /** "Paused" while the game itself is paused. */
-    tag: string | null;
     text: string;
 }
 
-export function runningLineWords(paused: boolean): RunningLineWords {
-    return paused
-        ? { tag: "Paused", text: "The game is paused. When it resumes, it runs freely. Pause (F5) stops it where it is." }
-        : { tag: null, text: "Running. Pause (F5) stops it where it is." };
+/** There is one pause (nr-4k3v): the line never says the game is paused. */
+export function runningLineWords(): RunningLineWords {
+    return { text: "Running. Pause (F5) stops it where it is." };
 }
 
 /** What F5, and the Continue/Pause button, does: it never closes the panel. */
@@ -28,13 +25,29 @@ export function debuggerF5Action(panelShown: boolean, held: boolean): DebuggerF5
     return held ? "continue" : "pause";
 }
 
+/**
+ * What the game controls show (nr-4k3v): stopped while the game's own pause is on, or while the open
+ * debugger holds the game. The debugger's stop is the same pause as the bar's.
+ */
+export function controlsPaused(paused: boolean, panelShown: boolean, held: boolean): boolean {
+    return paused || (panelShown && held);
+}
+
+/**
+ * What the game controls' Pause, Resume and Space do: with the panel open they are F5's Pause and
+ * Continue; with it closed they toggle the game's own pause.
+ */
+export type BarPause = "toggle" | "continue" | "pause";
+
+export function barPauseAction(panelShown: boolean, held: boolean): BarPause {
+    return panelShown ? (held ? "continue" : "pause") : "toggle";
+}
+
 export interface DebuggerRunState {
     /** The panel shows and the debugger does not hold the game. */
     running: boolean;
     /** A Run to is on its way: its own card, not the running line, says so. */
     runToOnItsWay: boolean;
-    /** The game itself is paused (the bar's Pause, Space). */
-    paused: boolean;
 }
 
 const RUN_BUTTONS = "#dbg-continue, #gdbg-continue";
@@ -47,12 +60,6 @@ function lineElement(doc: Document, words: RunningLineWords): HTMLElement {
     line.className = LINE;
     // Announced once by a screen reader, as the waiting card is; nothing on it to press.
     line.setAttribute("role", "status");
-    if (words.tag !== null) {
-        const tag = doc.createElement("span");
-        tag.className = "dbg-wait-paused";
-        tag.textContent = words.tag;
-        line.append(tag);
-    }
     const text = doc.createElement("span");
     text.className = "dbg-run-text";
     text.textContent = words.text;
@@ -73,5 +80,5 @@ export function decorateDebuggerRun(panel: HTMLElement, state: DebuggerRunState)
     panel.querySelectorAll(`:scope > .${LINE}`).forEach((line) => line.remove());
     const showLine = state.running && !state.runToOnItsWay;
     panel.classList.toggle(RUNNING, showLine);
-    if (showLine) panel.append(lineElement(panel.ownerDocument, runningLineWords(state.paused)));
+    if (showLine) panel.append(lineElement(panel.ownerDocument, runningLineWords()));
 }

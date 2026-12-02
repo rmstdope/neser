@@ -135,7 +135,7 @@ import { GbaDebuggerView } from "./debugger/gba_debugger_view";
 import { SnesDebuggerView } from "./debugger/snes_debugger_view";
 import { letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
 import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
-import { debuggerF5Action } from "./debugger/debugger_run";
+import { barPauseAction, controlsPaused, debuggerF5Action } from "./debugger/debugger_run";
 import { DEBUGGER_CLOSE_ID, debuggerHeaderHtml, isPressOfDebuggerClose } from "./debugger/debugger_header";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
 import { newSnesPpuViewerUi } from "./debugger/snes_ppu_viewer";
@@ -242,7 +242,7 @@ const debuggerPanel = document.getElementById("debugger-panel");
  * dimmed stop the panel still shows. A stop, Pause, a step or leaving the game ends it. Every
  * decorate also puts on the running state (nr-fqll) while the panel shows a game running.
  */
-const runToWait = debuggerPanel ? new RunToWait(debuggerPanel, () => paused, () => debuggerShowsRunning()) : null;
+const runToWait = debuggerPanel ? new RunToWait(debuggerPanel, () => debuggerShowsRunning()) : null;
 
 // Use WebGL for rendering with filter support
 const gl = canvas.getContext("webgl", SCREEN_CONTEXT_ATTRIBUTES)!;
@@ -1280,7 +1280,7 @@ async function mayLeaveRecording(name: string): Promise<boolean> {
     if (!core || !emulator || !romMetadata || !ejectSaves(core)) return true;
     // The window already holds the question; another game chosen meanwhile is not opened.
     if (leaveRecording.isOpen()) return false;
-    pausedByLeave = !paused;
+    pausedByLeave = !shownPaused();
     if (pausedByLeave) pauseResume();
     const choice = await leaveRecording.ask(gameTitle(name, emulator.kind).title, gameTitle(romMetadata.name, emulator.kind).title);
     const resume = pausedByLeave;
@@ -1369,7 +1369,7 @@ function openLibraryOverGame() {
     if (!running || libraryOverGame) return;
     captureRecentThumbnail();
     libraryOverGame = true;
-    pausedByLibrary = !paused;
+    pausedByLibrary = !shownPaused();
     if (pausedByLibrary) pauseResume();
     updateView();
     libraryChooseBtn.focus();
@@ -1526,8 +1526,9 @@ function updateEmulationButtons() {
     const states = computeButtonStates({
         romLoaded: romBytes !== null,
         running,
-        paused,
+        paused: shownPaused(),
     });
+    lastShownPaused = shownPaused();
     if (emulationControls) emulationControls.dataset.emulationState = states.lifecycle;
     startBtn.disabled = !states.startEnabled;
     startBtn.textContent = states.startLabel;
@@ -1543,7 +1544,7 @@ function updateEmulationButtons() {
         }
     }
     // On a phone the frame-rate chip says Paused while the game waits (the drawn sheet's top bar).
-    if (fpsCounterEl && document.body.classList.contains("handheld") && running && paused) {
+    if (fpsCounterEl && document.body.classList.contains("handheld") && running && shownPaused()) {
         fpsCounterEl.textContent = phoneFpsChip(0, true);
         fpsCounterEl.removeAttribute("data-tip");
         (fpsCounterEl as HTMLElement).style.display = "";
@@ -2178,6 +2179,34 @@ function resumeFrameLoop() {
     scheduleFrameLoop();
 }
 
+/**
+ * What the game controls show (nr-4k3v): one pause, whether the game's own flag or the open
+ * debugger holds the game.
+ */
+function shownPaused(): boolean {
+    return controlsPaused(paused, debuggerPanelShown(), debuggerHeld());
+}
+
+/** What the controls last drew, so a stop the game reaches by itself turns them to Resume once. */
+let lastShownPaused = false;
+function syncPauseDisplay() {
+    if (shownPaused() !== lastShownPaused) updateEmulationButtons();
+}
+
+/**
+ * The game controls' Pause, Resume and Space (nr-4k3v): with the debugger panel open they are
+ * F5's Pause and Continue, so there is one pause; otherwise they toggle the game's own.
+ */
+function barPauseResume() {
+    if (!play && running && debuggedCore()) {
+        const action = barPauseAction(debuggerPanelShown(), debuggerHeld());
+        if (action === "continue") return debuggerContinue();
+        if (action === "pause") return debuggerPause();
+    }
+    pauseResume();
+}
+
+/** The game's own pause, toggled; the windows that pause the game use it to put it back as found. */
 function pauseResume() {
     // Playing together, Pause pauses both games and Resume resumes both; once it has ended, the
     // host's Resume plays on alone.
@@ -2193,8 +2222,6 @@ function pauseResume() {
     } else {
         setStatus("Paused");
     }
-    // A run-to's card says whether the game is paused.
-    runToWait?.decorate();
     updateAutorunControls();
     updateEmulationButtons();
 }
@@ -2687,6 +2714,8 @@ function showDebuggerPanel() {
     // A panel control pressed while the game runs under the panel (the NES hexdump, its PPU viewer)
     // redraws it without stopping the game, so the status still says it runs (nr-fqll).
     if (debuggerHeld()) setStatus("Debugger paused");
+    // The controls show the stop as any pause (nr-4k3v).
+    syncPauseDisplay();
 }
 
 function hideDebuggerPanel() {
@@ -2702,6 +2731,7 @@ function hideDebuggerPanel() {
     gbPpuViewerOpen = false;
     updateZoomButtonState();
     updateDebuggerButton();
+    syncPauseDisplay();
 }
 
 /** The running game's core when its console has a debugger (NES and Game Boy; the GBA's and SNES's are `cpuDebugger`). */
@@ -2830,6 +2860,7 @@ function debuggerContinue() {
     } else {
         resumeFrameLoop();
     }
+    syncPauseDisplay();
 }
 
 /**
@@ -3660,6 +3691,8 @@ function step(timestamp: number) {
             }
             // A Run to IRQ's card says whether the game has its timer interrupt turned off.
             runToWait?.refresh();
+            // A breakpoint, step or Run to arriving turns the controls to Resume (nr-4k3v).
+            syncPauseDisplay();
         }
         const sourceFormat = frameTextureFormat();
         const wasmElapsedMs = performance.now() - wasmT0;
@@ -3829,7 +3862,7 @@ const settingsPanel = createSettingsPanel({
     onOpen: () => {
         if (playing()) play!.windowOpened("settings");
         else {
-            pausedBySettings = running && !paused;
+            pausedBySettings = running && !shownPaused();
             if (pausedBySettings) pauseResume();
         }
         settingsKeysConsole = emulator?.kind ?? settingsKeysConsole;
@@ -3872,7 +3905,7 @@ const resetBtn = document.getElementById("reset") as HTMLButtonElement | null;
 if (!pauseBtn || !stopBtn || !resetBtn) {
     throw new Error("Pause/Stop/Reset buttons not found in DOM");
 }
-pauseBtn.addEventListener("click", pauseResume);
+pauseBtn.addEventListener("click", barPauseResume);
 stopBtn.addEventListener("click", () => {
     if (mayLeaveGameForNetplay()) stop();
 });
@@ -3945,7 +3978,7 @@ ensureRomExtensionTable()
     });
 
 const webShortcutActions = {
-    togglePause: pauseResume,
+    togglePause: barPauseResume,
     reset: resetAction,
     hardReset: hardResetAction,
     toggleFilter: toggleFilterAction,
@@ -4023,7 +4056,7 @@ function openHelp() {
     renderHelpPlayer();
     if (playing()) play!.windowOpened("keys");
     else {
-        pausedByHelp = running && !paused;
+        pausedByHelp = running && !shownPaused();
         if (pausedByHelp) pauseResume();
     }
     helpPanel.showModal();
@@ -4512,7 +4545,7 @@ const playTogether = createPlayTogether({
     onDisconnect: () => (playing() ? playScreen?.askToEnd() : netplaySession.disconnect()),
     onOpen: () => {
         if (playing()) return play!.windowOpened("together");
-        pausedByNetplay = running && !paused;
+        pausedByNetplay = running && !shownPaused();
         if (pausedByNetplay) pauseResume();
     },
     onClose: () => {
@@ -4565,7 +4598,7 @@ recordRun = createRecordRun({
         updateAutorunControls();
     },
     onOpen: () => {
-        pausedByRecord = running && !paused;
+        pausedByRecord = running && !shownPaused();
         if (pausedByRecord) pauseResume();
     },
     onClose: () => {
@@ -5593,7 +5626,7 @@ function renderHandheldSheet() {
 
 function openHandheldSheet() {
     renderHandheldSheet();
-    pausedBySheet = running && !paused;
+    pausedBySheet = running && !shownPaused();
     if (pausedBySheet) pauseResume();
     handheldSheet.showModal();
     hhMoreBtn.setAttribute("aria-expanded", "true");
@@ -5656,7 +5689,7 @@ handheldSheet.addEventListener("click", (event) => {
     const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
     if (!inside) closeHandheldSheet();
 });
-document.getElementById("hh-pause")!.addEventListener("click", pauseResume);
+document.getElementById("hh-pause")!.addEventListener("click", barPauseResume);
 for (const [id, action] of [["hh-save", saveStateAction], ["hh-load", loadStateAction]] as const) {
     const button = document.getElementById(id)!;
     button.addEventListener("click", () => {
