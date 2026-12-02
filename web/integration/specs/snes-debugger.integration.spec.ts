@@ -279,6 +279,9 @@ test.describe("The debugger with an SNES game", () => {
     });
 
     test("Given the timer-off card is showing, when the game turns the timer on without reaching a match, then the card goes back to the usual words", async ({ page }) => {
+        // The countdown is emulated time, which runs slower than real time when parallel workers share
+        // the machine (nr-kj0x), so this one gets more than the usual 45 s.
+        test.setTimeout(150_000);
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);
         // About five seconds of countdown, then a V target past the last scanline.
@@ -286,7 +289,7 @@ test.describe("The debugger with an SNES game", () => {
         const first = panel.locator(".gba-dbg-below > .dbg-wait-card p").first();
         await panel.locator("[data-gdbg-run='4']").click();
         await expect(first).toHaveClass("dbg-wait-why");
-        await expect(first).toHaveText("The game runs on until the next IRQ event or a breakpoint.", { timeout: 30000 });
+        await expect(first).toHaveText("The game runs on until the next IRQ event or a breakpoint.", { timeout: 120_000 });
         expect(pageErrors).toEqual([]);
         expect(consoleErrors).toEqual([]);
     });

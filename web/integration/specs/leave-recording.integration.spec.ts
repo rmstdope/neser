@@ -11,6 +11,8 @@ const SAVE = "Save and open";
 const DISCARD = "Throw away and open";
 const KEEP = "Keep recording";
 const BUNDLED = "test/cpu.nes";
+/** How long a check waits when parallel workers starve the page. */
+const LOADED_MACHINE = 30_000;
 
 const gbRom = () => readFileSync(path.join(process.cwd(), "roms", "gb", "automated_tests", "acid", "dmg-acid2.gb"));
 const nesRom = () => readFileSync(path.join(process.cwd(), "roms", "nes", "automated_tests", "blargg_nes_cpu_test5", "cpu.nes"));
@@ -82,13 +84,25 @@ test.describe("Opening another game while a run records", () => {
         await chooseGbFile(page);
         await expectAsking(page, "dmg-acid2");
 
+        // The toast is up for a few seconds and the game's opening can block the page for longer than
+        // that on a loaded machine (nr-kj0x), so note every toast as it appears instead of looking later.
+        await page.evaluate(() => {
+            const seen: string[] = ((window as unknown as { __toasts: string[] }).__toasts = []);
+            new MutationObserver(() => {
+                for (const toast of document.querySelectorAll(".neser-toast")) seen.push(toast.textContent ?? "");
+            }).observe(document.body, { childList: true, subtree: true });
+        });
         const download = page.waitForEvent("download");
         await page.getByRole("button", { name: SAVE }).click();
         expect((await download).suggestedFilename()).toBe("cpu.autorun");
 
-        await expect(page.locator(WINDOW)).toBeHidden();
-        await expect(page.locator(".neser-toast-container")).toContainText("Run saved: cpu.autorun");
-        await expect(page.locator("#game-name")).toHaveText("dmg-acid2");
+        // Opening the game keeps the main thread busy for ~10 s when several browsers share the machine
+        // (nr-kj0x), and the window's close only finishes painting once it is free again.
+        await expect(page.locator(WINDOW)).toBeHidden({ timeout: LOADED_MACHINE });
+        await expect
+            .poll(() => page.evaluate(() => (window as unknown as { __toasts: string[] }).__toasts.join("|")))
+            .toContain("Run saved: cpu.autorun");
+        await expect(page.locator("#game-name")).toHaveText("dmg-acid2", { timeout: LOADED_MACHINE });
         await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
         await waitForRunningState(page);
     });
