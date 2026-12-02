@@ -1417,8 +1417,8 @@ document.getElementById("library-error-choose")!.addEventListener("click", () =>
 document.getElementById("game-error-reset")!.addEventListener("click", async () => {
     const kind = emulator?.kind;
     clearGameStopped();
-    // The old console's game is over whatever state it was left in: start() loads the game only
-    // onto a console at rest, and would otherwise leave the fresh one without it (nr-0o0n).
+    // The old console's run is over, stopped or not: start() loads the game only onto a console
+    // at rest, and would otherwise leave the fresh one without it (nr-0o0n).
     running = false;
     paused = false;
     updateEmulationButtons();

@@ -28,7 +28,8 @@ async function armCorePanic(page: Page) {
             };
         };
         const wrapResult = <T,>(result: T): T => {
-            if (result instanceof WebAssembly.Instance) return { exports: wrap(result.exports as Exports) } as T;
+            // wasm-bindgen tells a bare Instance by instanceof, which a wrapped copy fails.
+            if (result instanceof WebAssembly.Instance) throw new Error("armCorePanic wraps only {instance, module} results");
             const instance = (result as { instance: WebAssembly.Instance }).instance;
             return { ...result, instance: { exports: wrap(instance.exports as Exports) } } as T;
         };
