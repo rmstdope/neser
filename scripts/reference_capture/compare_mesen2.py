@@ -277,6 +277,7 @@ def stale_binary_warning(binary: Path) -> str | None:
     The command never builds, so a binary from before a fix shows the bug the fix removed.
     """
     head = head_commit_time()
+    binary = Path(shutil.which(str(binary)) or binary)  # a bare name is run from PATH
     try:
         built = int(binary.stat().st_mtime)
     except OSError:
@@ -289,7 +290,8 @@ def stale_binary_warning(binary: Path) -> str | None:
 
     return (
         f"WARNING: NESER binary {binary} was built {utc(built)}, before HEAD's commit time {utc(head)}; "
-        "rebuild it (cargo build --release) or the comparison may show code that has since changed."
+        "rebuild it (cargo build --release) or the comparison may show code that has since changed. "
+        "If cargo rebuilds nothing, the binary is current: no later commit changed what it is built from."
     )
 
 

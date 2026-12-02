@@ -132,7 +132,9 @@ exit 0 with no output. `MESEN2_BIN`, `NESER_BIN` and `MESEN2_HOME` (or `--mesen2
 
 The command never builds NESER. A binary whose file is older than HEAD's commit time gets a
 `WARNING:` line naming both times before any frame is compared (nr-b67o); the exit status is
-unchanged, and uncommitted edits are not checked.
+unchanged, and uncommitted edits are not checked. After commits that change nothing NESER is
+built from, cargo does not relink and the warning stays; it can then be ignored. No warning is
+not proof that the binary was built from this tree.
 
 Frame numbering: the script counts `startFrame` events from power-on and, at the N-th,
 reads the pixels with `emu.getScreenBuffer()`, so `CAPTURE_FRAMES=N` is the N-th emulated

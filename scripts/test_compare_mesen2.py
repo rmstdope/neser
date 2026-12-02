@@ -302,6 +302,21 @@ class TestStaleBinaryWarning(unittest.TestCase):
         with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_000_000_000):
             self.assertIsNone(stale_binary_warning(self.binary))
 
+    def test_warning_says_when_it_can_be_ignored(self) -> None:
+        os.utime(self.binary, (1_000_000_000, 1_000_000_000))
+        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000):
+            warning = stale_binary_warning(self.binary)
+        self.assertIn("If cargo rebuilds nothing", warning or "")
+
+    def test_a_bare_command_name_is_looked_up_on_path(self) -> None:
+        self.binary.chmod(0o755)
+        os.utime(self.binary, (1_000_000_000, 1_000_000_000))
+        with (
+            mock.patch.dict(os.environ, {"PATH": self.tmp.name}),
+            mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000),
+        ):
+            self.assertIn(str(self.binary), stale_binary_warning(Path("neser")) or "")
+
     def test_unknown_head_or_missing_binary_is_silent(self) -> None:
         with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=None):
             self.assertIsNone(stale_binary_warning(self.binary))
