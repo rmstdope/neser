@@ -841,6 +841,7 @@ fn call_return_address(snes: &Snes) -> Option<u32> {
 mod tests {
     use super::*;
     use crate::platform::emulator::Emulator;
+    use crate::snes::debugging::snapshot::SnesDebuggerViewState;
     use crate::snes::debugging::test_support::{
         CODE, lorom_with_code, snes_running, snes_with_rom,
     };
@@ -1404,6 +1405,20 @@ mod tests {
         press_run_to_irq(&mut dbg, &mut snes);
         assert!(dbg.is_paused(), "stopped at a match");
         let first = probe(&snes).master_clock;
+        let panel = SnesDebuggerViewState::default()
+            .snapshot(&snes, dbg.trace())
+            .expect("a game is loaded")
+            .register_lines();
+        assert!(
+            panel[9].contains("IRQ: H+V  TIMEUP: raised  State:"),
+            "{}",
+            panel[9]
+        );
+        let again = SnesDebuggerViewState::default()
+            .snapshot(&snes, dbg.trace())
+            .expect("a game is loaded")
+            .register_lines();
+        assert_eq!(panel[9], again[9], "looking never lowers the flag");
         press_run_to_irq(&mut dbg, &mut snes);
         assert!(dbg.is_paused(), "and at the next");
         assert!(probe(&snes).master_clock > first);

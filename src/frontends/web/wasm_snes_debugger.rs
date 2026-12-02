@@ -633,7 +633,7 @@ mod tests {
             lines[9]
                 .as_str()
                 .unwrap()
-                .starts_with("NMI: off  IRQ: off  State: Running")
+                .starts_with("NMI: off  IRQ: off  TIMEUP: clear  State: Running")
         );
         assert_eq!(s["memory"]["region"], 0, "WRAM is the view's first region");
         assert_eq!(s["memory"]["base"], "7E0000");

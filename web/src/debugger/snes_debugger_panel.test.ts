@@ -21,7 +21,7 @@ const REGISTER_LINES = [
     "",
     "Cycles: 1834562  Frame: 61",
     "Scanline: 12  Dot: 140",
-    "NMI: on  IRQ: off  State: Running",
+    "NMI: on  IRQ: off  TIMEUP: clear  State: Running",
 ];
 
 const ROW = "7E0000: 00 01 3F 00 00 00 00 00 10 11 12 13 14 15 16 17";
