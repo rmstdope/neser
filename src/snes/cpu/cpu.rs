@@ -917,16 +917,23 @@ impl<B: SnesBus> Cpu<B> {
         // if unmasked, or simply resumes the next instruction if the I flag masks it).
         if self.waiting {
             if self.wakes_next_step() {
-                // Hardware spends TWO idle cycles between the wait-loop poll
-                // that first sees the interrupt and resuming execution: the
-                // detecting idle completes, and one more idle runs before the
-                // core leaves the halted state (Mesen ProcessHaltedState
-                // samples `_waiOver` before each Idle). Verified against
-                // Mesen with the #2914 boot bus trace.
+                // Hardware finishes the idle in which the wake is first seen, runs ONE
+                // more, and only then leaves the halted state (Mesen2 ProcessHaltedState
+                // samples `_waiOver` before each Idle; ares `instructionWait` runs one
+                // `idle()` after the loop). Where that idle falls depends on when NESER
+                // saw the wake:
+                // - an NMI resolves at the START of an idle (`resolve_nmi_arm_counter`,
+                //   as Mesen2's `NeedNmi`), so the idle just run was the detecting one
+                //   and one wake idle remains (nr-7pk: two entered every WAI-woken NMI
+                //   6 master clocks after Mesen2 and ares);
+                // - the IRQ wake is sampled at the END of an idle (`irq_wai_shadow`, as
+                //   `_waiOver` is seen at the next idle's start), so the detecting idle
+                //   is still to come and two remain (#2914 boot bus trace, #3146).
                 self.waiting = false;
-                self.tick_internal_cycle();
-                self.tick_internal_cycle();
-                wai_wake_cycles = 2;
+                wai_wake_cycles = if self.nmi_pending { 1 } else { 2 };
+                for _ in 0..wai_wake_cycles {
+                    self.tick_internal_cycle();
+                }
             } else {
                 self.tick_internal_cycle();
                 return 1;
@@ -934,7 +941,7 @@ impl<B: SnesBus> Cpu<B> {
         }
 
         // Read the dispatch shadow HERE, after any WAI wake, not alongside
-        // the wake test above: the two wake cycles each re-sample it, and
+        // the wake test above: the wake cycles each re-sample it, and
         // on the wake iteration the line typically rises during exactly those
         // cycles. Mesen2 reads it at the same point -- `ProcessHaltedState` runs
         // its `Idle()` and only then calls `CheckForInterrupts()`, which tests
@@ -12484,6 +12491,39 @@ mod interrupt_dispatch_tests {
         assert_eq!(
             cpu.pc, 0x9000,
             "the step() call that wakes WAI must also dispatch NMI, not a later call"
+        );
+    }
+
+    #[test]
+    fn nmi_wake_from_wai_spends_one_idle_before_dispatch() {
+        // An NMI resolves at the START of a WAI idle (Mesen2 `DetectNmiSignalEdge` sets
+        // `NeedNmi` and `_waiOver` in that idle's `ProcessCpuCycle`; ares' `lastCycle()` runs
+        // before the idle). Both then finish that idle, run ONE more, and dispatch. The IRQ
+        // wake spends two because NESER samples it at the END of a cycle
+        // (`wai_wake_adds_two_cycles_before_irq_dispatch`); NMI spent two as well and entered
+        // every WAI-woken NMI 6 master clocks late (nr-7pk).
+        let mut cpu = Cpu::new(PollNmiBus::new()); // emulation mode
+        cpu.pc = 0x8000;
+        cpu.s = 0x01FF;
+        cpu.bus.load(0x008000, &[0xCB]); // WAI
+        cpu.bus.load(0x00FFFA, &[0x00, 0x90]); // NMI emulation vector -> $9000
+
+        assert_eq!(cpu.step(), 4, "WAI opcode timing");
+        cpu.bus.nmi_once = true;
+        assert_eq!(
+            cpu.step(),
+            1,
+            "the idle whose end polls the edge and arms it"
+        );
+        assert!(!cpu.nmi_pending);
+        assert_eq!(cpu.step(), 1, "the idle whose start resolves the NMI");
+        assert!(cpu.nmi_pending);
+
+        let cycles = cpu.step();
+        assert_eq!(cpu.pc, 0x9000);
+        assert_eq!(
+            cycles, 8,
+            "one wake idle + emulation NMI dispatch (7) should total 8"
         );
     }
 

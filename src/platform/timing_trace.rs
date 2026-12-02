@@ -544,18 +544,18 @@ mod tests {
     }
 
     #[test]
-    fn a_real_snes_rom_logs_its_nmi_entries_six_clocks_after_mesen2s() {
-        // Mesen2 2.1.1 wrote clk=2451178, 2808542 and 3165908 for these entries (2026-10-04).
-        // Not a clock-origin difference: from power-on to the first entry both exec traces
-        // match at offset 0. NESER enters each NMI 6 master clocks (one fast cycle) later
-        // than Mesen2; the offset does not accumulate, so something resynchronises them each
-        // frame. Pinned so a change shows; whether NESER or Mesen2 is right is nr-7pk.
+    fn a_real_snes_rom_logs_its_nmi_entries_at_mesen2s_clocks() {
+        // Mesen2 2.1.1 wrote these clocks for these entries (2026-10-04). Each entry is
+        // woken from WAI, and NESER used to enter it 6 master clocks (one fast idle) later:
+        // it spent two wake idles where Mesen2 and ares spend one after the idle in which
+        // the NMI resolves. fullsnes gives no WAI wake latency, so the two implementation
+        // references decided it (nr-7pk; `nmi_wake_from_wai_spends_one_idle_before_dispatch`).
         assert_eq!(
             nmi_log(
                 "roms/snes/automated_tests/snes_test_roms/undisbeliever-ppu-window/window-precalculated-single.sfc",
                 3
             ),
-            "nmi=1 pc=0087A4 clk=2451184\nnmi=2 pc=0087A4 clk=2808548\nnmi=3 pc=0087A4 clk=3165914\n"
+            "nmi=1 pc=0087A4 clk=2451178\nnmi=2 pc=0087A4 clk=2808542\nnmi=3 pc=0087A4 clk=3165908\n"
         );
     }
 }
