@@ -2368,7 +2368,10 @@ mod tests {
     /// nr-42pa (review of #3430): every rendering fetch reads the address the mapper was told,
     /// and is told before it reads, as `Memory::read_chr` did before. A mapper that switches
     /// banks on the address it hears (mapper 165's MMC2-style latch) must have heard it by
-    /// the read. A sprite's two planes go out together (Mesen2 LoadSprite), so its low-plane
+    /// the read. A background pattern byte is the exception: it is read on the first dot of its
+    /// fetch and the mapper hears its address on the second (nr-goip), so the next address the
+    /// mapper hears is the one read, and every earlier address was heard before the read. A
+    /// sprite's two planes go out together (Mesen2 LoadSprite), so its low-plane
     /// read follows the high plane's address. The line has eight sprites, so no slot is empty
     /// (an empty slot's tile $FF row is taken differently by the bus and the fetch), and a
     /// $2006 copy lands at the end of dot 97, the first dot of a nametable fetch, which reads
@@ -2420,13 +2423,103 @@ mod tests {
                 && told[told.len() - 2] == read
                 && last == Some(read + 8)
                 && read < 0x1000;
+            let next_told = events[i..].iter().find_map(|e| match e {
+                BusEvent::Bus(addr) => Some(*addr),
+                BusEvent::Read(_) => None,
+            });
+            let background_pattern = (0x1000..0x2000).contains(&read) && next_told == Some(read);
             assert!(
-                last == Some(read) || sprite_low_plane,
-                "read {read:04X} after the mapper was last told {last:04X?} (event {i})"
+                last == Some(read) || sprite_low_plane || background_pattern,
+                "read {read:04X} after the mapper was last told {last:04X?}, next told \
+                 {next_told:04X?} (event {i})"
             );
         }
         // 34 tiles x 4 fetches + 2 dummy nametable fetches + 8 sprites x 2 planes.
         assert_eq!(reads, 34 * 4 + 2 + 16);
+    }
+
+    /// A mapper whose CHR bank is a byte the test switches, as a CPU write to a bank register
+    /// would: every CHR byte reads as the bank number.
+    struct SwitchableChrMapper {
+        base: crate::nes::cartridge::BaseMapper,
+        bank: Rc<std::cell::Cell<u8>>,
+    }
+
+    impl crate::nes::cartridge::Mapper for SwitchableChrMapper {
+        fn base(&self) -> &crate::nes::cartridge::BaseMapper {
+            &self.base
+        }
+
+        fn base_mut(&mut self) -> &mut crate::nes::cartridge::BaseMapper {
+            &mut self.base
+        }
+
+        fn read_prg(&self, _addr: u16) -> u8 {
+            0
+        }
+
+        fn write_prg(&mut self, _addr: u16, _value: u8) {}
+
+        fn read_chr(&mut self, _addr: u16) -> u8 {
+            self.bank.get()
+        }
+
+        fn get_mirroring(&self) -> NametableLayout {
+            NametableLayout::Horizontal
+        }
+    }
+
+    // nr-goip: a background pattern byte is read in the first dot of its two-dot fetch, so a CHR
+    // bank switch that lands after dot 8n+7 leaves that tile's high plane in the old bank.
+    // Mesen2 reads it there (NesPpu.cpp LoadTileInfo, cycle & 7 == 7); NESER read it at dot 8n+8,
+    // took one plane from each bank and drew an 8-pixel run in another colour on Shinobi's and
+    // Knight Rider's split lines, whose CHR bank writes land in such a fetch.
+    /// Runs line 0 with background on and a CHR bank of $00, switches the bank to $FF after
+    /// dot `switch_after`, and returns the two planes the tile fetched in dots 65-72 took in
+    /// at the reload on dot 73 (bits 8-1 after that dot's shift).
+    fn planes_of_tile_with_bank_switched_after(switch_after: u16) -> (u16, u16) {
+        let bank = Rc::new(std::cell::Cell::new(0x00));
+        let cart = Rc::new(RefCell::new(Cartridge::from_mapper_for_test(Box::new(
+            SwitchableChrMapper {
+                base: create_test_base_mapper(),
+                bank: bank.clone(),
+            },
+        ))));
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        ppu.set_cartridge(cart);
+        ppu.write_mask(0x08);
+        while !(ppu.scanline() == 0 && ppu.pixel() == switch_after) {
+            ppu.run_ppu_cycles(1);
+        }
+        bank.set(0xFF); // the bank write lands after dot `switch_after`
+        while !(ppu.scanline() == 0 && ppu.pixel() == 73) {
+            ppu.run_ppu_cycles(1);
+        }
+        let background = ppu.debug_state().background;
+        (
+            background.bg_pattern_shift_lo & 0x01FE,
+            background.bg_pattern_shift_hi & 0x01FE,
+        )
+    }
+
+    #[test]
+    fn test_background_pattern_byte_is_read_in_the_first_dot_of_its_fetch() {
+        // The tile fetched in dots 65-72: low plane read at dot 69, high plane at dot 71.
+        assert_eq!(
+            planes_of_tile_with_bank_switched_after(71),
+            (0x0000, 0x0000),
+            "a switch after dot 71 leaves both planes in the old bank"
+        );
+        assert_eq!(
+            planes_of_tile_with_bank_switched_after(69),
+            (0x0000, 0x01FE),
+            "a switch after dot 69 leaves the low plane in the old bank, the high in the new"
+        );
+        assert_eq!(
+            planes_of_tile_with_bank_switched_after(68),
+            (0x01FE, 0x01FE),
+            "a switch after dot 68 puts both planes in the new bank"
+        );
     }
 
     /// nr-42pa: a $2007 read during rendering reads the address the mapper was last told is
