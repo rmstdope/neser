@@ -623,8 +623,9 @@ impl Emulator for Snes {
         // A hard reset re-applies the configured power-on RAM pattern; a soft
         // reset is the /RES button and RAM survives it. Same split as the NES
         // core (`nes/bus/bus.rs::reset`). Note this is a RAM-level distinction
-        // only: neither path re-initialises the PPU, DMA or input registers, so
-        // a hard reset here is not yet a full power cycle.
+        // only: neither path re-initialises the PPU or DMA registers (WRIO, the one I/O
+        // port, is driven back to $FF below), so a hard reset here is not yet a full power
+        // cycle.
         let ram_init_mode = (!soft_reset).then(|| self.ram_init_mode());
         if let Some(cpu) = self.cpu.as_mut() {
             // The GSU stops first, on either kind of reset, so it is not running while RAM is
@@ -646,6 +647,7 @@ impl Emulator for Snes {
             // And the S-DD1: banks back to 0-3, nothing armed (Mesen2 `Sdd1::Reset`).
             cpu.bus_mut().reset_sdd1();
             cpu.bus_mut().reset_spc7110();
+            cpu.bus_mut().reset_wrio();
             cpu.bus_mut().reset_dsp();
             cpu.do_reset();
         }
@@ -1850,6 +1852,38 @@ mod tests {
         let bus = snes.bus_mut_for_tests().expect("ROM loaded");
         assert_eq!(bus.read(0x00_4806), 0x02);
         assert_eq!(bus.read(0x00_4801), 0x00);
+    }
+
+    /// /RES drives WRIO ($4201) back to $FF (fullsnes: reset value FFh), so the software latch
+    /// $2137 works again after a game left bit 7 low. Far East of Eden Zero's self-test writes
+    /// $00 there and its story code, after the reset the player does next, polls the V counter
+    /// through $2137 without ever writing $4201 again (nr-vhd).
+    #[test]
+    fn reset_restores_wrio_so_the_slhv_latch_works_again() {
+        for soft in [true, false] {
+            let mut snes = make_snes();
+            snes.load_rom(&valid_lorom_nop_rom(), "wrio.sfc")
+                .expect("load ROM");
+            let bus = snes.bus_mut_for_tests().expect("ROM loaded");
+            bus.write(0x00_4201, 0x00);
+            bus.read(0x00_213F); // clears the latch flag the 1-to-0 write raised
+            assert_eq!(bus.read(0x00_4213) & 0x80, 0, "IO7 is low before the reset");
+
+            snes.reset(soft);
+
+            let bus = snes.bus_mut_for_tests().expect("ROM loaded");
+            assert_eq!(
+                bus.read(0x00_4213) & 0x80,
+                0x80,
+                "IO7 is high again (soft={soft})"
+            );
+            bus.read(0x00_2137);
+            assert_eq!(
+                bus.read(0x00_213F) & 0x40,
+                0x40,
+                "$2137 latches after the reset (soft={soft})"
+            );
+        }
     }
 
     /// CX4 cycles run while the bus advances `clocks` master clocks, with the clocks actually
