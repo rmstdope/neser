@@ -9978,29 +9978,12 @@ fn test_execute_sei_doesnt_affect_other_flags() {
     );
 }
 
-/// A cartridge whose reset vector is $8000 and IRQ vector $9000, running `program` from $8000.
-fn cpu_with_irq_vector_program(program: &[u8]) -> Cpu {
-    let (ppu, apu, memory) = create_test_memory();
-    let mut cpu = Cpu::new(TimingMode::Ntsc, memory, ppu, apu);
-    let mut prg_rom = vec![0; 0x4000];
-    prg_rom[0x3FFC] = 0x00;
-    prg_rom[0x3FFD] = 0x80;
-    prg_rom[0x3FFE] = 0x00;
-    prg_rom[0x3FFF] = 0x90;
-    prg_rom[..program.len()].copy_from_slice(program);
-    let chr_rom = vec![0; 0x2000];
-    let cartridge = Cartridge::from_parts(prg_rom, chr_rom, NametableLayout::Horizontal);
-    cpu.bus.borrow_mut().map_cartridge(cartridge);
-    cpu.reset(true);
-    cpu
-}
-
 // NESdev "CPU interrupts": SEI changes I after it polls, so it delays only its own poll. An
 // IRQ that arrives after that poll meets I set at the next instruction's poll and waits for
 // CLI. Rampage's MMC3 scanline IRQ landing on SEI was taken after the next STA (nr-0njv).
 #[test]
 fn test_sei_irq_asserted_after_its_poll_is_not_taken_after_the_next_instruction() {
-    let mut cpu = cpu_with_irq_vector_program(&[SEI, NOP, NOP]);
+    let mut cpu = cpu_with_nmi_and_irq_vectors(&[SEI, NOP]);
     cpu.p &= !FLAG_INTERRUPT;
 
     cpu.execute(); // SEI, with the IRQ line still low
@@ -10008,7 +9991,7 @@ fn test_sei_irq_asserted_after_its_poll_is_not_taken_after_the_next_instruction(
     cpu.execute(); // NOP: polls with I set
 
     assert_ne!(
-        cpu.pc, 0x9000,
+        cpu.pc, 0xA000,
         "an IRQ that arrives after SEI's poll must wait for I to clear"
     );
     assert_eq!(cpu.pc, 0x8002);
@@ -10016,7 +9999,7 @@ fn test_sei_irq_asserted_after_its_poll_is_not_taken_after_the_next_instruction(
 
 #[test]
 fn test_plp_setting_i_irq_asserted_after_its_poll_is_not_taken_after_the_next_instruction() {
-    let mut cpu = cpu_with_irq_vector_program(&[PLP, NOP, NOP]);
+    let mut cpu = cpu_with_nmi_and_irq_vectors(&[PLP, NOP]);
     cpu.p &= !FLAG_INTERRUPT;
     cpu.push_byte(FLAG_INTERRUPT | FLAG_UNUSED);
 
@@ -10025,7 +10008,7 @@ fn test_plp_setting_i_irq_asserted_after_its_poll_is_not_taken_after_the_next_in
     cpu.execute(); // NOP: polls with I set
 
     assert_ne!(
-        cpu.pc, 0x9000,
+        cpu.pc, 0xA000,
         "an IRQ that arrives after PLP's poll must wait for I to clear"
     );
     assert_eq!(cpu.pc, 0x8002);
