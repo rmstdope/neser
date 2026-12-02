@@ -217,6 +217,9 @@ impl WasmSnes {
         self.run_until_frame_ready();
         let screen_width = self.web.core().screen_width();
         let screen_height = self.web.core().screen_height();
+        if (screen_width, screen_height) == (Snes::SCREEN_WIDTH, Snes::SCREEN_HEIGHT) {
+            return self.web.core().screen_snapshot_rgba();
+        }
         let rgb = self.web.core().screen_snapshot();
         Self::rgba_frame_from_snapshot(
             &rgb,

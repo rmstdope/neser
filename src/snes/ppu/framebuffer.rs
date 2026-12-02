@@ -174,10 +174,19 @@ impl Ppu {
     /// adjustment left is the 239-line overscan clip to the 224-line Mesen2 window
     /// starting at internal row 7 (#3001).
     pub fn screen_snapshot_rgb(&self) -> Vec<u8> {
+        self.snapshot_pixels::<3>()
+    }
+
+    /// Snapshot the same visible window as RGB888, with an opaque alpha channel.
+    pub(crate) fn screen_snapshot_rgba(&self) -> Vec<u8> {
+        self.snapshot_pixels::<4>()
+    }
+
+    fn snapshot_pixels<const CHANNELS: usize>(&self) -> Vec<u8> {
         let (width, height) = self.frame_dimensions();
         let width = width as usize;
         let height = height as usize;
-        let mut out = vec![0u8; width * height * 3];
+        let mut out = vec![0u8; width * height * CHANNELS];
 
         let stride = self.framebuffer_stride();
 
@@ -197,12 +206,15 @@ impl Ppu {
                 let index = fb_y * stride + x;
                 let inidisp = self.pixel_inidisp[index];
                 let brightness = (inidisp & 0x0F) as u32;
+                let idx = (y * width + x) * CHANNELS;
+                if CHANNELS == 4 {
+                    out[idx + 3] = 255;
+                }
                 if inidisp & 0x80 != 0 || brightness == 0 {
                     continue; // forced blank or brightness 0: already black
                 }
                 let pixel = self.framebuffer[index];
                 let (r, g, b) = bgr555_to_rgb888(pixel, brightness);
-                let idx = (y * width + x) * 3;
                 out[idx] = r;
                 out[idx + 1] = g;
                 out[idx + 2] = b;
@@ -246,6 +258,32 @@ mod tests {
         ppu.write_register(0x2121, 0x00); // CGADD = color 0
         ppu.write_register(0x2122, (bgr555 & 0xFF) as u8);
         ppu.write_register(0x2122, (bgr555 >> 8) as u8);
+    }
+
+    #[test]
+    fn rgba_matches_rgb_across_brightness_blanking_and_visible_layouts() {
+        let mut ppu = Ppu::new();
+        for (i, (pixel, inidisp)) in ppu
+            .framebuffer
+            .iter_mut()
+            .zip(&mut ppu.pixel_inidisp)
+            .enumerate()
+        {
+            *pixel = (i % 32768) as u16;
+            *inidisp = if i % 19 == 0 { 0x8f } else { (i % 16) as u8 };
+        }
+        for hires in [false, true] {
+            for overscan in [false, true] {
+                ppu.use_high_res_output = hires;
+                ppu.setini = if overscan { 4 } else { 0 };
+                let rgb = ppu.screen_snapshot_rgb();
+                let rgba = ppu.screen_snapshot_rgba();
+                assert_eq!(rgba.len() / 4, rgb.len() / 3);
+                for (pixel, expected) in rgba.chunks_exact(4).zip(rgb.chunks_exact(3)) {
+                    assert_eq!(pixel, [expected[0], expected[1], expected[2], 255]);
+                }
+            }
+        }
     }
 
     #[test]
