@@ -155,9 +155,10 @@ impl Cartridge {
         self.enhancement_chip
     }
 
-    /// Whether the board carries a real-time clock: chipset `$F9` is the SPC7110 with the
-    /// RTC-4513 (fullsnes "Cartridge Header": "F9h.00h ROM+Custom+RAM+Battery+RTC").
-    pub fn has_rtc(&self) -> bool {
+    /// Whether this is the SPC7110 board with the RTC-4513: chipset `$F9` (fullsnes
+    /// "Cartridge Header": "F9h.00h ROM+Custom+RAM+Battery+RTC"). Other clocks (the S-RTC,
+    /// chipset `$55`) answer `false`.
+    pub fn has_spc7110_rtc(&self) -> bool {
         self.chipset == 0xF9
     }
 }
@@ -303,7 +304,7 @@ mod tests {
             let cart = Cartridge::from_bytes(&rom).expect("cart");
             assert_eq!(cart.mapping(), Mapping::HiRom);
             assert_eq!(cart.enhancement_chip(), Some(EnhancementChip::Spc7110));
-            assert_eq!(cart.has_rtc(), rtc);
+            assert_eq!(cart.has_spc7110_rtc(), rtc);
             assert!(cart.has_battery());
             assert_eq!(cart.sram_size(), 8 * 1024);
         }

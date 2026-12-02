@@ -245,7 +245,7 @@ impl SnesSystemBus {
         let spc7110 = (cartridge.enhancement_chip() == Some(EnhancementChip::Spc7110)).then(|| {
             RefCell::new(Spc7110::new(
                 Rc::clone(&rom),
-                cartridge.has_rtc().then_some(options.rtc_start),
+                cartridge.has_spc7110_rtc().then_some(options.rtc_start),
                 video_region,
             ))
         });
@@ -3198,7 +3198,7 @@ mod tests {
         let before = bus.capture_state().spc7110;
         bus.read_for_debugger(0x00_4800);
         bus.read_for_debugger(0x50_0000);
-        bus.debug_peek(0x00_4810);
+        bus.read_for_debugger(0x00_4810);
         assert_eq!(bus.capture_state().spc7110, before);
         assert_eq!(bus.read(0x00_4800), b'T');
     }

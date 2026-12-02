@@ -1728,6 +1728,61 @@ mod tests {
         assert!(year >= 1000, "year {year} is not the host's year");
     }
 
+    /// A 64 KiB HiROM image with an SPC7110 header (map mode `$3A`, custom subtype `$00`),
+    /// as Far East of Eden Zero (`$F9`) and its sister games (`$F5`) declare it. The ROM
+    /// size field is `$06` (fullsnes: 64 KiB = `1 SHL 6` KiB).
+    fn spc7110_hirom_rom(chipset: u8) -> Vec<u8> {
+        let mut rom = vec![0u8; 0x10000];
+        let header = 0xFFC0;
+        rom[header..header + 21].copy_from_slice(b"SNES TEST ROM        ");
+        rom[header - 1] = 0x00;
+        rom[header + 0x15] = 0x3A;
+        rom[header + 0x16] = chipset;
+        rom[header + 0x17] = 0x06;
+        rom[header + 0x18] = 0x03;
+        rom[header + 0x1C] = 0x34;
+        rom[header + 0x1D] = 0x12;
+        rom[header + 0x1E] = 0xCB;
+        rom[header + 0x1F] = 0xED;
+        rom[header + 0x3C] = 0x00;
+        rom[header + 0x3D] = 0x80;
+        rom
+    }
+
+    #[test]
+    fn load_rom_does_not_warn_for_spc7110_which_is_implemented() {
+        for chipset in [0xF5, 0xF9] {
+            let mut snes = make_snes();
+            snes.load_rom(&spc7110_hirom_rom(chipset), "spc7110.sfc")
+                .expect("load ROM");
+
+            let toasts = snes.app_context.borrow_mut().visible_toasts(Instant::now());
+            assert!(
+                !toasts.iter().any(|t| t.contains("enhancement hardware")),
+                "the SPC7110 is implemented; no warning expected, got: {toasts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn load_rom_starts_an_spc7110_rtc_at_the_host_time() {
+        let mut snes = make_snes();
+        snes.load_rom(&spc7110_hirom_rom(0xF9), "spc7110.sfc")
+            .expect("load ROM");
+
+        let bus = snes.bus_mut_for_tests().expect("ROM loaded");
+        bus.write(0x00_4840, 1);
+        bus.write(0x00_4841, 0x0C);
+        bus.write(0x00_4841, 0x06); // index 6: day, month
+        let nibbles: Vec<u32> = (0..4)
+            .map(|_| u32::from(bus.read(0x00_4841) & 0x0F))
+            .collect();
+        let day = (nibbles[1] & 3) * 10 + nibbles[0];
+        let month = (nibbles[3] & 1) * 10 + nibbles[2];
+        assert!((1..=31).contains(&day), "day {day} is not a date");
+        assert!((1..=12).contains(&month), "month {month} is not a date");
+    }
+
     #[test]
     fn load_rom_does_not_warn_for_cx4_which_is_implemented() {
         let mut snes = make_snes();

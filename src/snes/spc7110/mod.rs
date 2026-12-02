@@ -12,6 +12,8 @@
 //!   windows of the data ROM selected by `$4831`, `$4832`, `$4833`. SRAM (8 KiB) answers at
 //!   `$6000-$7FFF` of the system banks. Everything else on the board is open bus.
 //! - `$50:0000-$FFFF` reads as `$4800` and `$58:xxxx` as `$4808` (fullsnes: "reportedly").
+//! - `$4840-$4842` are open bus on a board without the RTC (Mesen2 reads `0`); only the
+//!   multiplicand's low 16 bits (`$4820-$4821`) are used (fullsnes; Mesen2 multiplies all 32).
 //! - The chip is instant: decompression and the multiply/divide unit take no time.
 //! - `$4830` (SRAM enable) is stored, but SRAM is always writable.
 //! - `$480C` stays "ready" once a decompression has started, and `$482E` only selects signed

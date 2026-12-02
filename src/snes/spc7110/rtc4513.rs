@@ -7,6 +7,9 @@
 //! chip counts on its own 32.768 kHz crystal; here the clock advances once per second of
 //! master clock, like the S-RTC ([`crate::snes::srtc`]), starting from the host time.
 //!
+//! The calendar is its own BCD one rather than [`SrtcTime::tick_second`]: this chip has
+//! two-digit years (a leap year every fourth), and WRAP and HOLD act on its nibble registers.
+//!
 //! Modelled: BCD seconds to years with month lengths and leap years (two-digit years, so
 //! every fourth year), the weekday, HOLD, STOP, RESET, 30ADJ, the WRAP flag. Not modelled:
 //! the 12-hour mode (the clock starts in 24-hour mode and the games set it), the alarm
@@ -85,6 +88,8 @@ impl Rtc4513 {
     /// `$4840` (CE), `$4841` (data), `$4842` (status) reads; `None` elsewhere.
     pub fn read(&mut self, offset: u16) -> Option<u8> {
         match offset {
+            // CE reads back here; Mesen2 returns 0 for every `$4840` read. Nothing is known to
+            // read it, and fullsnes lists the port as a plain enable.
             0x4840 => Some(u8::from(self.enabled)),
             0x4841 => Some(self.read_data()),
             0x4842 => Some(0x80), // always ready: the transfer is instant
