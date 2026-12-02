@@ -237,7 +237,9 @@ fn tick_background(ppu: &mut Ppu) {
             // A pattern byte is read in the first dot of its fetch, so a CHR bank switch landing
             // after that dot leaves the tile in the old bank (nr-goip; Mesen2 NesPpu.cpp
             // LoadTileInfo reads at dots 8n+5 and 8n+7). The mapper still hears the address on
-            // the second dot, where tick_bus drives it for MMC3's A12 timing (nr-42pa).
+            // the second dot, where tick_bus drives it for MMC3's A12 timing (nr-42pa). A mapper
+            // that defers a latch to the next address it hears must also take it from the next
+            // nametable fetch, or the next tile's low plane is read before it (mapper 165).
             match cycle_in_tile {
                 4 => ppu.background.fetch_pattern_lo(|addr| {
                     Ppu::notify_chr_fetch_kind(cartridge, false);

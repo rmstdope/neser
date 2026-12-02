@@ -193,6 +193,17 @@ impl Mapper for Mapper165 {
         }
     }
 
+    // Rendering nametable fetches do not reach ppu_address_changed, but they are an address
+    // change too: the next tile's nametable fetch applies a pending latch before that tile's
+    // low plane is read on the first dot of its fetch (nr-goip; Mesen2 applies it on any
+    // address change).
+    fn ppu_nametable_address(&mut self, addr: u16) {
+        if let Some((latch_index, latch_value)) = self.pending_latch_update.take() {
+            self.chr_latch[latch_index] = latch_value;
+        }
+        self.inner.ppu_nametable_address(addr);
+    }
+
     fn cpu_cycle(&mut self) {
         self.inner.cpu_cycle();
     }
@@ -522,6 +533,31 @@ mod tests {
             mapper.read_chr(0x1000),
             1,
             "After 1FD8 latch: window1 must use R2=4 → CHR-ROM page 1 (marker=1)"
+        );
+    }
+
+    // nr-goip review: the PPU reads a background pattern byte on the first dot of its fetch and
+    // drives the address on the second, so a latch deferred to the next CHR address would reach
+    // the following tile only after its low plane was read: one plane from each bank. Mesen2
+    // applies it on the next address of any kind; the next tile's nametable fetch is one.
+    #[test]
+    fn deferred_latch_lands_on_the_next_nametable_fetch() {
+        use crate::nes::cartridge::mapper::PpuBusAccess;
+        let mut mapper = make_mapper();
+        trigger_latch(&mut mapper, 0x1FD8); // latch[1] = false
+        mapper.write_prg(0x8000, 0x02);
+        mapper.write_prg(0x8001, 4); // R2=4 → page 1 (latch false)
+        mapper.write_prg(0x8000, 0x04);
+        mapper.write_prg(0x8001, 8); // R4=8 → page 2 (latch true)
+
+        mapper.ppu_bus_address(0x1FE8, PpuBusAccess::PatternFetch); // tile $FE's high plane
+        mapper.ppu_bus_address(0x2001, PpuBusAccess::NametableFetch); // next tile
+        mapper.ppu_bus_address(0x23C0, PpuBusAccess::NametableFetch);
+
+        assert_eq!(
+            mapper.read_chr(0x1000),
+            2,
+            "the next tile's low plane is read with the latch $1FE8 set"
         );
     }
 

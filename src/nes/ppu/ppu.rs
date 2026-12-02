@@ -2474,8 +2474,10 @@ mod tests {
     // Mesen2 reads it there (NesPpu.cpp LoadTileInfo, cycle & 7 == 7); NESER read it at dot 8n+8,
     // took one plane from each bank and drew an 8-pixel run in another colour on Shinobi's and
     // Knight Rider's split lines, whose CHR bank writes land in such a fetch.
-    #[test]
-    fn test_background_pattern_byte_is_read_in_the_first_dot_of_its_fetch() {
+    /// Runs line 0 with background on and a CHR bank of $00, switches the bank to $FF after
+    /// dot `switch_after`, and returns the two planes the tile fetched in dots 65-72 took in
+    /// at the reload on dot 73 (bits 8-1 after that dot's shift).
+    fn planes_of_tile_with_bank_switched_after(switch_after: u16) -> (u16, u16) {
         let bank = Rc::new(std::cell::Cell::new(0x00));
         let cart = Rc::new(RefCell::new(Cartridge::from_mapper_for_test(Box::new(
             SwitchableChrMapper {
@@ -2486,23 +2488,37 @@ mod tests {
         let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
         ppu.set_cartridge(cart);
         ppu.write_mask(0x08);
-        // The tile fetched in dots 65-72 of line 0: low plane at dot 69, high plane at dot 71.
-        while !(ppu.scanline() == 0 && ppu.pixel() == 71) {
+        while !(ppu.scanline() == 0 && ppu.pixel() == switch_after) {
             ppu.run_ppu_cycles(1);
         }
-
-        bank.set(0xFF); // the bank write lands after dot 71
-        ppu.run_ppu_cycles(2); // dot 72, then the reload at dot 73 takes the tile in
-
-        // The reload put the tile in bits 7-0 and dot 73 shifted it once, into bits 8-1.
+        bank.set(0xFF); // the bank write lands after dot `switch_after`
+        while !(ppu.scanline() == 0 && ppu.pixel() == 73) {
+            ppu.run_ppu_cycles(1);
+        }
         let background = ppu.debug_state().background;
+        (
+            background.bg_pattern_shift_lo & 0x01FE,
+            background.bg_pattern_shift_hi & 0x01FE,
+        )
+    }
+
+    #[test]
+    fn test_background_pattern_byte_is_read_in_the_first_dot_of_its_fetch() {
+        // The tile fetched in dots 65-72: low plane read at dot 69, high plane at dot 71.
         assert_eq!(
-            (
-                background.bg_pattern_shift_lo & 0x01FE,
-                background.bg_pattern_shift_hi & 0x01FE
-            ),
+            planes_of_tile_with_bank_switched_after(71),
             (0x0000, 0x0000),
-            "both planes from the bank that was in place when they were read"
+            "a switch after dot 71 leaves both planes in the old bank"
+        );
+        assert_eq!(
+            planes_of_tile_with_bank_switched_after(69),
+            (0x0000, 0x01FE),
+            "a switch after dot 69 leaves the low plane in the old bank, the high in the new"
+        );
+        assert_eq!(
+            planes_of_tile_with_bank_switched_after(68),
+            (0x01FE, 0x01FE),
+            "a switch after dot 68 puts both planes in the new bank"
         );
     }
 
