@@ -1590,6 +1590,27 @@ mod tests {
         assert_eq!(*last_write.borrow(), Some((0x4101, 0x55)));
     }
 
+    /// The $4015 alias reads the status register internally and hands its byte to the
+    /// DMA, yet the external read still happens and leaves its byte on the bus (Mesen2
+    /// `ProcessDmaRead`; nr-vxe0 review).
+    #[test]
+    fn test_read_dma_with_status_conflict_returns_4015_and_reads_the_external_bus() {
+        let mut memory = create_test_memory();
+        let last_write = Rc::new(RefCell::new(None));
+        for (range, value) in [(0x4015..=0x4015, 0x50), (0xC015..=0xC015, 0xAB)] {
+            memory.devices.insert(
+                0,
+                Box::new(TestBusDevice::new(range, value, last_write.clone())),
+            );
+        }
+
+        assert_eq!(memory.read_dma_with_status_conflict(0xC015), 0x50);
+        assert_eq!(
+            memory.open_bus, 0xAB,
+            "the external read drove the bus last"
+        );
+    }
+
     #[test]
     fn test_bus_prefers_device_for_joypad_registers() {
         let mut memory = create_test_memory();
