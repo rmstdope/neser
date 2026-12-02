@@ -111,7 +111,9 @@ fn mapping_mode_matches(map_mode: u8, mapping: Mapping) -> bool {
         // fullsnes "Cartridge Header": 2 = "LoROM/32K Banks + S-DD1" (the S-DD1 then maps
         // the cartridge itself; see `crate::snes::sdd1`).
         Mapping::LoRom => matches!(mode_nibble, 0x0 | 0x2),
-        Mapping::HiRom => mode_nibble == 0x1,
+        // fullsnes "Cartridge Header": A = "HiROM/64K Banks + SPC7110" (the chip maps the
+        // cartridge itself; see `crate::snes::spc7110`).
+        Mapping::HiRom => matches!(mode_nibble, 0x1 | 0xA),
         Mapping::ExHiRom => mode_nibble == 0x5,
     }
 }

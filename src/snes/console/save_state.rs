@@ -331,6 +331,10 @@ pub struct SnesBusState {
     /// support existed (`#[serde(default)]` keeps those loadable).
     #[serde(default)]
     pub sdd1: Option<Sdd1State>,
+    /// `None` for cartridges without an SPC7110, and for save states captured before SPC7110
+    /// support existed (`#[serde(default)]` keeps those loadable).
+    #[serde(default)]
+    pub spc7110: Option<crate::snes::spc7110::Spc7110State>,
     /// `None` for cartridges without an S-RTC, and for save states captured before S-RTC
     /// support existed (`#[serde(default)]` keeps those loadable).
     #[serde(default)]
