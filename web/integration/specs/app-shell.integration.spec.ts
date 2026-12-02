@@ -265,8 +265,8 @@ test.describe("errors where you are", () => {
         });
         const overlay = page.locator("#game-error");
         await expect(overlay).toBeVisible({ timeout: 15_000 });
-        // A broken draw leaves the core whole; the panicked core Reset also replaces cannot be
-        // caused from this production build, and was checked against the dev server by hand.
+        // A broken draw leaves the core whole; the panicked core Reset also replaces is
+        // game-error-reset.integration.spec.ts's.
         await page.evaluate(() => (window as unknown as { restoreDraw: () => void }).restoreDraw());
         await overlay.locator("#game-error-reset").click();
         await expect(overlay).toBeHidden();
