@@ -279,8 +279,9 @@ mod tests {
                 let rgb = ppu.screen_snapshot_rgb();
                 let rgba = ppu.screen_snapshot_rgba();
                 assert_eq!(rgba.len() / 4, rgb.len() / 3);
-                for (pixel, expected) in rgba.chunks_exact(4).zip(rgb.chunks_exact(3)) {
-                    assert_eq!(pixel, [expected[0], expected[1], expected[2], 255]);
+                for (pixel, expected) in rgba.as_chunks::<4>().0.iter().zip(rgb.as_chunks::<3>().0)
+                {
+                    assert_eq!(*pixel, [expected[0], expected[1], expected[2], 255]);
                 }
             }
         }
