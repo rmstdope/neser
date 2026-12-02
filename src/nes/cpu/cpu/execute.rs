@@ -337,8 +337,9 @@ impl Cpu {
                 self.p = (status & !FLAG_BREAK) | FLAG_UNUSED;
                 let new_i_flag = (self.p & FLAG_INTERRUPT) != 0;
 
-                // If PLP changes I, IRQ polling uses the OLD value for the next instruction.
-                if old_i_flag != new_i_flag {
+                // PLP that clears I delays the IRQ by one instruction, as CLI does. One that
+                // sets I has already polled with I clear, like SEI, and adds no delay (nr-0njv).
+                if old_i_flag && !new_i_flag {
                     new_delayed_i_flag = Some(old_i_flag);
                 }
             }
@@ -505,10 +506,11 @@ impl Cpu {
                 }
             }
             Mnemonic::SEI => {
-                // Save old I before setting. IRQ polling uses the OLD value for the next instruction.
-                let old_i_flag = (self.p & FLAG_INTERRUPT) != 0;
+                // I is set after SEI's own poll (its first cycle), which is all the delay
+                // there is: the next instruction polls with I set (NESdev "CPU interrupts";
+                // Mesen2). Carrying the old I into it took an IRQ that arrived after that
+                // poll (nr-0njv).
                 self.p |= FLAG_INTERRUPT;
-                new_delayed_i_flag = Some(old_i_flag);
             }
             Mnemonic::STA => {
                 self.write(operand, self.a, false);
