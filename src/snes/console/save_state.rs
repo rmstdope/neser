@@ -331,6 +331,10 @@ pub struct SnesBusState {
     /// support existed (`#[serde(default)]` keeps those loadable).
     #[serde(default)]
     pub sdd1: Option<Sdd1State>,
+    /// `None` for cartridges without an S-RTC, and for save states captured before S-RTC
+    /// support existed (`#[serde(default)]` keeps those loadable).
+    #[serde(default)]
+    pub srtc: Option<crate::snes::srtc::SrtcState>,
     /// Armed-but-not-started GPDMA as `(cpu_cycle_countdown, mdmaen, fallback_clock)`
     /// (see `SnesSystemBus::pending_gpdma`); `None` when no transfer is pending.
     #[serde(default)]

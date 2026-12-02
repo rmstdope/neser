@@ -394,7 +394,7 @@ impl Emulator for Snes {
     fn load_rom(&mut self, bytes: &[u8], name: &str) -> Result<(), String> {
         let cartridge = Cartridge::from_bytes(bytes).map_err(|e| format!("{e:?}"))?;
         // SA-1 (epic #2956), CX4 (nr-t7d), OBC1 (nr-ufb), the Super FX (nr-hab.1), the S-DD1
-        // (nr-10g) and the DSP-1/2/3/4 (nr-auv, nr-608, nr-72o, nr-tfq) are emulated; other
+        // (nr-10g), the S-RTC (nr-06s) and the DSP-1/2/3/4 (nr-auv, nr-608, nr-72o, nr-tfq) are emulated; other
         // enhancement chips remain header-detection-only. The header cannot tell a GSU-1 from a
         // GSU-2, so no Super FX cartridge warns.
         let dsp_model = dsp::identify(&cartridge);
@@ -412,6 +412,7 @@ impl Emulator for Snes {
                     | EnhancementChip::Obc1
                     | EnhancementChip::SuperFx
                     | EnhancementChip::Sdd1
+                    | EnhancementChip::Srtc
             )
             && dsp_firmware.is_none()
         {
@@ -438,6 +439,7 @@ impl Emulator for Snes {
                 video_region,
                 ram_init_mode: self.ram_init_mode(),
                 dsp_firmware,
+                rtc_start: crate::snes::srtc::host_time(),
             },
         );
         let mut cpu = Cpu::new(bus);
@@ -1327,18 +1329,18 @@ mod tests {
 
     #[test]
     fn load_rom_adds_warning_toast_when_enhancement_chip_is_required() {
-        // The S-RTC (chipset $55, Daikaijuu Monogatari II) is not emulated yet and keeps the
-        // warning; every DSP chip is emulated since nr-72o.
+        // The Super Game Boy (chipset $E3) is not emulated yet and keeps the warning; every
+        // DSP chip is emulated since nr-72o and the S-RTC since nr-06s.
         let mut snes = make_snes();
-        let rom = valid_lorom_nop_rom_with_header(0x00, 0x55);
+        let rom = valid_lorom_nop_rom_with_header(0x00, 0xE3);
 
-        snes.load_rom(&rom, "srtc.sfc").expect("load ROM");
+        snes.load_rom(&rom, "sgb.sfc").expect("load ROM");
 
         let toasts = snes.app_context.borrow_mut().visible_toasts(Instant::now());
         assert!(
             toasts
                 .iter()
-                .any(|t| t.contains("enhancement hardware (S-RTC)")),
+                .any(|t| t.contains("enhancement hardware (Super Game Boy)")),
             "expected unsupported enhancement warning toast, got: {toasts:?}"
         );
     }
@@ -1690,6 +1692,38 @@ mod tests {
             !toasts.iter().any(|t| t.contains("enhancement hardware")),
             "OBC1 is implemented; no warning expected, got: {toasts:?}"
         );
+    }
+
+    #[test]
+    fn load_rom_does_not_warn_for_srtc_which_is_implemented() {
+        let mut snes = make_snes();
+        let rom = valid_lorom_nop_rom_with_header(0x00, 0x55);
+
+        snes.load_rom(&rom, "srtc.sfc").expect("load ROM");
+
+        let toasts = snes.app_context.borrow_mut().visible_toasts(Instant::now());
+        assert!(
+            !toasts.iter().any(|t| t.contains("enhancement hardware")),
+            "the S-RTC is implemented; no warning expected, got: {toasts:?}"
+        );
+    }
+
+    #[test]
+    fn load_rom_starts_an_srtc_clock_at_the_host_time() {
+        let mut snes = make_snes();
+        let rom = valid_lorom_nop_rom_with_header(0x00, 0x55);
+        snes.load_rom(&rom, "srtc.sfc").expect("load ROM");
+
+        let bus = snes.bus_mut_for_tests().expect("ROM loaded");
+        let digits: Vec<u32> = (0..15)
+            .map(|_| u32::from(bus.read(0x00_2800) & 0x0F))
+            .collect();
+        // [15, sec lo, sec hi, ..., year lo (10th), year hi, century, weekday, 15]
+        let century = digits[12];
+        let year = century * 100 + digits[11] * 10 + digits[10];
+        assert_eq!(digits[0], 15);
+        assert!(century >= 10, "century digit {century} is before 2000");
+        assert!(year >= 1000, "year {year} is not the host's year");
     }
 
     #[test]
