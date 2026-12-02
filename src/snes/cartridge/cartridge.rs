@@ -75,6 +75,7 @@ pub struct Cartridge {
     title_bytes: [u8; TITLE_LEN],
     country: u8,
     enhancement_chip: Option<EnhancementChip>,
+    chipset: u8,
 }
 
 impl Cartridge {
@@ -113,6 +114,7 @@ impl Cartridge {
             title_bytes: header.title_bytes,
             country: header.country,
             enhancement_chip,
+            chipset: header.chipset,
         })
     }
 
@@ -151,6 +153,12 @@ impl Cartridge {
 
     pub fn enhancement_chip(&self) -> Option<EnhancementChip> {
         self.enhancement_chip
+    }
+
+    /// Whether the board carries a real-time clock: chipset `$F9` is the SPC7110 with the
+    /// RTC-4513 (fullsnes "Cartridge Header": "F9h.00h ROM+Custom+RAM+Battery+RTC").
+    pub fn has_rtc(&self) -> bool {
+        self.chipset == 0xF9
     }
 }
 
@@ -273,6 +281,32 @@ mod tests {
         let cart = Cartridge::from_bytes(&rom).expect("cart");
         assert_eq!(cart.mapping(), Mapping::LoRom);
         assert_eq!(cart.enhancement_chip(), Some(EnhancementChip::Sdd1));
+    }
+
+    /// Far East of Eden Zero's header: map mode `$3A` ("HiROM/64K Banks + SPC7110", fullsnes
+    /// "Cartridge Header"), chipset `$F9` ("ROM+Custom+RAM+Battery+RTC") with custom subtype
+    /// `$00` (SPC7110). The `F5` board has the same chip without the RTC.
+    #[test]
+    fn from_bytes_detects_spc7110_map_mode_3a_as_hirom_with_and_without_rtc() {
+        for (chipset, rtc) in [(0xF9, true), (0xF5, false)] {
+            let mut rom = vec![0u8; 0x20000];
+            write_header(
+                &mut rom,
+                0xFFC0,
+                0x3A,
+                chipset,
+                0x03,
+                b"SPC7110 TEST        ",
+            );
+            rom[0xFFBF] = 0x00;
+
+            let cart = Cartridge::from_bytes(&rom).expect("cart");
+            assert_eq!(cart.mapping(), Mapping::HiRom);
+            assert_eq!(cart.enhancement_chip(), Some(EnhancementChip::Spc7110));
+            assert_eq!(cart.has_rtc(), rtc);
+            assert!(cart.has_battery());
+            assert_eq!(cart.sram_size(), 8 * 1024);
+        }
     }
 
     #[test]

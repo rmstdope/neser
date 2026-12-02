@@ -18,6 +18,7 @@ use crate::snes::sa1::{
     SnesCartAccess, decode_mirror_offset,
 };
 use crate::snes::sdd1::Sdd1;
+use crate::snes::spc7110::Spc7110;
 use crate::snes::srtc::{Srtc, SrtcTime};
 use crate::snes::upd77c25::{Upd77c25, Upd77c25Firmware};
 use crate::trace_apu;
@@ -128,6 +129,11 @@ pub struct SnesSystemBus {
     /// answers `$4800-$4807`. A `RefCell` because DMA reads advance its decompression on the
     /// `&self` read paths. `None` for cartridges without one.
     sdd1: Option<RefCell<Sdd1>>,
+    /// The SPC7110 decompressor, which also maps the whole cartridge (program ROM, the three
+    /// data ROM windows, SRAM), answers `$4800-$4842` and `$50:xxxx`, and carries the
+    /// RTC-4513 on one board. A `RefCell` because `$4800`, `$4810` and `$4841` reads advance
+    /// it on the `&self` read paths. `None` for cartridges without one.
+    spc7110: Option<RefCell<Spc7110>>,
     /// The Sharp S-RTC clock, whose ports answer at `$2800-$2801` of the system banks. A
     /// `RefCell` because a `$2800` read advances its read index on the `&self` read paths.
     /// `None` for cartridges without one.
@@ -236,6 +242,13 @@ impl SnesSystemBus {
             .then(|| RefCell::new(Gsu::new(Rc::clone(&rom), Rc::clone(&sram))));
         let sdd1 = (cartridge.enhancement_chip() == Some(EnhancementChip::Sdd1))
             .then(|| RefCell::new(Sdd1::new(Rc::clone(&rom))));
+        let spc7110 = (cartridge.enhancement_chip() == Some(EnhancementChip::Spc7110)).then(|| {
+            RefCell::new(Spc7110::new(
+                Rc::clone(&rom),
+                cartridge.has_rtc().then_some(options.rtc_start),
+                video_region,
+            ))
+        });
         let srtc = (cartridge.enhancement_chip() == Some(EnhancementChip::Srtc))
             .then(|| RefCell::new(Srtc::new(options.rtc_start, video_region)));
         let dsp = options
@@ -278,6 +291,7 @@ impl SnesSystemBus {
             obc1,
             gsu,
             sdd1,
+            spc7110,
             srtc,
             dsp,
             dsp_lorom_first_bank,
@@ -390,6 +404,56 @@ impl SnesSystemBus {
             return false;
         }
         if let Some(offset) = Sdd1::sram_offset(addr) {
+            let mut sram = self.sram.borrow_mut();
+            let len = sram.len();
+            if len != 0 {
+                sram[offset % len] = value;
+            }
+        }
+        true
+    }
+
+    /// Returns the SPC7110 to its power-on banks and registers on the /RES line (soft and hard
+    /// reset alike, as Mesen2 `Spc7110::Reset`); the clock keeps running. No-op without one.
+    pub fn reset_spc7110(&mut self) {
+        if let Some(spc7110) = self.spc7110.as_mut() {
+            spc7110.get_mut().reset();
+        }
+    }
+
+    /// A read of the cartridge on an SPC7110 board: a chip register or the `$50`/`$58`
+    /// decompressed-data windows, SRAM, or ROM through the chip's banking, and `open_bus` for
+    /// everything else the board leaves unmapped. `peek` reads without consuming the data
+    /// ports. `None` for cartridges without an SPC7110.
+    fn spc7110_read(&self, addr: u32, open_bus: u8, peek: bool) -> Option<u8> {
+        let spc7110 = self.spc7110.as_ref()?;
+        if let Some(offset) = Spc7110::register_offset(addr) {
+            let value = if peek {
+                spc7110.borrow().peek_register(offset)
+            } else {
+                spc7110.borrow_mut().read_register(offset)
+            };
+            return Some(value.unwrap_or(open_bus));
+        }
+        if let Some(offset) = Spc7110::sram_offset(addr) {
+            let sram = self.sram.borrow();
+            return Some(if sram.is_empty() {
+                open_bus
+            } else {
+                sram[offset % sram.len()]
+            });
+        }
+        Some(spc7110.borrow().rom_read(addr).unwrap_or(open_bus))
+    }
+
+    /// A write to the cartridge on an SPC7110 board: only SRAM takes it (the chip registers
+    /// are written through `write_mmio`; `$50`/`$58` ignore writes). `false` for cartridges
+    /// without an SPC7110.
+    fn spc7110_write(&self, addr: u32, value: u8) -> bool {
+        if self.spc7110.is_none() {
+            return false;
+        }
+        if let Some(offset) = Spc7110::sram_offset(addr) {
             let mut sram = self.sram.borrow_mut();
             let len = sram.len();
             if len != 0 {
@@ -790,6 +854,9 @@ impl SnesSystemBus {
         if let Some(byte) = self.sdd1_read(addr, open_bus, false) {
             return byte;
         }
+        if let Some(byte) = self.spc7110_read(addr, open_bus, false) {
+            return byte;
+        }
         if let Some(is_sr) = self.dsp_port(addr) {
             return self.dsp_read(is_sr);
         }
@@ -865,6 +932,7 @@ impl SnesSystemBus {
             || self.obc1
             || self.gsu.is_some()
             || self.sdd1.is_some()
+            || self.spc7110.is_some()
             || self.dsp.is_some()
             || self.sa1_memory_control.is_some();
         if coprocessor {
@@ -911,6 +979,9 @@ impl SnesSystemBus {
         }
 
         if let Some(byte) = self.sdd1_read(addr, self.mdr.get(), true) {
+            return byte;
+        }
+        if let Some(byte) = self.spc7110_read(addr, self.mdr.get(), true) {
             return byte;
         }
 
@@ -983,6 +1054,9 @@ impl SnesSystemBus {
             return;
         }
         if self.sdd1_write(addr, value) {
+            return;
+        }
+        if self.spc7110_write(addr, value) {
             return;
         }
         if let Some(is_sr) = self.dsp_port(addr) {
@@ -1334,6 +1408,7 @@ impl SnesSystemBus {
             obc1: _, // transient: cartridge board; the OBC1 keeps its registers in sram
             ref gsu,
             ref sdd1,
+            ref spc7110,
             ref srtc,
             ref dsp,
             dsp_lorom_first_bank: _, // transient: cartridge board
@@ -1360,6 +1435,9 @@ impl SnesSystemBus {
             dsp: dsp.as_ref().map(|dsp| dsp.borrow().capture_state()),
             gsu: gsu.as_ref().map(|gsu| gsu.borrow().capture_state()),
             sdd1: sdd1.as_ref().map(|sdd1| sdd1.borrow().capture_state()),
+            spc7110: spc7110
+                .as_ref()
+                .map(|spc7110| spc7110.borrow().capture_state()),
             srtc: srtc.as_ref().map(|srtc| srtc.borrow().capture_state()),
             pending_gpdma,
             pending_hdma,
@@ -1451,6 +1529,7 @@ impl SnesSystemBus {
             ref dsp,
             ref gsu,
             ref sdd1,
+            ref spc7110,
             ref srtc,
             pending_gpdma,
             pending_hdma,
@@ -1516,6 +1595,9 @@ impl SnesSystemBus {
         }
         if let (Some(sdd1), Some(sdd1_state)) = (self.sdd1.as_mut(), sdd1.as_ref()) {
             sdd1.get_mut().restore_state(sdd1_state);
+        }
+        if let (Some(spc7110), Some(spc7110_state)) = (self.spc7110.as_mut(), spc7110.as_ref()) {
+            spc7110.get_mut().restore_state(spc7110_state);
         }
         if let (Some(srtc), Some(srtc_state)) = (self.srtc.as_mut(), srtc.as_ref()) {
             srtc.get_mut().restore_state(srtc_state);
@@ -1743,6 +1825,9 @@ impl SnesSystemBus {
             // other SA-1 register's fall-through-to-open-bus behavior.
             0x2300 => self.sa1_registers.as_ref()?.borrow().sfr(),
             0x4300..=0x437F => self.dma.read_register(offset)?,
+            0x4800..=0x4842 if self.spc7110.is_some() => {
+                self.spc7110.as_ref()?.borrow_mut().read_register(offset)?
+            }
             0x4800..=0x4807 => self.sdd1.as_ref()?.borrow().read_register(offset)?,
             _ => return None,
         };
@@ -1910,6 +1995,10 @@ impl SnesSystemBus {
                 }
                 self.dma.write_register(offset, value)
             }
+            0x4800..=0x4842 if self.spc7110.is_some() => match self.spc7110.as_mut() {
+                Some(spc7110) => spc7110.get_mut().write_register(offset, value),
+                None => false,
+            },
             0x4800..=0x4807 => match self.sdd1.as_mut() {
                 Some(sdd1) => sdd1.get_mut().write_register(offset, value),
                 None => false,
@@ -1961,6 +2050,9 @@ impl SnesSystemBus {
         }
         if let Some(srtc) = &mut self.srtc {
             srtc.get_mut().tick_master_clock();
+        }
+        if let Some(spc7110) = &mut self.spc7110 {
+            spc7110.get_mut().tick_master_clock();
         }
         if let Some(dsp) = &mut self.dsp {
             dsp.get_mut().tick_master_clock();
@@ -2127,6 +2219,10 @@ impl SnesBus for SnesSystemBus {
             self.mdr.set(value);
             return value;
         }
+        if let Some(value) = self.spc7110_read(addr, self.mdr.get(), false) {
+            self.mdr.set(value);
+            return value;
+        }
         if let Some(is_sr) = self.dsp_port(addr) {
             let value = self.dsp_read(is_sr);
             self.mdr.set(value);
@@ -2222,6 +2318,9 @@ impl SnesBus for SnesSystemBus {
             return;
         }
         if self.sdd1_write(addr, value) {
+            return;
+        }
+        if self.spc7110_write(addr, value) {
             return;
         }
         if let Some(is_sr) = self.dsp_port(addr) {
@@ -3008,6 +3107,178 @@ mod tests {
         restored.restore_state(&saved).expect("restore");
         assert_eq!(restored.read(0x00_2800) & 0x0F, 6);
         assert!(restored.capture_state().srtc.is_some());
+    }
+
+    /// A 3 MiB SPC7110 cartridge as Momotaro Dentetsu Happy is built (HiROM map mode `$3A`,
+    /// chipset `$F5`, or `$F9` with the RTC, 8 KiB SRAM): a 1 MiB program ROM whose byte is
+    /// `i ^ (i >> 16)` and a 2 MiB data ROM carrying the fullsnes example streams.
+    fn spc7110_test_cart(chipset: u8) -> Cartridge {
+        use crate::snes::spc7110::fullsnes_streams::rom_with_streams;
+        let mut rom = rom_with_streams(0x20_0000);
+        for (i, byte) in rom[..0x10_0000].iter_mut().enumerate() {
+            *byte = (i ^ (i >> 16)) as u8;
+        }
+        let base = 0xFFC0;
+        rom[base..base + 21].copy_from_slice(b"SYSTEM BUS TEST      ");
+        rom[base - 1] = 0x00; // custom chip subtype: SPC7110
+        rom[base + 0x15] = 0x3A;
+        rom[base + 0x16] = chipset;
+        rom[base + 0x17] = 0x0C;
+        rom[base + 0x18] = 0x03;
+        rom[base + 0x1C] = 0x34;
+        rom[base + 0x1D] = 0x12;
+        rom[base + 0x1E] = 0xCB;
+        rom[base + 0x1F] = 0xED;
+        rom[base + 0x3C] = 0x00;
+        rom[base + 0x3D] = 0x80;
+        Cartridge::from_bytes(&rom).expect("valid SPC7110 test cartridge")
+    }
+
+    #[test]
+    fn spc7110_cart_maps_program_and_data_rom_and_leaves_the_rest_open() {
+        let bus = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        let program = |i: usize| (i ^ (i >> 16)) as u8;
+        assert_eq!(bus.read(0xC1_2345), program(0x1_2345));
+        assert_eq!(bus.read(0x00_8123), program(0x0123 + 0x8000));
+        assert_eq!(bus.read(0x02_8123), program(0x2_8123));
+        assert_eq!(bus.read(0x82_8123), program(0x2_8123));
+        // The data windows start on the data ROM's directory, bank 0 of it.
+        assert_eq!(bus.read(0xD0_0000), 0x00);
+        assert_eq!(bus.read(0xD0_0003), 0x00);
+        bus.read(0x00_8000);
+        assert_eq!(bus.read(0x40_8000), bus.mdr.get(), "$40-$4F is not mapped");
+        assert_eq!(bus.read(0x70_0000), bus.mdr.get());
+        assert_eq!(bus.read(0x00_4843), bus.mdr.get(), "no such port");
+    }
+
+    #[test]
+    fn spc7110_data_banks_are_chosen_through_the_bank_registers() {
+        let mut bus = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        // Data ROM MiB 0 holds the mode-0 stream's first byte ($68) at $100; MiB 1 is empty.
+        assert_eq!(bus.read(0xD0_0100), 0x68, "window D starts on MiB 0");
+        assert_eq!(bus.read(0xE0_0100), 0x00, "window E starts on MiB 1");
+        // With 2 MiB of data ROM, register value 2 wraps back to MiB 0.
+        assert_eq!(bus.read(0xF0_0100), 0x68);
+        bus.write(0x00_4831, 0x01);
+        bus.write(0x80_4832, 0x00);
+        assert_eq!(bus.read(0xD0_0100), 0x00);
+        assert_eq!(bus.read(0xE0_0100), 0x68);
+        assert_eq!(bus.read(0x00_4832), 0x00);
+    }
+
+    #[test]
+    fn spc7110_decompresses_through_the_bus_and_the_50_window() {
+        let mut bus = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        for (port, value) in [
+            (0x4801, 0x00),
+            (0x4802, 0x00),
+            (0x4803, 0x00),
+            (0x4804, 0x00), // directory entry 0: mode 0
+            (0x4805, 0x00),
+            (0x4806, 0x00), // starts the decompression
+        ] {
+            bus.write(port, value);
+        }
+        assert_eq!(bus.read(0x00_480C) & 0x80, 0x80);
+        assert_eq!(bus.read(0x00_4800), b'T');
+        assert_eq!(bus.read(0x50_0000), b'e', "$50 reads as $4800");
+        assert_eq!(bus.read(0x50_FFFF), b's');
+        assert_eq!(bus.read(0x80_4800), b't');
+        bus.write(0x50_0000, 0xAA); // ignored
+        assert_eq!(bus.read(0x00_4800), b'1');
+        assert_eq!(bus.read(0x58_1234), 0, "$58 reads as $4808");
+    }
+
+    #[test]
+    fn spc7110_debugger_reads_do_not_consume_the_stream() {
+        let mut bus = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        for (port, value) in [(0x4804, 0), (0x4805, 0), (0x4806, 0)] {
+            bus.write(port, value);
+        }
+        let before = bus.capture_state().spc7110;
+        bus.read_for_debugger(0x00_4800);
+        bus.read_for_debugger(0x50_0000);
+        bus.debug_peek(0x00_4810);
+        assert_eq!(bus.capture_state().spc7110, before);
+        assert_eq!(bus.read(0x00_4800), b'T');
+    }
+
+    #[test]
+    fn spc7110_multiplies_through_the_bus() {
+        let mut bus = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        bus.write(0x00_4820, 0x34);
+        bus.write(0x00_4821, 0x12);
+        bus.write(0x00_4824, 0x02);
+        bus.write(0x00_4825, 0x00);
+        assert_eq!(bus.read(0x00_4828), 0x68);
+        assert_eq!(bus.read(0x00_4829), 0x24);
+    }
+
+    #[test]
+    fn spc7110_sram_is_8_kib_at_6000_and_mirrored_across_the_system_banks() {
+        let mut bus = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        bus.write(0x00_6000, 0x5A);
+        bus.write(0x3F_7FFF, 0xA5);
+        assert_eq!(bus.read(0x80_6000), 0x5A);
+        assert_eq!(bus.read(0x20_7FFF), 0xA5);
+        assert_eq!(bus.sram.borrow()[0], 0x5A);
+        assert_eq!(bus.sram.borrow().len(), 0x2000);
+    }
+
+    #[test]
+    fn spc7110_rtc_answers_only_on_the_rtc_board_and_ticks_with_the_clock() {
+        let mut plain = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        plain.write(0x00_4840, 1);
+        assert_eq!(
+            plain.read(0x00_4842),
+            plain.mdr.get(),
+            "no clock on the F5 board"
+        );
+
+        let mut bus = SnesSystemBus::new_with_options(
+            spc7110_test_cart(0xF9),
+            &SnesBusOptions {
+                rtc_start: SrtcTime::default(),
+                ..SnesBusOptions::default()
+            },
+        );
+        assert_eq!(bus.read(0x00_4842), 0x80, "ready");
+        bus.write(0x00_4840, 1);
+        bus.write(0x00_4841, 0x0C);
+        bus.write(0x00_4841, 0x00);
+        assert_eq!(bus.read(0x00_4841), 0, "seconds, low");
+        bus.write(0x00_4840, 0);
+        for _ in 0..21_477_272u32 {
+            bus.tick_one_master_clock();
+        }
+        bus.write(0x00_4840, 1);
+        bus.write(0x00_4841, 0x0C);
+        bus.write(0x00_4841, 0x00);
+        assert_eq!(bus.read(0x00_4841), 1, "one second later");
+    }
+
+    #[test]
+    fn spc7110_state_is_captured_restored_and_reset() {
+        let mut bus = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        bus.write(0x00_4831, 0x01);
+        bus.write(0x00_4801, 0x40);
+        let saved = bus.capture_state();
+        assert!(saved.spc7110.is_some());
+
+        let mut restored = SnesSystemBus::new(spc7110_test_cart(0xF5));
+        restored.restore_state(&saved).expect("restore");
+        assert_eq!(restored.capture_state().spc7110, saved.spc7110);
+        assert_eq!(restored.read(0x00_4831), 0x01);
+
+        restored.reset_spc7110();
+        assert_eq!(restored.read(0x00_4831), 0x00);
+        assert_eq!(restored.read(0x00_4801), 0x00);
+    }
+
+    #[test]
+    fn other_cartridges_have_no_spc7110_state() {
+        let bus = SnesSystemBus::new(srtc_test_cart());
+        assert!(bus.capture_state().spc7110.is_none());
     }
 
     /// A 2 MiB S-DD1 cartridge (map mode $32) whose ROM byte at offset `i` is `i ^ (i >> 16)`,

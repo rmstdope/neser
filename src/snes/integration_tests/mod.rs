@@ -53,6 +53,7 @@ mod sa1_irq_tests;
 mod sdd1_tests;
 mod snes_ram_init_tests;
 mod sour_dma_irq_tests;
+mod spc7110_tests;
 mod undisbeliever_ppu_bg_tests;
 mod undisbeliever_ppu_mode7_tests;
 mod undisbeliever_ppu_obj_tests;

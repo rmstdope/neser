@@ -17,7 +17,8 @@ Use `neser --help` for the complete current CLI reference.
 Enhancement chips: the SA-1 (Super Mario RPG and others), the Capcom CX4 (Mega Man X2 and
 X3), the OBC1 (Metal Combat: Falcon's Revenge, played with the Super Scope on port 2), the
 Super FX GSU-1 and GSU-2 (Star Fox, Yoshi's Island, Doom), the S-DD1 decompressor (Star
-Ocean, Street Fighter Alpha 2), the S-RTC clock (Daikaijuu Monogatari II), the DSP-1 (Super Mario Kart, Pilotwings), the DSP-2
+Ocean, Street Fighter Alpha 2), the S-RTC clock (Daikaijuu Monogatari II), the SPC7110 decompressor with its RTC-4513
+clock (Far East of Eden Zero, Momotaro Dentetsu Happy, Super Power League 4), the DSP-1 (Super Mario Kart, Pilotwings), the DSP-2
 (Dungeon Master), the DSP-3 (SD Gundam GX) and the DSP-4 (Top Gear 3000) are emulated.
 Cartridges with any other enhancement chip load, but show a warning that the chip is not
 implemented yet, and may not run correctly.
@@ -456,6 +457,14 @@ Test suites:
   transfer clears its `$4801` bit, and that a re-armed transfer restarts the
   stream. The decompressor's own unit tests hold 18 Mesen2 vectors covering
   every plane and context mode and the longest (order 7) runs.
+- `spc7110_tests.rs` -- the SPC7110 (nr-vhd). No SPC7110 test ROM exists and
+  the three games are commercial, so a hand-built 3 MiB HiROM fixture does
+  what they do: a directory entry through `$4801-$4806`, then a fixed-address
+  DMA from `$50:0000` into WRAM. The three fullsnes example streams (modes
+  0, 1 and 2) each decompress to the same 64-byte string, which the 65816
+  code checks; it also reads the data ROM through `$4831` and `$4810`,
+  multiplies and writes SRAM. The decompressor's own unit tests add nine long
+  Mesen2 vectors (all-zero, sparse and random per mode).
 - `input_standard_controller_tests.rs` -- standard-controller protocol
   fixtures (#2886), assembled in-code via the shared `fixture_rom.rs`
   builder (no on-disk assets): `$4016`/`$4017` serial order incl. the four

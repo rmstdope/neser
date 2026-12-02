@@ -394,7 +394,7 @@ impl Emulator for Snes {
     fn load_rom(&mut self, bytes: &[u8], name: &str) -> Result<(), String> {
         let cartridge = Cartridge::from_bytes(bytes).map_err(|e| format!("{e:?}"))?;
         // SA-1 (epic #2956), CX4 (nr-t7d), OBC1 (nr-ufb), the Super FX (nr-hab.1), the S-DD1
-        // (nr-10g), the S-RTC (nr-06s) and the DSP-1/2/3/4 (nr-auv, nr-608, nr-72o, nr-tfq) are emulated; other
+        // (nr-10g), the S-RTC (nr-06s), the SPC7110 (nr-vhd) and the DSP-1/2/3/4 (nr-auv, nr-608, nr-72o, nr-tfq) are emulated; other
         // enhancement chips remain header-detection-only. The header cannot tell a GSU-1 from a
         // GSU-2, so no Super FX cartridge warns.
         let dsp_model = dsp::identify(&cartridge);
@@ -413,6 +413,7 @@ impl Emulator for Snes {
                     | EnhancementChip::SuperFx
                     | EnhancementChip::Sdd1
                     | EnhancementChip::Srtc
+                    | EnhancementChip::Spc7110
             )
             && dsp_firmware.is_none()
         {
@@ -644,6 +645,7 @@ impl Emulator for Snes {
             cpu.bus_mut().reset_cx4();
             // And the S-DD1: banks back to 0-3, nothing armed (Mesen2 `Sdd1::Reset`).
             cpu.bus_mut().reset_sdd1();
+            cpu.bus_mut().reset_spc7110();
             cpu.bus_mut().reset_dsp();
             cpu.do_reset();
         }
