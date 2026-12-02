@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:transparent;overflow:hidden}
+.neser-toast-container{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center}
+.neser-toast{background:rgba(20,20,30,.9);color:#fff;font:14px -apple-system,sans-serif;padding:8px 16px;border-radius:8px}
+</style></head><body><script>
+/*TOAST_JS*/
+const overlay = createToastOverlay({ container: createToastContainer(document.body) });
+window.neserToasts = (m) => overlay.showMany(m);
+</script></body></html>

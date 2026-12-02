@@ -21,6 +21,8 @@ pub mod rom_browser;
 mod shader_manager;
 mod sleep_inhibitor;
 pub(crate) mod ui_geometry;
+#[cfg(feature = "wry-ui")]
+pub(crate) mod wry_ui;
 
 pub use audio::NativeAudio;
 pub use event_loop::NativeEventLoop;

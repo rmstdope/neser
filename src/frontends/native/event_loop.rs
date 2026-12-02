@@ -65,6 +65,8 @@ pub struct NativeEventLoop {
 
     // Initialized on resume (when the window is ready)
     gl_wrapper: Option<NativeGlWrapper>,
+    #[cfg(feature = "wry-ui")]
+    wry_ui: Option<crate::frontends::native::wry_ui::WryUi>,
     last_audio_stats_print: Instant,
     initialized: bool,
 
@@ -170,6 +172,8 @@ impl NativeEventLoop {
             gamepad_init_failed,
             sleep_inhibitor,
             gl_wrapper: None,
+            #[cfg(feature = "wry-ui")]
+            wry_ui: None,
             last_audio_stats_print: Instant::now(),
             initialized: false,
             autorun_state: None,
@@ -717,6 +721,15 @@ impl ApplicationHandler for NativeEventLoop {
             self.console.allowed_shaders(),
         ) {
             Ok(gl) => {
+                #[cfg(feature = "wry-ui")]
+                {
+                    let w = gl.winit_window();
+                    let sz = w.inner_size().to_logical::<u32>(w.scale_factor());
+                    match crate::frontends::native::wry_ui::WryUi::new(w, sz.width, sz.height) {
+                        Ok(u) => self.wry_ui = Some(u),
+                        Err(e) => eprintln!("wry ui failed: {e}"),
+                    }
+                }
                 self.gl_wrapper = Some(gl);
                 self.sync_gb_palette_with_filter(true);
                 if !self.initialized {
@@ -1404,6 +1417,23 @@ impl ApplicationHandler for NativeEventLoop {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(feature = "wry-ui")]
+        if let Some(ui) = &self.wry_ui {
+            static TICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n % 600 == 300 {
+                self.app_context
+                    .borrow_mut()
+                    .add_toast(format!("Hello from TypeScript in a webview ({n})"));
+            }
+            let t = self.app_context.borrow_mut().take_toasts();
+            ui.push_toasts(&t);
+            if let Some(gl) = &self.gl_wrapper {
+                let w = gl.winit_window();
+                let sz = w.inner_size().to_logical::<u32>(w.scale_factor());
+                ui.resize(sz.width, sz.height);
+            }
+        }
         // Poll gamepad events before requesting redraw.
         if let Some(ref mut gp) = self.gamepad {
             let changes = gp.process_events(&mut self.console);

@@ -170,6 +170,10 @@ impl NativeGlWrapper {
         })
     }
 
+    pub fn winit_window(&self) -> &Window {
+        &self.render_target_window
+    }
+
     /// Returns the current window size as `(width, height)` in pixels.
     pub fn window_size(&self) -> (u32, u32) {
         self.gl_backend.window_size()
