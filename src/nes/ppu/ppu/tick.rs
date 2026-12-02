@@ -225,16 +225,32 @@ fn tick_background(ppu: &mut Ppu) {
             //   Cycles 5-6 (pixels 5-6): Pattern table tile low
             //   Cycles 7-8 (pixels 7-8): Pattern table tile high
             //
-            // For MMC3 IRQ timing, the A12 transition should be detected on
-            // the SECOND cycle of each memory access (when the read completes).
-            // This is pixel 6 for pattern_lo and pixel 8 for pattern_hi.
+            // The nametable and attribute bytes are read on the second dot of their
+            // fetch, the pattern bytes on the first (below). tick_bus drives every
+            // address on the second dot, where MMC3's A12 timing is measured.
             let cycle_in_tile = (pixel - 1) % 8;
             let fetch_step = cycle_in_tile / 2;
 
-            // Memory reads should only happen once per fetch (on the second cycle)
-            // for correct MMC3 A12 timing.
             let is_second_cycle_of_fetch = cycle_in_tile % 2 == 1;
             let bg_pattern_table = ppu.registers.bg_pattern_table_addr();
+
+            // A pattern byte is read in the first dot of its fetch, so a CHR bank switch landing
+            // after that dot leaves the tile in the old bank (nr-goip; Mesen2 NesPpu.cpp
+            // LoadTileInfo reads at dots 8n+5 and 8n+7). The mapper still hears the address on
+            // the second dot, where tick_bus drives it for MMC3's A12 timing (nr-42pa). A mapper
+            // that defers a latch to the next address it hears must also take it from the next
+            // nametable fetch, or the next tile's low plane is read before it (mapper 165).
+            match cycle_in_tile {
+                4 => ppu.background.fetch_pattern_lo(|addr| {
+                    Ppu::notify_chr_fetch_kind(cartridge, false);
+                    ppu.memory.read_chr(addr, cartridge)
+                }),
+                6 => ppu.background.fetch_pattern_hi(|addr| {
+                    Ppu::notify_chr_fetch_kind(cartridge, false);
+                    ppu.memory.read_chr(addr, cartridge)
+                }),
+                _ => {}
+            }
 
             if is_second_cycle_of_fetch {
                 // The address went out on the bus in the fetch's first dot (nr-3jh).
@@ -253,20 +269,6 @@ fn tick_background(ppu: &mut Ppu) {
                         // Fetch attribute byte (cycle 4 of tile)
                         ppu.background.fetch_attribute(v, |addr| {
                             ppu.memory.read_nametable_mapped(addr, cartridge)
-                        });
-                    }
-                    2 => {
-                        // Fetch pattern table low byte (cycle 6 of tile)
-                        ppu.background.fetch_pattern_lo(|addr| {
-                            Ppu::notify_chr_fetch_kind(cartridge, false);
-                            ppu.memory.read_chr(addr, cartridge)
-                        });
-                    }
-                    3 => {
-                        // Fetch pattern table high byte (cycle 8 of tile)
-                        ppu.background.fetch_pattern_hi(|addr| {
-                            Ppu::notify_chr_fetch_kind(cartridge, false);
-                            ppu.memory.read_chr(addr, cartridge)
                         });
                     }
                     _ => {}

@@ -1422,6 +1422,22 @@ mod tests {
         assert_eq!(mapper.get_mirroring(), NametableLayout::Horizontal);
     }
 
+    /// NESdev MMC3, "Nametable arrangement ($A000-$BFFE, even)": "This bit has no effect on
+    /// cartridges with hardwired 4-screen VRAM." Gauntlet (DRROM) writes $A000 during its
+    /// attract demo; folding its four nametables into two loaded the wrong maze (nr-0hbd).
+    #[test]
+    fn test_mmc3_a000_does_not_change_hardwired_four_screen() {
+        let prg_rom = banked_data(8 * 1024, 8);
+        let chr_rom = banked_data(1024, 16);
+
+        let mut mapper = create_mmc3_mapper(prg_rom, chr_rom, NametableLayout::FourScreen);
+
+        mapper.write_prg(0xA000, 0);
+        assert_eq!(mapper.get_mirroring(), NametableLayout::FourScreen);
+        mapper.write_prg(0xA000, 1);
+        assert_eq!(mapper.get_mirroring(), NametableLayout::FourScreen);
+    }
+
     #[test]
     fn test_mmc3_chr_ram_writes_are_banked() {
         // If the cartridge has CHR-RAM (no CHR-ROM), writes should go to the currently mapped CHR bank.
@@ -1833,8 +1849,11 @@ impl Mapper for MMC3Mapper {
             0xA000..=0xBFFF => {
                 if (addr & 1) == 0 {
                     // Mirroring
-                    // MMC3: bit0 selects mirroring.
-                    self.base.set_mirroring_hv((value & 1) != 0);
+                    // MMC3: bit0 selects mirroring. It has no effect on a board with
+                    // hardwired 4-screen VRAM (NESdev MMC3).
+                    if self.base.mirroring() != NametableLayout::FourScreen {
+                        self.base.set_mirroring_hv((value & 1) != 0);
+                    }
                     trace_mapper!(1; "MMC3 mirroring={:?}", self.base.mirroring());
                 } else {
                     if self.mmc6 {

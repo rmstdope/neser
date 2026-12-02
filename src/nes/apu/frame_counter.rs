@@ -20,15 +20,6 @@ pub struct FrameCounter {
     /// cycle 0) and clear pulse-1 early, causing `test_apu_2/test_1.nes`
     /// to fail at the $4015 check.
     block_frame_counter: bool,
-    /// Alternate +1 CPU-cycle offset in 5-step mode.
-    ///
-    /// The 5-step sequence is 37281 CPU cycles (odd length), so the phase between
-    /// the frame sequencer and CPU/APU clocks flips every other sequence. We model
-    /// that by shifting the step boundaries by +1 cycle on alternating runs. This
-    /// is required for timing-sensitive tests like
-    /// `apu_test/rom_singles/5-len_timing.nes` and
-    /// `blargg_apu_2005.07.30/06.len_timing_mode1.nes`.
-    five_step_extra_cycle: bool,
     pending_write: Option<u8>, // Pending write to $4017 register
     write_delay: u8,           // Cycles remaining before pending write takes effect
     pending_write_on_odd_cpu_cycle: bool,
@@ -66,7 +57,6 @@ impl FrameCounter {
             irq_flag: false,
             irq_assert_cycles_remaining: 0,
             block_frame_counter: false,
-            five_step_extra_cycle: false,
             pending_write: None,
             write_delay: 0,
             pending_write_on_odd_cpu_cycle: false,
@@ -102,8 +92,6 @@ impl FrameCounter {
         self.mode = new_mode;
         self.irq_inhibit = (value & 0x40) != 0;
         self.cycle_counter = 0;
-        // Note: Phase not tracked here as we don't know the APU cycle
-        self.five_step_extra_cycle = false;
         self.irq_assert_cycles_remaining = 0;
         self.block_frame_counter = false;
 
@@ -160,10 +148,6 @@ impl FrameCounter {
         self.block_frame_counter
     }
 
-    pub(crate) fn five_step_extra_cycle(&self) -> bool {
-        self.five_step_extra_cycle
-    }
-
     #[cfg(test)]
     pub fn debug_pending_write(&self) -> Option<u8> {
         self.pending_write
@@ -190,18 +174,8 @@ impl FrameCounter {
     }
 
     #[cfg(test)]
-    pub fn debug_five_step_extra_cycle(&self) -> bool {
-        self.five_step_extra_cycle
-    }
-
-    #[cfg(test)]
     pub fn debug_set_irq_assert_cycles_remaining(&mut self, value: u8) {
         self.irq_assert_cycles_remaining = value;
-    }
-
-    #[cfg(test)]
-    pub fn debug_set_five_step_extra_cycle(&mut self, value: bool) {
-        self.five_step_extra_cycle = value;
     }
 
     #[cfg(test)]
@@ -229,7 +203,6 @@ impl FrameCounter {
         irq_flag: bool,
         irq_assert_cycles_remaining: u8,
         block_frame_counter: bool,
-        five_step_extra_cycle: bool,
         pending_write: Option<u8>,
         write_delay: u8,
         pending_write_on_odd_cpu_cycle: bool,
@@ -241,7 +214,6 @@ impl FrameCounter {
         self.irq_flag = irq_flag;
         self.irq_assert_cycles_remaining = irq_assert_cycles_remaining;
         self.block_frame_counter = block_frame_counter;
-        self.five_step_extra_cycle = five_step_extra_cycle;
         self.pending_write = pending_write;
         self.write_delay = write_delay;
         self.pending_write_on_odd_cpu_cycle = pending_write_on_odd_cpu_cycle;
@@ -319,9 +291,6 @@ impl FrameCounter {
         // Apply the delayed write
         self.mode = new_mode;
         self.irq_inhibit = (value & 0x40) != 0;
-
-        // Reset the 5-step alternating offset each time the sequencer is reset.
-        self.five_step_extra_cycle = false;
         self.irq_assert_cycles_remaining = 0;
 
         // Reset cycle_counter to 0.
@@ -462,16 +431,7 @@ impl FrameCounter {
     /// - 29829: None (no clocks)
     /// - 37281: HalfFrame (envelope + length)
     fn clock_five_step(&mut self) -> (bool, bool) {
-        let [step_1_base, step_2_base, step_3_base, step_5_base] = self.region.five_step;
-
-        // The 5-step sequence length is odd for both PAL and NTSC , which causes the relative phase to
-        // alternate; we model that as a +1 cycle offset every other sequence.
-        let offset: u32 = self.five_step_extra_cycle as u32;
-
-        let step_1 = step_1_base + offset;
-        let step_2 = step_2_base + offset;
-        let step_3 = step_3_base + offset;
-        let step_5 = step_5_base + offset;
+        let [step_1, step_2, step_3, step_5] = self.region.five_step;
 
         // Quarter frame (envelope) clocks at steps 1, 2, 3, and 5 (NOT step 4)
         let quarter_frame = self.cycle_counter == step_1
@@ -481,11 +441,12 @@ impl FrameCounter {
         // Half frame (length counter) clocks at steps 2 and 5
         let half_frame = self.cycle_counter == step_2 || self.cycle_counter == step_5;
 
-        // Wrap around after step 5
-        if self.cycle_counter >= step_5 {
+        // The count resets to 0 one APU cycle after step 5 (NESDev "APU Frame Counter":
+        // 18641 APU cycles), so a sequence is a whole number of APU cycles, 37282 CPU
+        // cycles on NTSC, and keeps its phase to the CPU however long mode 1 runs
+        // (nr-xyiu). Mesen2's step tables end the same way (37282; PAL 41566).
+        if self.cycle_counter > step_5 {
             self.cycle_counter = 0;
-            // Toggle alternating phase
-            self.five_step_extra_cycle = !self.five_step_extra_cycle;
         }
 
         (quarter_frame, half_frame)
@@ -628,7 +589,6 @@ mod tests {
             false,
             false,
             0,
-            false,
             false,
             Some(0x80),
             2,
@@ -1027,17 +987,44 @@ mod tests {
         let mut fc = FrameCounter::new();
         fc.write_register(0b1000_0000); // 5-step mode
 
-        // Clock to step 5 (37281 cycles)
+        // Clock to step 5 (37281 cycles), then the APU cycle after it
         for _ in 0..37281 {
             fc.clock();
         }
+        assert_eq!(fc.get_cycle_counter(), 37281);
+        fc.clock();
 
-        // Counter should have wrapped to 0
+        // Counter should have wrapped to 0: a sequence is 37282 cycles
         assert_eq!(fc.get_cycle_counter(), 0);
 
         // Next clock should be at cycle 1
         fc.clock();
         assert_eq!(fc.get_cycle_counter(), 1);
+    }
+
+    /// The sequencer counts whole APU cycles and resets to 0 one APU cycle after step 5
+    /// (APU cycle 18641, NESdev "APU Frame Counter"), so every 5-step sequence is 37282
+    /// CPU cycles and the half-frame clocks keep their place however long the game stays
+    /// in mode 1. NESER used to alternate 37281- and 37282-cycle sequences, losing half
+    /// a cycle a sequence: Mortal Kombat Trilogy writes $4017 once at power-on, and 2090
+    /// sequences later its noise length counter ran out a read too early (nr-xyiu).
+    #[test]
+    fn test_five_step_half_frame_clocks_keep_a_37282_cycle_period() {
+        let mut fc = FrameCounter::new();
+        fc.write_register(0b1000_0000); // 5-step mode
+        let _ = fc.clock(); // the write's immediate clocks
+
+        let mut half_frames = Vec::new();
+        for cycle in 2..=(6 * 37282) {
+            if fc.clock().1 {
+                half_frames.push(cycle);
+            }
+        }
+
+        let expected: Vec<u32> = (0..6)
+            .flat_map(|sequence| [sequence * 37282 + 14913, sequence * 37282 + 37281])
+            .collect();
+        assert_eq!(half_frames, expected);
     }
 
     #[test]
@@ -1049,7 +1036,7 @@ mod tests {
         let mut half_count = 0;
 
         // Run through one complete sequence
-        for _ in 0..37281 {
+        for _ in 0..37282 {
             let (quarter, half) = fc.clock();
             if quarter {
                 quarter_count += 1;
