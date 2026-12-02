@@ -508,6 +508,17 @@ impl Bus {
         value
     }
 
+    /// A DMA read of `dma_addr` that also activates $4015, as `read_dma_with_joypad_conflict`
+    /// activates a joypad: the 2A03 reads its status register internally, with the read's
+    /// side effect (the frame IRQ flag clears), and takes that value in place of the byte
+    /// on the external bus (NESdev "DMA", Register conflicts). The external read still
+    /// happens and leaves its byte on the bus (Mesen2 `ProcessDmaRead`).
+    pub fn read_dma_with_status_conflict(&mut self, dma_addr: u16) -> u8 {
+        let status = self.read(0x4015, false);
+        let _ = self.read(dma_addr, false);
+        status
+    }
+
     fn read_from_devices(&mut self, addr: u16, is_dummy_read: bool) -> Option<u8> {
         for device in self.devices.iter_mut() {
             if device.address_range().contains(&addr)
@@ -1577,6 +1588,27 @@ mod tests {
         let dma = memory.write(0x4101, 0x55, false);
         assert!(!dma);
         assert_eq!(*last_write.borrow(), Some((0x4101, 0x55)));
+    }
+
+    /// The $4015 alias reads the status register internally and hands its byte to the
+    /// DMA, yet the external read still happens and leaves its byte on the bus (Mesen2
+    /// `ProcessDmaRead`; nr-vxe0 review).
+    #[test]
+    fn test_read_dma_with_status_conflict_returns_4015_and_reads_the_external_bus() {
+        let mut memory = create_test_memory();
+        let last_write = Rc::new(RefCell::new(None));
+        for (range, value) in [(0x4015..=0x4015, 0x50), (0xC015..=0xC015, 0xAB)] {
+            memory.devices.insert(
+                0,
+                Box::new(TestBusDevice::new(range, value, last_write.clone())),
+            );
+        }
+
+        assert_eq!(memory.read_dma_with_status_conflict(0xC015), 0x50);
+        assert_eq!(
+            memory.open_bus, 0xAB,
+            "the external read drove the bus last"
+        );
     }
 
     #[test]

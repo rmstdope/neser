@@ -48,11 +48,13 @@ pub struct RegionParams {
     /// (nesdev Colour emphasis: the PAL and Dendy PPUs swap them; Mesen2
     /// `NesPpu::SetMaskRegister`).
     pub swaps_red_green_emphasis: bool,
-    /// Whether a DMC fetch that halts a $4000-$401F read clocks the other joypad when its
-    /// address matches that register in the low 5 bits. The 2A03 does; the PAL 2A07 does
-    /// not (NESdev "DMA", Register conflicts: "Unlike NTSC"). Dendy follows Mesen2, which
-    /// treats it as NTSC here (nr-xyiu).
-    pub dma_clocks_aliased_joypad: bool,
+    /// Whether a DMC fetch that halts a $4000-$401F read also activates the 2A03 register
+    /// its address names in the low 5 bits: the other joypad is clocked (nr-xyiu), and
+    /// $4015 is read internally in place of the external byte (nr-vxe0). The 2A03 does;
+    /// the PAL 2A07 does not (NESdev "DMA", Register conflicts: "The 2A07 fixes these
+    /// extra read problems", "Unlike NTSC"). Dendy follows Mesen2, which treats it as
+    /// NTSC here.
+    pub dma_activates_aliased_registers: bool,
     pub four_step: FourStepSequence,
     /// The 5-step sequence's steps 1, 2, 3 and 5 (step 4 clocks nothing).
     pub five_step: [u32; 4],
@@ -106,7 +108,7 @@ pub static NTSC: RegionParams = RegionParams {
     odd_frame_skip: true,
     oam_decay: true,
     swaps_red_green_emphasis: false,
-    dma_clocks_aliased_joypad: true,
+    dma_activates_aliased_registers: true,
     four_step: NTSC_FOUR_STEP,
     five_step: NTSC_FIVE_STEP,
     noise_periods: NTSC_NOISE_PERIODS,
@@ -126,7 +128,7 @@ pub static PAL: RegionParams = RegionParams {
     odd_frame_skip: false,
     oam_decay: false,
     swaps_red_green_emphasis: true,
-    dma_clocks_aliased_joypad: false,
+    dma_activates_aliased_registers: false,
     four_step: FourStepSequence {
         steps: [8313, 16627, 24939, 33253],
         irq_cycle: 33252,
@@ -153,7 +155,7 @@ pub static DENDY: RegionParams = RegionParams {
     odd_frame_skip: false,
     oam_decay: false,
     swaps_red_green_emphasis: true,
-    dma_clocks_aliased_joypad: true,
+    dma_activates_aliased_registers: true,
     four_step: NTSC_FOUR_STEP,
     five_step: NTSC_FIVE_STEP,
     noise_periods: NTSC_NOISE_PERIODS,

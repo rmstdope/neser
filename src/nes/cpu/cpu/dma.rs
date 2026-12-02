@@ -11,19 +11,39 @@ impl Cpu {
     /// and bits 4-0 from the DMA address (NESdev "DMA", Register conflicts). A fetch
     /// that names the very register being read is `should_skip_first_input_clock`'s
     /// case instead: one contiguous read, no extra clock. A region whose CPU does not
-    /// clock the aliased joypad (the PAL 2A07, `RegionParams`) gets `None`.
+    /// activate aliased registers (the PAL 2A07, `RegionParams`) gets `None`.
     pub(super) fn other_joypad_activated_by_dma(
-        clocks_aliased_joypad: bool,
+        activates_aliased_registers: bool,
         read_address: u16,
         dmc_address: u16,
     ) -> Option<u16> {
-        let activated = 0x4000 | (dmc_address & 0x1F);
-        let halted_on_2a03_page = (read_address & 0xFFE0) == 0x4000;
-        (clocks_aliased_joypad
-            && halted_on_2a03_page
+        let activated = Self::register_aliased_by_dma(read_address, dmc_address)?;
+        (activates_aliased_registers
             && matches!(activated, 0x4016 | 0x4017)
             && activated != read_address)
             .then_some(activated)
+    }
+
+    /// Whether a DMC get makes the 2A03 read $4015 internally and ignore the external
+    /// byte: halted on a $4000-$401F read, a fetch from an address whose low 5 bits are
+    /// $15 activates $4015 (NESdev "DMA", Register conflicts: "DMA reads from $C015, 2A03
+    /// reads from $4015 internally"). Unlike the joypads, a halted $4015 read itself is
+    /// no exception: the internal read still replaces the DMC's byte (Mesen2
+    /// `ProcessDmaRead`).
+    pub(super) fn status_read_by_dma(
+        activates_aliased_registers: bool,
+        read_address: u16,
+        dmc_address: u16,
+    ) -> bool {
+        activates_aliased_registers
+            && Self::register_aliased_by_dma(read_address, dmc_address) == Some(0x4015)
+    }
+
+    /// The 2A03 register a DMA address activates while the 6502 core is halted on
+    /// `read_address`: bits 15-5 come from the core, so only a halted $4000-$401F read
+    /// puts the DMA address's bits 4-0 onto the register page.
+    fn register_aliased_by_dma(read_address: u16, dmc_address: u16) -> Option<u16> {
+        ((read_address & 0xFFE0) == 0x4000).then_some(0x4000 | (dmc_address & 0x1F))
     }
 
     /// If an OAM DMA is pending (triggered by a write to $4014), execute it and
@@ -146,16 +166,17 @@ impl Cpu {
 
                     if let Some(addr) = dma_addr {
                         self.before_cpu_cycle(false);
-                        let value = match Self::other_joypad_activated_by_dma(
-                            self.dma_clocks_aliased_joypad,
-                            read_address,
-                            addr,
-                        ) {
-                            Some(joypad) => self
-                                .bus
+                        let activates = self.dma_activates_aliased_registers;
+                        let value = if Self::status_read_by_dma(activates, read_address, addr) {
+                            self.bus.borrow_mut().read_dma_with_status_conflict(addr)
+                        } else if let Some(joypad) =
+                            Self::other_joypad_activated_by_dma(activates, read_address, addr)
+                        {
+                            self.bus
                                 .borrow_mut()
-                                .read_dma_with_joypad_conflict(addr, joypad),
-                            None => self.bus.borrow_mut().read(addr, false),
+                                .read_dma_with_joypad_conflict(addr, joypad)
+                        } else {
+                            self.bus.borrow_mut().read(addr, false)
                         };
                         self.after_cpu_cycle(false);
                         self.apu.borrow_mut().dmc_mut().complete_dma_read(value);

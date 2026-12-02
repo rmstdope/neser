@@ -810,6 +810,94 @@ fn test_other_joypad_activated_by_dma_needs_a_halted_2a03_page_read() {
     );
 }
 
+/// Halts a $4016 read with a DMC fetch from `dmc_address` out of a 17-byte sample of
+/// $FF bytes, with the frame-counter IRQ flag set. Returns whether the flag is still
+/// set afterwards and the byte the DMC unit received.
+fn halt_4016_read_with_frame_irq_and_dmc_fetch_on(
+    timing: TimingMode,
+    dmc_address: u16,
+) -> (bool, u8) {
+    let (ppu, apu, memory) = create_test_memory_for(timing);
+    let mut cpu = Cpu::new(timing, Rc::clone(&memory), Rc::clone(&ppu), Rc::clone(&apu));
+    fake_cartridge(&mut cpu, &[0xFF; 0x40]);
+    {
+        let mut apu = apu.borrow_mut();
+        let mut state = apu.capture_state();
+        state.frame_counter.irq_flag = true;
+        apu.restore_state(&state);
+        apu.dmc_mut().write_sample_address(0x00);
+        apu.dmc_mut().write_sample_length(0x01); // 17 bytes, not a single-byte sample
+        apu.write_enable(0b0001_0000);
+        let mut state = apu.dmc_mut().capture_state();
+        state.current_address = dmc_address;
+        apu.dmc_mut().restore_state(&state);
+        apu.dmc_mut().debug_set_transfer_start_delay(0);
+        apu.dmc_mut().debug_set_dma_pending(true);
+    }
+
+    let _ = cpu.read(0x4016);
+    let mut apu = apu.borrow_mut();
+    let dmc_byte = apu
+        .dmc_mut()
+        .capture_state()
+        .sample_buffer
+        .expect("the DMC fetch filled the sample buffer");
+    (apu.frame_counter().get_irq_flag(), dmc_byte)
+}
+
+/// Halted on $4016, a DMC fetch from $C015 makes the 2A03 read $4015 internally and
+/// ignore the byte on the external bus (NESdev "DMA", Register conflicts, last
+/// example; Mesen2 `ProcessDmaRead`): the status read clears the frame IRQ flag, and
+/// the DMC gets $4015's value, frame IRQ (bit 6) and DMC active (bit 4) set, instead
+/// of the ROM's $FF (nr-vxe0).
+#[test]
+fn test_dmc_fetch_aliasing_4015_while_4016_read_is_halted_reads_4015_internally() {
+    let (frame_irq, dmc_byte) =
+        halt_4016_read_with_frame_irq_and_dmc_fetch_on(TimingMode::Ntsc, 0xC015);
+    assert!(
+        !frame_irq,
+        "the internal $4015 read cleared the frame IRQ flag"
+    );
+    // Bit 5 of $4015 is open bus, so only the other seven bits are $4015's own.
+    assert_eq!(
+        dmc_byte & !0x20,
+        0x50,
+        "the DMC gets $4015's value, not the ROM's $FF"
+    );
+}
+
+/// The PAL 2A07 does not activate the aliased register (NESdev "DMA", Register
+/// conflicts: "The 2A07 fixes these extra read problems"; nr-vxe0).
+#[test]
+fn test_pal_dmc_fetch_aliasing_4015_while_4016_read_is_halted_reads_the_rom() {
+    let (frame_irq, dmc_byte) =
+        halt_4016_read_with_frame_irq_and_dmc_fetch_on(TimingMode::Pal, 0xC015);
+    assert!(frame_irq, "no $4015 read, so the frame IRQ flag stays set");
+    assert_eq!(dmc_byte, 0xFF, "the DMC gets the ROM byte");
+}
+
+/// $4015 is activated by any fetch from $xx15 while a $4000-$401F read is halted, the
+/// halted $4015 read included; never while a read outside that page is halted, nor on
+/// a region without the aliasing (nr-vxe0).
+#[test]
+fn test_status_read_by_dma_needs_a_halted_2a03_page_read() {
+    assert!(Cpu::status_read_by_dma(true, 0x4016, 0xC015));
+    assert!(Cpu::status_read_by_dma(true, 0x4015, 0x8015));
+    assert!(!Cpu::status_read_by_dma(true, 0x8000, 0xC015));
+    assert!(!Cpu::status_read_by_dma(true, 0x4020, 0xC015));
+    assert!(!Cpu::status_read_by_dma(true, 0x4016, 0xC016));
+    assert!(!Cpu::status_read_by_dma(false, 0x4016, 0xC015));
+}
+
+/// A fetch whose low 5 bits name no 2A03 register leaves $4015 alone.
+#[test]
+fn test_dmc_fetch_not_aliasing_4015_leaves_the_frame_irq_flag_set() {
+    let (frame_irq, dmc_byte) =
+        halt_4016_read_with_frame_irq_and_dmc_fetch_on(TimingMode::Ntsc, 0xC000);
+    assert!(frame_irq, "no $4015 read, so the frame IRQ flag stays set");
+    assert_eq!(dmc_byte, 0xFF, "the DMC gets the ROM byte");
+}
+
 #[test]
 fn test_should_skip_first_input_clock_for_aliasing_4016_read() {
     assert!(Cpu::should_skip_first_input_clock(0x4016, 0xC016));
