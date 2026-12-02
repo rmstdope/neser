@@ -135,7 +135,6 @@ fn test_cpu_save_state_roundtrip_includes_internal_flags() {
     cpu.p = 0x77;
     cpu.halted = true;
     cpu.set_total_cycles(1234);
-    cpu.delayed_i_flag = Some(true);
     cpu.nmi_pending = true;
     cpu.prev_need_nmi = true;
     cpu.prev_run_irq = true;
@@ -162,7 +161,6 @@ fn test_cpu_save_state_roundtrip_includes_internal_flags() {
     assert_eq!(restored.p, cpu.p);
     assert_eq!(restored.halted, cpu.halted);
     assert_eq!(restored.total_cycles, cpu.total_cycles);
-    assert_eq!(restored.delayed_i_flag, cpu.delayed_i_flag);
     assert_eq!(restored.nmi_pending, cpu.nmi_pending);
     assert_eq!(restored.prev_need_nmi, cpu.prev_need_nmi);
     assert_eq!(restored.prev_run_irq, cpu.prev_run_irq);
@@ -8189,29 +8187,6 @@ fn test_execute_rti() {
 }
 
 #[test]
-fn test_execute_rti_clears_delayed_i_flag() {
-    let (ppu, apu, memory) = create_test_memory();
-    let mut cpu = Cpu::new(TimingMode::Ntsc, memory, ppu, apu);
-    let program = vec![RTI];
-    fake_cartridge(&mut cpu, &program);
-    cpu.reset(true);
-
-    // Set up delayed I flag (simulating CLI or SEI executed)
-    cpu.delayed_i_flag = Some(true);
-
-    // Set up stack
-    cpu.sp = 0xFC;
-    cpu.bus.borrow_mut().write(0x01FD, 0b00000000, false); // Status with I cleared
-    cpu.bus.borrow_mut().write(0x01FE, 0x00, false);
-    cpu.bus.borrow_mut().write(0x01FF, 0x80, false);
-
-    cpu.execute();
-
-    // RTI should clear the delayed I flag immediately
-    assert_eq!(cpu.delayed_i_flag, None, "RTI should clear delayed I flag");
-}
-
-#[test]
 fn test_execute_rti_restores_break_and_unused() {
     let (ppu, apu, memory) = create_test_memory();
     let mut cpu = Cpu::new(TimingMode::Ntsc, memory, ppu, apu);
@@ -10226,6 +10201,42 @@ fn test_execute_sei_doesnt_affect_other_flags() {
         FLAG_INTERRUPT,
         "Interrupt flag should be set"
     );
+}
+
+// NESdev "CPU interrupts": SEI changes I after it polls, so it delays only its own poll. An
+// IRQ that arrives after that poll meets I set at the next instruction's poll and waits for
+// CLI. Rampage's MMC3 scanline IRQ landing on SEI was taken after the next STA (nr-0njv).
+#[test]
+fn test_sei_irq_asserted_after_its_poll_is_not_taken_after_the_next_instruction() {
+    let mut cpu = cpu_with_nmi_and_irq_vectors(&[SEI, NOP]);
+    cpu.p &= !FLAG_INTERRUPT;
+
+    cpu.execute(); // SEI, with the IRQ line still low
+    cpu.set_irq_pending(true); // the line rises once SEI has polled
+    cpu.execute(); // NOP: polls with I set
+
+    assert_ne!(
+        cpu.pc, 0xA000,
+        "an IRQ that arrives after SEI's poll must wait for I to clear"
+    );
+    assert_eq!(cpu.pc, 0x8002);
+}
+
+#[test]
+fn test_plp_setting_i_irq_asserted_after_its_poll_is_not_taken_after_the_next_instruction() {
+    let mut cpu = cpu_with_nmi_and_irq_vectors(&[PLP, NOP]);
+    cpu.p &= !FLAG_INTERRUPT;
+    cpu.push_byte(FLAG_INTERRUPT | FLAG_UNUSED);
+
+    cpu.execute(); // PLP sets I, with the IRQ line still low
+    cpu.set_irq_pending(true);
+    cpu.execute(); // NOP: polls with I set
+
+    assert_ne!(
+        cpu.pc, 0xA000,
+        "an IRQ that arrives after PLP's poll must wait for I to clear"
+    );
+    assert_eq!(cpu.pc, 0x8002);
 }
 
 // STA Tests
@@ -15033,7 +15044,6 @@ fn test_mesen2_rule_still_delays_irq_on_taken_same_page_branch() {
         cpu.reset(true);
         cpu.p |= FLAG_ZERO;
         cpu.p &= !FLAG_INTERRUPT;
-        cpu.delayed_i_flag = None;
         // Assert IRQ during the branch's last cycle: the skipped latch misses it.
         cpu.skip_interrupt_latch_this_cycle = true;
         cpu.set_irq_pending(true);

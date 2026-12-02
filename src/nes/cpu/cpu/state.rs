@@ -161,7 +161,6 @@ impl Cpu {
             prev_need_nmi: self.prev_need_nmi,
             prev_run_irq: self.prev_run_irq,
             run_irq: self.run_irq,
-            delayed_i_flag: self.delayed_i_flag,
             forced_irq_pending: self.forced_irq_pending,
             skip_interrupt_latch_this_cycle: self.skip_interrupt_latch_this_cycle,
             master_clock: self.master_clock.master_cycles(),
@@ -187,7 +186,6 @@ impl Cpu {
         self.prev_need_nmi = state.prev_need_nmi;
         self.prev_run_irq = state.prev_run_irq;
         self.run_irq = state.run_irq;
-        self.delayed_i_flag = state.delayed_i_flag;
         self.forced_irq_pending = state.forced_irq_pending;
         self.skip_interrupt_latch_this_cycle = state.skip_interrupt_latch_this_cycle;
         self.master_clock.set_master_cycles(state.master_clock);
