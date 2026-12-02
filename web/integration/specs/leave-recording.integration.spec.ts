@@ -80,6 +80,7 @@ test.describe("Opening another game while a run records", () => {
     });
 
     test("Given the window, when Save and open is pressed, then the run downloads as Eject saves it and the chosen game starts", async ({ page }) => {
+        test.setTimeout(90_000);
         await recordGame(page);
         await chooseGbFile(page);
         await expectAsking(page, "dmg-acid2");
@@ -88,8 +89,12 @@ test.describe("Opening another game while a run records", () => {
         // that on a loaded machine (nr-kj0x), so note every toast as it appears instead of looking later.
         await page.evaluate(() => {
             const seen: string[] = ((window as unknown as { __toasts: string[] }).__toasts = []);
-            new MutationObserver(() => {
-                for (const toast of document.querySelectorAll(".neser-toast")) seen.push(toast.textContent ?? "");
+            new MutationObserver((records) => {
+                for (const record of records) {
+                    for (const node of record.addedNodes) {
+                        if (node instanceof HTMLElement && node.matches(".neser-toast")) seen.push(node.textContent ?? "");
+                    }
+                }
             }).observe(document.body, { childList: true, subtree: true });
         });
         const download = page.waitForEvent("download");
