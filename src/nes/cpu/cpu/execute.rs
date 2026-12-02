@@ -101,11 +101,10 @@ impl Cpu {
         self.last_cpu_write_addr = None;
         self.instructions_executed += 1;
 
-        // The CPU's IRQ inhibit flag (I) has a one-instruction delay behavior for
-        // CLI/SEI and (conditionally) PLP. We model that using `delayed_i_flag`:
-        // when set, `should_poll_irq()` uses the old I value for one instruction.
-        let had_delayed_i_flag = self.delayed_i_flag.is_some();
-        let mut new_delayed_i_flag: Option<bool> = None;
+        // CLI, SEI and PLP change I in their last cycle, after the end-of-cycle latch that
+        // decides whether an interrupt follows them, so that latch still sees the old I and
+        // every later one the new I. That is the whole "one instruction delay" of NESdev
+        // "CPU interrupts", as in Mesen2: no state carries the old I further (nr-0njv).
 
         // Trace CPU tick before reading opcode (so PC is correct for the instruction)
         // Read instruction bytes for tracing without advancing PC
@@ -333,15 +332,7 @@ impl Cpu {
                 // Pop status from stack
                 let status = self.pop_byte();
                 // Restore flags, but always set UNUSED and clear BREAK
-                let old_i_flag = (self.p & FLAG_INTERRUPT) != 0;
                 self.p = (status & !FLAG_BREAK) | FLAG_UNUSED;
-                let new_i_flag = (self.p & FLAG_INTERRUPT) != 0;
-
-                // PLP that clears I delays the IRQ by one instruction, as CLI does. One that
-                // sets I has already polled with I clear, like SEI, and adds no delay (nr-0njv).
-                if old_i_flag && !new_i_flag {
-                    new_delayed_i_flag = Some(old_i_flag);
-                }
             }
             Mnemonic::BMI => {
                 // Branch if negative flag is set
@@ -373,9 +364,6 @@ impl Cpu {
                 let status = self.pop_byte();
                 // Restore flags, ignoring BREAK, always setting UNUSED
                 self.p = (status & !FLAG_BREAK) | FLAG_UNUSED;
-
-                // RTI clears the delayed I flag immediately (special case)
-                self.delayed_i_flag = None;
 
                 // Cycle 5-6: Pull PC from stack (low byte, then high byte)
                 self.pc = self.pop_word();
@@ -434,10 +422,7 @@ impl Cpu {
                 }
             }
             Mnemonic::CLI => {
-                // Save old I before clearing. IRQ polling uses the OLD value for the next instruction.
-                let old_i_flag = (self.p & FLAG_INTERRUPT) != 0;
                 self.p &= !FLAG_INTERRUPT;
-                new_delayed_i_flag = Some(old_i_flag);
             }
             Mnemonic::RTS => {
                 // Return from subroutine - 6 cycles:
@@ -506,10 +491,6 @@ impl Cpu {
                 }
             }
             Mnemonic::SEI => {
-                // I is set after SEI's own poll (its first cycle), which is all the delay
-                // there is: the next instruction polls with I set (NESdev "CPU interrupts";
-                // Mesen2). Carrying the old I into it took an IRQ that arrived after that
-                // poll (nr-0njv).
                 self.p |= FLAG_INTERRUPT;
             }
             Mnemonic::STA => {
@@ -754,25 +735,8 @@ impl Cpu {
         // Clear tick tracking after instruction
         self.current_tick_info = None;
 
-        // Clear the previous delayed-I state after exactly one instruction.
-        // If this instruction introduced a new delay, keep that for the next instruction.
-        let cleared_delayed_i_flag_this_instruction = had_delayed_i_flag;
-        if had_delayed_i_flag {
-            self.delayed_i_flag = None;
-        }
-        if new_delayed_i_flag.is_some() {
-            self.delayed_i_flag = new_delayed_i_flag;
-        }
-
         // IRQ/NMI are taken after the instruction completes.
-        //
-        // Special case: when the delayed-I state just expired (e.g., the instruction after CLI),
-        // IRQ recognition must reflect the *new* I state immediately at this boundary.
-        // We accomplish this by re-evaluating `should_poll_irq()` only in that case.
-        let irq_after_delayed_i_expires =
-            cleared_delayed_i_flag_this_instruction && self.should_poll_irq();
-
-        if self.prev_need_nmi || self.prev_run_irq || irq_after_delayed_i_expires {
+        if self.prev_need_nmi || self.prev_run_irq {
             self.service_irq_or_nmi_sequence();
         }
     }

@@ -67,9 +67,6 @@ impl Cpu {
         let flags = (self.p & !FLAG_BREAK) | FLAG_UNUSED;
         self.push_byte(flags);
         self.p |= FLAG_INTERRUPT;
-        // Interrupt entry sets I immediately; any pending CLI/SEI/PLP "delay" state
-        // must not leak into the handler.
-        self.delayed_i_flag = None;
 
         if nmi_hijack {
             self.nmi_pending = false;
@@ -119,7 +116,6 @@ impl Cpu {
     pub(super) fn trigger_nmi_without_bus_cycles(&mut self) {
         // Replicates `trigger_nmi` semantics without using `read`/`write` helpers,
         // so we don't accidentally advance CPU cycles or PPU timing here.
-        self.delayed_i_flag = None;
         let pc = self.pc;
 
         // Push PC (high then low)
@@ -175,7 +171,6 @@ impl Cpu {
 
         // Clear cycle-accurate instruction state
         self.halted = false;
-        self.delayed_i_flag = None;
         self.nmi_pending = false;
         self.irq_pending = false;
         self.forced_irq_pending = false;
@@ -198,17 +193,9 @@ impl Cpu {
         self.pc = self.read_reset_vector();
     }
 
-    /// Get the effective I flag value for IRQ polling
-    /// If there's a delayed I flag value, use that; otherwise use the current I flag
-    fn get_effective_i_flag(&self) -> bool {
-        self.delayed_i_flag
-            .unwrap_or((self.p & FLAG_INTERRUPT) != 0)
-    }
-
-    /// Check if IRQ should be allowed to trigger
-    /// Returns true if an IRQ is pending and the effective I flag (considering delays) allows IRQs
+    /// Whether the IRQ line is asserted and the I flag, as it stands now, lets it through.
     pub fn should_poll_irq(&self) -> bool {
-        self.irq_pending && !self.get_effective_i_flag()
+        self.irq_pending && (self.p & FLAG_INTERRUPT) == 0
     }
 
     /// Set the NMI pending flag (test-only helper).

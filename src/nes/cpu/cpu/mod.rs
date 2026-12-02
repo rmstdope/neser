@@ -25,7 +25,6 @@ pub struct CpuState {
     pub prev_need_nmi: bool,
     pub prev_run_irq: bool,
     pub run_irq: bool,
-    pub delayed_i_flag: Option<bool>,
     pub forced_irq_pending: bool,
     pub skip_interrupt_latch_this_cycle: bool,
     pub master_clock: u64,
@@ -74,11 +73,6 @@ pub struct Cpu {
     /// Instructions executed since power-on; interrupt entries, DMA and a jammed CPU's
     /// cycles do not count. A trace aid (nr-ggx), not machine state.
     instructions_executed: u64,
-    /// Delayed I flag value for IRQ polling
-    /// When Some(value), use this value instead of the actual I flag for IRQ polling
-    /// This implements the 1-instruction delay for CLI/PLP
-    /// Set to Some(old_i_value) when CLI/PLP modifies I flag, cleared after next instruction
-    delayed_i_flag: Option<bool>,
     /// NMI pending flag - set by external hardware (NES loop)
     /// Checked during BRK execution to determine vector hijacking
     nmi_pending: bool,
@@ -252,7 +246,6 @@ impl Cpu {
             total_cycles: 0,
             nmis_taken: 0,
             instructions_executed: 0,
-            delayed_i_flag: None,
             nmi_pending: false,
             prev_need_nmi: false,
             prev_run_irq: false,
