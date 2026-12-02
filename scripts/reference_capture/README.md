@@ -245,11 +245,6 @@ count and Mesen2's `masterClock` start together. On the SNES it is the offset of
 `exec --from-nmi 0` trace, 0 on every ROM traced so far. A trace whose first line is
 already off that baseline has drifted earlier, so look before it.
 
-One known SNES difference: on `undisbeliever-ppu-window/window-precalculated-single.sfc`,
-the instructions match at offset 0 from power-on, but every NMI entry is 6 master clocks
-later in NESER than in Mesen2 (2026-10-04, nr-7pk). Its NMI log diffs clean with the
-default baseline and stops at line 1 with `--baseline 0`.
-
 In an exec trace, an offset that leaves the baseline for a single line and comes straight
 back is listed as a *stamp difference*, never a divergence. A stall that falls on an
 instruction boundary is charged to the instruction before it by one emulator and to the

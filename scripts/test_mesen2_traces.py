@@ -81,8 +81,8 @@ class TestMesen2TracesLineUpWithNeser(unittest.TestCase):
                 rom = REPO / rom_path
                 mesen2 = mesen2_trace("mesen2_nmi_clock.lua", rom, flags, {"TRACE_NMIS": "120"}, Path(tmp))
                 self.assertEqual(len(mesen2), 120)
-                # The NES clocks start together; the SNES NMI entries sit 6 clocks off (nr-7pk).
-                baseline = 0 if rom_path == NES_ROM else None
+                # Both consoles' clocks start together with Mesen2's.
+                baseline = 0
                 self.assert_match(neser_trace(["nmi", str(rom), "--nmis", "120"], Path(tmp)), mesen2, baseline)
 
     def test_exec_traces_match_from_power_on_and_from_an_nmi(self) -> None:
