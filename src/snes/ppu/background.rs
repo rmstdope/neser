@@ -53,6 +53,32 @@ pub(crate) struct BgColumnFetch {
     vofs: u16,
 }
 
+#[cfg(test)]
+thread_local! {
+    static BG_FETCHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// How many background fetches this thread's PPUs have made.
+#[cfg(test)]
+fn bg_fetches_for_tests() -> u32 {
+    BG_FETCHES.get()
+}
+
+/// One background layer's fetch for the dot being resolved.
+#[derive(Clone, Copy)]
+struct BgFetch {
+    hires_half: u16,
+    pixel: Option<(u16, bool)>,
+    /// The palette entry the fetch read, if it read CGRAM.
+    cgram_index: Option<u8>,
+}
+
+/// The background fetches already made for one dot.
+#[derive(Default)]
+struct BgFetches {
+    layers: [Option<BgFetch>; 4],
+}
+
 impl Ppu {
     /// Handle a write to `BGnHOFS` (horizontal scroll, write-twice via two latches):
     /// `hofs = (data << 8) | (bg_old & ~7) | (bg_old_hofs & 7)`.
@@ -218,14 +244,50 @@ impl Ppu {
                 self.resolve_mode7_screen_pixel(ScreenTarget::Sub, x, y),
             )
         } else {
+            let mut fetches = BgFetches::default();
             (
-                self.resolve_screen_pixel(ScreenTarget::Main, x, y),
-                self.resolve_screen_pixel(ScreenTarget::Sub, x, y),
+                self.resolve_screen_pixel(ScreenTarget::Main, x, y, &mut fetches),
+                self.resolve_screen_pixel(ScreenTarget::Sub, x, y, &mut fetches),
             )
         }
     }
 
-    pub(super) fn resolve_screen_pixel(&self, target: ScreenTarget, x: u16, y: u16) -> ScreenPixel {
+    /// [`Self::bg_pixel`] through the dot's [`BgFetches`]: every priority slot of a layer,
+    /// on either screen, asks for the same fetch.
+    fn bg_pixel_once(
+        &self,
+        fetches: &mut BgFetches,
+        bg: usize,
+        x: u16,
+        y: u16,
+        hires_half: u16,
+    ) -> Option<(u16, bool)> {
+        if let Some(fetch) = fetches.layers[bg]
+            && fetch.hires_half == hires_half
+        {
+            // A repeated fetch still leaves the renderer on that palette entry.
+            if let Some(index) = fetch.cgram_index {
+                self.cgram_render_index.set(index);
+            }
+            return fetch.pixel;
+        }
+        let pixel = self.bg_pixel(bg, x, y, hires_half);
+        let direct = self.bg_bpp(bg) == 8 && self.cgwsel & 0x01 != 0;
+        fetches.layers[bg] = Some(BgFetch {
+            hires_half,
+            pixel,
+            cgram_index: (pixel.is_some() && !direct).then(|| self.cgram_render_index.get()),
+        });
+        pixel
+    }
+
+    fn resolve_screen_pixel(
+        &self,
+        target: ScreenTarget,
+        x: u16,
+        y: u16,
+        fetches: &mut BgFetches,
+    ) -> ScreenPixel {
         // CGWSEL bit 1 clear means the color-math operand is the fixed color rather
         // than the sub screen; outside hires that makes an un-consumed sub resolve
         // equivalent to backdrop, so it is skipped. In hires output the sub screen is
@@ -254,7 +316,8 @@ impl Ppu {
                     // half-pixel (2x) and the main screen the odd one (2x+1).
                     let hires_half =
                         u16::from(self.true_hires_enabled() && target == ScreenTarget::Main);
-                    if let Some((color, pixel_priority)) = self.bg_pixel(bg, x, y, hires_half)
+                    if let Some((color, pixel_priority)) =
+                        self.bg_pixel_once(fetches, bg, x, y, hires_half)
                         && pixel_priority == priority
                     {
                         return ScreenPixel {
@@ -689,6 +752,9 @@ impl Ppu {
     /// `hires_half` selects the half-pixel (0 = even/sub, 1 = odd/main) in true hires
     /// (modes 5/6), where BG1/BG2 fetch at doubled horizontal resolution; it is 0 otherwise.
     fn bg_pixel(&self, bg: usize, x: u16, y: u16, hires_half: u16) -> Option<(u16, bool)> {
+        #[cfg(test)]
+        BG_FETCHES.set(BG_FETCHES.get() + 1);
+
         let bpp = self.bg_bpp(bg);
         let size16 = self.bg_tile_size_16[bg];
 
@@ -1053,6 +1119,67 @@ mod tests {
         DOTS_PER_SCANLINE, MASTER_CYCLES_PER_DOT, NTSC_SCANLINES_PER_FRAME, Ppu, SCREEN_WIDTH_MAX,
         VISIBLE_DOT_START,
     };
+
+    // ---- One fetch per layer per dot (nr-jvtl) ----
+
+    /// A PPU whose BG1 reads tiles at word `$1000` and BG2 at `$2000`, all maps at 0.
+    fn two_layer_ppu(bg_mode: u8) -> Ppu {
+        let mut ppu = Ppu::new();
+        ppu.bg_mode = bg_mode;
+        ppu.bg_char_base[0] = 0x1000;
+        ppu.bg_char_base[1] = 0x2000;
+        ppu.tm = 0x03;
+        ppu
+    }
+
+    #[test]
+    fn a_dot_fetches_each_enabled_layer_once_across_priorities_and_screens() {
+        // Everything transparent, so every slot of both screens is asked.
+        let mut ppu = two_layer_ppu(1);
+        ppu.tm = 0x07;
+        ppu.ts = 0x01;
+        ppu.cgwsel = 0x02;
+        let before = super::bg_fetches_for_tests();
+        ppu.resolve_pixel_pair(0, 0);
+        assert_eq!(super::bg_fetches_for_tests() - before, 3);
+    }
+
+    #[test]
+    fn a_repeated_layer_fetch_leaves_the_renderer_on_its_palette_entry() {
+        // Mode 1 asks BG1.1, BG2.1, then BG1.0: BG1's low-priority pixel wins after
+        // BG2 was fetched, and CGRAM writes must still land on BG1's entry.
+        let mut ppu = two_layer_ppu(1);
+        fill_4bpp_tile(&mut ppu, 0x1000, 0, 1);
+        fill_4bpp_tile(&mut ppu, 0x2000, 0, 2);
+        ppu.resolve_pixel_pair(0, 0);
+        assert_eq!(ppu.cgram_render_index.get(), 1);
+    }
+
+    #[test]
+    fn a_repeated_direct_colour_fetch_leaves_the_palette_address_alone() {
+        // Mode 3 asks BG1.1, BG2.1, then BG1.0; direct-colour BG1 reads no CGRAM, so
+        // the address stays where BG2's fetch left it.
+        let mut ppu = two_layer_ppu(3);
+        ppu.cgwsel = 0x01;
+        fill_8bpp_tile(&mut ppu, 0x1000, 0, 1);
+        fill_4bpp_tile(&mut ppu, 0x2000, 0, 2);
+        ppu.resolve_pixel_pair(0, 0);
+        assert_eq!(ppu.cgram_render_index.get(), 2);
+    }
+
+    #[test]
+    fn true_hires_screens_still_sample_their_own_half_pixels() {
+        let mut ppu = two_layer_ppu(5);
+        ppu.tm = 0x02;
+        ppu.ts = 0x02;
+        set_cgram(&mut ppu, 1, 0x001F);
+        // BG2 is 2bpp: every odd column holds colour 1, every even one is clear.
+        for row in 0..8 {
+            ppu.vram[0x2000 * 2 + row * 2] = 0x55;
+        }
+        let (main, sub) = ppu.resolve_pixel_pair(0, 0);
+        assert_eq!((main.color, sub.color), (0x001F, ppu.coldata & 0x7FFF));
+    }
 
     fn render_frame(ppu: &mut Ppu) {
         let ticks =
