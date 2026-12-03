@@ -351,18 +351,19 @@ impl Sprites {
                 return false;
             }
 
-            // Even cycle 1: Write Y or dummy write
+            // Even cycle 1: write Y to the next free slot, in range or not. An out-of-range Y
+            // stays there until the next sprite's Y overwrites it, so the first empty slot ends
+            // up holding sprite 63's Y (NESdev "PPU sprite evaluation"; nr-e4hz).
+            let oam_index = (self.sprite_eval_n as usize) * 4;
+            let sec_oam_index = (self.sprites_found as usize) * 4;
+            self.secondary_oam[sec_oam_index] = self.read_oam_raw(oam_index as u8);
+
             if !self.sprite_eval_in_range {
                 // Out of range - done with this sprite
                 self.sprite_eval_n += 1;
                 self.sprite_eval_cycle = 0;
                 return false;
             }
-
-            // In range - write Y to secondary OAM
-            let oam_index = (self.sprite_eval_n as usize) * 4;
-            let sec_oam_index = (self.sprites_found as usize) * 4;
-            self.secondary_oam[sec_oam_index] = self.read_oam_raw(oam_index as u8);
             self.sprite_eval_cycle = 2;
             return false;
         }
@@ -1114,6 +1115,31 @@ mod tests {
             sprites.evaluate_sprites(pixel, 18, 8);
         }
         assert_eq!(sprites.sprites_found, 0);
+    }
+
+    // NESdev "PPU sprite evaluation": an out-of-range sprite's Y byte is still copied into the
+    // next free secondary OAM slot, so with fewer than 8 sprites found "the first empty sprite
+    // slot ... will consist of sprite #63's Y-coordinate followed by 3 $FF bytes". A $2004
+    // read in that slot's fetch shows it; Big Nose Freaks Out branches on its bit 7 (nr-e4hz).
+    #[test]
+    fn test_first_empty_secondary_oam_slot_holds_sprite_63_y() {
+        let mut sprites = Sprites::new(crate::nes::console::RamInitMode::Zero);
+        sprites.oam_data = [0xF8; 256]; // every sprite off-screen
+        sprites.oam_data[0..4].copy_from_slice(&[10, 0x20, 0x01, 0x30]); // sprite 0 in range
+        sprites.oam_data[252] = 0x00; // sprite 63's Y, out of range of line 12
+
+        sprites.reset_evaluation();
+        for pixel in 1..=64 {
+            sprites.initialize_secondary_oam_byte(pixel);
+        }
+        for pixel in 65..=256 {
+            sprites.evaluate_sprites(pixel, 11, 8);
+        }
+
+        assert_eq!(sprites.sprites_found, 1);
+        assert_eq!(sprites.secondary_oam[0..4], [10, 0x20, 0x01, 0x30]);
+        assert_eq!(sprites.secondary_oam[4..8], [0x00, 0xFF, 0xFF, 0xFF]);
+        assert_eq!(sprites.secondary_oam[8..], [0xFF; 24]);
     }
 
     #[test]
