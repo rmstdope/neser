@@ -264,10 +264,13 @@ def capture_neser(rom: Path, frame: int, out: Path, neser: Path, flags: list[str
 
 def build_input_commit_time(repo: Path = REPO) -> int | None:
     """The commit time (epoch seconds) of the last commit in HEAD's history that touched
-    ``BUILD_INPUTS``, or None when there is none or git cannot say."""
+    ``BUILD_INPUTS``, or None when there is none or git cannot say.
+
+    ``--first-parent``: what a merge brought in counts from the merge, when this checkout got it.
+    """
     try:
         run = subprocess.run(
-            ["git", "-C", str(repo), "log", "-1", "--format=%ct", "HEAD", "--", *BUILD_INPUTS],
+            ["git", "-C", str(repo), "log", "-1", "--first-parent", "--format=%ct", "HEAD", "--", *BUILD_INPUTS],
             capture_output=True,
             text=True,
             timeout=30,

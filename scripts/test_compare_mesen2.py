@@ -318,6 +318,15 @@ class TestBuildInputCommitTime(unittest.TestCase):
         self.commit("scripts/tool.py", 1_200_000_000)
         self.assertEqual(build_input_commit_time(self.repo), 1_000_000_000)
 
+    def test_a_merge_that_brings_in_a_build_input_counts_from_the_merge(self) -> None:
+        # A binary built after the branch commit but before the merge does not have it.
+        self.commit("docs/notes.md", 1_000_000_000)
+        self.git("checkout", "--quiet", "-b", "side")
+        self.commit("src/lib.rs", 1_100_000_000)
+        self.git("checkout", "--quiet", "-")
+        self.git("merge", "--quiet", "--no-ff", "-m", "merge side", "side", date=1_200_000_000)
+        self.assertEqual(build_input_commit_time(self.repo), 1_200_000_000)
+
     def test_each_build_input_counts(self) -> None:
         for step, name in enumerate(("src/lib.rs", "Cargo.toml", "Cargo.lock", "build.rs")):
             with self.subTest(name=name):
