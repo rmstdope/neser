@@ -8,6 +8,14 @@ on:
 jobs:
   ci:
     uses: rmstdope/neser/.github/workflows/ci.yml@main
+    # A called workflow's jobs get no more than this grant, and the repository default is read.
+    # ci.yml's publish-web asks for packages: write (skipped on a tag, but GitHub checks the
+    # request anyway); without this every tag push failed at startup (nr-9dm1). Keep it the union
+    # of what ci.yml's jobs ask for; scripts/test_release_workflow.py checks it.
+    permissions:
+      contents: read
+      actions: read
+      packages: write
 
   build:
     name: Build ${{ matrix.target }}
