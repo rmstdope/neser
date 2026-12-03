@@ -240,8 +240,10 @@ mod tests {
         // This covers all 256 nametable positions from the ROM's $2004 read test. Where
         // the reads start depends on how the CPU and PPU line up at power-on: with Mesen2's
         // alignment (nr-f6o) the output opens `FF AA AA 01 01 10 10`, as Mesen2's does at
-        // frame 300, instead of ten `FF`s (1.4% of pixels still differ from its capture,
-        // against 9.7% before).
+        // frame 300, instead of ten `FF`s. The tail is the sprite-fetch phase, one byte per
+        // dot: Y, tile, attributes, then X five times (NESdev "PPU sprite evaluation"). With
+        // that (nr-e4hz) the frame-300 capture matches Mesen2's exactly; it differed by 1.4%
+        // when each byte was held for two dots.
         let expected_full = "\
 FF AA AA 01 01 10 10 01 01 00\n\
 00 00 00 20 20 01 01 01 01 00\n\
@@ -262,13 +264,13 @@ FF AA AA 01 01 10 10 01 01 00\n\
 01 0F 01 0F 01 0F 01 0F 01 0F\n\
 01 0F 01 0F 01 0F 01 0F 01 0F\n\
 01 10 01 AA 01 01 01 00 01 00\n\
-01 00 01 01 01 10 10 01 01 00\n\
-00 00 00 20 20 01 01 01 01 00\n\
-00 30 30 01 01 02 02 00 00 40\n\
-40 02 02 03 03 00 00 50 50 02\n\
-02 04 04 00 00 60 60 02 02 05\n\
-05 00 00 70 70 03 03 06 06 00\n\
-00 80 00 00 00 00";
+01 00 01 01 10 01 00 00 00 00\n\
+00 00 20 01 01 01 01 01 01 00\n\
+30 01 02 02 02 02 02 00 40 02\n\
+03 03 03 03 03 00 50 02 04 04\n\
+04 04 04 00 60 02 05 05 05 05\n\
+05 00 70 03 06 06 06 06 06 00\n\
+80 03 00 00 00 00";
 
         assert_eq!(
             upper, expected_full,

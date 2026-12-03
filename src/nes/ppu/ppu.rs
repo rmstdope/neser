@@ -4843,10 +4843,10 @@ mod tests {
     /// Then it should return the secondary OAM byte currently being accessed for the
     /// sprite fetch, not OAM[OAMADDR] or a stale evaluation value.
     ///
-    /// Per NES hardware: during cycles 257-320, the PPU reads secondary OAM data
-    /// for each of 8 sprite slots. Each slot takes 8 cycles: the PPU reads Y, tile,
-    /// attribute, and X from secondary OAM (2 cycles each). $2004 exposes these
-    /// secondary OAM reads on the internal bus.
+    /// Per NESdev "PPU sprite evaluation": during cycles 257-320, the PPU reads secondary
+    /// OAM for each of 8 sprite slots. Each slot takes 8 cycles: the PPU reads Y, tile,
+    /// attribute and X on its first four dots, then X four more times (nr-e4hz). $2004
+    /// exposes these secondary OAM reads on the internal bus.
     #[test]
     fn test_read_2004_returns_secondary_oam_during_sprite_fetch() {
         let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
@@ -4871,17 +4871,19 @@ mod tests {
         // Set OAMADDR to something different to distinguish from OAM[OAMADDR] confusion
         ppu.write_oam_address(0x40);
 
-        // Advance to pixel 260 (within sprite 0 fetch window 257-264).
-        // fetch_step = 260 - 257 = 3 → tile index byte, secondary_oam[1] = 0x42
-        // The latch should be updated to secondary_oam[1] = 0x42.
-        ppu.run_ppu_cycles(260);
+        // Advance to pixel 258 (within sprite 0 fetch window 257-264), the slot's second
+        // dot, which reads the tile index: secondary_oam[1] = 0x42.
+        ppu.run_ppu_cycles(258);
+        assert_eq!(ppu.read_oam_data(), 0x42, "dot 258 reads the tile index");
 
-        let value = ppu.read_oam_data();
+        // Dots 260-264 read the X-coordinate: secondary_oam[3] = 0x0A.
+        ppu.run_ppu_cycles(2);
+        assert_eq!(ppu.read_oam_data(), 0x0A, "dot 260 reads the X-coordinate");
+        ppu.run_ppu_cycles(4);
         assert_eq!(
-            value, 0x42,
-            "During sprite tile fetch (cycles 257-320), $2004 should return secondary OAM \
-             data (tile=0x42), got {:#04X}",
-            value
+            ppu.read_oam_data(),
+            0x0A,
+            "dot 264 still reads the X-coordinate"
         );
     }
 

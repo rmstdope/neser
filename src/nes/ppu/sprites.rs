@@ -351,18 +351,19 @@ impl Sprites {
                 return false;
             }
 
-            // Even cycle 1: Write Y or dummy write
+            // Even cycle 1: write Y to the next free slot, in range or not. An out-of-range Y
+            // stays there until the next sprite's Y overwrites it, so the first empty slot ends
+            // up holding sprite 63's Y (NESdev "PPU sprite evaluation"; nr-e4hz).
+            let oam_index = (self.sprite_eval_n as usize) * 4;
+            let sec_oam_index = (self.sprites_found as usize) * 4;
+            self.secondary_oam[sec_oam_index] = self.read_oam_raw(oam_index as u8);
+
             if !self.sprite_eval_in_range {
                 // Out of range - done with this sprite
                 self.sprite_eval_n += 1;
                 self.sprite_eval_cycle = 0;
                 return false;
             }
-
-            // In range - write Y to secondary OAM
-            let oam_index = (self.sprite_eval_n as usize) * 4;
-            let sec_oam_index = (self.sprites_found as usize) * 4;
-            self.secondary_oam[sec_oam_index] = self.read_oam_raw(oam_index as u8);
             self.sprite_eval_cycle = 2;
             return false;
         }
@@ -460,11 +461,12 @@ impl Sprites {
         let is_pattern_lo_cycle = fetch_step == 5;
         let is_pattern_hi_cycle = fetch_step == 7;
 
-        // Update the OAM read latch with the secondary OAM byte being read
-        // during this fetch step. Each 8-cycle slot reads: Y(0-1), tile(2-3), attr(4-5), X(6-7)
+        // Update the OAM read latch with the secondary OAM byte being read during this fetch
+        // step: Y, tile, attributes and X on the slot's first four dots, then X four more times
+        // (NESdev "PPU sprite evaluation", cycles 257-320; nr-e4hz).
         {
             let sec_oam_offset = sprite_index * 4;
-            let byte_index = (fetch_step / 2) as usize; // 0=Y, 1=tile, 2=attr, 3=X
+            let byte_index = fetch_step.min(3) as usize; // 0=Y, 1=tile, 2=attr, 3=X
             self.oam_read_latch = self.secondary_oam[sec_oam_offset + byte_index];
         }
 
@@ -1115,6 +1117,31 @@ mod tests {
         assert_eq!(sprites.sprites_found, 0);
     }
 
+    // NESdev "PPU sprite evaluation": an out-of-range sprite's Y byte is still copied into the
+    // next free secondary OAM slot, so with fewer than 8 sprites found "the first empty sprite
+    // slot ... will consist of sprite #63's Y-coordinate followed by 3 $FF bytes". A $2004
+    // read in that slot's fetch shows it; Big Nose Freaks Out branches on its bit 7 (nr-e4hz).
+    #[test]
+    fn test_first_empty_secondary_oam_slot_holds_sprite_63_y() {
+        let mut sprites = Sprites::new(crate::nes::console::RamInitMode::Zero);
+        sprites.oam_data = [0xF8; 256]; // every sprite off-screen
+        sprites.oam_data[0..4].copy_from_slice(&[10, 0x20, 0x01, 0x30]); // sprite 0 in range
+        sprites.oam_data[252] = 0x00; // sprite 63's Y, out of range of line 12
+
+        sprites.reset_evaluation();
+        for pixel in 1..=64 {
+            sprites.initialize_secondary_oam_byte(pixel);
+        }
+        for pixel in 65..=256 {
+            sprites.evaluate_sprites(pixel, 11, 8);
+        }
+
+        assert_eq!(sprites.sprites_found, 1);
+        assert_eq!(sprites.secondary_oam[0..4], [10, 0x20, 0x01, 0x30]);
+        assert_eq!(sprites.secondary_oam[4..8], [0x00, 0xFF, 0xFF, 0xFF]);
+        assert_eq!(sprites.secondary_oam[8..], [0xFF; 24]);
+    }
+
     #[test]
     fn test_sprite_pattern_fetch_with_y_offset() {
         let mut sprites = Sprites::new(crate::nes::console::RamInitMode::Zero);
@@ -1144,6 +1171,31 @@ mod tests {
         assert_eq!(sprites.next_sprite_pattern_shift_lo[0], 0xAA);
         assert_eq!(sprites.next_sprite_pattern_shift_hi[0], 0x55);
         assert_eq!(sprites.next_sprite_x_positions[0], 100);
+    }
+
+    // NESdev "PPU sprite evaluation", cycles 257-320: dots 1-4 of each 8-dot slot read the
+    // Y-coordinate, tile, attributes and X-coordinate from secondary OAM, and dots 5-8 read the
+    // X-coordinate four more times; a $2004 read during rendering returns that byte. Big Nose
+    // Freaks Out times its raster code with BIT $2004 at the slot's fourth dot, then BPL on
+    // bit 7, and lost two cycles when it read the tile number there (nr-e4hz).
+    #[test]
+    fn test_sprite_fetch_oam_read_latch_walks_y_tile_attr_then_holds_x() {
+        let mut sprites = Sprites::new(crate::nes::console::RamInitMode::Zero);
+        sprites.sprites_found = 3;
+        sprites.secondary_oam[8] = 0x40; // slot 2: Y
+        sprites.secondary_oam[9] = 0x82; // tile
+        sprites.secondary_oam[10] = 0x03; // attributes
+        sprites.secondary_oam[11] = 0x10; // X
+
+        let slot_2_first_dot = 257 + 2 * 8;
+        let latched: Vec<u8> = (0..8)
+            .map(|step| {
+                sprites.fetch_sprite_pattern(slot_2_first_dot + step, 0x40, 261, 8, 0, |_| 0);
+                sprites.oam_read_latch()
+            })
+            .collect();
+
+        assert_eq!(latched, [0x40, 0x82, 0x03, 0x10, 0x10, 0x10, 0x10, 0x10]);
     }
 
     #[test]

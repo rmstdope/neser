@@ -169,12 +169,19 @@ impl Background {
             (self.bg_attribute_shift_hi & 0xFF00) | (palette_hi_bits as u16);
     }
 
-    /// Shift all background rendering shift registers left by 1
+    /// Shift all background rendering shift registers left by 1.
+    ///
+    /// The pattern shifters shift in a constant, logically 0 for the low bitplane and 1 for the
+    /// high one; the attribute shifters are fed by 1-bit latches holding the last loaded tile's
+    /// palette, which is what bit 0 of each holds after a reload (NESdev "PPU rendering"). Only
+    /// more than 8 shifts between reloads show either (nr-e4hz).
     pub fn shift_registers(&mut self) {
         self.bg_pattern_shift_lo <<= 1;
-        self.bg_pattern_shift_hi <<= 1;
-        self.bg_attribute_shift_lo <<= 1;
-        self.bg_attribute_shift_hi <<= 1;
+        self.bg_pattern_shift_hi = (self.bg_pattern_shift_hi << 1) | 1;
+        self.bg_attribute_shift_lo =
+            (self.bg_attribute_shift_lo << 1) | (self.bg_attribute_shift_lo & 1);
+        self.bg_attribute_shift_hi =
+            (self.bg_attribute_shift_hi << 1) | (self.bg_attribute_shift_hi & 1);
     }
 
     /// Get the current background pixel value
@@ -322,6 +329,22 @@ mod tests {
         bg.bg_pattern_shift_lo = 0x8000;
         bg.shift_registers();
         assert_eq!(bg.bg_pattern_shift_lo, 0);
+    }
+
+    // NESdev "PPU rendering": the pattern shifters shift in a constant, logically 1 for the high
+    // bitplane and 0 for the low one, and the attribute shifters are fed by 1-bit latches holding
+    // the last loaded tile's palette. More than 8 shifts without a reload (rendering toggled
+    // mid-frame) render pattern 2 in that palette (nr-e4hz).
+    #[test]
+    fn test_shifting_past_the_loaded_data_renders_pattern_2_in_the_latched_palette() {
+        let mut bg = Background::new();
+        bg.fetch_attribute(0, |_| 0x01); // palette 1
+        bg.load_shift_registers(); // pattern latches 0: a blank tile
+        for _ in 0..16 {
+            bg.shift_registers();
+        }
+        assert_eq!(bg.get_pixel(0), 4 + 2);
+        assert_eq!(bg.get_pixel(7), 4 + 2);
     }
 
     #[test]

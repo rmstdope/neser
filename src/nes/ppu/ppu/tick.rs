@@ -729,6 +729,12 @@ fn tick_pixel_output(ppu: &mut Ppu) {
             ppu.rendering
                 .screen_buffer_mut()
                 .set_pixel(screen_x, screen_y, final_r, final_g, final_b);
+
+            // The background shifters keep shifting on visible dots with rendering off; only
+            // the fetches and reloads stop. Rendering turned back on mid-line then draws the
+            // shifted-in constants until the next reload (NESdev "PPU rendering" leaves this
+            // open; Mesen2 NesPpu.cpp ProcessScanlineImpl shifts on every visible dot; nr-e4hz).
+            ppu.background.shift_registers();
         }
     }
 }
