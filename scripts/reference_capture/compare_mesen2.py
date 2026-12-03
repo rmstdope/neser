@@ -88,6 +88,8 @@ NESER_FLAGS = {"nes": ["--nes-palette", "mesen"], "snes": []}
 SYSTEMS = {".nes": "nes", ".sfc": "snes", ".smc": "snes"}
 # Mesen2 keeps per-game files under its home, named after the ROM file.
 MESEN2_GAME_DIRS = ("Saves", "RecentGames", "SaveStates")
+# What the NESER binary is built from; a commit touching none of these leaves it current (nr-wy0g).
+BUILD_INPUTS = ("src", "Cargo.toml", "Cargo.lock", "build.rs")
 
 
 class CaptureFailed(Exception):
@@ -260,11 +262,15 @@ def capture_neser(rom: Path, frame: int, out: Path, neser: Path, flags: list[str
     return run.stdout + run.stderr
 
 
-def head_commit_time(repo: Path = REPO) -> int | None:
-    """HEAD's commit time (epoch seconds), or None when git cannot say."""
+def build_input_commit_time(repo: Path = REPO) -> int | None:
+    """The commit time (epoch seconds) of the last commit in HEAD's history that touched
+    ``BUILD_INPUTS``, or None when there is none or git cannot say."""
     try:
         run = subprocess.run(
-            ["git", "-C", str(repo), "log", "-1", "--format=%ct", "HEAD"], capture_output=True, text=True, timeout=30
+            ["git", "-C", str(repo), "log", "-1", "--format=%ct", "HEAD", "--", *BUILD_INPUTS],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
         return int(run.stdout.strip()) if run.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -272,24 +278,26 @@ def head_commit_time(repo: Path = REPO) -> int | None:
 
 
 def stale_binary_warning(binary: Path) -> str | None:
-    """A warning naming both times when the NESER binary is older than HEAD's commit (nr-b67o).
+    """A warning naming both times when the NESER binary is older than the last commit that
+    changed what it is built from (nr-b67o, nr-wy0g).
 
     The command never builds, so a binary from before a fix shows the bug the fix removed.
     """
-    head = head_commit_time()
+    changed = build_input_commit_time()
     binary = Path(shutil.which(str(binary)) or binary)  # a bare name is run from PATH
     try:
         built = int(binary.stat().st_mtime)
     except OSError:
         return None  # a missing binary is reported as a capture failure
-    if head is None or built >= head:
+    if changed is None or built >= changed:
         return None
 
     def utc(epoch: int) -> str:
         return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(epoch))
 
     return (
-        f"WARNING: NESER binary {binary} was built {utc(built)}, before HEAD's commit time {utc(head)}; "
+        f"WARNING: NESER binary {binary} was built {utc(built)}, before the last commit to change "
+        f"{', '.join(BUILD_INPUTS)}, made {utc(changed)}; "
         "rebuild it (cargo build --release) or the comparison may show code that has since changed. "
         "If cargo rebuilds nothing, the binary is current: no later commit changed what it is built from."
     )
