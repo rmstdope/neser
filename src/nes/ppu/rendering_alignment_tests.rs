@@ -395,12 +395,15 @@ mod tests {
         let screen_buffer = ppu.screen_buffer();
         let green = Nes::lookup_system_palette(0x2A);
         let black = Nes::lookup_system_palette(0x0F);
-        let row: Vec<_> = (96..=160).map(|x| screen_buffer.get_pixel(x, 4)).collect();
-        let first_drawn = 96 + row.iter().rposition(|&c| c == black).unwrap() + 1;
         assert_eq!(
-            screen_buffer.get_pixel(first_drawn as u32, 4),
+            screen_buffer.get_pixel(139, 4),
+            black,
+            "x=139: rendering still off"
+        );
+        assert_eq!(
+            screen_buffer.get_pixel(140, 4),
             green,
-            "first pixel drawn after rendering came back, at x={first_drawn}"
+            "x=140: first pixel drawn after rendering came back"
         );
     }
 

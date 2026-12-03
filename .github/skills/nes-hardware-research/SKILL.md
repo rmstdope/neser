@@ -39,6 +39,7 @@ Every hardware research skill in this repository uses the same three tiers. The 
 
 4. If specification coverage is missing or incomplete, inspect Mesen2 carefully.
    - Check for a clone alongside the current repo first (`../Mesen2`); otherwise fetch from GitHub.
+   - Read the code the capture binary runs, Mesen2 2.1.1: upstream `SourMesen/Mesen2`, or in a MesenCE checkout `git -C ~/repos/MesenCE show ad548465:Core/NES/NesPpu.cpp`. MesenCE's head has a PPU rewritten after 2.1.1 that disagrees with the captures (nr-hzgo, nr-e4hz).
    - Focus on `Core/NES/`; entry points are listed in `references/source-priority.md`.
    - Use Mesen2 only after checking NESdev and its mirror.
    - Treat Mesen2 as implementation evidence, not as equal authority with a written hardware specification.
