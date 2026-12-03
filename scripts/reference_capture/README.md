@@ -130,11 +130,12 @@ still replaces it. The command waits for its run up to `T` + 60 s, and for any o
 exit 0 with no output. `MESEN2_BIN`, `NESER_BIN` and `MESEN2_HOME` (or `--mesen2-bin`,
 `--neser-bin`, `--mesen2-home`) point it elsewhere.
 
-The command never builds NESER. A binary whose file is older than HEAD's commit time gets a
-`WARNING:` line naming both times before any frame is compared (nr-b67o); the exit status is
-unchanged, and uncommitted edits are not checked. After commits that change nothing NESER is
-built from, cargo does not relink and the warning stays; it can then be ignored. No warning is
-not proof that the binary was built from this tree.
+The command never builds NESER. A binary whose file is older than the last commit that
+touched `src/`, `Cargo.toml`, `Cargo.lock` or `build.rs` gets a `WARNING:` line naming both
+times before any frame is compared (nr-b67o, nr-wy0g); the exit status is unchanged, and
+uncommitted edits are not checked. If `cargo build --release` then rebuilds nothing, the binary
+is current and the warning can be ignored. No warning is not proof that the binary was built
+from this tree: other files, such as `assets/` or `.cargo/config.toml`, are not checked.
 
 Frame numbering: the script counts `startFrame` events from power-on and, at the N-th,
 reads the pixels with `emu.getScreenBuffer()`, so `CAPTURE_FRAMES=N` is the N-th emulated

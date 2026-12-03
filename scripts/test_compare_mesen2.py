@@ -12,6 +12,7 @@ import contextlib
 import io
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -23,6 +24,7 @@ from scripts.reference_capture.compare_mesen2 import (
     COMMON_MESEN2_FLAGS,
     NES_MESEN2_FLAGS,
     SNES_MESEN2_FLAGS,
+    build_input_commit_time,
     fresh_copy,
     main,
     merge_flags,
@@ -281,8 +283,67 @@ FAKE_NESER = textwrap.dedent(
 )
 
 
+class TestBuildInputCommitTime(unittest.TestCase):
+    """Only a commit touching a build input can leave the binary behind (nr-wy0g)."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        # A git hook exports GIT_DIR and friends, which would point these commands elsewhere.
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        patcher = mock.patch.dict(os.environ, clean, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.git("init", "--quiet")
+
+    def git(self, *args: str, date: int | None = None) -> None:
+        env = dict(os.environ)
+        if date is not None:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"{date} +0000"
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        cmd = ["git", "-C", str(self.repo), *identity, "-c", f"core.hooksPath={os.devnull}", *args]
+        subprocess.run(cmd, check=True, capture_output=True, env=env)
+
+    def commit(self, name: str, date: int) -> None:
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(date))
+        self.git("add", name)
+        self.git("commit", "--quiet", "-m", name, date=date)
+
+    def test_a_later_commit_that_touches_no_build_input_is_ignored(self) -> None:
+        self.commit("src/main.rs", 1_000_000_000)
+        self.commit("docs/notes.md", 1_100_000_000)
+        self.commit("scripts/tool.py", 1_200_000_000)
+        self.assertEqual(build_input_commit_time(self.repo), 1_000_000_000)
+
+    def test_a_merge_that_brings_in_a_build_input_counts_from_the_merge(self) -> None:
+        # A binary built after the branch commit but before the merge does not have it.
+        self.commit("docs/notes.md", 1_000_000_000)
+        self.git("checkout", "--quiet", "-b", "side")
+        self.commit("src/lib.rs", 1_100_000_000)
+        self.git("checkout", "--quiet", "-")
+        self.git("merge", "--quiet", "--no-ff", "-m", "merge side", "side", date=1_200_000_000)
+        self.assertEqual(build_input_commit_time(self.repo), 1_200_000_000)
+
+    def test_each_build_input_counts(self) -> None:
+        for step, name in enumerate(("src/lib.rs", "Cargo.toml", "Cargo.lock", "build.rs")):
+            with self.subTest(name=name):
+                date = 1_000_000_000 + step
+                self.commit(name, date)
+                self.assertEqual(build_input_commit_time(self.repo), date)
+
+    def test_no_build_input_commit_is_unknown(self) -> None:
+        self.commit("docs/notes.md", 1_000_000_000)
+        self.assertIsNone(build_input_commit_time(self.repo))
+
+    def test_not_a_repository_is_unknown(self) -> None:
+        self.assertIsNone(build_input_commit_time(self.repo / "absent"))
+
+
 class TestStaleBinaryWarning(unittest.TestCase):
-    """A NESER binary older than HEAD is warned about, naming both times (nr-b67o)."""
+    """A NESER binary older than the last build-input commit is warned about, naming both times (nr-b67o)."""
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -290,21 +351,21 @@ class TestStaleBinaryWarning(unittest.TestCase):
         self.binary = Path(self.tmp.name) / "neser"
         self.binary.write_text("")
 
-    def test_binary_older_than_head_names_both_times(self) -> None:
+    def test_binary_older_than_the_commit_names_both_times(self) -> None:
         os.utime(self.binary, (1_000_000_000, 1_000_000_000))
-        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000):
+        with mock.patch("scripts.reference_capture.compare_mesen2.build_input_commit_time", return_value=1_700_000_000):
             warning = stale_binary_warning(self.binary)
         self.assertIsNotNone(warning)
         self.assertIn("2001-09-09 01:46:40", warning or "")
         self.assertIn("2023-11-14 22:13:20", warning or "")
 
-    def test_binary_newer_than_head_is_silent(self) -> None:
-        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_000_000_000):
+    def test_binary_newer_than_the_commit_is_silent(self) -> None:
+        with mock.patch("scripts.reference_capture.compare_mesen2.build_input_commit_time", return_value=1_000_000_000):
             self.assertIsNone(stale_binary_warning(self.binary))
 
     def test_warning_says_when_it_can_be_ignored(self) -> None:
         os.utime(self.binary, (1_000_000_000, 1_000_000_000))
-        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000):
+        with mock.patch("scripts.reference_capture.compare_mesen2.build_input_commit_time", return_value=1_700_000_000):
             warning = stale_binary_warning(self.binary)
         self.assertIn("If cargo rebuilds nothing", warning or "")
 
@@ -313,14 +374,14 @@ class TestStaleBinaryWarning(unittest.TestCase):
         os.utime(self.binary, (1_000_000_000, 1_000_000_000))
         with (
             mock.patch.dict(os.environ, {"PATH": self.tmp.name}),
-            mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000),
+            mock.patch("scripts.reference_capture.compare_mesen2.build_input_commit_time", return_value=1_700_000_000),
         ):
             self.assertIn(str(self.binary), stale_binary_warning(Path("neser")) or "")
 
-    def test_unknown_head_or_missing_binary_is_silent(self) -> None:
-        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=None):
+    def test_unknown_commit_time_or_missing_binary_is_silent(self) -> None:
+        with mock.patch("scripts.reference_capture.compare_mesen2.build_input_commit_time", return_value=None):
             self.assertIsNone(stale_binary_warning(self.binary))
-        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=2_000_000_000):
+        with mock.patch("scripts.reference_capture.compare_mesen2.build_input_commit_time", return_value=2_000_000_000):
             self.assertIsNone(stale_binary_warning(self.binary.with_name("absent")))
 
 
@@ -437,14 +498,14 @@ class TestCompareMesen2EndToEnd(unittest.TestCase):
 
     def test_stale_binary_is_warned_about_before_any_frame_is_compared(self) -> None:
         os.utime(self.neser, (1_000_000_000, 1_000_000_000))
-        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_700_000_000):
+        with mock.patch("scripts.reference_capture.compare_mesen2.build_input_commit_time", return_value=1_700_000_000):
             code, out = self.run_main()
         self.assertEqual(code, 0, out)
         self.assertIn("WARNING: NESER binary", out)
         self.assertLess(out.index("WARNING"), out.index("frame 60:"))
 
     def test_fresh_binary_prints_no_warning(self) -> None:
-        with mock.patch("scripts.reference_capture.compare_mesen2.head_commit_time", return_value=1_000_000_000):
+        with mock.patch("scripts.reference_capture.compare_mesen2.build_input_commit_time", return_value=1_000_000_000):
             _, out = self.run_main()
         self.assertNotIn("WARNING", out)
 
