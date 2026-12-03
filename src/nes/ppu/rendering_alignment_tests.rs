@@ -366,6 +366,44 @@ mod tests {
         }
     }
 
+    /// The background shifters keep shifting on visible dots while rendering is off, shifting
+    /// in pattern 2 (NESdev "PPU rendering": a constant 1 into the high bitplane, 0 into the low).
+    /// After 40 dots off mid-line, the pixels drawn when rendering comes back before the next
+    /// reload are pattern 2 (green), not the solid tile left in the shifters (blue). Big Nose
+    /// Freaks Out turns rendering back on mid-line 238 after a forced blank (nr-e4hz).
+    #[test]
+    fn test_background_shifters_drain_while_rendering_is_off_mid_line() {
+        let mut ppu = ppu_with_solid_top_row(&[]);
+        ppu.write_address(0x3F, false);
+        ppu.write_address(0x02, false);
+        ppu.write_data(0x2A); // palette 0, colour 2: green
+        ppu.write_address(0x20, false); // t and v back to the top-left of the nametable
+        ppu.write_address(0x00, false);
+        ppu.write_mask(0b0000_1010); // background on, shown in the left 8 pixels
+        let run_to = |ppu: &mut Ppu, scanline: u16, dot: u16| {
+            while ppu.scanline() != scanline || ppu.pixel() != dot {
+                ppu.run_ppu_cycles(1);
+            }
+        };
+        run_to(&mut ppu, 261, 0); // a whole frame first, so line 0 is prefetched
+        run_to(&mut ppu, 4, 100);
+        ppu.write_mask(0b0000_0000);
+        run_to(&mut ppu, 4, 140);
+        ppu.write_mask(0b0000_1010);
+        run_to(&mut ppu, 5, 0);
+
+        let screen_buffer = ppu.screen_buffer();
+        let green = Nes::lookup_system_palette(0x2A);
+        let black = Nes::lookup_system_palette(0x0F);
+        let row: Vec<_> = (96..=160).map(|x| screen_buffer.get_pixel(x, 4)).collect();
+        let first_drawn = 96 + row.iter().rposition(|&c| c == black).unwrap() + 1;
+        assert_eq!(
+            screen_buffer.get_pixel(first_drawn as u32, 4),
+            green,
+            "first pixel drawn after rendering came back, at x={first_drawn}"
+        );
+    }
+
     /// A hidden background pixel is transparent, so a sprite with background priority in
     /// x=0-7 is drawn over the backdrop instead of being covered by the background.
     #[test]
