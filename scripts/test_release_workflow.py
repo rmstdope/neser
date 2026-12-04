@@ -9,7 +9,12 @@ LEVELS = {"none": 0, "read": 1, "write": 2}
 
 
 def _permission_blocks(workflow: str, job_indent: int) -> dict[str, dict[str, str]]:
-    """Each job's `permissions:` block, read from the indentation of the YAML text."""
+    """Each job's `permissions:` block, read from the indentation of the YAML text.
+
+    Only the block mapping form (`permissions:` then one `scope: level` per line) is read; any
+    other form (workflow level, `read-all`, `write-all`, `{}`, flow style) is refused rather than
+    silently skipped, so the check cannot pass while missing a grant.
+    """
 
     blocks: dict[str, dict[str, str]] = {}
     job = None
@@ -18,6 +23,8 @@ def _permission_blocks(workflow: str, job_indent: int) -> dict[str, dict[str, st
     perm_indent = " " * (job_indent + 2) + "permissions:"
     for index, line in enumerate(lines):
         match = job_re.match(line)
+        if re.match(r"^\s*permissions:", line) and line.rstrip() != perm_indent:
+            raise ValueError(f"unsupported permissions form: {line.strip()!r}")
         if match:
             job = match.group(1)
         elif job is not None and line.rstrip() == perm_indent:
