@@ -70,7 +70,6 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "- os: macos-15-intel\n            target: x86_64-apple-darwin",
             workflow,
         )
-        self.assertNotIn("os: macos-13", workflow)
 
     def test_release_workflow_uses_supported_apple_silicon_macos_runner(self) -> None:
         """The aarch64 macOS archive must use a runner label GitHub still offers (nr-x4a7).
@@ -87,12 +86,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "- os: macos-latest\n            target: aarch64-apple-darwin",
             workflow,
         )
-        for retired in ("macos-12", "macos-13", "macos-14"):
-            for path in sorted(WORKFLOWS.glob("*.yml")):
-                self.assertNotIn(
-                    f"os: {retired}\n",
-                    path.read_text(encoding="utf-8"),
-                    f"{path.name} asks for the retired runner {retired}",
+        retired = re.compile(r"\bmacos-1[234]\b")
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.lstrip().startswith("#"):
+                    continue
+                self.assertIsNone(
+                    retired.search(line),
+                    f"{path.name} asks for a retired macOS runner: {line.strip()}",
                 )
 
     def test_release_ci_job_grants_every_permission_the_called_ci_workflow_asks_for(
