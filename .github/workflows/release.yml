@@ -38,7 +38,9 @@ jobs:
             archive_format: tar.gz
             verify_flags: --require-unix-executable
             smoke_binary: ./neser
-          - os: macos-14
+          # Apple silicon. A pinned label retires under the release: macos-14 cancelled v2.0.0's
+          # aarch64 build and skipped the publish (nr-x4a7); scripts/test_release_workflow.py checks it.
+          - os: macos-latest
             target: aarch64-apple-darwin
             binary: neser
             archive_format: tar.gz
