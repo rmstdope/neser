@@ -1,7 +1,41 @@
 """Regression tests for release workflow packaging steps."""
 
+import re
 import unittest
 from pathlib import Path
+
+WORKFLOWS = Path(__file__).parents[1] / ".github/workflows"
+LEVELS = {"none": 0, "read": 1, "write": 2}
+
+
+def _permission_blocks(workflow: str, job_indent: int) -> dict[str, dict[str, str]]:
+    """Each job's `permissions:` block, read from the indentation of the YAML text.
+
+    Only the block mapping form (`permissions:` then one `scope: level` per line) is read; any
+    other form (workflow level, `read-all`, `write-all`, `{}`, flow style) is refused rather than
+    silently skipped, so the check cannot pass while missing a grant.
+    """
+
+    blocks: dict[str, dict[str, str]] = {}
+    job = None
+    lines = workflow.splitlines()
+    job_re = re.compile(rf"^ {{{job_indent}}}([A-Za-z0-9_-]+):\s*$")
+    perm_indent = " " * (job_indent + 2) + "permissions:"
+    for index, line in enumerate(lines):
+        match = job_re.match(line)
+        if re.match(r"^\s*permissions:", line) and line.rstrip() != perm_indent:
+            raise ValueError(f"unsupported permissions form: {line.strip()!r}")
+        if match:
+            job = match.group(1)
+        elif job is not None and line.rstrip() == perm_indent:
+            scopes: dict[str, str] = {}
+            for entry in lines[index + 1 :]:
+                scope = re.match(rf"^ {{{job_indent + 4}}}([a-z-]+):\s*([a-z]+)\s*$", entry)
+                if not scope:
+                    break
+                scopes[scope.group(1)] = scope.group(2)
+            blocks[job] = scopes
+    return blocks
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
@@ -37,6 +71,33 @@ class ReleaseWorkflowTests(unittest.TestCase):
             workflow,
         )
         self.assertNotIn("os: macos-13", workflow)
+
+    def test_release_ci_job_grants_every_permission_the_called_ci_workflow_asks_for(
+        self,
+    ) -> None:
+        """A called workflow's jobs cannot ask for more than the caller grants (nr-9dm1).
+
+        The repository's default token is read-only, so without a grant on release.yml's `ci`
+        job GitHub refuses the whole tag-push run at startup, even for jobs whose `if:` would
+        skip them, and nothing is released.
+        """
+
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        asked: dict[str, str] = {}
+        for scopes in _permission_blocks(ci, job_indent=2).values():
+            for scope, level in scopes.items():
+                if LEVELS[level] > LEVELS[asked.get(scope, "none")]:
+                    asked[scope] = level
+        self.assertIn("packages", asked, "the parser no longer sees ci.yml's grants")
+
+        granted = _permission_blocks(release, job_indent=2).get("ci", {})
+        for scope, level in sorted(asked.items()):
+            self.assertGreaterEqual(
+                LEVELS[granted.get(scope, "none")],
+                LEVELS[level],
+                f"release.yml's ci job must grant {scope}: {level}",
+            )
 
 
 if __name__ == "__main__":
