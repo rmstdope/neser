@@ -72,6 +72,29 @@ class ReleaseWorkflowTests(unittest.TestCase):
         )
         self.assertNotIn("os: macos-13", workflow)
 
+    def test_release_workflow_uses_supported_apple_silicon_macos_runner(self) -> None:
+        """The aarch64 macOS archive must use a runner label GitHub still offers (nr-x4a7).
+
+        v2.0.0's run cancelled the aarch64 build within a second ("The configuration
+        'macos-14-arm64-us-default' is not supported"), which skipped the GitHub Release and the
+        crates.io publish. `macos-latest` is Apple silicon and, like the matrix's ubuntu-latest and
+        windows-latest, follows GitHub's supported image instead of retiring under the release.
+        """
+
+        workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+
+        self.assertIn(
+            "- os: macos-latest\n            target: aarch64-apple-darwin",
+            workflow,
+        )
+        for retired in ("macos-12", "macos-13", "macos-14"):
+            for path in sorted(WORKFLOWS.glob("*.yml")):
+                self.assertNotIn(
+                    f"os: {retired}\n",
+                    path.read_text(encoding="utf-8"),
+                    f"{path.name} asks for the retired runner {retired}",
+                )
+
     def test_release_ci_job_grants_every_permission_the_called_ci_workflow_asks_for(
         self,
     ) -> None:
