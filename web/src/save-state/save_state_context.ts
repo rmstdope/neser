@@ -8,7 +8,8 @@ export async function createSaveStateContext({
     createSaveStateController,
     saveStateFn,
     loadStateFn,
-    setStatus
+    setStatus,
+    announce
 }: {
     runtime: SaveStateRuntime | null;
     romMetadata: { name: string; size: number; bytes: Uint8Array } | null;
@@ -20,11 +21,13 @@ export async function createSaveStateContext({
         key: string;
         saveStateFn: (db: IDBDatabase, key: string, bytes: Uint8Array) => Promise<void>;
         loadStateFn: (db: IDBDatabase, key: string) => Promise<Uint8Array | null>;
-        setStatus: (message: string, isError: boolean) => void;
+        setStatus: (error: string) => void;
+        announce: (message: string) => void;
     }) => { save(): Promise<boolean>; load(): Promise<boolean> };
     saveStateFn: (db: IDBDatabase, key: string, bytes: Uint8Array) => Promise<void>;
     loadStateFn: (db: IDBDatabase, key: string) => Promise<Uint8Array | null>;
-    setStatus: (message: string, isError: boolean) => void;
+    setStatus: (error: string) => void;
+    announce: (message: string) => void;
 }) {
     if (!runtime || !romMetadata) {
         return null;
@@ -39,6 +42,7 @@ export async function createSaveStateContext({
         key,
         saveStateFn,
         loadStateFn,
-        setStatus
+        setStatus,
+        announce
     });
 }

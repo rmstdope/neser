@@ -1732,29 +1732,30 @@ const SNES_LEGACY_BUTTON = {
     R: 11
 } as const;
 
+/** Takes the last error off the status line and out of the library. */
+function clearStatus() {
+    // A browser that cannot draw stays said: nothing the player picks changes it.
+    if (browserCannotDraw) return;
+    statusEl!.textContent = "";
+    statusEl!.dataset.state = "";
+    const libraryError = document.getElementById("library-error");
+    if (libraryError) libraryError.hidden = true;
+}
+
 /**
  * Says what went wrong where the player is: by the file in the library, on the stopped picture,
- * or as a brief message over a running game. A message that is not an error clears the library's.
+ * or as a brief message over a running game.
  */
-function setStatus(msg: string, isError = false) {
-    const libraryError = document.getElementById("library-error");
-    if (!isError) {
-        // A browser that cannot draw stays said: nothing the player picks changes it.
-        if (browserCannotDraw) return;
-        statusEl!.textContent = "";
-        statusEl!.dataset.state = "";
-        if (libraryError) libraryError.hidden = true;
-        return;
-    }
-    if (msg === BROWSER_CANNOT_DRAW) browserCannotDraw = true;
+function setStatus(error: string) {
+    if (error === BROWSER_CANNOT_DRAW) browserCannotDraw = true;
     const view = appMain.dataset.view === "game" ? "game" : "library";
-    const place = errorPlace(view, msg);
+    const place = errorPlace(view, error);
     if (place === "game") {
-        showGameStopped(msg);
+        showGameStopped(error);
     } else if (place === "library") {
-        showLibraryAlert(document, libraryAlert(msg, lastPickedName ?? romMetadata?.name ?? null));
+        showLibraryAlert(document, libraryAlert(error, lastPickedName ?? romMetadata?.name ?? null));
     } else {
-        toastOverlay.show(msg);
+        toastOverlay.show(error);
     }
 }
 
@@ -1791,7 +1792,7 @@ async function applyRomBytes(bytes: Uint8Array, name: string, received: GamePack
         size: romBytes.length,
         bytes: romBytes
     };
-    setStatus(`Loaded ROM: ${name} (${romBytes.length} bytes)`);
+    clearStatus();
     await refreshSaveStateController();
     updateEmulationButtons();
 }
@@ -1816,10 +1817,11 @@ async function refreshSaveStateController() {
             createSaveStateController,
             saveStateFn: saveState,
             loadStateFn: loadState,
-            setStatus: (msg, isError = false) => {
-                setStatus(msg, isError);
-                // An error already says itself where the player is; other news is a brief note.
-                if (!isError) toastOverlay.show(msg);
+            setStatus,
+            // News that is not an error is a brief note, and takes the last error with it.
+            announce: (message) => {
+                clearStatus();
+                toastOverlay.show(message);
             }
         });
         if (saveStateController) {
@@ -1838,7 +1840,7 @@ async function refreshSaveStateController() {
         console.error("Failed to initialize save state", error);
         saveStateController = null;
         saveSlot = "empty";
-        setStatus("Failed to initialize save state", true);
+        setStatus("Failed to initialize save state");
     }
     updateSaveStateButtons();
     void refreshLoadPreview();
@@ -1873,7 +1875,7 @@ async function loadRecentGame(game: RecentGame) {
     requestPointerLockFromUserGesture();
     const bytes = await recentGames.bytesOf(game.name).catch(() => null);
     if (!bytes) {
-        setStatus("Failed to load ROM: this game is no longer kept in this browser", true);
+        setStatus("Failed to load ROM: this game is no longer kept in this browser");
         void refreshRecentGames();
         return;
     }
@@ -1918,7 +1920,7 @@ async function loadBundledRom(url: string, name: string) {
         });
     } catch (error) {
         console.error("Failed to load bundled ROM", error);
-        setStatus("Failed to load bundled ROM", true);
+        setStatus("Failed to load bundled ROM");
     }
 }
 
@@ -2028,7 +2030,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
     }
     startBtn!.disabled = true;
     if (!romBytes) {
-        setStatus("Please choose a ROM first", true);
+        setStatus("Please choose a ROM first");
         updateEmulationButtons();
         return true;
     }
@@ -2037,7 +2039,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
     try {
         await ensureRomExtensionTable();
     } catch (err: unknown) {
-        setStatus(`Failed to load ROM: ${err}`, true);
+        setStatus(`Failed to load ROM: ${err}`);
         updateEmulationButtons();
         return true;
     }
@@ -2046,12 +2048,12 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
     // Reject unsupported file types before any emulator work.
     if (!consoleKind) {
         const ext = webRomExtensionForName(romName);
-        setStatus(unsupportedFileMessage(ext, supportedRomExtensions()), true);
+        setStatus(unsupportedFileMessage(ext, supportedRomExtensions()));
         updateEmulationButtons();
         return true;
     }
 
-    setStatus("Initializing emulator...");
+    clearStatus();
     try {
         if (!emulator) {
             await ensureWasmInitialized();
@@ -2137,7 +2139,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
     } catch (err: unknown) {
         drainNesToasts(emulator?.inst ?? null, toastOverlay);
         const noWebGl = err instanceof Error && err.message.includes("WebGL");
-        setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`, true);
+        setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
         updateEmulationButtons();
         // Only reset emulator if wasm/webgl initialization failed
         // Don't reset on simple ROM load errors so we can retry
@@ -2231,7 +2233,7 @@ function pauseResume() {
     if (!paused) {
         resumeFrameLoop();
     } else {
-        setStatus("Paused");
+        clearStatus();
     }
     updateAutorunControls();
     updateEmulationButtons();
@@ -3389,7 +3391,7 @@ function stop() {
     document.body.style.cursor = "default";
     windowFocused = true;
     pointerReleasedByEscape = false;
-    setStatus("Stopped. You can restart or load a new ROM");
+    clearStatus();
     updateAutorunControls();
     updateEmulationButtons();
     updateSaveStateButtons();
@@ -3721,7 +3723,7 @@ function step(timestamp: number) {
         if (!rendered) {
             running = false;
             paused = false;
-            setStatus("Rendering error occurred. Please restart.", true);
+            setStatus("Rendering error occurred. Please restart.");
             return;
         }
 
@@ -3766,7 +3768,7 @@ function step(timestamp: number) {
         paused = false;
         updateEmulationButtons();
         romInput.disabled = false;
-        setStatus(`Emulation error: ${err}`, true);
+        setStatus(`Emulation error: ${err}`);
         if (console && typeof console.error === "function") {
             console.error("Emulation error during render_frame", err);
         }
@@ -4386,7 +4388,7 @@ function playViewChanged(view: PlayView) {
             resumeFrameLoop();
         } else if (view.phase !== "playing" && view.phase !== "starting" && !paused) {
             paused = true;
-            setStatus("Paused");
+            clearStatus();
         }
     }
     playTogether.refresh();
@@ -5338,14 +5340,14 @@ async function toggleScreenFullscreen() {
             await fullscreenRoot().requestFullscreen();
         } catch (err) {
             console.error("Failed to enter fullscreen:", err);
-            setStatus("Failed to enter fullscreen mode", true);
+            setStatus("Failed to enter fullscreen mode");
         }
     } else {
         try {
             await document.exitFullscreen();
         } catch (err) {
             console.error("Failed to exit fullscreen:", err);
-            setStatus("Failed to exit fullscreen mode", true);
+            setStatus("Failed to exit fullscreen mode");
         }
     }
 }
@@ -5358,13 +5360,13 @@ async function resetAction() {
     if (playEndedForJoiner()) return;
     cancelActiveRecording();
     if (emulator.kind === "gba") {
-        await restartGbaSession("Soft reset");
+        await restartGbaSession();
         return;
     }
     emulator.inst.reset(true);
     refreshAfterGbConsoleChange();
     showSnesDebuggerAfterReset();
-    setStatus("Soft reset", false);
+    clearStatus();
 }
 
 async function hardResetAction() {
@@ -5375,13 +5377,13 @@ async function hardResetAction() {
     if (playEndedForJoiner()) return;
     cancelActiveRecording();
     if (emulator.kind === "gba") {
-        await restartGbaSession("Hard reset");
+        await restartGbaSession();
         return;
     }
     emulator.inst.reset(false);
     refreshAfterGbConsoleChange();
     showSnesDebuggerAfterReset();
-    setStatus("Hard reset", false);
+    clearStatus();
 }
 
 /**
@@ -5395,7 +5397,7 @@ function showSnesDebuggerAfterReset() {
     updateDebuggerPanel();
 }
 
-async function restartGbaSession(status: string) {
+async function restartGbaSession() {
     if (!romBytes || !romMetadata) return;
     const shouldScheduleFrameLoop = !running || paused;
     try {
@@ -5421,7 +5423,7 @@ async function restartGbaSession(status: string) {
         frameLimiter.reset();
         if (isTouchDevice()) document.body.classList.add("touch-running");
         if (isHandheldDevice()) updateHandheldCanvasSize();
-        setStatus(status, false);
+        clearStatus();
         updateMouseCursorState();
         updateAutorunControls();
         updateEmulationButtons();
@@ -5433,7 +5435,7 @@ async function restartGbaSession(status: string) {
         drainNesToasts(emulator?.inst ?? null, toastOverlay);
         running = false;
         paused = false;
-        setStatus(`Failed to reset GBA: ${err}`, true);
+        setStatus(`Failed to reset GBA: ${err}`);
         updateEmulationButtons();
     }
 }
@@ -5590,7 +5592,7 @@ updateSaveStateButtons();
 renderNewsWave(document.getElementById("library-news") as HTMLElement, SCROLLER_TEXT);
 // WebGL starts with the page, so a browser without it says so before any game is picked.
 if (!webglInitialized && !initWebGL()) {
-    setStatus(BROWSER_CANNOT_DRAW, true);
+    setStatus(BROWSER_CANNOT_DRAW);
 }
 
 screenMinusBtn.addEventListener("click", () => {

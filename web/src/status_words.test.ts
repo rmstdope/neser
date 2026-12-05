@@ -1,15 +1,23 @@
 import { expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const app = readFileSync(join(__dirname, "app.ts"), "utf8");
+const sources = readdirSync(__dirname, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+    .map((file) => readFileSync(join(__dirname, file), "utf8"))
+    .join("\n");
 
-// nr-nbhp: the debugger's hold is read from the controls (top bar Resume/Pause, the debugger's
-// Continue/Pause), never from a message line under the game. setStatus drops every non-error
-// message, so calls that write these words only pretend to say them.
-it("the app writes neither 'Debugger paused' nor 'Running...' to the status line", () => {
-    expect(app).not.toMatch(/setStatus\(\s*["'`]Debugger paused["'`]/);
-    expect(app).not.toMatch(/setStatus\(\s*["'`]Running\.\.\.["'`]/);
+// nr-39zx: the status line shows errors only. Words handed to the call that clears it would read
+// as shown text, and agreements and browser tests get written against a line that stays blank.
+it("no call that clears the status line carries text", () => {
+    const calls = [...sources.matchAll(/\bclearStatus\(([^)]*)\)/g)];
+
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.map((call) => call[1]).filter((argument) => argument !== "")).toEqual([]);
+});
+
+it("setStatus takes an error and nothing that could make it anything else", () => {
+    expect(sources).toMatch(/function setStatus\(error: string\)/);
 });

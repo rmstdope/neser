@@ -15,8 +15,11 @@ it("save handler stores bytes and sets status", async () => {
             calls.push({ db, key, bytes: Array.from(bytes) });
         },
         loadStateFn: async () => null,
-        setStatus: (message: string, isError = false) => {
-            calls.push({ status: message, isError });
+        setStatus: (error: string) => {
+            calls.push({ error });
+        },
+        announce: (message: string) => {
+            calls.push({ announced: message });
         }
     } as any);
 
@@ -28,7 +31,7 @@ it("save handler stores bytes and sets status", async () => {
         key: "rom:Test.nes:3:abc",
         bytes: [1, 2, 3]
     });
-    expect(calls[1]).toEqual({ status: "State saved", isError: false });
+    expect(calls[1]).toEqual({ announced: "State saved" });
 });
 
 it("load handler loads bytes into nes and sets status", async () => {
@@ -44,8 +47,11 @@ it("load handler loads bytes into nes and sets status", async () => {
         key: "rom:Test.nes:3:abc",
         saveStateFn: async () => undefined,
         loadStateFn: async () => new Uint8Array([9, 8, 7]),
-        setStatus: (message: string, isError = false) => {
-            calls.push({ status: message, isError });
+        setStatus: (error: string) => {
+            calls.push({ error });
+        },
+        announce: (message: string) => {
+            calls.push({ announced: message });
         }
     } as any);
 
@@ -53,7 +59,7 @@ it("load handler loads bytes into nes and sets status", async () => {
 
     expect(result).toBe(true);
     expect(calls[0]).toEqual({ loaded: [9, 8, 7] });
-    expect(calls[1]).toEqual({ status: "State loaded", isError: false });
+    expect(calls[1]).toEqual({ announced: "State loaded" });
 });
 
 it("load handler reports missing state", async () => {
@@ -68,15 +74,18 @@ it("load handler reports missing state", async () => {
         key: "rom:Test.nes:3:abc",
         saveStateFn: async () => undefined,
         loadStateFn: async () => null,
-        setStatus: (message: string, isError = false) => {
-            calls.push({ status: message, isError });
+        setStatus: (error: string) => {
+            calls.push({ error });
+        },
+        announce: (message: string) => {
+            calls.push({ announced: message });
         }
     } as any);
 
     const result = await controller.load();
 
     expect(result).toBe(false);
-    expect(calls[0]).toEqual({ status: "No save state found", isError: true });
+    expect(calls[0]).toEqual({ error: "No save state found" });
 });
 
 it("save handler logs errors", async () => {
@@ -94,7 +103,8 @@ it("save handler logs errors", async () => {
         key: "rom:Test.nes:3:abc",
         saveStateFn: async () => undefined,
         loadStateFn: async () => null,
-        setStatus: () => undefined
+        setStatus: () => undefined,
+        announce: () => undefined
     } as any);
 
     const result = await controller.save();
@@ -119,7 +129,8 @@ it("load handler logs errors", async () => {
         key: "rom:Test.nes:3:abc",
         saveStateFn: async () => undefined,
         loadStateFn: async () => new Uint8Array([1]),
-        setStatus: () => undefined
+        setStatus: () => undefined,
+        announce: () => undefined
     } as any);
 
     const result = await controller.load();
