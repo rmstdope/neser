@@ -26,8 +26,11 @@ FIRST_SUPPORTED_MAJOR = {
 
 class WorkflowActionRuntimeTests(unittest.TestCase):
     def test_every_action_runs_on_a_supported_runtime(self) -> None:
-        for name in ("ci.yml", "release.yml"):
-            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+        workflows = sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
+        self.assertLessEqual({"ci.yml", "release.yml"}, {path.name for path in workflows})
+        for path in workflows:
+            name = path.name
+            text = path.read_text(encoding="utf-8")
             references = re.findall(r"^\s*(?:- )?uses:\s*(\S+)", text, re.MULTILINE)
             self.assertTrue(references, f"{name} references no actions")
             for reference in references:
