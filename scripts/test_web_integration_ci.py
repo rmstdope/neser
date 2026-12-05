@@ -183,7 +183,7 @@ class WebContainerReusesTheBuildTest(unittest.TestCase):
         uploads = [s for s in steps(job) if "name: web-dist" in s]
         self.assertEqual(len(uploads), 1, "web-integration must upload web-dist exactly once")
         upload = uploads[0]
-        self.assertIn("uses: actions/upload-artifact@v4", upload)
+        self.assertIn("uses: actions/upload-artifact@v7", upload)
         self.assertIn("if: matrix.shard == 1", upload)
         self.assertIn("path: dist/", upload)
         self.assertIn("if-no-files-found: error", upload)

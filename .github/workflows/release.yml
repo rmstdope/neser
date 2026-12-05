@@ -94,7 +94,7 @@ jobs:
           --smoke-command ${{ matrix.smoke_binary }} --version
 
       - name: Upload release archive
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: neser-${{ matrix.target }}
           path: dist/neser-${{ matrix.target }}.${{ matrix.archive_format }}
@@ -114,7 +114,7 @@ jobs:
           submodules: true
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
 
@@ -137,7 +137,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             artifacts/**/*.tar.gz

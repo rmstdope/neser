@@ -41,7 +41,7 @@ jobs:
           submodules: true
       - name: Detect changed paths
         id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v4
         with:
           filters: |
             web:
@@ -84,6 +84,8 @@ jobs:
               # release workflow's ci job, which runs this job before publishing (nr-d2l review).
               - 'Cargo.toml'
               - '.github/workflows/ci.yml'
+              # scripts/test_release_workflow.py and test_workflow_action_runtimes.py read it.
+              - '.github/workflows/release.yml'
             shader_assets:
               # Release packaging only ships shader files reachable from the
               # presets in src/platform/shaders.rs, so anything that can change
@@ -205,7 +207,7 @@ jobs:
       - name: Build and archive tests
         run: cargo nextest archive --lib --all-features --archive-file nextest-archive.tar.zst
       - name: Upload test archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nextest-archive
           path: nextest-archive.tar.zst
@@ -240,7 +242,7 @@ jobs:
         with:
           tool: cargo-nextest
       - name: Download test archive
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: nextest-archive
           path: .
@@ -384,9 +386,9 @@ jobs:
         # plain grep can verify they still agree.
         run: cargo clippy --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings
       - name: Setup wasm-pack
-        uses: jetli/wasm-pack-action@v0.4.0
+        uses: taiki-e/install-action@v2
         with:
-          version: "v0.14.0"
+          tool: wasm-pack@0.14.0
       - name: Test WASM frontend
         run: wasm-pack test --headless --chrome --no-default-features --features wasm
 
@@ -401,9 +403,9 @@ jobs:
           submodules: true
       # pnpm's version comes from package.json's packageManager field.
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: pnpm
@@ -436,9 +438,9 @@ jobs:
       - name: Cache Rust dependencies and build outputs
         uses: Swatinem/rust-cache@v2
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: pnpm
@@ -450,7 +452,7 @@ jobs:
           tool: wasm-bindgen-cli@0.2.108
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-ubuntu-24.04-${{ hashFiles('pnpm-lock.yaml') }}
@@ -475,13 +477,13 @@ jobs:
       # build the same commit.
       - name: Upload built web app
         if: matrix.shard == 1
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: dist/
           if-no-files-found: error
           retention-days: 1
-          # A re-run attempt of this run uploads the name again, which v4 refuses without this.
+          # A re-run attempt of this run uploads the name again, which upload-artifact refuses without this.
           overwrite: true
       # Nothing else type-checks web/: Vite and Vitest strip types unchecked. tsc reads the wasm
       # bindings' types from web/pkg/neser.d.ts, which the build above generates (nr-n48). This job
@@ -508,7 +510,7 @@ jobs:
       # uploads under its own name: a second upload to the same name fails.
       - name: Upload Playwright test results
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: web-integration-test-results-${{ matrix.shard }}
           path: test-results/
@@ -534,15 +536,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Download the web app web-integration built
         if: needs.web-integration.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: web-dist
           path: dist
@@ -575,7 +577,7 @@ jobs:
           exit 1
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-ubuntu-24.04-${{ hashFiles('pnpm-lock.yaml') }}
@@ -598,7 +600,7 @@ jobs:
         run: |
           docker save ghcr.io/rmstdope/neser-web:${{ github.sha }} -o web-container.tar
           gzip web-container.tar
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: web-container-image
@@ -638,7 +640,7 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
               stream.write(f"found={'true' if matches else 'false'}\n")
           PY
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.existing.outputs.found != 'true'
         with:
           name: web-container-image
@@ -647,7 +649,7 @@ jobs:
         run: |
           gunzip web-container.tar.gz
           docker load --input web-container.tar
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         if: steps.existing.outputs.found != 'true'
         with:
           registry: ghcr.io
@@ -669,7 +671,7 @@ jobs:
           with open("deployment.json", "w") as stream:
               json.dump({"revision": os.environ["REVISION"], "images": {"web": digest}}, stream)
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.existing.outputs.found != 'true'
         with:
           name: deployment-manifest
