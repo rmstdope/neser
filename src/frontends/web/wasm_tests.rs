@@ -565,6 +565,42 @@ fn debugger_step_over_keeps_debugger_open() {
 }
 
 #[wasm_bindgen_test]
+fn wasm_nes_run_to_stop_is_reported_once() {
+    let mut nes = WasmNes::new();
+    nes.load_rom(&minimal_nrom(), "stop.nes")
+        .expect("load minimal NES ROM");
+    nes.debugger_open();
+    assert!(!nes.debugger_take_stop());
+    nes.debugger_run_to_next_scanline();
+    assert!(nes.debugger_take_stop());
+    assert!(!nes.debugger_take_stop());
+}
+
+#[wasm_bindgen_test]
+fn wasm_gb_pc_breakpoint_stop_is_reported_once() {
+    let mut rom = vec![0u8; 0x8000];
+    // 0100: NOP; JR 0100
+    rom[0x0100..0x0103].copy_from_slice(&[0x00, 0x18, 0xFD]);
+    rom[0x014D] = rom[0x0134..=0x014C]
+        .iter()
+        .fold(0u8, |acc, &b| acc.wrapping_sub(b).wrapping_sub(1));
+    let mut gb = WasmGb::new();
+    gb.load_rom(&rom, "stop.gb").expect("load minimal GB ROM");
+    assert!(gb.debugger_breakpoint_add("pc", "0100"));
+    // The boot ROM runs first.
+    for _ in 0..400 {
+        let _ = gb.render_frame_rgba();
+        if gb.is_debugger_open() {
+            break;
+        }
+    }
+    assert!(gb.is_debugger_open());
+    assert!(gb.debugger_take_stop());
+    let _ = gb.render_frame_rgba();
+    assert!(!gb.debugger_take_stop());
+}
+
+#[wasm_bindgen_test]
 fn debugger_snapshot_returns_json_when_open() {
     let mut nes = WasmNes::new();
     let rom = minimal_nrom();
