@@ -20,8 +20,11 @@
 //! the tick that follows it executes an instruction: a tick that only dispatches an interrupt,
 //! waits in WAI, or runs OAM DMA leaves the PC on an instruction Mesen2 has not reached yet.
 
+use crate::nes::console::CLI_FLAGS;
 use crate::platform::app_context::AppContext;
-use crate::platform::config::{Config, FrontendConfig, RamInitMode};
+use crate::platform::config::{
+    Config, FrontendConfig, RamInitMode, is_optional_bool_flag, parse_bool,
+};
 use crate::platform::emulator::{Console, Emulator};
 use crate::platform::rom_loader::load_console;
 use std::cell::RefCell;
@@ -76,13 +79,15 @@ pub struct TraceArgs {
     /// load messages.
     pub out: String,
     pub mode: TraceMode,
+    /// The NES flags given, with their values, as `neser`'s command line spells them.
+    pub nes_args: Vec<String>,
 }
 
 /// NMI entries an NMI-clock log covers by default: a minute of NTSC play.
 pub const DEFAULT_NMIS: u64 = 3600;
 
 /// The usage line `timing_trace` prints with every argument error.
-pub const USAGE: &str = "usage: timing_trace nmi <rom> --out <path> [--nmis N]\n       timing_trace exec <rom> --out <path> --from-nmi A [--to-nmi B]";
+pub const USAGE: &str = "usage: timing_trace nmi <rom> --out <path> [--nmis N]\n       timing_trace exec <rom> --out <path> --from-nmi A [--to-nmi B]\n       either also takes neser's NES flags (--nes-...), see neser --help";
 
 /// Parse `timing_trace`'s arguments (without the program name).
 pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
@@ -97,7 +102,8 @@ pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
     };
 
     let (mut nmis, mut from_nmi, mut to_nmi, mut out) = (None, None, None, None);
-    let mut options = options.iter();
+    let mut nes_args = Vec::new();
+    let mut options = options.iter().peekable();
     while let Some(option) = options.next() {
         if option == "--out" {
             let path = options
@@ -110,7 +116,30 @@ pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
             "--nmis" if !is_exec => &mut nmis,
             "--from-nmi" if is_exec => &mut from_nmi,
             "--to-nmi" if is_exec => &mut to_nmi,
-            other => return Err(fail(format!("unknown option '{other}'"))),
+            other => {
+                let (name, inline_value) = match other.split_once('=') {
+                    Some((name, _)) => (name, true),
+                    None => (other, false),
+                };
+                // `neser`'s own table, so a NES flag added there needs nothing here.
+                let flag = CLI_FLAGS
+                    .iter()
+                    .find(|flag| flag.flag == name && name.contains("nes-"))
+                    .ok_or_else(|| fail(format!("unknown option '{other}'")))?;
+                nes_args.push(option.clone());
+                if inline_value {
+                    continue;
+                }
+                if flag.has_value {
+                    let value = options
+                        .next()
+                        .ok_or_else(|| fail(format!("{other} needs a value")))?;
+                    nes_args.push(value.clone());
+                } else if is_optional_bool_flag(other) {
+                    nes_args.extend(options.next_if(|next| parse_bool(next).is_ok()).cloned());
+                }
+                continue;
+            }
         };
         let value = options
             .next()
@@ -138,19 +167,23 @@ pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
         rom_path: rom_path.clone(),
         out,
         mode,
+        nes_args,
     })
 }
 
 /// Load `rom_path` for a trace: default settings, never `neser.conf`, and zero-filled RAM as
-/// `--headless` uses and the Mesen2 recipe pins (`RamPowerOnState=AllZeros`).
-pub fn load_for_trace(rom_path: &str) -> Result<Console, String> {
-    let config = Config {
+/// `--headless` uses and the Mesen2 recipe pins (`RamPowerOnState=AllZeros`). `nes_args` are
+/// applied on top, parsed and validated as `neser` does.
+pub fn load_for_trace(rom_path: &str, nes_args: &[String]) -> Result<Console, String> {
+    let mut config = Config {
         frontend: FrontendConfig {
             ram_init_mode: RamInitMode::Zero,
             ..Default::default()
         },
         ..Default::default()
     };
+    config.nes.apply_args(nes_args)?;
+    config.nes.validate()?;
     load_console(
         &Rc::new(RefCell::new(AppContext::new_with_config(config))),
         rom_path,
@@ -234,6 +267,7 @@ fn stall_message(wanted: u64, seen: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nes::cpu::BranchNmiRule;
 
     /// One point a scripted CPU passes through: the state a sample sees, and whether the
     /// tick from it executes an instruction.
@@ -435,7 +469,8 @@ mod tests {
             TraceArgs {
                 rom_path: "game.sfc".to_string(),
                 out: "n.txt".to_string(),
-                mode: TraceMode::NmiClock { nmis: DEFAULT_NMIS }
+                mode: TraceMode::NmiClock { nmis: DEFAULT_NMIS },
+                nes_args: vec![]
             }
         );
         assert_eq!(
@@ -521,13 +556,117 @@ mod tests {
                 with_out(&["exec", "g.nes", "--from-nmi", "1", "extra"]),
                 format!("unknown option 'extra'\n{USAGE}"),
             ),
+            (
+                with_out(&["nmi", "g.nes", "--fullscreen"]),
+                format!("unknown option '--fullscreen'\n{USAGE}"),
+            ),
+            (
+                with_out(&["nmi", "g.nes", "--trace-ppu"]),
+                format!("unknown option '--trace-ppu'\n{USAGE}"),
+            ),
+            (
+                with_out(&["nmi", "g.nes", "--nes-bogus=1"]),
+                format!("unknown option '--nes-bogus=1'\n{USAGE}"),
+            ),
+            (
+                vec!["nmi", "g.nes", "--out", "t.txt", "--nes-debug-nmi-rule"],
+                format!("--nes-debug-nmi-rule needs a value\n{USAGE}"),
+            ),
         ] {
             assert_eq!(parse(&items).unwrap_err(), problem, "{items:?}");
         }
     }
 
+    const NES_ROM: &str = "roms/nes/automated_tests/nmi_sync/demo_ntsc.nes";
+
+    /// The NMI rule of the CPU a trace run with `options` would drive.
+    fn traced_nmi_rule(options: &[&str]) -> BranchNmiRule {
+        let args = parse(&[&["nmi", NES_ROM, "--out", "n.txt"], options].concat()).unwrap();
+        let mut console = load_for_trace(&args.rom_path, &args.nes_args).unwrap();
+        console.as_nes_mut().unwrap().cpu_ref().branch_nmi_rule()
+    }
+
+    #[test]
+    fn a_nes_flag_reaches_the_traces_cpu() {
+        assert_eq!(traced_nmi_rule(&[]), BranchNmiRule::Nesdev);
+        assert_eq!(
+            traced_nmi_rule(&["--nes-debug-nmi-rule", "mesen2"]),
+            BranchNmiRule::Mesen2
+        );
+        assert_eq!(
+            traced_nmi_rule(&["--nes-debug-nmi-rule=mesen2"]),
+            BranchNmiRule::Mesen2
+        );
+    }
+
+    #[test]
+    fn parse_keeps_nes_flags_apart_from_its_own_options() {
+        // An optional boolean takes a following boolean and nothing else.
+        let args = parse(&[
+            "exec",
+            "g.nes",
+            "--nes-dmc",
+            "false",
+            "--from-nmi",
+            "3",
+            "--nes-pulse1",
+            "--out",
+            "e.txt",
+            "--no-nes-noise",
+            "--nes-hardware=nes-pal",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.nes_args,
+            [
+                "--nes-dmc",
+                "false",
+                "--nes-pulse1",
+                "--no-nes-noise",
+                "--nes-hardware=nes-pal"
+            ]
+        );
+        assert_eq!(args.out, "e.txt");
+        assert_eq!(
+            args.mode,
+            TraceMode::Exec {
+                from_nmi: 3,
+                to_nmi: 4
+            }
+        );
+    }
+
+    #[test]
+    fn parse_takes_every_nes_flag_neser_declares() {
+        let flags = CLI_FLAGS.iter().filter(|flag| flag.flag.contains("nes-"));
+        for flag in flags {
+            let mut given = vec![flag.flag];
+            if flag.has_value {
+                given.push("value");
+            }
+            let args = parse(&[&["nmi", "g.nes"], &given[..], &["--out", "n.txt"]].concat());
+            assert_eq!(args.unwrap().nes_args, given, "{}", flag.flag);
+        }
+    }
+
+    #[test]
+    fn a_nes_flag_neser_would_refuse_is_refused() {
+        let refusal = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            load_for_trace(NES_ROM, &args).err().unwrap()
+        };
+        assert_eq!(
+            refusal(&["--nes-debug-nmi-rule", "bogus"]),
+            "Invalid --nes-debug-nmi-rule value: 'bogus'. Valid options are: nesdev, mesen2"
+        );
+        assert_eq!(
+            refusal(&["--nes-expansion-port", "famicom-four-players"]),
+            "famicom expansion_port requires hardware=famicom"
+        );
+    }
+
     fn nmi_log(rom: &str, nmis: u64) -> String {
-        let mut console = load_for_trace(rom).unwrap();
+        let mut console = load_for_trace(rom, &[]).unwrap();
         let mut out = Vec::new();
         run_trace(&mut console, &TraceMode::NmiClock { nmis }, &mut out).unwrap();
         String::from_utf8(out).unwrap()

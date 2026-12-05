@@ -9,7 +9,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = parse_args(&args).and_then(|args| {
-        let mut console = load_for_trace(&args.rom_path)?;
+        let mut console = load_for_trace(&args.rom_path, &args.nes_args)?;
         let file = std::fs::File::create(&args.out)
             .map_err(|err| format!("cannot create {}: {err}", args.out))?;
         let mut out = BufWriter::new(file);
