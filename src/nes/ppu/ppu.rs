@@ -3199,6 +3199,7 @@ mod tests {
         ppu.write_address(0x0F, false);
         ppu.flush_pending_vram_addr();
         ppu.read_data(); // the stale buffer, 0; the buffer now holds $200F
+        // Back-to-back reads within 6 dots are ignored (nr-6wgi); clear that so each one counts.
         ppu.ignore_vram_read = 0;
         assert_eq!(ppu.read_data(), 0xAA, "second read returns the byte at v");
         assert_eq!(
