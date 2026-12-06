@@ -10,7 +10,7 @@ function page() {
     document.body.innerHTML = `
       <div id="app"><main id="main" class="main" style="width: 900px">
         <div id="game-view" class="game-view" style="--docked-picture-max-width: 500px">
-          <div class="game-stage"><div id="screen-wrap" class="screen-wrap"><canvas id="screen" width="256" height="240" style="width: 960px"></canvas><span>keep out</span></div></div>
+          <div class="game-stage"><div id="screen-wrap" class="screen-wrap"><canvas id="screen" width="256" height="240" style="width: 960px"></canvas><span>keep out</span></div><div class="touch-action-area" id="pad"><i id="inner">A</i></div></div>
           <div id="debugger-panel" class="debugger-panel"><b>big</b></div>
         </div>
       </main></div>`;
@@ -70,6 +70,17 @@ describe("withZoomProbe (nr-mafw)", () => {
             expect(r.querySelector("span")).toBeNull();
             expect(r.querySelector(".debugger-panel b")).toBeNull();
             expect(r.querySelector(".debugger-panel")?.id).toBe("debugger-panel");
+        });
+    });
+
+    it("keeps the touch pads beside the picture, whole and without ids, in their place", () => {
+        const { canvas, root, panel } = page();
+        withZoomProbe(canvas, root, panel, () => {
+            const r = document.querySelector(".zoom-probe") as HTMLElement;
+            const stage = r.querySelector(".game-stage") as HTMLElement;
+            expect([...stage.children].map((c) => c.className)).toEqual(["screen-wrap", "touch-action-area"]);
+            expect(stage.querySelector(".touch-action-area i")?.textContent).toBe("A");
+            expect(r.querySelector("[id=pad], [id=inner]")).toBeNull();
         });
     });
 

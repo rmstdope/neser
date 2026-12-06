@@ -395,6 +395,7 @@ test.describe("Zoom availability is measured without resizing the live picture (
             await page.evaluate(() => { (window as unknown as { __widths: string[] }).__widths.length = 0; });
             await page.locator(button).click();
             const after = await width();
+            expect(after, `${button} changed the picture`).not.toBe(before);
             const written = await page.evaluate(() => (window as unknown as { __widths: string[] }).__widths);
             const widths = new Set(written.map((style) => /width:\s*([^;]+);/.exec(style)?.[1] ?? ""));
             for (const w of widths) expect([before, after]).toContain(w);
