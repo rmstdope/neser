@@ -461,8 +461,11 @@ test.describe("Play together", () => {
         test.slow();
         await tamperWithHostLink(host);
         const joiner = await startPlaying(host, browser);
-        // Two real games play on while they match: both say they are connected, and neither has resynced.
-        for (const page of [host, joiner]) await expect(page.locator("#netplay-open")).toHaveText(/^Connected · \d+ ms$/);
+        // Two real games play on while they match: once the host has sent a hash of a frame it really
+        // ran (the first one sent is a start-up one) for the joiner to compare, neither has resynced.
+        await expect
+            .poll(() => host.evaluate(() => (window as unknown as { __tamper: { hashesSent: number } }).__tamper.hashesSent), { timeout: CONNECT_TIMEOUT_MS })
+            .toBeGreaterThanOrEqual(2);
         for (const page of [host, joiner]) await expect(resyncScreen(page)).toHaveCount(0);
         // The joiner's window is phone-narrow: its chip keeps the dot and the response time.
         await joiner.setViewportSize({ width: 700, height: 800 });
