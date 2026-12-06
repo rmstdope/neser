@@ -260,6 +260,24 @@ fn mult_and_div_family_fill_hi_and_lo() {
 }
 
 #[test]
+fn mult_takes_rs_whole_and_rt_as_its_low_35_bits_sign_extended() {
+    // Expected values are the console's, from nemu64-test's MULT cases.
+    let mult = |rs: u64, rt: u64| {
+        let c = one(r(0, 1, 2, 0, 0, 0x18), &[(1, rs), (2, rt)]).unwrap();
+        (c.hi(), c.lo())
+    };
+    assert_eq!(mult(0xF_0000_0000, 0x10), (0xF0, 0));
+    assert_eq!(mult(0xFFFF_FFFF, 0x10), (0xF, 0xFFFF_FFFF_FFFF_FFF0));
+    assert_eq!(
+        mult(0x10, 0xEE_FFFF_FFFF),
+        (u64::MAX - 0x10, 0xFFFF_FFFF_FFFF_FFF0)
+    );
+    assert_eq!(mult(1, 0x4_0000_0000), (0xFFFF_FFFF_FFFF_FFFC, 0));
+    assert_eq!(mult(1, 0x8_0000_0000), (0, 0));
+    assert_eq!(mult(0x12334, 0xFF0_1234_5678), (0x14B5, 0x30EB_F860));
+}
+
+#[test]
 fn division_edge_cases_do_not_trap() {
     // Divide by zero: LO is -1 (or 1 for a negative dividend of a signed divide), HI the dividend.
     let c = one(r(0, 1, 2, 0, 0, 0x1A), &[(1, 5), (2, 0)]).unwrap();

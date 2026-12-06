@@ -244,7 +244,10 @@ impl Vr4300 {
             0x16 => self.set_gpr(rd, b >> (a & 63)),
             0x17 => self.set_gpr(rd, ((b as i64) >> (a & 63)) as u64),
             0x18 => {
-                let p = (a as u32 as i32 as i64) * (b as u32 as i32 as i64);
+                // Measured on the console (nemu64-test): rs enters whole, rt as its low 35 bits
+                // sign-extended, so operands that are not sign-extended 32-bit values
+                // still leave HI and LO as the console does.
+                let p = (a as i64).wrapping_mul(((b << 29) as i64) >> 29);
                 self.lo = sext32(p as u32);
                 self.hi = sext32((p >> 32) as u32);
             }
