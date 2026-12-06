@@ -15,6 +15,7 @@ pub mod headless;
 mod integration_tests;
 pub mod mi;
 pub mod pi;
+pub mod rdp;
 pub mod rsp;
 pub mod si;
 pub mod system;

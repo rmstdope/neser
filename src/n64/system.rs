@@ -11,6 +11,7 @@ use crate::n64::cartridge::Cartridge;
 use crate::n64::cpu::Vr4300;
 use crate::n64::mi::{Mi, Source};
 use crate::n64::pi::{Pi, plan_dma};
+use crate::n64::rdp::Rdp;
 use crate::n64::rsp::{Env, Rsp};
 use crate::n64::si::{Completed, ControllerState, Si};
 use crate::n64::vi::{Frame, Region, Vi};
@@ -40,11 +41,11 @@ pub struct SystemBus {
     pub cartridge: Cartridge,
     pub mi: Mi,
     pub pi: Pi,
+    /// The RDP and its DPC registers (0x04100000).
+    pub rdp: Rdp,
     pub si: Si,
     pub ai: Ai,
     pub rsp: Rsp,
-    /// The RDP's command registers (0x04100000..0x0410001F); nr-qwhh.7 replaces them with the RDP.
-    pub dp_regs: [u32; 8],
     /// A word written to the cartridge bus and for how many more cycles it stays visible: until
     /// then (or the first read) every read of the bus returns it (n64brew `Memory map`, PI external
     /// bus). It outlives the PI's busy time.
@@ -76,10 +77,10 @@ impl SystemBus {
             cartridge,
             mi: Mi::new(),
             pi: Pi::new(),
+            rdp: Rdp::new(),
             si: Si::default(),
             ai: Ai::new(),
             rsp: Rsp::new(),
-            dp_regs: [0; 8],
             cart_latch: None,
             cart_write_busy: 0,
             pif_ram: [0; 64],
@@ -126,13 +127,19 @@ impl SystemBus {
         if self.vi.tick(cycles) {
             self.mi.raise(Source::Vi);
         }
+        let synced;
         {
             let mut env = Env {
                 sp: &mut self.sp_mem,
                 rdram: &mut self.rdram,
-                dp: &mut self.dp_regs,
+                dp: &mut self.rdp,
+                dp_synced: false,
             };
             self.rsp.tick(cycles, &mut env);
+            synced = env.dp_synced;
+        }
+        if synced {
+            self.mi.raise(Source::Dp);
         }
         self.sync_sp_interrupt();
         if let Some(latch) = &mut self.cart_latch {
@@ -313,7 +320,7 @@ impl Bus for SystemBus {
             }
             0x0404_0000..=0x0407_FFFF => self.rsp.read_reg(addr >> 2),
             0x0408_0000..=0x040F_FFFF if addr & 4 == 0 => self.rsp.pc(),
-            0x0410_0000..=0x041F_FFFF => self.dp_regs[((addr >> 2) & 7) as usize],
+            0x0410_0000..=0x041F_FFFF => self.rdp.read(addr),
             0x0430_0000..=0x043F_FFFF => self.mi.read(addr),
             0x0440_0000..=0x044F_FFFF => self.vi.read(addr),
             0x0450_0000..=0x045F_FFFF => self.ai.read(addr),
@@ -356,13 +363,22 @@ impl Bus for SystemBus {
                 let mut env = Env {
                     sp: &mut self.sp_mem,
                     rdram: &mut self.rdram,
-                    dp: &mut self.dp_regs,
+                    dp: &mut self.rdp,
+                    dp_synced: false,
                 };
                 self.rsp.write_reg(addr >> 2, value, &mut env);
+                let synced = env.dp_synced;
+                if synced {
+                    self.mi.raise(Source::Dp);
+                }
                 self.sync_sp_interrupt();
             }
             0x0408_0000..=0x040F_FFFF if addr & 4 == 0 => self.rsp.set_pc(value),
-            0x0410_0000..=0x041F_FFFF => self.dp_regs[((addr >> 2) & 7) as usize] = value,
+            0x0410_0000..=0x041F_FFFF => {
+                if self.rdp.write(addr, value, &mut self.rdram, &self.sp_mem) {
+                    self.mi.raise(Source::Dp);
+                }
+            }
             0x0430_0000..=0x043F_FFFF => self.mi.write(addr, value),
             0x0440_0000..=0x044F_FFFF => {
                 if self.vi.write(addr, value) {
@@ -489,6 +505,21 @@ mod tests {
 
     fn bus() -> SystemBus {
         SystemBus::new(cart(|_| {}))
+    }
+
+    #[test]
+    fn the_dpc_window_reaches_the_rdp_and_sync_full_raises_the_dp_interrupt() {
+        let mut b = bus();
+        b.write32(0x0000_1000, 0x2900_0000);
+        b.write32(0x0000_1004, 0);
+        b.write32(0x0430_000C, 1 << 11); // MI_MASK: set the DP mask bit
+        b.write32(0x0410_0000, 0x1000);
+        // The window mirrors every 0x20 bytes.
+        assert_eq!(b.read32(0x0411_0020), 0x1000);
+        assert!(!b.mi.line());
+        b.write32(0x0410_0024, 0x1008);
+        assert_eq!(b.read32(0x0410_0008), 0x1008);
+        assert!(b.mi.line());
     }
 
     #[test]

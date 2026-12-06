@@ -4,8 +4,9 @@
 //! failed: ...` for each failure, through ISViewer (0x13FF0020), and ends with `Finished in ...
 //! Base: Failed N of M tests`. Without the RSP and RDP most of its 4637 tests cannot pass yet, so this
 //! asserts only the groups CP0 and CP1 own (`cp0_tests.txt`) and the memory map's: cartridge, PI, MI
-//! repeat, RDRAM registers, SP memory accesses, startup (`memory_map_tests.txt`), and the RSP's: its scalar
-//! and vector unit, its registers, semaphore and DMA (`rsp_tests.txt`, nr-qwhh.6): each must run, and must pass unless
+//! repeat, RDRAM registers, SP memory accesses, startup (`memory_map_tests.txt`), the RSP's: its scalar
+//! and vector unit, its registers, semaphore and DMA (`rsp_tests.txt`, nr-qwhh.6), and the RDP's
+//! interface and status tests (`rdp_tests.txt`, nr-qwhh.7): each must run, and must pass unless
 //! `known_failures.txt` names it and the bead that owns the fix. A known failure that starts
 //! passing fails the test too, so the list can only shrink.
 
@@ -90,6 +91,7 @@ fn cp0_tests_pass_except_the_known_failures() {
         .into_iter()
         .chain(lines("memory_map_tests.txt"))
         .chain(lines("rsp_tests.txt"))
+        .chain(lines("rdp_tests.txt"))
     {
         if !ran.contains(name.as_str()) {
             problems.push(format!("did not run: {name}"));

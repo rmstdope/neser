@@ -11,6 +11,7 @@ pub mod dma;
 mod vector;
 mod vmem;
 
+use crate::n64::rdp::Rdp;
 use dma::Dma;
 use vector::Vu;
 
@@ -19,8 +20,10 @@ pub struct Env<'a> {
     /// DMEM then IMEM.
     pub sp: &'a mut [u8],
     pub rdram: &'a mut [u8],
-    /// The RDP command registers (RSP COP0 registers 8..15), owned by the bus until nr-qwhh.7.
-    pub dp: &'a mut [u32; 8],
+    /// The RDP, whose command registers are RSP COP0 registers 8..15.
+    pub dp: &'a mut Rdp,
+    /// Set when a write to them ran a Sync Full: the bus raises the DP interrupt.
+    pub dp_synced: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -272,14 +275,15 @@ impl Rsp {
                         self.gpr[rt] = if reg < 8 {
                             self.read_reg(reg)
                         } else {
-                            env.dp[(reg & 7) as usize]
+                            env.dp.read(0x0410_0000 + (reg & 7) * 4)
                         }
                     }
                     4 => {
                         if reg < 8 {
                             self.write_reg(reg, b, env);
                         } else if reg < 16 {
-                            env.dp[(reg & 7) as usize] = b;
+                            let addr = 0x0410_0000 + (reg & 7) * 4;
+                            env.dp_synced |= env.dp.write(addr, b, env.rdram, env.sp);
                         }
                     }
                     _ => {}
@@ -344,7 +348,7 @@ mod tests {
         rsp: Rsp,
         sp: Vec<u8>,
         rdram: Vec<u8>,
-        dp: [u32; 8],
+        dp: Rdp,
     }
 
     impl Rig {
@@ -353,7 +357,7 @@ mod tests {
                 rsp: Rsp::new(),
                 sp: vec![0; 0x2000],
                 rdram: vec![0; 0x1000],
-                dp: [0; 8],
+                dp: Rdp::new(),
             }
         }
 
@@ -368,6 +372,7 @@ mod tests {
                 sp: &mut self.sp,
                 rdram: &mut self.rdram,
                 dp: &mut self.dp,
+                dp_synced: false,
             };
             self.rsp.write_reg(reg, v, &mut env);
         }
@@ -379,6 +384,7 @@ mod tests {
                 sp: &mut self.sp,
                 rdram: &mut self.rdram,
                 dp: &mut self.dp,
+                dp_synced: false,
             };
             self.rsp.tick(1000, &mut env);
         }
