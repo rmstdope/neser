@@ -403,8 +403,10 @@ impl Ppu {
     /// is the one parameter: what the address bus carries afterwards (a reset clears it; a
     /// replaced v is what the bus carries outside rendering, and the next fetch sets it again).
     ///
-    /// Every field is named, so a new one fails to build until it is dropped here or marked as
-    /// saved or configuration.
+    /// Every field of `Ppu` is named, so a new one fails to build until it is dropped here or
+    /// marked as saved or configuration. The guard stops at `Ppu`: the sub-structs' own
+    /// resets and restores are still kept in step by hand, and a `_` under "saved" is a claim
+    /// nothing checks.
     fn drop_transient_state(&mut self, bus_address: u16) {
         let Self {
             // Transient: dropped below.
@@ -1881,6 +1883,8 @@ mod tests {
         }
         fn assert_dropped(ppu: &Ppu, bus: u16, path: &str) {
             assert_eq!(ppu.update_vram_addr_delay, 0, "{path}: $2006 copy");
+            assert_eq!(ppu.pending_vram_addr, 0, "{path}: pending $2006 value");
+            assert_eq!(ppu.ppudata_write_latch, 0, "{path}: pending $2007 value");
             assert_eq!(ppu.bus_address, bus, "{path}: bus address");
             assert!(!ppu.skipped_last_prerender_dot, "{path}: skipped dot");
             assert_eq!(ppu.ignore_vram_read, 0, "{path}: ignored $2007 read");
@@ -1891,15 +1895,17 @@ mod tests {
         ppu.reset(true, crate::nes::console::RamInitMode::Zero);
         assert_dropped(&ppu, 0, "reset");
 
-        let state = Ppu::new_for_testing(TimingMode::Ntsc).capture_state();
+        let mut source = Ppu::new_for_testing(TimingMode::Ntsc);
+        source.registers.set_v(0x2345);
+        let state = source.capture_state();
         let mut ppu = dirty();
         ppu.restore_state(&state);
-        assert_dropped(&ppu, 0, "restore");
+        assert_dropped(&ppu, 0x2345, "restore");
 
-        let debug = Ppu::new_for_testing(TimingMode::Ntsc).debug_state();
+        let debug = source.debug_state();
         let mut ppu = dirty();
         ppu.set_debug_state(debug);
-        assert_dropped(&ppu, 0, "set_debug_state");
+        assert_dropped(&ppu, 0x2345, "set_debug_state");
     }
 
     /// OAM decay is the `nes_oam_dram_decay` setting (off by default), not machine state: a
