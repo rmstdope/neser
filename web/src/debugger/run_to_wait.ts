@@ -1,8 +1,8 @@
 /**
  * The waiting card (nr-8q1n): a Run to that has not stopped within half a second says what the
  * debugger is still waiting for, over the dimmed stop it was pressed at. Its title and first line
- * are the desktop's, taken from `src/platform/debugging/run_to_wait.rs` through the wasm binding; the last line is the browser's own
- * since Continue there became Pause (nr-fqll). The desktop's tests pin the shared words.
+ * are the desktop's, taken from `src/platform/debugging/run_to_wait.rs` through the wasm binding;
+ * the last line is the browser's own since Continue there became Pause (nr-fqll). The desktop's tests pin the shared words.
  */
 
 import { decorateDebuggerRun } from "./debugger_run";

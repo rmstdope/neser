@@ -15,7 +15,8 @@ const EVENTS: Record<RunToEvent, [name: string, until: string]> = {
 
 /**
  * What the wasm export `run_to_wait_words` returns, for the tests that cannot load wasm. The words
- * are the desktop's (`run_to_wait.rs` pins them; wasm_tests.rs pins the export).
+ * are the desktop's, copied by hand: `wasm_tests.rs` pins the export against the same table, so
+ * reword both together.
  */
 export const agreedWaitWords: WaitWordsSource = (event, irqTimerOff) => {
     const [name, until] = EVENTS[event];

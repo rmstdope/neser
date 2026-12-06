@@ -2,27 +2,22 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RUN_TO_CARD_DELAY_MS, RunToWait, runToWaitWords, type RunToEvent } from "./run_to_wait";
+import { RUN_TO_CARD_DELAY_MS, RunToWait, runToWaitWords } from "./run_to_wait";
 import { agreedWaitWords } from "./run_to_wait_fixture";
 
 const LAST_LINE = "Pause (F5) stops it where it is.";
 
 describe("runToWaitWords", () => {
-    it("says what each Run to waits for, in the agreed words", () => {
-        const cases: [RunToEvent, string, string][] = [
-            ["frame", "Running to next frame…", "The game runs on until the next frame or a breakpoint."],
-            ["vblank", "Running to VBlank…", "The game runs on until the next VBlank event or a breakpoint."],
-            ["stat", "Running to STAT…", "The game runs on until the next STAT event or a breakpoint."],
-            ["hblank", "Running to HBlank…", "The game runs on until the next HBlank event or a breakpoint."],
-            ["timer", "Running to Timer…", "The game runs on until the next Timer event or a breakpoint."],
-            ["irq", "Running to IRQ…", "The game runs on until the next IRQ event or a breakpoint."],
-            ["scanline", "Running to next scanline…", "The game runs on until the next scanline or a breakpoint."],
-        ];
-        for (const [event, title, first] of cases) {
-            expect(runToWaitWords(agreedWaitWords, event)).toEqual({ title, lines: [first, LAST_LINE], amberFirst: false });
-        }
+    it("takes the title and first line from its source and adds the browser's own last line", () => {
+        const source = () => ({ title: "T", first: "F", amberFirst: true });
+        expect(runToWaitWords(source, "timer")).toEqual({ title: "T", lines: ["F", LAST_LINE], amberFirst: true });
     });
 
+    it("asks its source for the event and the timer setting", () => {
+        const source = vi.fn(() => ({ title: "T", first: "F", amberFirst: false }));
+        runToWaitWords(source, "irq", true);
+        expect(source).toHaveBeenCalledWith("irq", true);
+    });
 });
 
 describe("RunToWait", () => {

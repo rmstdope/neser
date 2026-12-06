@@ -3,9 +3,8 @@
 //!
 //! The words and the timing are here, once for the desktop debuggers of the Game Boy, the
 //! Game Boy Advance and the Super Nintendo. The web takes the title and first line from here through
-//! `wasm::run_to_wait_words` and writes only its own last line;
-//! it differs, since the browser's Continue became Pause there (nr-fqll). Each side's
-//! tests pin its own agreed words.
+//! `wasm::run_to_wait_words` and writes only its own last line, since the browser's Continue
+//! became Pause there (nr-fqll). `wasm_tests.rs` pins the export's words.
 
 use std::time::{Duration, Instant};
 

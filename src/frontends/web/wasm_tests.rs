@@ -198,13 +198,35 @@ fn gamepad_init_toast_export_uses_shared_wording() {
     );
 }
 
+/// The words of `web/src/debugger/run_to_wait_fixture.ts` are copied from this table: a change to
+/// either wording is a two-sided edit, and this test is what fails when only one side moves.
 #[wasm_bindgen_test]
 fn run_to_wait_words_export_gives_the_desktops_title_and_first_line() {
+    let cases = [
+        ("frame", "next frame", "the next frame"),
+        ("scanline", "next scanline", "the next scanline"),
+        ("vblank", "VBlank", "the next VBlank event"),
+        ("stat", "STAT", "the next STAT event"),
+        ("hblank", "HBlank", "the next HBlank event"),
+        ("timer", "Timer", "the next Timer event"),
+        ("irq", "IRQ", "the next IRQ event"),
+    ];
+    for (key, name, until) in cases {
+        assert_eq!(
+            run_to_wait_words(key, false),
+            format!(
+                r#"{{"amberFirst":false,"first":"The game runs on until {until} or a breakpoint.","title":"Running to {name}…"}}"#
+            )
+        );
+    }
     assert_eq!(
-        run_to_wait_words("scanline", false),
-        r#"{"amberFirst":false,"first":"The game runs on until the next scanline or a breakpoint.","title":"Running to next scanline…"}"#
+        run_to_wait_words("irq", true),
+        r#"{"amberFirst":true,"first":"The game has the H/V timer interrupt turned off ($4200), so there is no IRQ to stop at until it turns it on.","title":"Running to IRQ…"}"#
     );
-    assert!(run_to_wait_words("irq", true).contains(r#""amberFirst":true"#));
+    assert_eq!(
+        run_to_wait_words("timer", true),
+        run_to_wait_words("timer", false)
+    );
     assert_eq!(run_to_wait_words("nonsense", false), "");
 }
 
