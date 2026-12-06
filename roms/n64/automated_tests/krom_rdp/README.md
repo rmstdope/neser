@@ -8,11 +8,15 @@ Prebuilt ROMs and the console screenshot beside each, from <https://github.com/P
   `CopyTextureRectangle16BPPTLUTRGBA4B320X240` (`RDP/16BPP/Rectangle/TextureRectangle`)
 - `RDPTestCPU` (`RDPTest/CPU`)
 
-Each `.png` is what Krom's real console showed (320x240, RGB): the golden frame.
-`src/n64/integration_tests/krom_rdp.rs` runs every ROM headless and requires 0 differing pixels.
+Each `.png` is what Krom's real console showed (320x240, RGB). `src/n64/integration_tests/krom_rdp.rs`
+runs every ROM headless, requires 0 differing pixels against `golden/<name>.png` (NESER's own frame,
+see Goldens below) and requires the frame and the console screenshot to hold the same set of rows.
 
 Left out on purpose: the `Cycle1*` ROMs (1-cycle mode), triangles, lines and Z buffer
 (nr-qwhh.8), `RDPTestRSP` (needs the RSP, nr-qwhh.6).
+
+Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour
+image (both ignored), 4 bit and RGBA32 texture loads.
 
 ## Goldens
 

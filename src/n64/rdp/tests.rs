@@ -298,6 +298,58 @@ fn load_tile_and_copy_a_texture_rectangle_with_alpha_compare() {
 }
 
 #[test]
+fn a_load_tile_with_its_corners_the_wrong_way_round_loads_nothing() {
+    let (mut rdp, mut rdram) = setup();
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            set_image(0x3D, 2, 4, TEX as u64),
+            set_tile(0, 2, 1, 0, 0, 0),
+            load(0x34, 0, 3 << 2, 0, 1 << 2, 0),
+        ],
+    );
+    assert!(rdp.tmem.bytes.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn copy_through_a_256_colour_palette_and_clamped_coordinates() {
+    let (mut rdp, mut rdram) = setup();
+    put16(&mut rdram, TEX, &[0x1001, 0x2001, 0x3001, 0x4001]);
+    rdram[0x7000..0x7008].copy_from_slice(&[3, 2, 1, 0, 0, 0, 0, 0]);
+    let mut clamp_tile = set_tile(2, 1, 1, 0, 0, 0);
+    // Clamp S and T, no mask.
+    clamp_tile |= 1 << 9 | 1 << 19;
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            scissor(0, 0, 8 << 2, 4 << 2),
+            set_image(0x3F, 2, 8, FB as u64),
+            modes(2, 1 << 47),
+            set_image(0x3D, 2, 4, TEX as u64),
+            set_tile(0, 0, 0, 0x100, 0, 0),
+            load(0x30, 0, 0, 0, 3 << 2, 0),
+            set_image(0x3D, 1, 8, 0x7000),
+            set_tile(2, 1, 1, 0, 0, 0),
+            load(0x34, 0, 0, 0, 3 << 2, 0),
+            clamp_tile,
+            load(0x32, 0, 0, 0, 3 << 2, 0),
+            // 8 pixels wide: texels 4 to 7 lie past the tile and clamp to its last column.
+            rect_word(0x24, 7 << 2, 0, 0, 0, 0),
+            (4 << 10) << 16,
+        ],
+    );
+    let row: Vec<u16> = (0..8).map(|x| pixel16(&rdram, x, 0, 8)).collect();
+    assert_eq!(
+        row,
+        [
+            0x4001, 0x3001, 0x2001, 0x1001, 0x1001, 0x1001, 0x1001, 0x1001
+        ]
+    );
+}
+
+#[test]
 fn load_tile_swaps_the_halves_of_odd_rows() {
     let (mut rdp, mut rdram) = setup();
     put16(

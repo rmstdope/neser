@@ -5,7 +5,8 @@
 //! Base: Failed N of M tests`. Without the RSP and RDP most of its 4637 tests cannot pass yet, so this
 //! asserts only the groups CP0 and CP1 own (`cp0_tests.txt`) and the memory map's: cartridge, PI, MI
 //! repeat, RDRAM registers, SP memory accesses, startup (`memory_map_tests.txt`), and the RDP's
-//! interface and status tests (`rdp_tests.txt`, nr-qwhh.7; the ones that run a list from DMEM need the RSP's DMA, nr-qwhh.6): each must run, and must pass unless
+//! interface and status tests (`rdp_tests.txt`, nr-qwhh.7; the ones that run a list from DMEM
+//! need the RSP's DMA, nr-qwhh.6): each must run, and must pass unless
 //! `known_failures.txt` names it and the bead that owns the fix. A known failure that starts
 //! passing fails the test too, so the list can only shrink.
 

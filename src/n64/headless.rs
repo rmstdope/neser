@@ -90,6 +90,9 @@ pub fn capture_frame(n64: &N64, height: usize) -> Option<Frame> {
         _ => return None,
     };
     let (origin, width) = n64.bus.frame_buffer();
+    if width == 0 || width > 1024 {
+        return None;
+    }
     let mut rgba = Vec::with_capacity(width * height * 4);
     for i in 0..width * height {
         let at = origin + i * bytes_per_pixel;

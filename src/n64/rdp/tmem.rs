@@ -21,7 +21,7 @@ fn texel_bytes(size: u32) -> Option<usize> {
 }
 
 fn rdram_slice(rdram: &[u8], addr: usize, len: usize) -> Option<&[u8]> {
-    rdram.get(addr..addr + len)
+    rdram.get(addr..addr.checked_add(len)?)
 }
 
 impl Tmem {
@@ -49,7 +49,8 @@ impl Tmem {
         };
         for t in tl..=th {
             let src = image.addr as usize + (t * image.width + sl) as usize * bpp;
-            let Some(row) = rdram_slice(rdram, src, (sh - sl + 1) as usize * bpp) else {
+            let Some(row) = rdram_slice(rdram, src, (sh + 1).saturating_sub(sl) as usize * bpp)
+            else {
                 return;
             };
             for (i, &b) in row.iter().enumerate() {

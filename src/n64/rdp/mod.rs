@@ -177,6 +177,8 @@ impl Rdp {
                         self.status &= !bit;
                     }
                 }
+                // Clearing FLUSH does not resume a transfer: only a new DPC_END (or the end of a
+                // freeze) does.
                 if value & (1 << 7) != 0 {
                     self.pipe_busy = false;
                 }

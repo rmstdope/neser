@@ -387,6 +387,21 @@ mod tests {
     }
 
     #[test]
+    fn the_dpc_window_reaches_the_rdp_and_sync_full_raises_the_dp_interrupt() {
+        let mut b = bus();
+        b.write32(0x0000_1000, 0x2900_0000);
+        b.write32(0x0000_1004, 0);
+        b.write32(0x0430_000C, 1 << 11); // MI_MASK: set the DP mask bit
+        b.write32(0x0410_0000, 0x1000);
+        // The window mirrors every 0x20 bytes.
+        assert_eq!(b.read32(0x0411_0020), 0x1000);
+        assert!(!b.mi.line());
+        b.write32(0x0410_0024, 0x1008);
+        assert_eq!(b.read32(0x0410_0008), 0x1008);
+        assert!(b.mi.line());
+    }
+
+    #[test]
     fn rdram_round_trips_every_access_width() {
         let mut b = bus();
         b.write64(0x100, 0x0123_4567_89AB_CDEF);
