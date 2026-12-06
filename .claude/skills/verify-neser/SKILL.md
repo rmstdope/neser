@@ -99,6 +99,24 @@ origin of your own instead:
    The app recreates its databases at start-up, so names in `records` are expected; every count
    must be 0, and `localStorageKeys` 0. A count above 0 means a delete was blocked: clear again.
 
+   **Defeat the HTTP cache too.** The reset above leaves Chrome's HTTP cache alone, and
+   `python -m http.server` sends only `Last-Modified`, so a ROM fetched on this port in an earlier
+   pass is served stale (nr-7vag was first shown its pre-fix ROM this way). Recent games' "Play
+   again" also replays stored bytes. After the clear, force-refresh every ROM the batch loads
+   (`<rom>` is its `/roms/...` path) and compare it with the tree:
+
+   ```js
+   { for (const k of await caches.keys()) await caches.delete(k);
+     const bytes = await (await fetch("/roms/<rom>", { cache: "reload" })).arrayBuffer();
+     const h = await crypto.subtle.digest("SHA-256", bytes);
+     [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("") }
+   ```
+
+   Run `shasum -a 256 .cerebro/worktrees/psylocke/<path to the ROM in the tree>` and require the two
+   hashes to be equal; a mismatch is a blocker, not a finding. Load the ROM from the library or the
+   file input afterwards, never through a recent game's "Play again". A ROM from the file server
+   (below) gets the same `cache: "reload"` fetch in the load snippet and the same hash check.
+
    A bead about state that carries between visits (recent games, saves, settings, firmware) builds
    that state on this origin during the look. Name the port in the report: "verified on
    http://localhost:8090, a private origin".
@@ -127,7 +145,7 @@ Clicking `#library-choose` or the file input opens a native picker you cannot dr
 
   ```js
   { const url = "http://localhost:<fport>/<path/to/rom.gb>";
-    const file = new File([await (await fetch(url)).arrayBuffer()], url.split("/").pop());
+    const file = new File([await (await fetch(url, { cache: "reload" })).arrayBuffer()], url.split("/").pop());
     const dt = new DataTransfer(); dt.items.add(file);
     const input = document.getElementById("rom"); input.files = dt.files;
     input.dispatchEvent(new Event("change", { bubbles: true })); }
@@ -304,7 +322,8 @@ be checked against, without researching it here.
 ## Present the results
 
 Each bead's report, written onto the bead before asking, follows verify-bead's *Recommend* with:
-`Verification report at <full sha>`, the title and batch, the private origin used, the evidence log
+`Verification report at <full sha>`, the title and batch, the private origin used, each ROM
+loaded with its SHA-256 and that it matches the tree's file, the evidence log
 one entry per criterion (human checks marked as the navigator's answers), **Exploration** with each
 finding's sorting, the **gaps**, the **recommendation** (Passed, Passed with a follow-up, or
 Failed, build or plan) with the facts it turns on, and the **proposed follow-ups** (title, outcome
