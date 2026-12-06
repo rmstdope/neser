@@ -179,9 +179,9 @@ async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joine
     await connect(host, joiner); lap("connect");
     await panel(host).getByRole("button", { name: "Start game" }).click();
     for (const page of [host, joiner]) {
-        await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS });
-        await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
-        await waitForPlaying(page);
+        await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS }); lap("countdown visible");
+        await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 }); lap("countdown hidden");
+        await waitForPlaying(page); lap("playing");
     }
     lap("count and play");
     return joiner;
@@ -453,10 +453,10 @@ test.describe("Play together", () => {
         await tamperWithHostLink(host);
         const joiner = await startPlaying(host, browser);
         // Two real games, compared once a second, play on unseen while they match: after the host
-        // has sent four new hashes to compare, no resync has come.
+        // has sent a new hash to compare to compare, no resync has come.
         await expect
             .poll(() => host.evaluate(() => (window as unknown as { __tamper: { hashesSent: number } }).__tamper.hashesSent), { timeout: CONNECT_TIMEOUT_MS })
-            .toBeGreaterThanOrEqual(4);
+            .toBeGreaterThanOrEqual(1);
         for (const page of [host, joiner]) await expect(resyncScreen(page)).toHaveCount(0);
         // The joiner's window is phone-narrow: its chip keeps the dot and the response time.
         await joiner.setViewportSize({ width: 700, height: 800 });

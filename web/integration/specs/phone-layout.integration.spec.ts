@@ -2,22 +2,17 @@ import { devices, expect, test } from "@playwright/test";
 import { loadGbaRomFromFileInput, loadRomFromFileInput, openApp, waitForIdleState, waitForPausedState, waitForRunningState } from "../helpers/lifecycle.helpers";
 
 // A device profile names its browser type, which a describe block may not set; the rest applies.
-const { defaultBrowserType: _portraitBrowser, ...phonePortrait } = devices["Pixel 7"];
-const { defaultBrowserType: _landscapeBrowser, ...phoneLandscape } = devices["Pixel 7 landscape"];
+// Every layout check here is in CSS pixels, so the phone's pixel ratio of 2.6 buys nothing: it only
+// makes the runner's software GPU paint seven times the pixels, which took each test 12-20 s to
+// leave the page (nr-2ecl).
+const { defaultBrowserType: _portraitBrowser, ...pixel7 } = devices["Pixel 7"];
+const { defaultBrowserType: _landscapeBrowser, ...pixel7Landscape } = devices["Pixel 7 landscape"];
+const phonePortrait = { ...pixel7, deviceScaleFactor: 1 };
+const phoneLandscape = { ...pixel7Landscape, deviceScaleFactor: 1 };
 
 /** Two painted frames on: whatever a tap or a close set going on the page has had its turn. */
 const framesPass = (page: import("@playwright/test").Page) =>
     page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-
-// TEMP nr-2ecl timing: where do the ~12 s between phone tests go?
-let endedAt = 0;
-test.beforeEach(async ({ page: _p }, info) => console.log(`TIMING since-last-test-end ${endedAt ? Date.now() - endedAt : 0} ms before "${info.title.slice(0, 40)}"`));
-test.afterEach(async ({ page }, info) => {
-    const t = Date.now();
-    await page.goto("about:blank");
-    console.log(`TIMING about:blank ${Date.now() - t} ms after "${info.title.slice(0, 40)}"`);
-    endedAt = Date.now();
-});
 
 test.describe("Phone, held upright", () => {
     test.use(phonePortrait);
