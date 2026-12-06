@@ -60,7 +60,8 @@ def best_cuts(total_tests: int, prefix_time: Callable[[int], float], shards: int
     """The shard sizes' running totals, ``shards - 1`` of them: the counts whose prefix time is nearest j/shards.
 
     ``prefix_time(k)`` is the time the first k tests take (a serial group is pulled in whole, so it
-    can jump); it never decreases in k. The cuts are strictly increasing and leave no shard empty.
+    can jump); it never decreases in k. The cuts are strictly increasing, so the weights are all
+    positive; a serial group that crosses a cut can still leave a shard empty, which ``main`` prints.
     """
 
     total = prefix_time(total_tests)

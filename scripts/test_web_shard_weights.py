@@ -147,7 +147,7 @@ class MainTest(unittest.TestCase):
     def test_four_shards_by_default(self) -> None:
         log = "\n".join(f"  ✓   {i} {APP}:{i}:5 › t{i} ({s}s)" for i, s in enumerate([10.0, 10.0, 10.0, 10.0]))
         self.assertEqual(
-            self.run_main(log, "--shards", "4").splitlines()[:2],
+            self.run_main(log).splitlines()[:2],
             ['PWTEST_SHARD_WEIGHTS: "1:1:1:1"', "shard 1/4: 1 tests, 10 s"],
         )
 
