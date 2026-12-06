@@ -244,10 +244,12 @@ python -m scripts.diff_timing_traces "$T/neser_exec.txt" "$T/mesen_exec.txt"
 `--from-nmi 0` traces from power-on. `TRACE_OUT` must be absolute, and the scripts need
 `"AllowIoOsAccess": true` as `mesen2_capture.lua` does. `timing_trace` reads no
 `neser.conf`: it runs with default settings and zero-filled RAM, which is what the Mesen2
-flags pin. On top of those it takes `neser`'s NES flags (`--nes-...`, and their `--no-nes-`
-and `--disable-nes-` forms), parsed as `neser` parses them (nr-vjbj). A per-instruction Mesen2 trace runs at roughly 250k SNES master clocks a
-second, about a second and a half per SNES frame, so keep the exec window to the frames
-the NMI log points at.
+flags pin. On top of those it takes `neser`'s NES flags (`--nes-...`, and their
+`--no-nes-` and `--disable-nes-` forms), parsed as `neser` parses them (nr-vjbj).
+`--nes-filter` is the exception: the tool draws no picture, so its value is ignored and
+not checked. NES flags have no effect on a SNES ROM. A per-instruction Mesen2 trace runs
+at roughly 250k SNES master clocks a second, about a second and a half per SNES frame, so
+keep the exec window to the frames the NMI log points at.
 
 **Reading the diff.** Only a *change* in the clock offset means anything. By default the
 first line's offset is the baseline, so a drift that happened before a trace's first line

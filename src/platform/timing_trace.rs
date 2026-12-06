@@ -89,6 +89,14 @@ pub const DEFAULT_NMIS: u64 = 3600;
 /// The usage line `timing_trace` prints with every argument error.
 pub const USAGE: &str = "usage: timing_trace nmi <rom> --out <path> [--nmis N]\n       timing_trace exec <rom> --out <path> --from-nmi A [--to-nmi B]\n       either also takes neser's NES flags (--nes-...), see neser --help";
 
+/// Whether `neser`'s flag `name` is one of the NES configuration's, which leaves out the
+/// `--trace-*` switches that share its table.
+fn is_nes_flag(name: &str) -> bool {
+    ["--nes-", "--no-nes-", "--disable-nes-"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
 /// Parse `timing_trace`'s arguments (without the program name).
 pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
     let fail = |problem: String| format!("{problem}\n{USAGE}");
@@ -124,7 +132,7 @@ pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
                 // `neser`'s own table, so a NES flag added there needs nothing here.
                 let flag = CLI_FLAGS
                     .iter()
-                    .find(|flag| flag.flag == name && name.contains("nes-"))
+                    .find(|flag| flag.flag == name && is_nes_flag(name))
                     .ok_or_else(|| fail(format!("unknown option '{other}'")))?;
                 nes_args.push(option.clone());
                 if inline_value {
@@ -638,7 +646,7 @@ mod tests {
 
     #[test]
     fn parse_takes_every_nes_flag_neser_declares() {
-        let flags = CLI_FLAGS.iter().filter(|flag| flag.flag.contains("nes-"));
+        let flags = CLI_FLAGS.iter().filter(|flag| is_nes_flag(flag.flag));
         for flag in flags {
             let mut given = vec![flag.flag];
             if flag.has_value {
