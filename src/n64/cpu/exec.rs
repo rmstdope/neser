@@ -170,7 +170,7 @@ impl Vr4300 {
         match rs_of(i) {
             0x00 | 0x02 => self.set_gpr(rt, sext32(self.cop2_latch as u32)),
             0x01 => self.set_gpr(rt, self.cop2_latch),
-            0x04 | 0x05 | 0x06 => self.cop2_latch = self.gpr[rt],
+            0x04..=0x06 => self.cop2_latch = self.gpr[rt],
             _ => return Err(Exception::ReservedInstructionCop2),
         }
         Ok(())
