@@ -53,7 +53,7 @@ export interface SignalingSocket {
 }
 
 export interface Signaling {
-    /** Connects to liaison; fails when it cannot be reached within `OPEN_LIMIT_MS`. */
+    /** Connects to liaison; fails when two attempts, each given `OPEN_LIMIT_MS`, could not reach it. */
     open(): Promise<SignalingSocket>;
 }
 
