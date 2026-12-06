@@ -184,6 +184,30 @@ pub fn pack_state(state: &[u8]) -> Vec<u8> {
     packed
 }
 
+/// Whether a run recorded on `system` stores its checkpoint states deflated: the consoles whose
+/// state is megabytes of JSON (GBA about 17.7 MB, SNES about 8.5 MB: nr-gghl.2, nr-ughd.2). The
+/// one place the desktop and the web both ask, so neither side drifts from the other.
+pub fn packs_checkpoint_states(system: crate::platform::emulator::SystemType) -> bool {
+    use crate::platform::emulator::SystemType;
+    match system {
+        SystemType::Gba | SystemType::Snes => true,
+        SystemType::Nes | SystemType::GameBoy => false,
+    }
+}
+
+/// A console's save state as its run stores it as a checkpoint: deflated by
+/// [`pack_state`] when [`packs_checkpoint_states`] says so. An empty state (no game) stays empty.
+pub fn checkpoint_state_for(
+    system: crate::platform::emulator::SystemType,
+    state: Vec<u8>,
+) -> Vec<u8> {
+    if packs_checkpoint_states(system) && !state.is_empty() {
+        pack_state(&state)
+    } else {
+        state
+    }
+}
+
 /// The state a checkpoint holds, inflated if it was packed by [`pack_state`], else as it is.
 pub fn unpack_state(state: &[u8]) -> Result<Vec<u8>, String> {
     match state.strip_prefix(PACKED_STATE_MAGIC.as_slice()) {
@@ -404,6 +428,26 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::NamedTempFile;
+
+    #[test]
+    fn the_big_state_consoles_pack_their_checkpoints_and_the_rest_do_not() {
+        use crate::platform::emulator::SystemType;
+        assert!(packs_checkpoint_states(SystemType::Gba));
+        assert!(packs_checkpoint_states(SystemType::Snes));
+        assert!(!packs_checkpoint_states(SystemType::Nes));
+        assert!(!packs_checkpoint_states(SystemType::GameBoy));
+    }
+
+    #[test]
+    fn a_checkpoint_state_is_packed_only_for_a_packing_console_and_never_empty() {
+        use crate::platform::emulator::SystemType;
+        let state = b"{\"a\":1}".to_vec();
+        assert!(
+            checkpoint_state_for(SystemType::Snes, state.clone()).starts_with(PACKED_STATE_MAGIC)
+        );
+        assert_eq!(checkpoint_state_for(SystemType::Nes, state), b"{\"a\":1}");
+        assert!(checkpoint_state_for(SystemType::Gba, Vec::new()).is_empty());
+    }
 
     fn sample_file_with_checkpoints() -> AutorunFile {
         AutorunFile {

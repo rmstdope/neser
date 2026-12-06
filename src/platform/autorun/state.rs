@@ -1,7 +1,7 @@
 use crate::platform::autorun::AutorunMode;
+use crate::platform::autorun::run::AutorunRun;
 use crate::platform::autorun::{
-    AUTORUN_VERSION, AutorunCheckpoint, AutorunFile, AutorunFormat, AutorunFrame,
-    CHECKPOINT_INTERVAL_FRAMES, autorun_path_for_rom, backup_autorun_file, load_autorun_file,
+    AutorunFormat, AutorunFrame, autorun_path_for_rom, backup_autorun_file, load_autorun_file,
     save_autorun_file, unpack_state,
 };
 use std::path::PathBuf;
@@ -40,25 +40,11 @@ pub struct PendingRestore {
     pub state_bytes: Vec<u8>,
 }
 
-/// Manages autorun recording and playback state.
+/// Manages autorun recording and playback state: the run itself ([`AutorunRun`], shared with the
+/// web) and the file it lives in.
 pub struct AutorunState {
-    autorun: AutorunFile,
+    run: AutorunRun,
     autorun_path: PathBuf,
-    /// Index of the *next* frame to be emulated. In playback, this advances through the
-    /// stored frames. In record, it counts newly recorded frames.
-    frame_index: usize,
-    /// True while in extend-record mode and still replaying the existing recording.
-    extending_playback: bool,
-    mode: AutorunMode,
-    /// Index of the next checkpoint to verify during playback.
-    playback_checkpoint_idx: usize,
-    /// Accumulated CRC mismatch count during playback.
-    crc_mismatches: usize,
-    /// Total number of checkpoints verified so far.
-    total_checkpoints_verified: usize,
-    /// Set to `true` when `next_playback_frame` returned a pre-recorded frame this frame.
-    /// Cleared by `begin_frame` at the start of each frame cycle.
-    current_frame_prerecorded: bool,
     /// Serialization format to use when saving autorun files.
     format: AutorunFormat,
 }
@@ -66,7 +52,7 @@ pub struct AutorunState {
 impl AutorunState {
     /// Create a new AutorunState for the given mode and ROM path.
     ///
-    /// Returns `(state, Some(PendingRestore))` when the caller must restore NES state before
+    /// Returns `(state, Some(PendingRestore))` when the caller must restore state before
     /// beginning emulation (extend mode with checkpoints, or `from_checkpoint` playback).
     ///
     /// # Parameters
@@ -107,19 +93,8 @@ impl AutorunState {
                         }
                     }
                     let state = Self {
-                        autorun: AutorunFile {
-                            version: AUTORUN_VERSION,
-                            frames: Vec::new(),
-                            checkpoints: Vec::new(),
-                        },
+                        run: AutorunRun::new_recording(),
                         autorun_path,
-                        frame_index: 0,
-                        extending_playback: false,
-                        mode,
-                        playback_checkpoint_idx: 0,
-                        crc_mismatches: 0,
-                        total_checkpoints_verified: 0,
-                        current_frame_prerecorded: false,
                         format,
                     };
                     Ok((state, None))
@@ -147,15 +122,14 @@ impl AutorunState {
                 };
 
                 let state = Self {
-                    autorun,
+                    run: AutorunRun::new(
+                        autorun,
+                        mode,
+                        frame_index,
+                        playback_checkpoint_idx,
+                        false,
+                    ),
                     autorun_path,
-                    frame_index,
-                    extending_playback: false,
-                    mode,
-                    playback_checkpoint_idx,
-                    crc_mismatches: 0,
-                    total_checkpoints_verified: 0,
-                    current_frame_prerecorded: false,
                     format,
                 };
                 Ok((state, pending))
@@ -203,15 +177,14 @@ impl AutorunState {
         };
 
         let state = Self {
-            autorun: existing,
+            run: AutorunRun::new(
+                existing,
+                AutorunMode::Record,
+                frame_index,
+                playback_checkpoint_idx,
+                true,
+            ),
             autorun_path,
-            frame_index,
-            extending_playback: true,
-            mode: AutorunMode::Record,
-            playback_checkpoint_idx,
-            crc_mismatches: 0,
-            total_checkpoints_verified: 0,
-            current_frame_prerecorded: false,
             format,
         };
         Ok((state, pending))
@@ -219,89 +192,47 @@ impl AutorunState {
 
     /// Get the total number of frames in the recording.
     pub fn total_frames(&self) -> usize {
-        self.autorun.frames.len()
+        self.run.total_frames()
     }
 
     /// Get the current frame index.
     pub fn current_frame_index(&self) -> usize {
-        self.frame_index
+        self.run.current_frame_index()
     }
 
     /// Check if we're in extend mode and still playing back.
     pub fn is_extending_playback(&self) -> bool {
-        self.extending_playback && self.frame_index < self.autorun.frames.len()
+        self.run.is_extending_playback()
     }
 
-    /// Signal the start of a new frame cycle.
-    ///
-    /// Must be called at the very beginning of each frame before any call to
-    /// [`next_playback_frame`]. Clears the pre-recorded flag so that
-    /// [`current_frame_was_prerecorded`] correctly reflects only the current frame.
+    /// Signal the start of a new frame cycle (see [`AutorunRun::begin_frame`]).
     pub fn begin_frame(&mut self) {
-        self.current_frame_prerecorded = false;
+        self.run.begin_frame();
     }
 
-    /// Returns `true` if the current frame's inputs came from a pre-recorded source
-    /// (i.e., [`next_playback_frame`] returned `Some` this frame cycle).
+    /// Returns `true` if the current frame's inputs came from a pre-recorded source.
     pub fn current_frame_was_prerecorded(&self) -> bool {
-        self.current_frame_prerecorded
+        self.run.current_frame_was_prerecorded()
     }
 
     /// Get the next frame to play back. Returns None if playback is complete.
     pub fn next_playback_frame(&mut self) -> Option<AutorunFrame> {
-        if self.frame_index < self.autorun.frames.len() {
-            let frame = self.autorun.frames[self.frame_index].clone();
-            self.frame_index += 1;
-            self.current_frame_prerecorded = true;
-            Some(frame)
-        } else {
-            None
-        }
+        self.run.next_playback_frame()
     }
 
-    /// Record a new frame during record mode (or extend mode after playback).
-    ///
-    /// Returns `true` if a checkpoint should be captured immediately after this call
-    /// (i.e., the frame completes a checkpoint interval).
+    /// Record a new frame; `true` if a checkpoint should be captured right after it.
     pub fn record_frame(&mut self, player1: u8, player2: u8) -> bool {
-        self.autorun.frames.push(AutorunFrame { player1, player2 });
-        self.frame_index += 1;
-        // Checkpoint every CHECKPOINT_INTERVAL_FRAMES frames
-        (self.frame_index as u32).is_multiple_of(CHECKPOINT_INTERVAL_FRAMES)
+        self.run.record_frame(player1, player2)
     }
 
     /// Store a checkpoint for the frame just recorded.
-    ///
-    /// Call this immediately after [`record_frame`] returns `true`.
     pub fn record_checkpoint(&mut self, screen_crc: u32, state_bytes: Vec<u8>) {
-        self.autorun.checkpoints.push(AutorunCheckpoint {
-            frame_index: (self.frame_index - 1) as u32,
-            screen_crc,
-            state_bytes,
-        });
+        self.run.record_checkpoint(screen_crc, state_bytes);
     }
 
-    /// Check whether the current frame has a playback checkpoint and verify its CRC.
-    ///
-    /// Must be called after each frame is rendered during playback.
-    /// Returns `Some(true)` if the CRC matched, `Some(false)` if it mismatched,
-    /// or `None` if no checkpoint falls on this frame.
+    /// Verify the current frame's playback checkpoint, if it has one.
     pub fn check_playback_checkpoint(&mut self, screen_crc: u32) -> Option<bool> {
-        let current = (self.frame_index - 1) as u32; // frame just completed
-        let mut matched = None;
-        while self.playback_checkpoint_idx < self.autorun.checkpoints.len()
-            && self.autorun.checkpoints[self.playback_checkpoint_idx].frame_index == current
-        {
-            let expected = self.autorun.checkpoints[self.playback_checkpoint_idx].screen_crc;
-            let ok = screen_crc == expected;
-            if !ok {
-                self.crc_mismatches += 1;
-            }
-            self.total_checkpoints_verified += 1;
-            self.playback_checkpoint_idx += 1;
-            matched = Some(ok);
-        }
-        matched
+        self.run.check_playback_checkpoint(screen_crc)
     }
 
     /// Save the recording. Appends a final checkpoint with the given CRC and state.
@@ -310,38 +241,35 @@ impl AutorunState {
         screen_crc: u32,
         state_bytes: Vec<u8>,
     ) -> Result<(), String> {
-        self.autorun.checkpoints.push(AutorunCheckpoint {
-            frame_index: self.frame_index.saturating_sub(1) as u32,
-            screen_crc,
-            state_bytes,
-        });
-        save_autorun_file(&self.autorun_path, &self.autorun, self.format, None)
+        self.run.push_final_checkpoint(screen_crc, state_bytes);
+        save_autorun_file(&self.autorun_path, self.run.file(), self.format, None)
     }
 
     /// Number of CRC mismatches detected during playback so far.
     pub fn crc_mismatches(&self) -> usize {
-        self.crc_mismatches
+        self.run.crc_mismatches()
     }
 
     /// Total number of checkpoints verified so far during playback.
     pub fn total_checkpoints_verified(&self) -> usize {
-        self.total_checkpoints_verified
+        self.run.total_checkpoints_verified()
     }
 
     /// Total number of checkpoints in the loaded autorun file.
     pub fn total_checkpoints(&self) -> usize {
-        self.autorun.checkpoints.len()
+        self.run.total_checkpoints()
     }
 
     /// Get the autorun mode.
     pub fn mode(&self) -> AutorunMode {
-        self.mode
+        self.run.mode()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::autorun::{AUTORUN_VERSION, AutorunCheckpoint, AutorunFile};
     use crate::platform::autorun::{PACKED_STATE_MAGIC, pack_state};
     use tempfile::NamedTempFile;
 
@@ -448,10 +376,10 @@ mod tests {
         }
         state.record_checkpoint(0xCAFEBABE, vec![1, 2, 3]);
 
-        assert_eq!(state.autorun.checkpoints.len(), 1);
-        assert_eq!(state.autorun.checkpoints[0].frame_index, 299);
-        assert_eq!(state.autorun.checkpoints[0].screen_crc, 0xCAFEBABE);
-        assert_eq!(state.autorun.checkpoints[0].state_bytes, vec![1, 2, 3]);
+        assert_eq!(state.run.file().checkpoints.len(), 1);
+        assert_eq!(state.run.file().checkpoints[0].frame_index, 299);
+        assert_eq!(state.run.file().checkpoints[0].screen_crc, 0xCAFEBABE);
+        assert_eq!(state.run.file().checkpoints[0].state_bytes, vec![1, 2, 3]);
     }
 
     #[test]

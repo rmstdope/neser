@@ -1,41 +1,22 @@
 use crate::platform::autorun::AutorunMode;
+use crate::platform::autorun::run::AutorunRun;
 use crate::platform::autorun::{
-    AUTORUN_VERSION, AutorunCheckpoint, AutorunFile, AutorunFormat, AutorunFrame,
-    CHECKPOINT_INTERVAL_FRAMES, autorun_from_bytes, autorun_to_bytes,
+    AutorunFile, AutorunFormat, AutorunFrame, autorun_from_bytes, autorun_to_bytes,
 };
 
-/// In-memory autorun state for the WASM frontend.
-///
-/// Unlike the native frontend's `AutorunState` this variant never
-/// touches the file system – recordings are created in memory and returned as raw
-/// bytes that the JavaScript layer can trigger the browser to download.
+/// The web's view of a run: the desktop's own [`AutorunRun`] (recording, checkpoints, the
+/// playback cursor) with the file system left out. Recordings are made in memory and returned as
+/// raw bytes the JavaScript layer can trigger the browser to download; what this adds is only the
+/// shape the page asks for.
 pub struct WasmAutorunState {
-    autorun: AutorunFile,
-    frame_index: usize,
-    extending_playback: bool,
-    mode: AutorunMode,
-    playback_checkpoint_idx: usize,
-    crc_mismatches: usize,
-    total_checkpoints_verified: usize,
-    current_frame_prerecorded: bool,
+    run: AutorunRun,
 }
 
 impl WasmAutorunState {
     /// Create a fresh recording state with no frames.
     pub fn new_recording() -> Self {
         WasmAutorunState {
-            autorun: AutorunFile {
-                version: AUTORUN_VERSION,
-                frames: Vec::new(),
-                checkpoints: Vec::new(),
-            },
-            frame_index: 0,
-            extending_playback: false,
-            mode: AutorunMode::Record,
-            playback_checkpoint_idx: 0,
-            crc_mismatches: 0,
-            total_checkpoints_verified: 0,
-            current_frame_prerecorded: false,
+            run: AutorunRun::new_recording(),
         }
     }
 
@@ -55,51 +36,24 @@ impl WasmAutorunState {
         extend: bool,
     ) -> Result<(Self, Option<Vec<u8>>), String> {
         let autorun = parse_autorun_bytes(bytes)?;
-
-        if extend {
-            return Self::new_extend(autorun, checkpoint_idx);
-        }
-
         let (frame_index, playback_checkpoint_idx, pending) =
             Self::start_point(&autorun, checkpoint_idx)?;
-
+        // Extend replays the run from the chosen point, then records on after its end
+        // (nr-5qo5): `Some(k)` restores checkpoint `k` and replays the frames after it.
+        let (mode, extending) = if extend {
+            (AutorunMode::Record, frame_index < autorun.frames.len())
+        } else {
+            (AutorunMode::Playback, false)
+        };
         Ok((
             WasmAutorunState {
-                autorun,
-                frame_index,
-                extending_playback: false,
-                mode: AutorunMode::Playback,
-                playback_checkpoint_idx,
-                crc_mismatches: 0,
-                total_checkpoints_verified: 0,
-                current_frame_prerecorded: false,
-            },
-            pending,
-        ))
-    }
-
-    /// Build extend state: replay the run from the chosen point, then record on after its end.
-    ///
-    /// `checkpoint_idx` is where the replay starts, as for pure playback: `None` is power-on,
-    /// `Some(k)` restores checkpoint `k` and replays the frames after it (nr-5qo5; before, extend
-    /// ignored the choice and always restored the second-to-last checkpoint).
-    fn new_extend(
-        autorun: AutorunFile,
-        checkpoint_idx: Option<u32>,
-    ) -> Result<(Self, Option<Vec<u8>>), String> {
-        let (frame_index, playback_checkpoint_idx, pending) =
-            Self::start_point(&autorun, checkpoint_idx)?;
-        let extending_playback = frame_index < autorun.frames.len();
-        Ok((
-            WasmAutorunState {
-                autorun,
-                frame_index,
-                extending_playback,
-                mode: AutorunMode::Record,
-                playback_checkpoint_idx,
-                crc_mismatches: 0,
-                total_checkpoints_verified: 0,
-                current_frame_prerecorded: false,
+                run: AutorunRun::new(
+                    autorun,
+                    mode,
+                    frame_index,
+                    playback_checkpoint_idx,
+                    extending,
+                ),
             },
             pending,
         ))
@@ -130,48 +84,36 @@ impl WasmAutorunState {
 
     /// The saved state of the run's last checkpoint: the console the run ended on.
     pub fn last_checkpoint_state(&self) -> Option<&[u8]> {
-        self.autorun
+        self.run
+            .file()
             .checkpoints
             .last()
             .map(|cp| cp.state_bytes.as_slice())
     }
 
-    /// Signal the start of a new frame cycle.  Must be called before [`next_playback_frame`].
+    /// Signal the start of a new frame cycle.  Must be called before [`Self::next_playback_frame`].
     pub fn begin_frame(&mut self) {
-        self.current_frame_prerecorded = false;
+        self.run.begin_frame();
     }
 
     /// Returns true if the current frame's inputs came from a pre-recorded source.
     pub fn current_frame_was_prerecorded(&self) -> bool {
-        self.current_frame_prerecorded
+        self.run.current_frame_was_prerecorded()
     }
 
     /// Get the next pre-recorded frame.  Returns `None` when playback is exhausted.
     pub fn next_playback_frame(&mut self) -> Option<AutorunFrame> {
-        if self.frame_index < self.autorun.frames.len() {
-            let frame = self.autorun.frames[self.frame_index].clone();
-            self.frame_index += 1;
-            self.current_frame_prerecorded = true;
-            Some(frame)
-        } else {
-            None
-        }
+        self.run.next_playback_frame()
     }
 
     /// Record one frame.  Returns `true` when a checkpoint should be captured.
     pub fn record_frame(&mut self, player1: u8, player2: u8) -> bool {
-        self.autorun.frames.push(AutorunFrame { player1, player2 });
-        self.frame_index += 1;
-        (self.frame_index as u32).is_multiple_of(CHECKPOINT_INTERVAL_FRAMES)
+        self.run.record_frame(player1, player2)
     }
 
     /// Persist a checkpoint.  Call immediately after `record_frame` returns `true`.
     pub fn record_checkpoint(&mut self, screen_crc: u32, state_bytes: Vec<u8>) {
-        self.autorun.checkpoints.push(AutorunCheckpoint {
-            frame_index: (self.frame_index - 1) as u32,
-            screen_crc,
-            state_bytes,
-        });
+        self.run.record_checkpoint(screen_crc, state_bytes);
     }
 
     /// Append a final checkpoint and return the recording as the bytes of its file.
@@ -180,47 +122,25 @@ impl WasmAutorunState {
     /// the browser plays on the desktop and in the headless tools (nr-ybmc; it was pretty JSON,
     /// about eight times the size).
     pub fn finalize_recording(&mut self, screen_crc: u32, state_bytes: Vec<u8>) -> Vec<u8> {
-        self.autorun.checkpoints.push(AutorunCheckpoint {
-            frame_index: self.frame_index.saturating_sub(1) as u32,
-            screen_crc,
-            state_bytes,
-        });
-        autorun_to_bytes(&self.autorun, AutorunFormat::Binary, None).unwrap_or_default()
+        self.run.push_final_checkpoint(screen_crc, state_bytes);
+        autorun_to_bytes(self.run.file(), AutorunFormat::Binary, None).unwrap_or_default()
     }
 
     /// Whether the frame just played has a checkpoint still to verify: the one frame in a
     /// checkpoint interval whose screen CRC [`Self::check_playback_checkpoint`] needs.
     pub fn playback_checkpoint_due(&self) -> bool {
-        self.autorun
-            .checkpoints
-            .get(self.playback_checkpoint_idx)
-            .is_some_and(|cp| cp.frame_index as usize + 1 == self.frame_index)
+        self.run.playback_checkpoint_due()
     }
 
-    /// Check whether the just-completed frame has a playback checkpoint, verify CRC.
-    ///
-    /// Returns `Some(true)` on CRC match, `Some(false)` on mismatch, `None` if no checkpoint.
+    /// Verify the just-completed frame's checkpoint CRC: `Some(true)` on a match, `Some(false)`
+    /// on a mismatch, `None` if no checkpoint falls on it.
     pub fn check_playback_checkpoint(&mut self, screen_crc: u32) -> Option<bool> {
-        let current = (self.frame_index - 1) as u32;
-        let mut matched = None;
-        while self.playback_checkpoint_idx < self.autorun.checkpoints.len()
-            && self.autorun.checkpoints[self.playback_checkpoint_idx].frame_index == current
-        {
-            let expected = self.autorun.checkpoints[self.playback_checkpoint_idx].screen_crc;
-            let ok = screen_crc == expected;
-            if !ok {
-                self.crc_mismatches += 1;
-            }
-            self.total_checkpoints_verified += 1;
-            self.playback_checkpoint_idx += 1;
-            matched = Some(ok);
-        }
-        matched
+        self.run.check_playback_checkpoint(screen_crc)
     }
 
     /// True while in extend mode and still replaying the existing recording.
     pub fn is_extending_playback(&self) -> bool {
-        self.extending_playback && self.frame_index < self.autorun.frames.len()
+        self.run.is_extending_playback()
     }
 
     /// True while input comes from the run: pure playback, or extend still inside the
@@ -233,17 +153,17 @@ impl WasmAutorunState {
     /// come from the run (the last replayed frame of an extend was recorded a second time
     /// before, shifting every input after it by a frame).
     pub fn should_record_frame(&self) -> bool {
-        self.is_recording() && !self.current_frame_prerecorded
+        self.is_recording() && !self.run.current_frame_was_prerecorded()
     }
 
     /// True when the state is in recording mode (original or extend).
     pub fn is_recording(&self) -> bool {
-        self.mode == AutorunMode::Record
+        self.run.mode() == AutorunMode::Record
     }
 
     /// True when the state is in playback mode (not recording).
     pub fn is_playback(&self) -> bool {
-        self.mode == AutorunMode::Playback
+        self.run.mode() == AutorunMode::Playback
     }
 
     /// Returns `true` when pure playback (non-extend mode) has consumed all recorded frames.
@@ -251,27 +171,27 @@ impl WasmAutorunState {
     /// This is the signal for the frontend to stop emulation at the end of a run.
     /// Returns `false` for recording mode and extend mode.
     pub fn is_playback_finished(&self) -> bool {
-        self.mode == AutorunMode::Playback && self.frame_index >= self.autorun.frames.len()
+        self.is_playback() && self.run.current_frame_index() >= self.run.total_frames()
     }
 
     /// Number of CRC mismatches detected during playback.
     pub fn crc_mismatches(&self) -> usize {
-        self.crc_mismatches
+        self.run.crc_mismatches()
     }
 
     /// Total number of checkpoints verified during playback.
     pub fn total_checkpoints_verified(&self) -> usize {
-        self.total_checkpoints_verified
+        self.run.total_checkpoints_verified()
     }
 
     /// Current frame index.
     pub fn current_frame_index(&self) -> usize {
-        self.frame_index
+        self.run.current_frame_index()
     }
 
     /// Total number of frames in the recording.
     pub fn total_frames(&self) -> usize {
-        self.autorun.frames.len()
+        self.run.total_frames()
     }
 }
 
@@ -283,6 +203,7 @@ pub(crate) fn parse_autorun_bytes(bytes: &[u8]) -> Result<AutorunFile, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::autorun::{AUTORUN_VERSION, AutorunCheckpoint};
     use crate::platform::autorun::{AutorunFileV3Ser, encode_rle_frames};
 
     fn make_autorun_bytes(num_frames: usize, num_checkpoints: usize) -> Vec<u8> {
@@ -424,8 +345,8 @@ mod tests {
             state.record_frame(0, 0);
         }
         state.record_checkpoint(0xCAFE, b"s".to_vec());
-        assert_eq!(state.autorun.checkpoints.len(), 1);
-        assert_eq!(state.autorun.checkpoints[0].screen_crc, 0xCAFE);
+        assert_eq!(state.run.file().checkpoints.len(), 1);
+        assert_eq!(state.run.file().checkpoints[0].screen_crc, 0xCAFE);
     }
 
     // ── new_playback – basic ────────────────────────────────────────────────
