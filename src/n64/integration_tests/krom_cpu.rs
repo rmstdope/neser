@@ -78,10 +78,7 @@ fn run(name: &str) -> (usize, usize) {
     let rom = std::fs::read(rom_path(name)).expect("Krom ROM");
     let (mut cpu, mut bus) = boot_hle(&rom);
     for _ in 0..INSTRUCTION_BUDGET {
-        let pc = cpu.pc();
-        if let Err(e) = cpu.step(&mut bus) {
-            panic!("{name}: {e:?} at pc {pc:#x}");
-        }
+        cpu.step(&mut bus);
         if bus.vi_line_reads >= SPIN_READS {
             break;
         }

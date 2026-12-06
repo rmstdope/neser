@@ -1,6 +1,6 @@
 //! Instruction decode and execution.
 
-use super::{Exception, Vr4300};
+use super::{Exception, Vr4300, cp0};
 use crate::n64::bus::Bus;
 
 fn sext32(value: u32) -> u64 {
@@ -108,12 +108,72 @@ impl Vr4300 {
                 self.set_gpr(rt, r as u64);
             }
             0x19 => self.set_gpr(rt, a.wrapping_add(imm_s(i))),
-            0x10 => return Err(Exception::Coprocessor(0)),
-            0x11 | 0x31 | 0x35 | 0x39 | 0x3D => return Err(Exception::Coprocessor(1)),
-            0x12 => return Err(Exception::Coprocessor(2)),
+            0x10 => return self.cop0(i),
+            // The FPU is nr-qwhh.4: until it lands a usable COP1 instruction does nothing.
+            0x11 | 0x31 | 0x35 | 0x39 | 0x3D => {
+                if !self.cp0.coprocessor_usable(1) {
+                    return Err(Exception::CoprocessorUnusable(1));
+                }
+            }
+            0x12 | 0x32 | 0x36 | 0x3A | 0x3E => return self.cop2(i),
             0x1A | 0x1B | 0x20..=0x2F | 0x30 | 0x34 | 0x37 | 0x38 | 0x3C | 0x3F => {
                 return self.memory(i, bus);
             }
+            _ => return Err(Exception::ReservedInstruction),
+        }
+        Ok(())
+    }
+
+    /// COP2: the VR4300 has none, but MFC2, DMFC2, CFC2, MTC2, DMTC2 and CTC2 exist and move the
+    /// value through a single latch; the loads and stores do nothing here, and anything else is a
+    /// reserved instruction that still reports the coprocessor number.
+    fn cop2(&mut self, i: u32) -> Result<(), Exception> {
+        if !self.cp0.coprocessor_usable(2) {
+            return Err(Exception::CoprocessorUnusable(2));
+        }
+        if i >> 26 != 0x12 {
+            return Ok(());
+        }
+        let rt = rt_of(i);
+        match rs_of(i) {
+            0x00 | 0x02 => self.set_gpr(rt, sext32(self.cop2_latch as u32)),
+            0x01 => self.set_gpr(rt, self.cop2_latch),
+            0x04 | 0x05 | 0x06 => self.cop2_latch = self.gpr[rt],
+            _ => return Err(Exception::ReservedInstructionCop2),
+        }
+        Ok(())
+    }
+
+    /// COP0: register moves, the TLB instructions and ERET.
+    fn cop0(&mut self, i: u32) -> Result<(), Exception> {
+        if !self.cp0.coprocessor_usable(0) {
+            return Err(Exception::CoprocessorUnusable(0));
+        }
+        let (rt, rd) = (rt_of(i), rd_of(i));
+        match rs_of(i) {
+            0x00 => self.set_gpr(rt, sext32(self.cp0.read(rd) as u32)),
+            0x01 => self.set_gpr(rt, self.cp0.read(rd)),
+            0x04 => self.cp0.write(rd, self.gpr[rt]),
+            0x05 => self.cp0.write(rd, self.gpr[rt]),
+            0x10..=0x1F => match i & 0x3F {
+                0x01 => self.cp0.tlb_read(),
+                0x02 => self.cp0.tlb_write(self.cp0.index as usize),
+                0x06 => self.cp0.tlb_write(self.cp0.random as usize),
+                0x08 => self.cp0.tlb_probe(),
+                0x18 => {
+                    let target = if self.cp0.status & cp0::STATUS_ERL != 0 {
+                        self.cp0.status &= !cp0::STATUS_ERL;
+                        self.cp0.error_epc
+                    } else {
+                        self.cp0.status &= !cp0::STATUS_EXL;
+                        self.cp0.epc
+                    };
+                    self.pc = target;
+                    self.next_pc = target.wrapping_add(4);
+                    self.ll_bit = false;
+                }
+                _ => return Err(Exception::ReservedInstruction),
+            },
             _ => return Err(Exception::ReservedInstruction),
         }
         Ok(())
@@ -126,10 +186,10 @@ impl Vr4300 {
         match i & 0x3F {
             0x00 => self.set_gpr(rd, sext32((b as u32) << sa)),
             0x02 => self.set_gpr(rd, sext32((b as u32) >> sa)),
-            0x03 => self.set_gpr(rd, ((b as u32 as i32) >> sa) as i64 as u64),
+            0x03 => self.set_gpr(rd, sext32(((b as i64) >> sa) as u32)),
             0x04 => self.set_gpr(rd, sext32((b as u32) << (a & 31))),
             0x06 => self.set_gpr(rd, sext32((b as u32) >> (a & 31))),
-            0x07 => self.set_gpr(rd, ((b as u32 as i32) >> (a & 31)) as i64 as u64),
+            0x07 => self.set_gpr(rd, sext32(((b as i64) >> (a & 31)) as u32)),
             0x08 => self.take_branch(a),
             0x09 => {
                 self.set_gpr(rd, pc.wrapping_add(8));
@@ -308,7 +368,7 @@ impl Vr4300 {
         if vaddr & (size - 1) != 0 {
             return Err(Exception::AddressError { vaddr, store });
         }
-        let paddr = Self::translate(vaddr, store)?;
+        let paddr = self.translate(vaddr, store)?;
         let t = self.gpr[rt];
         match op {
             0x20 => self.set_gpr(rt, bus.read8(paddr) as i8 as i64 as u64),
@@ -373,10 +433,12 @@ impl Vr4300 {
             0x30 => {
                 self.set_gpr(rt, sext32(bus.read32(paddr)));
                 self.ll_bit = true;
+                self.cp0.set_ll_addr(paddr);
             }
             0x34 => {
                 self.set_gpr(rt, bus.read64(paddr));
                 self.ll_bit = true;
+                self.cp0.set_ll_addr(paddr);
             }
             0x38 => {
                 if self.ll_bit {

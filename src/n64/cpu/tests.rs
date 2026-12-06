@@ -43,7 +43,7 @@ fn run(program: &[u32], steps: usize, init: &[(usize, u64)]) -> (Vr4300, Ram) {
         cpu.set_gpr(n, v);
     }
     for _ in 0..steps {
-        cpu.step(&mut ram).unwrap();
+        cpu.step_raw(&mut ram).unwrap();
     }
     (cpu, ram)
 }
@@ -53,7 +53,7 @@ fn one(word: u32, init: &[(usize, u64)]) -> Result<Vr4300, Exception> {
     for &(n, v) in init {
         cpu.set_gpr(n, v);
     }
-    cpu.step(&mut ram).map(|_| cpu)
+    cpu.step_raw(&mut ram).map(|_| cpu)
 }
 
 #[test]
@@ -367,9 +367,9 @@ fn jumps_use_the_delay_slot_pc_region() {
 #[test]
 fn the_delay_slot_flag_covers_exactly_the_slot() {
     let (mut cpu, mut ram) = setup(&[i(4, 0, 0, 1), 0, 0]);
-    cpu.step(&mut ram).unwrap();
+    cpu.step_raw(&mut ram).unwrap();
     assert!(cpu.in_delay_slot());
-    cpu.step(&mut ram).unwrap();
+    cpu.step_raw(&mut ram).unwrap();
     assert!(!cpu.in_delay_slot());
 }
 
@@ -417,21 +417,13 @@ fn syscall_break_and_unknown_opcodes_report() {
         one(0x4C00_0000, &[]).unwrap_err(),
         Exception::ReservedInstruction
     );
-    assert_eq!(
-        one(0x4000_0000, &[]).unwrap_err(),
-        Exception::Coprocessor(0)
-    );
-    assert_eq!(
-        one(0x4400_0000, &[]).unwrap_err(),
-        Exception::Coprocessor(1)
-    );
 }
 
 #[test]
 fn a_failed_instruction_leaves_pc_and_registers_alone() {
     let (mut cpu, mut ram) = setup(&[i(0x08, 1, 2, 1)]);
     cpu.set_gpr(1, 0x7FFF_FFFF);
-    let _ = cpu.step(&mut ram);
+    let _ = cpu.step_raw(&mut ram);
     assert_eq!((cpu.pc(), cpu.gpr(2), cpu.cycles()), (BASE, 0, 0));
 }
 
@@ -445,7 +437,7 @@ fn loads_extend_by_width_and_signedness() {
         let (mut cpu, mut r2) = setup(&[i(op, 1, 2, off)]);
         r2.0[0x2000..0x2008].copy_from_slice(&ram.0[0x2000..0x2008]);
         cpu.set_gpr(1, base);
-        cpu.step(&mut r2).map(|_| cpu.gpr(2))
+        cpu.step_raw(&mut r2).map(|_| cpu.gpr(2))
     };
     assert_eq!(load(0x20, 0).unwrap(), 0xFFFF_FFFF_FFFF_FF81); // lb
     assert_eq!(load(0x24, 0).unwrap(), 0x81); // lbu
@@ -476,7 +468,7 @@ fn misaligned_accesses_are_address_errors() {
     let (mut cpu, mut ram) = setup(&[]);
     cpu.reset_to(BASE + 2);
     assert!(matches!(
-        cpu.step(&mut ram),
+        cpu.step_raw(&mut ram),
         Err(Exception::AddressError { .. })
     ));
 }
@@ -486,9 +478,10 @@ fn addresses_outside_kseg0_and_kseg1_are_left_to_the_tlb() {
     let e = one(i(0x23, 1, 2, 0), &[(1, 0x2000)]).unwrap_err();
     assert_eq!(
         e,
-        Exception::Unmapped {
+        Exception::TlbMiss {
             vaddr: 0x2000,
-            store: false
+            store: false,
+            xtlb: false
         }
     );
     assert!(one(i(0x23, 1, 2, 0), &[(1, 0xFFFF_FFFF_A000_2000)]).is_ok());
@@ -530,7 +523,7 @@ fn unaligned_word_loads_and_stores() {
         cpu.reset_to(BASE);
         cpu.set_gpr(1, base);
         cpu.set_gpr(2, rt);
-        cpu.step(ram).unwrap();
+        cpu.step_raw(ram).unwrap();
         cpu.gpr(2)
     };
     // lwl rt,1(base) fills the high bytes from 02 03 04, keeps rt's low byte.
@@ -565,7 +558,7 @@ fn unaligned_doubleword_loads_and_stores() {
         cpu.reset_to(BASE);
         cpu.set_gpr(1, base);
         cpu.set_gpr(2, rt);
-        cpu.step(ram).unwrap();
+        cpu.step_raw(ram).unwrap();
         cpu.gpr(2)
     };
     assert_eq!(
@@ -619,7 +612,7 @@ fn a_misaligned_fetch_outside_kseg0_is_an_address_error_not_a_tlb_miss() {
     let (mut cpu, mut ram) = setup(&[]);
     cpu.reset_to(0x2002);
     assert_eq!(
-        cpu.step(&mut ram).unwrap_err(),
+        cpu.step_raw(&mut ram).unwrap_err(),
         Exception::AddressError {
             vaddr: 0x2002,
             store: false
