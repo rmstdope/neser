@@ -102,8 +102,9 @@ origin of your own instead:
    **Defeat the HTTP cache too.** The reset above leaves Chrome's HTTP cache alone, and
    `python -m http.server` sends only `Last-Modified`, so a ROM fetched on this port in an earlier
    pass is served stale (nr-7vag was first shown its pre-fix ROM this way). Recent games' "Play
-   again" also replays stored bytes. After the clear, force-refresh every ROM the batch loads
-   (`<rom>` is its `/roms/...` path) and compare it with the tree:
+   again" also replays stored bytes. After the clear, and before loading any ROM during the look
+   (exploration included), force-refresh it (`<rom>` is its `/roms/...` path, each segment
+   `encodeURIComponent`-encoded as the library spells it) and compare it with the tree:
 
    ```js
    { for (const k of await caches.keys()) await caches.delete(k);
