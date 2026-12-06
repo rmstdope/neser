@@ -179,6 +179,7 @@ impl Ppu {
         out
     }
 
+    #[cfg(test)]
     /// Snapshot the same visible window as RGB888, with an opaque alpha channel.
     pub(crate) fn screen_snapshot_rgba(&self) -> Vec<u8> {
         let mut out = Vec::new();

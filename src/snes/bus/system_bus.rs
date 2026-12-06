@@ -1327,6 +1327,7 @@ impl SnesSystemBus {
         self.ppu.borrow().screen_snapshot_rgb()
     }
 
+    #[cfg(test)]
     pub(crate) fn ppu_screen_snapshot_rgba(&self) -> Vec<u8> {
         self.ppu.borrow().screen_snapshot_rgba()
     }

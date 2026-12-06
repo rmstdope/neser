@@ -78,7 +78,7 @@ impl Snes {
 
     /// Snapshot the visible frame as opaque RGBA8888 in the current screen dimensions.
     /// With no cartridge loaded, returns an opaque black frame.
-    #[cfg(any(feature = "wasm", test))]
+    #[cfg(test)]
     pub(crate) fn screen_snapshot_rgba(&self) -> Vec<u8> {
         match &self.cpu {
             Some(cpu) => cpu.screen_snapshot_rgba(),
