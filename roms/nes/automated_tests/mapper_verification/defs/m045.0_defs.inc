@@ -81,8 +81,8 @@ not_target_two:
 have_prg_or:
     sta $6000               ; Reg #1: PRG-OR LSB
 
-    lda #0
-    sta $6000               ; Reg #2: PRG-OR MSB = 0
+    lda #$0F
+    sta $6000               ; Reg #2: CHR-AND = $F (all 256 KiB of MMC3 CHR bits), CHR/PRG-OR MSB = 0
     lda #0
     sta $6000               ; Reg #3: PRG-AND inverted mask = 0 (512KB/full range)
 .endmacro
