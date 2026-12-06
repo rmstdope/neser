@@ -194,10 +194,12 @@ python -m scripts.reference_capture.compare_mesen2 <rom> --frames <frames> \
 ```
 
 If every frame matches now, the drift is that kept difference and needs no trace. If a
-frame still differs, the difference is something else: trace it as below. The switch is a
-debug flag of `neser` (`--nes-debug-nmi-rule nesdev|mesen2`); `nesdev` is the default and
-what ships, and `timing_trace` always runs it. Write `--neser-arg=...` with the `=`, since argparse
-reads a separate value that starts with `--` as an option (nr-dt39).
+frame still differs, the difference is something else: trace it as below, passing
+`--nes-debug-nmi-rule mesen2` to `timing_trace` too, so the trace does not show the kept
+difference again. The switch is a debug flag of both `neser` and `timing_trace`
+(`--nes-debug-nmi-rule nesdev|mesen2`); `nesdev` is the default and what ships. Write
+`--neser-arg=...` with the `=`, since argparse reads a separate value that starts with `--`
+as an option (nr-dt39).
 
 Then, for a game that still drifts, compare *when* things happen before comparing
 pictures. A picture shows only what the game has drawn, and RAM can differ long before
@@ -220,6 +222,8 @@ cargo build --release --features native --bin timing_trace
 ROM=<rom>; T="$PWD/trace"; mkdir -p "$T"
 MESEN=/Applications/Mesen.app/Contents/MacOS/Mesen
 FLAGS="--nes.RamPowerOnState=AllZeros"   # SNES: SNES_MESEN2_FLAGS in compare_mesen2.py
+# NES: add --nes-debug-nmi-rule mesen2 to both timing_trace commands to trace under Mesen2's
+# NMI rule (above).
 
 # 1. The first NMI entry whose clock differs.
 target/release/timing_trace nmi "$ROM" --nmis 3600 --out "$T/neser_nmi.txt"
@@ -240,9 +244,12 @@ python -m scripts.diff_timing_traces "$T/neser_exec.txt" "$T/mesen_exec.txt"
 `--from-nmi 0` traces from power-on. `TRACE_OUT` must be absolute, and the scripts need
 `"AllowIoOsAccess": true` as `mesen2_capture.lua` does. `timing_trace` reads no
 `neser.conf`: it runs with default settings and zero-filled RAM, which is what the Mesen2
-flags pin. A per-instruction Mesen2 trace runs at roughly 250k SNES master clocks a
-second, about a second and a half per SNES frame, so keep the exec window to the frames
-the NMI log points at.
+flags pin. On top of those it takes `neser`'s NES flags (`--nes-...`, and their
+`--no-nes-` and `--disable-nes-` forms), parsed as `neser` parses them (nr-vjbj).
+`--nes-filter` is the exception: the tool draws no picture, so its value is ignored and
+not checked. NES flags have no effect on a SNES ROM. A per-instruction Mesen2 trace runs
+at roughly 250k SNES master clocks a second, about a second and a half per SNES frame, so
+keep the exec window to the frames the NMI log points at.
 
 **Reading the diff.** Only a *change* in the clock offset means anything. By default the
 first line's offset is the baseline, so a drift that happened before a trace's first line
