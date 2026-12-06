@@ -162,7 +162,7 @@ boot or intro sequence needs a larger `--frames`.
 The Nintendo 64 core is being built a hardware block at a time (nr-qwhh) and cannot be played
 yet. What exists is a headless runner: `cargo run --release --bin n64_run -- game.z64 --until "Done"`
 loads a `.z64`, `.n64` or `.v64` image, boots it with no PIF boot file, runs it and prints
-what it wrote through ISViewer and where it stopped (`--steps N` bounds the run). The test ROMs
+what it wrote through ISViewer and where it stopped (`--steps N` bounds the run, `--screenshot out.png` saves the picture the video interface was showing). The test ROMs
 under `roms/n64/` run through `cargo test --lib`.
 
 ### Timing traces against Mesen2

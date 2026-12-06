@@ -3,7 +3,7 @@
 //! The ROMs (`roms/n64/automated_tests/krom_cputest`, Unlicense, from
 //! <https://github.com/PeterLemon/N64> `CPUTest/CPU`) do their own checking: each result row ends
 //! in the word PASS drawn in a green font or FAIL drawn in a red one, at x = 528 (560 in LL_LLD_SC_SCD) of a 640x480 RGBA32
-//! frame buffer at RDRAM 0x100000. There is no video interface yet, so the test reads the pixels
+//! frame buffer at RDRAM 0x100000. The test reads the pixels
 //! straight out of RDRAM once the ROM reaches its idle loop.
 
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ const GREEN: u32 = 0x0080_00FF;
 const RED: u32 = 0xFF00_00FF;
 const RESULT_X: usize = 528;
 const INSTRUCTION_BUDGET: u64 = 40_000_000;
-const SPIN_READS: u64 = 2000;
+const IDLE_STEPS: u32 = 1000;
 
 /// (ROM name, number of result rows the ROM draws, counted from its source).
 const ROMS: &[(&str, usize)] = &[
@@ -71,8 +71,7 @@ fn rom_path(name: &str) -> PathBuf {
         .join(format!("{name}.N64"))
 }
 
-/// Runs the ROM until it has drawn its results and waits for the next scanline (it polls
-/// VI_V_CURRENT_LINE, which this bus holds at 0), then returns (passes, fails): the result rows
+/// Runs the ROM until it has drawn its results and reached its idle loop, then returns (passes, fails): the result rows
 /// whose text is green or red.
 fn run(name: &str) -> (usize, usize) {
     run_path(&rom_path(name))
@@ -82,11 +81,17 @@ fn run(name: &str) -> (usize, usize) {
 pub(super) fn run_path(path: &std::path::Path) -> (usize, usize) {
     let rom = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut n64 = crate::n64::test_system::boot_rom(&rom);
+    // The ROM ends in a two-instruction loop once it has drawn its results.
+    let (mut prev, mut prev2, mut same) = (0, 0, 0);
     for _ in 0..INSTRUCTION_BUDGET {
         n64.step();
-        if n64.bus.vi_line_reads >= SPIN_READS {
+        let pc = n64.cpu.pc();
+        same = if pc == prev2 { same + 1 } else { 0 };
+        if same >= IDLE_STEPS {
             break;
         }
+        prev2 = prev;
+        prev = pc;
     }
     let (mut passes, mut fails) = (0, 0);
     // The first three rows are the column headings (in red); results start at y = 24.

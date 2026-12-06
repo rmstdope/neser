@@ -12,6 +12,7 @@ use crate::n64::cpu::Vr4300;
 use crate::n64::mi::{Mi, Source};
 use crate::n64::pi::{Pi, plan_dma};
 use crate::n64::si::{Completed, ControllerState, Si};
+use crate::n64::vi::{Frame, Region, Vi};
 
 /// RDRAM as the console boots with it: the 4 MiB on the board plus the Expansion Pak's 4 MiB.
 pub const RDRAM_SIZE: usize = 8 * 1024 * 1024;
@@ -54,14 +55,17 @@ pub struct SystemBus {
     /// interval are what nemu64-test reads on the console; nothing models the chip itself.
     rdram_regs: [u32; 16],
     stub_regs: std::collections::BTreeMap<u32, u32>,
-    /// VI registers, 0x04400000..0x04400038; nr-qwhh.9 replaces them with the video interface.
-    pub vi_regs: [u32; 14],
-    pub vi_line_reads: u64,
+    pub vi: Vi,
     isviewer: IsViewer,
 }
 
 impl SystemBus {
     pub fn new(cartridge: Cartridge) -> Self {
+        let region = if cartridge.is_pal() {
+            Region::Pal
+        } else {
+            Region::Ntsc
+        };
         Self {
             rdram: vec![0; RDRAM_SIZE],
             sp_mem: vec![0; DMEM_SIZE],
@@ -92,8 +96,7 @@ impl SystemBus {
                 0,
             ],
             stub_regs: Default::default(),
-            vi_regs: [0; 14],
-            vi_line_reads: 0,
+            vi: Vi::new(region),
             isviewer: IsViewer {
                 buffer: vec![0; 0x200],
                 output: String::new(),
@@ -108,14 +111,15 @@ impl SystemBus {
 
     /// The frame buffer the program set up through VI: (RDRAM offset, width in pixels).
     pub fn frame_buffer(&self) -> (usize, usize) {
-        (
-            (self.vi_regs[1] & 0x00FF_FFFF) as usize,
-            self.vi_regs[2] as usize,
-        )
+        (self.vi.origin() as usize, self.vi.width() as usize)
     }
 
-    /// Advances the RCP by `cycles` CPU cycles: the PI transfer, and with it the PI interrupt.
+    /// Advances the RCP by `cycles` CPU cycles: the video interface and its interrupt, and the PI
+    /// transfer with its own.
     pub fn tick(&mut self, cycles: u64) {
+        if self.vi.tick(cycles) {
+            self.mi.raise(Source::Vi);
+        }
         if let Some(latch) = &mut self.cart_latch {
             if latch.1 <= cycles {
                 self.cart_latch = None;
@@ -285,17 +289,7 @@ impl Bus for SystemBus {
             // program waiting for the RSP to finish needs to carry on.
             0x0404_0010 => 1,
             0x0430_0000..=0x043F_FFFF => self.mi.read(addr),
-            0x0440_0000..=0x044F_FFFF => {
-                let reg = ((addr - 0x0440_0000) / 4) as usize;
-                if reg == 4 {
-                    // VI_V_CURRENT_LINE: with no video interface (nr-qwhh.9) every read sees the
-                    // next half-line, so a ROM polling for a frame gets there after enough reads.
-                    self.vi_line_reads += 1;
-                    (self.vi_line_reads % 525) as u32
-                } else {
-                    self.vi_regs.get(reg).copied().unwrap_or(0)
-                }
-            }
+            0x0440_0000..=0x044F_FFFF => self.vi.read(addr),
             0x0450_0000..=0x045F_FFFF => self.ai.read(addr),
             0x0460_0000..=0x046F_FFFF => self.pi.read(addr),
             0x0480_0000..=0x048F_FFFF => self
@@ -332,7 +326,11 @@ impl Bus for SystemBus {
                 self.sp_mem[a..a + 4].copy_from_slice(&value.to_be_bytes());
             }
             0x0430_0000..=0x043F_FFFF => self.mi.write(addr, value),
-            0x0440_0000..=0x0440_0037 => self.vi_regs[((addr - 0x0440_0000) / 4) as usize] = value,
+            0x0440_0000..=0x044F_FFFF => {
+                if self.vi.write(addr, value) {
+                    self.mi.clear(Source::Vi);
+                }
+            }
             0x0450_0000..=0x045F_FFFF => {
                 if self.ai.write(addr, value) {
                     self.mi.clear(Source::Ai);
@@ -409,6 +407,11 @@ impl N64 {
         }
     }
 
+    /// The picture the video interface is showing now, if it shows one.
+    pub fn frame(&self) -> Option<Frame> {
+        self.bus.vi.scan_out(&self.bus.rdram)
+    }
+
     /// Plugs a standard controller into `port` (0..4) in the given state, or unplugs it. A game
     /// sees the state at its next controller read.
     pub fn set_controller(&mut self, port: usize, state: Option<ControllerState>) {
@@ -448,6 +451,23 @@ mod tests {
 
     fn bus() -> SystemBus {
         SystemBus::new(cart(|_| {}))
+    }
+
+    #[test]
+    fn the_vi_interrupt_reaches_the_cpu_line_and_a_v_current_write_drops_it() {
+        let mut b = bus();
+        b.write32(0x0430_000C, 0b10 << 6); // MI_MASK: VI on
+        b.write32(0x0440_0000, 3);
+        b.write32(0x0440_0018, 525);
+        b.write32(0x0440_001C, 3093);
+        b.write32(0x0440_000C, 2);
+        assert!(!b.mi.line());
+        b.tick(5_960);
+        assert_eq!(b.read32(0x0440_0010), 2);
+        assert!(b.mi.line());
+        assert_eq!(b.read32(0x0430_0008) & 8, 8);
+        b.write32(0x0440_0010, 0);
+        assert!(!b.mi.line());
     }
 
     #[test]

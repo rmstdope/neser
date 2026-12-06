@@ -3,8 +3,8 @@
 //! The ROMs (`roms/n64/automated_tests/krom_cputest_cp0`, Unlicense, from
 //! <https://github.com/PeterLemon/N64> `CPUTest/CP0` and `CPUTest/Exceptions`) show each result as
 //! the word PASS in a green font or FAIL in a red one in the right-hand column of a 32-bit frame
-//! buffer; the video interface registers they write say where it is. There is no video interface
-//! yet, so the test reads the pixels straight out of RDRAM once the ROM sits in its idle loop
+//! buffer; the video interface registers they write say where it is. The test reads the pixels
+//! straight out of RDRAM once the ROM sits in its idle loop
 //! (`j Loop; nop`), and counts the PASS and FAIL rows. The pass counts are those of the reference
 //! screenshots Krom took on a console.
 

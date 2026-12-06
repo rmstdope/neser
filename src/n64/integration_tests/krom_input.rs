@@ -17,7 +17,6 @@ const FRAMEBUFFER: usize = 0x10_0000;
 const WIDTH: usize = 320;
 const HEIGHT: usize = 240;
 const WHITE: u32 = 0xFFFF_FFFF;
-const LINES_PER_FRAME: u64 = 525;
 
 fn boot() -> N64 {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -36,16 +35,11 @@ fn press(n64: &mut N64, buttons: u16) {
     );
 }
 
-/// Runs the ROM for `frames` more video frames. The stub video interface counts a frame in a few
-/// thousand instructions, far faster than the console, which would leave the ROM's second SI DMA
-/// overlapping the first; so each SI transfer is let finish (as the real frame wait would) at once.
+/// Runs the ROM for `frames` more video frames, counted by the video interface's retraces.
 fn run_frames(n64: &mut N64, frames: u64) {
-    let target = n64.bus.vi_line_reads + frames * LINES_PER_FRAME;
-    while n64.bus.vi_line_reads < target {
+    let target = n64.bus.vi.frames() + frames;
+    while n64.bus.vi.frames() < target {
         n64.step();
-        if n64.bus.si.busy() {
-            n64.bus.tick(10_000);
-        }
     }
 }
 
@@ -81,11 +75,15 @@ fn each_d_pad_direction_moves_the_pixel_that_way() {
         let mut n64 = boot();
         run_frames(&mut n64, 3);
         press(&mut n64, held);
-        run_frames(&mut n64, 6);
-        let trail = whites(&n64);
+        // At the console's own pace the ROM moves the pixel on every poll, far faster than one a
+        // frame, and wraps it at an edge; so look only at the straight run it draws first.
+        run_frames(&mut n64, 1);
+        let mut trail: Vec<_> = whites(&n64)
+            .into_iter()
+            .filter(|&(x, y)| if step.0 != 0 { y == 120 } else { x == 160 })
+            .collect();
         assert!(trail.len() >= 5, "{held:#06x}: {trail:?}");
-        // The trail walks away from (160, 120) one pixel per frame, in the direction held.
-        let mut trail = trail;
+        // The trail walks away from (160, 120) one pixel per poll, in the direction held.
         trail.sort_by_key(|&(x, y)| x as i32 * step.0 + y as i32 * step.1);
         for (i, &(x, y)) in trail.iter().enumerate() {
             let want = (160 + step.0 * i as i32, 120 + step.1 * i as i32);
