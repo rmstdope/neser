@@ -542,6 +542,17 @@ describe("joining", () => {
         expect(buttonNames()).toEqual(["Close"]);
     });
 
+    it("empties and focuses the code field when the joiner presses Start again after the host left (nr-l42j)", () => {
+        joinStep1();
+        type("K7QM4X");
+        session.emit({ step: 2, phase: "connected" });
+        session.emit({ phase: "failed", failure: "peer-left" });
+        button("Start again")!.click();
+        session.emit({ step: 1, phase: "idle", failure: null });
+        expect(field().value).toBe("");
+        expect(document.activeElement).toBe(field());
+    });
+
     it("stops after too many wrong codes, and Start again keeps the code to edit", () => {
         joinStep1();
         type("K7QM4Y");

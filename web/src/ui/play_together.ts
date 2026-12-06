@@ -472,7 +472,12 @@ export function createPlayTogether({
         const role = view.role!;
         body.append(steps(role, 2));
         if (view.phase === "failed") {
-            body.append(failureAlert(view), actions(btn("Close", close), btn("Start again", () => session.startAgain(), true)));
+            // A connection that was made is over: its code is spent, so the joiner starts with an empty field.
+            const again = () => {
+                typedRoom = "";
+                session.startAgain();
+            };
+            body.append(failureAlert(view), actions(btn("Close", close), btn("Start again", again, true)));
             body.querySelector<HTMLButtonElement>(".netplay-actions button")?.focus();
             return;
         }
