@@ -15,6 +15,7 @@ use crate::gba::Gba;
 use crate::gba::bus::interrupt::bits as irq_bits;
 use crate::gba::cpu::registers::FLAG_I;
 use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList, EvalContext};
+use crate::platform::debugging::run_to::{RunTo, RunToTarget};
 use crate::platform::emulator::Emulator;
 
 /// What the debugger asked for from its window this frame. View-only
@@ -40,10 +41,9 @@ pub struct GbaDebuggerUiAction {
     pub disable_breakpoint: Option<usize>,
 }
 
-/// A one-shot stop armed by a run-to button. It lives here, not in the
-/// breakpoint list, so it never shows there or in the `.debug` file.
+/// What a GBA run-to button waits for; armed through the platform's `RunTo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RunTo {
+enum GbaRunToTarget {
     /// Stop once the PPU's frame count reaches this value.
     Frame(u64),
     /// Stop once VCOUNT differs from this value.
@@ -51,6 +51,27 @@ enum RunTo {
     /// Stop once the condition behind one of these IF bits occurs (enabled or not), or where
     /// an already-pending IRQ among them is about to be taken.
     Interrupt(u16),
+}
+
+impl RunToTarget for GbaRunToTarget {
+    type Core = Gba;
+
+    fn has_happened(&self, gba: &mut Gba) -> bool {
+        match *self {
+            Self::Frame(target) => gba.bus().ppu.frame_count() >= target,
+            Self::Scanline(from) => gba.bus().ppu.read_vcount() != from,
+            // GBATek (DISPSTAT, IF): a VBlank, HBlank or timer overflow reaches IF only when
+            // its own IRQ enable is set, so the run-to stops on the condition itself.
+            Self::Interrupt(mask) => gba.bus_mut().ic.take_events() & mask != 0,
+        }
+    }
+
+    fn about_to_happen(&self, gba: &Gba) -> bool {
+        match *self {
+            Self::Interrupt(mask) => irq_about_to_be_taken(gba, mask),
+            _ => false,
+        }
+    }
 }
 
 const TIMER_IRQS: u16 = irq_bits::TIMER0 | irq_bits::TIMER1 | irq_bits::TIMER2 | irq_bits::TIMER3;
@@ -66,7 +87,7 @@ pub struct GbaDebuggerController {
     step_over_target: Option<u32>,
     /// PC whose breakpoint is skipped on the first check after continuing.
     ignore_once_at_pc: Option<u32>,
-    run_to: Option<RunTo>,
+    run_to: RunTo<GbaRunToTarget>,
     /// The breakpoint that stopped the game, until it steps or runs on.
     hit: Option<BreakpointKind<u32>>,
     trace: CpuTrace,
@@ -86,7 +107,7 @@ impl GbaDebuggerController {
             breakpoints: BreakpointList::new(),
             step_over_target: None,
             ignore_once_at_pc: None,
-            run_to: None,
+            run_to: RunTo::default(),
             hit: None,
             trace,
             last_cycles: 0,
@@ -152,7 +173,7 @@ impl GbaDebuggerController {
     fn stop(&mut self, keep_trace: bool, hit: Option<BreakpointKind<u32>>) {
         self.hit = hit;
         self.step_over_target = None;
-        self.run_to = None;
+        self.run_to.clear();
         if !keep_trace {
             self.trace.clear();
         }
@@ -163,7 +184,7 @@ impl GbaDebuggerController {
 
     /// Whether a step over or run-to is on its way: the game runs, heading for its stop.
     fn heading_for_stop(&self) -> bool {
-        !self.paused && (self.step_over_target.is_some() || self.run_to.is_some())
+        !self.paused && (self.step_over_target.is_some() || self.run_to.is_armed())
     }
 
     /// A step, run-to or Continue asked for while a step over or run-to is on its way takes
@@ -233,11 +254,11 @@ impl GbaDebuggerController {
         }
     }
 
-    fn run_to(&mut self, gba: &mut Gba, target: RunTo) {
+    fn run_to(&mut self, gba: &mut Gba, target: GbaRunToTarget) {
         self.continue_from_debugger(gba);
         // Only an interrupt condition met from here on stops a run to it.
         gba.bus_mut().ic.take_events();
-        self.run_to = Some(target);
+        self.run_to.arm(target);
     }
 
     /// Apply what the debugger window asked for this frame.
@@ -262,15 +283,15 @@ impl GbaDebuggerController {
             self.step_into(gba);
         } else if action.run_to_next_frame {
             let next = gba.bus().ppu.frame_count() + 1;
-            self.run_to(gba, RunTo::Frame(next));
+            self.run_to(gba, GbaRunToTarget::Frame(next));
         } else if action.run_to_next_scanline {
-            self.run_to(gba, RunTo::Scanline(gba.bus().ppu.read_vcount()));
+            self.run_to(gba, GbaRunToTarget::Scanline(gba.bus().ppu.read_vcount()));
         } else if action.run_to_vblank {
-            self.run_to(gba, RunTo::Interrupt(irq_bits::VBLANK));
+            self.run_to(gba, GbaRunToTarget::Interrupt(irq_bits::VBLANK));
         } else if action.run_to_hblank {
-            self.run_to(gba, RunTo::Interrupt(irq_bits::HBLANK));
+            self.run_to(gba, GbaRunToTarget::Interrupt(irq_bits::HBLANK));
         } else if action.run_to_timer {
-            self.run_to(gba, RunTo::Interrupt(TIMER_IRQS));
+            self.run_to(gba, GbaRunToTarget::Interrupt(TIMER_IRQS));
         } else if action.continue_run {
             self.continue_from_debugger(gba);
         }
@@ -301,7 +322,7 @@ impl GbaDebuggerController {
         // While a step over or run-to is in flight, whatever stops it keeps
         // the trace stepped so far; any other stop opens the debugger afresh,
         // as F5 does.
-        let keep_trace = self.step_over_target.is_some() || self.run_to.is_some();
+        let keep_trace = self.step_over_target.is_some() || self.run_to.is_armed();
         while !gba.is_ready_to_render() {
             if armed && let Some(stop) = self.stops_before_instruction(gba) {
                 self.stop(keep_trace, stop.hit);
@@ -324,7 +345,7 @@ impl GbaDebuggerController {
     pub fn is_armed(&self) -> bool {
         self.breakpoints.iter().any(|bp| bp.enabled)
             || self.step_over_target.is_some()
-            || self.run_to.is_some()
+            || self.run_to.is_armed()
     }
 
     /// One emulation tick, traced while the debugger is open. Returns whether
@@ -365,8 +386,7 @@ impl GbaDebuggerController {
         let hit = (!ignored && !halted && self.breakpoints.has_enabled_pc_breakpoint_at(pc))
             .then_some(BreakpointKind::Pc(pc));
         let step_over_done = self.step_over_target == Some(pc) && !halted;
-        let run_to_done = matches!(self.run_to, Some(RunTo::Interrupt(mask))
-            if irq_about_to_be_taken(gba, mask));
+        let run_to_done = self.run_to.is_about_to_happen(gba);
         (hit.is_some() || step_over_done || run_to_done).then_some(Stop { hit })
     }
 
@@ -399,14 +419,7 @@ impl GbaDebuggerController {
                     }
             })
             .map(|bp| bp.kind);
-        let run_to_hit = match self.run_to {
-            Some(RunTo::Frame(target)) => frame >= target,
-            Some(RunTo::Scanline(from)) => gba.bus().ppu.read_vcount() != from,
-            // GBATek (DISPSTAT, IF): a VBlank, HBlank or timer overflow reaches IF only when
-            // its own IRQ enable is set, so the run-to stops on the condition itself.
-            Some(RunTo::Interrupt(mask)) => gba.bus_mut().ic.take_events() & mask != 0,
-            None => false,
-        };
+        let run_to_hit = self.run_to.has_happened(gba);
         (hit.is_some() || run_to_hit).then_some(Stop { hit })
     }
 }
