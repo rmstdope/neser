@@ -131,18 +131,41 @@ describe("the connection to liaison", () => {
         await expect(opening).resolves.toBeDefined();
     });
 
-    it("cannot be opened when liaison cannot be reached", async () => {
-        const opening = signaling().open();
-        sockets[0].fails();
-        await expect(opening).rejects.toThrow();
-    });
-
-    it("gives up when liaison does not answer within its limit", async () => {
+    it("cannot be opened when liaison cannot be reached twice in a row", async () => {
         const opening = signaling().open();
         const failed = expect(opening).rejects.toThrow();
-        vi.advanceTimersByTime(OPEN_LIMIT_MS);
+        sockets[0].fails();
+        await vi.advanceTimersByTimeAsync(0);
+        sockets[1].fails();
         await failed;
+        expect(sockets).toHaveLength(2);
+    });
+
+    it("tries again once when the first connection attempt fails (nr-fosb)", async () => {
+        const opening = signaling().open();
+        sockets[0].fails();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sockets).toHaveLength(2);
+        sockets[1].opens();
+        await expect(opening).resolves.toBeDefined();
+    });
+
+    it("gives up when liaison does not answer within its limit, after one more try", async () => {
+        const opening = signaling().open();
+        const failed = expect(opening).rejects.toThrow();
+        await vi.advanceTimersByTimeAsync(OPEN_LIMIT_MS);
         expect(sockets[0].closed).toBe(true);
+        expect(sockets).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(OPEN_LIMIT_MS);
+        await failed;
+        expect(sockets[1].closed).toBe(true);
+    });
+
+    it("tries again when the first attempt times out, as a cold service answers late (nr-fosb)", async () => {
+        const opening = signaling().open();
+        await vi.advanceTimersByTimeAsync(OPEN_LIMIT_MS);
+        sockets[1].opens();
+        await expect(opening).resolves.toBeDefined();
     });
 
     async function opened(): Promise<SignalingSocket> {

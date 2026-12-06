@@ -150,36 +150,43 @@ function wrap(ws: WebSocket): SignalingSocket {
     };
 }
 
+/** One attempt to reach liaison: opens within `OPEN_LIMIT_MS` or rejects. */
+function openOnce(url: string, makeSocket: (url: string) => WebSocket): Promise<SignalingSocket> {
+    return new Promise((resolve, reject) => {
+        let ws: WebSocket;
+        try {
+            ws = makeSocket(url);
+        } catch (error) {
+            return reject(error);
+        }
+        const timer = setTimeout(() => {
+            ws.close();
+            reject(new Error("liaison did not answer"));
+        }, OPEN_LIMIT_MS);
+        ws.addEventListener(
+            "open",
+            () => {
+                clearTimeout(timer);
+                resolve(wrap(ws));
+            },
+            { once: true }
+        );
+        ws.addEventListener(
+            "close",
+            () => {
+                clearTimeout(timer);
+                reject(new Error("liaison could not be reached"));
+            },
+            { once: true }
+        );
+    });
+}
+
+/**
+ * The first connection in a fresh page can fail while liaison is reachable moments later (nr-fosb:
+ * a cold connection, not a lasting outage), so one failed attempt is followed by a second before
+ * network play says it can't start.
+ */
 export function liaisonSignaling(url = LIAISON_URL, makeSocket: (url: string) => WebSocket = (u) => new WebSocket(u)): Signaling {
-    return {
-        open: () =>
-            new Promise((resolve, reject) => {
-                let ws: WebSocket;
-                try {
-                    ws = makeSocket(url);
-                } catch (error) {
-                    return reject(error);
-                }
-                const timer = setTimeout(() => {
-                    ws.close();
-                    reject(new Error("liaison did not answer"));
-                }, OPEN_LIMIT_MS);
-                ws.addEventListener(
-                    "open",
-                    () => {
-                        clearTimeout(timer);
-                        resolve(wrap(ws));
-                    },
-                    { once: true }
-                );
-                ws.addEventListener(
-                    "close",
-                    () => {
-                        clearTimeout(timer);
-                        reject(new Error("liaison could not be reached"));
-                    },
-                    { once: true }
-                );
-            }),
-    };
+    return { open: () => openOnce(url, makeSocket).catch(() => openOnce(url, makeSocket)) };
 }
