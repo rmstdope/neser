@@ -133,6 +133,22 @@ test.describe("web app shell", () => {
         await expect(page.locator("#game-name")).toHaveText("cpu");
     });
 
+    test("Given an ejected game, when a file that fails to load is picked, then Last game still names the game that loaded", async ({ page }) => {
+        await page.goto("/");
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+        await page.locator("#stop").click();
+        await waitForIdleState(page);
+
+        await page.locator("#rom").setInputFiles({ name: "junk.sfc", mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
+
+        await expect(page.locator("#status")).toContainText("Failed to load ROM");
+        await expect(page.locator("#library-again-name")).toHaveText("cpu");
+        await page.locator("#start").click();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).toHaveText("cpu");
+    });
+
     test("Given a running game, when a refused file is dropped, then Last game names the game, not the file", async ({ page }) => {
         await page.goto("/");
         await loadRomFromFileInput(page);
