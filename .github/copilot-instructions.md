@@ -22,7 +22,7 @@ ROM suites under `roms/` pass, golden frames match, and nothing regresses in the
 Always select the appropriate skill for a specific task. Be sure to ALWAYS explicitly write in the
 chat what skills that are currently being used. Always follow the instructions in the skills to the
 letter. The hardware research skills (`nes-hardware-research`, `gb-hardware-research`,
-`gba-hardware-research`, `snes-hardware-research`) are the way to answer any question about what
+`gba-hardware-research`, `snes-hardware-research`, `n64-hardware-research`) are the way to answer any question about what
 the hardware does; `mapper-verification-roms` governs every verification ROM. A release is cut only through the
 `release` skill, and only when the navigator asks for one.
 
