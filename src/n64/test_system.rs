@@ -12,6 +12,9 @@ const ROM_BASE: u32 = 0x1000_0000;
 pub struct RdramBus {
     pub rdram: Vec<u8>,
     pub rom: Vec<u8>,
+    /// Reads of VI_V_CURRENT_LINE (0x04400010): a ROM polling it for the next scanline, which never
+    /// comes without a video interface, has finished its work.
+    pub vi_line_reads: u64,
 }
 
 impl RdramBus {
@@ -19,12 +22,16 @@ impl RdramBus {
         Self {
             rdram: vec![0; RDRAM_SIZE],
             rom: Vec::new(),
+            vi_line_reads: 0,
         }
     }
 }
 
 impl Bus for RdramBus {
     fn read32(&mut self, addr: u32) -> u32 {
+        if addr == 0x0440_0010 {
+            self.vi_line_reads += 1;
+        }
         let a = addr as usize;
         if a + 4 <= RDRAM_SIZE {
             u32::from_be_bytes(self.rdram[a..a + 4].try_into().unwrap())
@@ -52,6 +59,10 @@ impl Bus for RdramBus {
 pub fn boot_hle(rom: &[u8]) -> (Vr4300, RdramBus) {
     let mut bus = RdramBus::new();
     bus.rom = rom.to_vec();
+    assert!(
+        rom.len() >= 0x1000,
+        "a ROM is at least a header and its boot code long"
+    );
     let entry = u32::from_be_bytes(rom[8..12].try_into().unwrap());
     let phys = (entry & 0x1FFF_FFFF) as usize;
     let len = (rom.len() - 0x1000).min(0x10_0000);

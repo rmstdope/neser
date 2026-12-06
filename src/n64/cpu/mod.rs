@@ -125,13 +125,13 @@ impl Vr4300 {
 
     /// Runs one instruction. On `Err` the instruction wrote nothing and `pc` still names it.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Exception> {
-        let paddr = Self::translate(self.pc, false)?;
         if self.pc & 3 != 0 {
             return Err(Exception::AddressError {
                 vaddr: self.pc,
                 store: false,
             });
         }
+        let paddr = Self::translate(self.pc, false)?;
         let instruction = bus.read32(paddr);
         let (pc, next_pc, in_delay_slot) = (self.pc, self.next_pc, self.in_delay_slot);
         self.pc = next_pc;

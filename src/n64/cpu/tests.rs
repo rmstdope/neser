@@ -613,3 +613,127 @@ fn cache_and_sync_are_no_ops() {
     assert!(one(i(0x2F, 1, 0, 0), &[(1, 0xFFFF_FFFF_8000_2001)]).is_ok());
     assert!(one(r(0, 0, 0, 0, 0, 0x0F), &[]).is_ok());
 }
+
+#[test]
+fn a_misaligned_fetch_outside_kseg0_is_an_address_error_not_a_tlb_miss() {
+    let (mut cpu, mut ram) = setup(&[]);
+    cpu.reset_to(0x2002);
+    assert_eq!(
+        cpu.step(&mut ram).unwrap_err(),
+        Exception::AddressError {
+            vaddr: 0x2002,
+            store: false
+        }
+    );
+}
+
+/// Whether the branch `word` (offset 4) is taken, given rs.
+fn branches(word: u32, rs_val: u64) -> bool {
+    let cpu = one(word, &[(1, rs_val)]).unwrap();
+    cpu.next_pc() == BASE + 4 + 16
+}
+
+#[test]
+fn every_branch_condition_matches_its_definition() {
+    let (neg, zero, pos) = (u64::MAX, 0u64, 1u64);
+    // (opcode or REGIMM rt, taken for negative, zero, positive)
+    let plain: [(u32, [bool; 3]); 4] = [
+        (6, [true, true, false]),
+        (7, [false, false, true]),
+        (0x16, [true, true, false]),
+        (0x17, [false, false, true]),
+    ];
+    for (op, want) in plain {
+        for (k, v) in [neg, zero, pos].into_iter().enumerate() {
+            assert_eq!(branches(i(op, 1, 0, 4), v), want[k], "op {op:#x} rs {v:#x}");
+        }
+    }
+    let regimm: [(u32, [bool; 3]); 8] = [
+        (0x00, [true, false, false]),
+        (0x01, [false, true, true]),
+        (0x02, [true, false, false]),
+        (0x03, [false, true, true]),
+        (0x10, [true, false, false]),
+        (0x11, [false, true, true]),
+        (0x12, [true, false, false]),
+        (0x13, [false, true, true]),
+    ];
+    for (rt, want) in regimm {
+        for (k, v) in [neg, zero, pos].into_iter().enumerate() {
+            assert_eq!(
+                branches(i(1, 1, rt, 4), v),
+                want[k],
+                "regimm {rt:#x} rs {v:#x}"
+            );
+        }
+    }
+}
+
+#[test]
+fn likely_branches_annul_the_slot_only_when_not_taken_and_links_are_unconditional() {
+    for (rt, likely, link) in [
+        (0x00, false, false),
+        (0x02, true, false),
+        (0x10, false, true),
+        (0x12, true, true),
+    ] {
+        // rs = 1: bltz-family is not taken.
+        let cpu = one(i(1, 1, rt, 4), &[(1, 1)]).unwrap();
+        assert_eq!(
+            cpu.pc(),
+            if likely { BASE + 8 } else { BASE + 4 },
+            "rt {rt:#x}"
+        );
+        assert_eq!(cpu.in_delay_slot(), !likely, "rt {rt:#x}");
+        assert_eq!(cpu.gpr(31), if link { BASE + 8 } else { 0 }, "rt {rt:#x}");
+    }
+    for op in [0x16u32, 0x17] {
+        let rs = if op == 0x16 { 1 } else { 0 };
+        let cpu = one(i(op, 1, 0, 4), &[(1, rs)]).unwrap();
+        assert_eq!(cpu.pc(), BASE + 8, "op {op:#x} not taken, slot annulled");
+    }
+}
+
+#[test]
+fn every_trap_instruction_fires_on_its_condition_only() {
+    let neg1 = u64::MAX;
+    // (SPECIAL funct, rs, rt, fires)
+    let special = [
+        (0x30, 5, 5, true),
+        (0x30, neg1, 0, false),
+        (0x30, 0, neg1, true),
+        (0x31, neg1, 0, true),
+        (0x31, 0, neg1, false),
+        (0x32, neg1, 0, true),
+        (0x32, 0, neg1, false),
+        (0x33, 0, neg1, true),
+        (0x33, neg1, 0, false),
+        (0x34, 1, 1, true),
+        (0x34, 1, 2, false),
+        (0x36, 1, 2, true),
+        (0x36, 1, 1, false),
+    ];
+    for (f, a, b, fires) in special {
+        let res = one(r(0, 1, 2, 0, 0, f), &[(1, a), (2, b)]);
+        assert_eq!(res.is_err(), fires, "funct {f:#x} {a:#x} {b:#x}");
+    }
+    // (REGIMM rt, rs, immediate, fires); the immediate -1 is 0xFFFF, sign-extended.
+    let regimm = [
+        (0x08, 3, 3, true),
+        (0x08, neg1, 0, false),
+        (0x09, neg1, 0xFFFF, true),
+        (0x09, 0, 0xFFFF, false),
+        (0x0A, neg1, 0, true),
+        (0x0A, 0, 0, false),
+        (0x0B, 0, 0xFFFF, true),
+        (0x0B, neg1, 0, false),
+        (0x0C, 7, 7, true),
+        (0x0C, 7, 8, false),
+        (0x0E, 7, 8, true),
+        (0x0E, 7, 7, false),
+    ];
+    for (rt, a, imm, fires) in regimm {
+        let res = one(i(1, 1, rt, imm), &[(1, a)]);
+        assert_eq!(res.is_err(), fires, "regimm {rt:#x} {a:#x} {imm:#x}");
+    }
+}

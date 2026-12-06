@@ -16,6 +16,7 @@ const GREEN: u32 = 0x0080_00FF;
 const RED: u32 = 0xFF00_00FF;
 const RESULT_X: usize = 528;
 const INSTRUCTION_BUDGET: u64 = 40_000_000;
+const SPIN_READS: u64 = 100;
 
 /// (ROM name, number of result rows the ROM draws, counted from its source).
 const ROMS: &[(&str, usize)] = &[
@@ -70,22 +71,20 @@ fn rom_path(name: &str) -> PathBuf {
         .join(format!("{name}.N64"))
 }
 
-/// Runs the ROM until its idle loop (`j Loop; nop`: the same pc twice in a row) and returns
-/// (passes, fails): the result rows whose text is green or red.
+/// Runs the ROM until it has drawn its results and waits for the next scanline (it polls
+/// VI_V_CURRENT_LINE, which this bus holds at 0), then returns (passes, fails): the result rows
+/// whose text is green or red.
 fn run(name: &str) -> (usize, usize) {
     let rom = std::fs::read(rom_path(name)).expect("Krom ROM");
     let (mut cpu, mut bus) = boot_hle(&rom);
-    let mut last_pc = u64::MAX;
     for _ in 0..INSTRUCTION_BUDGET {
         let pc = cpu.pc();
         if let Err(e) = cpu.step(&mut bus) {
             panic!("{name}: {e:?} at pc {pc:#x}");
         }
-        // The idle loop is a branch to itself with a delay-slot nop: pc alternates between two values.
-        if pc == last_pc && cpu.pc() == last_pc + 4 {
+        if bus.vi_line_reads >= SPIN_READS {
             break;
         }
-        last_pc = pc;
     }
     let (mut passes, mut fails) = (0, 0);
     // The first three rows are the column headings (in red); results start at y = 24.
