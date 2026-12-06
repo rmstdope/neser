@@ -200,6 +200,14 @@ impl Default for SnesBusOptions {
     }
 }
 
+/// Which /RES the console sees: the button (RAM survives) or a power cycle, which refills the
+/// work RAM with the given power-on pattern. Same split as the NES core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetKind {
+    Soft,
+    Hard(RamInitMode),
+}
+
 impl SnesSystemBus {
     pub fn new(cartridge: Cartridge) -> Self {
         Self::new_with_options(cartridge, &SnesBusOptions::default())
@@ -317,8 +325,9 @@ impl SnesSystemBus {
     /// load to overwrite it).
     ///
     /// Called at power-on and again on a hard reset; a soft reset preserves RAM.
-    /// On a hard reset, [`SnesSystemBus::reset_sa1_to_power_on`] must run first
-    /// so I-RAM is not refilled underneath a running SA-1.
+    /// On a live console, reset through [`SnesSystemBus::reset`] with
+    /// [`ResetKind::Hard`] rather than calling this: it puts the SA-1 back under
+    /// reset-hold first, so I-RAM is not refilled underneath a running SA-1.
     pub fn initialize_power_on_ram(&mut self, mode: RamInitMode) {
         crate::platform::ram_init::initialize_ram(&mut self.wram, mode);
         self.ppu.borrow_mut().initialize_power_on_ram(mode);
@@ -342,6 +351,36 @@ impl SnesSystemBus {
         }
     }
 
+    /// The console's /RES, visited component by component, in the order that matters. This is
+    /// the one place that says what a reset clears; each `reset_*` helper below states, for its
+    /// component, what clears and what survives.
+    ///
+    /// The 65816 (`Cpu::do_reset`) is not on the bus; `Snes::reset` runs it after this.
+    ///
+    /// **PPU and DMA registers are deliberately not reset.** fullsnes "SNES Controllers Other
+    /// Inputs / Reset Button" says only that /RES "resets various CPU/PPU/APU registers" and
+    /// lists none of the PPU or DMA ones, so only what a source lists is reset (WRIO, the one
+    /// I/O port with a documented reset value, is). A hard reset is therefore RAM-level only:
+    /// not yet a full power cycle.
+    pub fn reset(&mut self, kind: ResetKind) {
+        // The GSU stops first, on either kind, so it is not running while RAM is refilled.
+        self.reset_gsu();
+        if let ResetKind::Hard(mode) = kind {
+            // Order matters: the SA-1 must be back under CCNT.5 reset-hold before I-RAM is
+            // refilled, or it keeps executing from its old PC through the new contents.
+            self.reset_sa1_to_power_on();
+            self.initialize_power_on_ram(mode);
+        }
+        // The S-SMP, its ports, timers and DSP pipeline, and the debugger's stops and hold on
+        // it (they belong to the run before); ARAM survives.
+        self.reset_apu();
+        self.reset_cx4();
+        self.reset_sdd1();
+        self.reset_spc7110();
+        self.reset_wrio();
+        self.reset_dsp();
+    }
+
     /// Returns the SA-1 control registers and core to their power-on state.
     ///
     /// Only meaningful on a hard reset. `Sa1ControlRegisters::new` asserts
@@ -349,7 +388,7 @@ impl SnesSystemBus {
     /// `do_reset` the next time it sees that bit released -- so this is what
     /// makes refilling I-RAM safe. Without it the SA-1 would keep executing
     /// from its old PC through a `ram_init_mode`-randomised I-RAM.
-    pub fn reset_sa1_to_power_on(&mut self) {
+    fn reset_sa1_to_power_on(&mut self) {
         if let Some(registers) = self.sa1_registers.as_ref() {
             *registers.borrow_mut() = Sa1ControlRegisters::new();
         }
@@ -362,7 +401,7 @@ impl SnesSystemBus {
 
     /// Resets the CX4's registers and execution on the /RES line (soft and hard reset alike);
     /// its data RAM survives, as in Mesen2. No-op without a CX4.
-    pub fn reset_cx4(&mut self) {
+    fn reset_cx4(&mut self) {
         if let Some(cx4) = self.cx4.as_mut() {
             cx4.reset();
         }
@@ -370,7 +409,7 @@ impl SnesSystemBus {
 
     /// Returns the S-DD1 to its power-on banks with nothing armed on the /RES line (soft and
     /// hard reset alike, as Mesen2 `Sdd1::Reset`). No-op without an S-DD1.
-    pub fn reset_sdd1(&mut self) {
+    fn reset_sdd1(&mut self) {
         if let Some(sdd1) = self.sdd1.as_mut() {
             sdd1.get_mut().reset();
         }
@@ -416,14 +455,14 @@ impl SnesSystemBus {
     /// /RES drives the programmable I/O port back to its reset value $FF (fullsnes "4201h -
     /// WRIO", reset value FFh), re-arming the $2137 software latch that a game may have shut
     /// off by writing bit 7 low. A 0-to-1 change never latches.
-    pub fn reset_wrio(&mut self) {
+    fn reset_wrio(&mut self) {
         self.ppu.borrow_mut().write_register(0x4201, 0xFF);
         self.input.get_mut().write_wrio(0xFF);
     }
 
     /// Returns the SPC7110 to its power-on banks and registers on the /RES line (soft and hard
     /// reset alike, as Mesen2 `Spc7110::Reset`); the clock keeps running. No-op without one.
-    pub fn reset_spc7110(&mut self) {
+    fn reset_spc7110(&mut self) {
         if let Some(spc7110) = self.spc7110.as_mut() {
             spc7110.get_mut().reset();
         }
@@ -502,7 +541,7 @@ impl SnesSystemBus {
 
     /// Resets the DSP-1 on the /RES line, soft and hard reset alike (fullsnes "Reset (Vector
     /// 000h)" keeps the other registers and the data RAM). No-op without a DSP.
-    pub fn reset_dsp(&mut self) {
+    fn reset_dsp(&mut self) {
         if let Some(dsp) = self.dsp.as_mut() {
             dsp.get_mut().reset();
         }
@@ -552,7 +591,7 @@ impl SnesSystemBus {
 
     /// Resets the Super FX, if the cartridge has one: the cartridge /RESET line follows the
     /// console's on every reset, soft or hard (Mesen2 resets its GSU on both as well).
-    pub fn reset_gsu(&mut self) {
+    fn reset_gsu(&mut self) {
         if let Some(gsu) = &mut self.gsu {
             gsu.get_mut().reset();
         }
@@ -2017,7 +2056,7 @@ impl SnesSystemBus {
 
     /// Console reset: forwards the /RES line to the S-SMP (see
     /// `SnesApu::reset`); ARAM survives, ports/timers/SPC clock restart.
-    pub(crate) fn reset_apu(&mut self) {
+    fn reset_apu(&mut self) {
         self.apu.borrow_mut().reset();
     }
 

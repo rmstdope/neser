@@ -332,6 +332,9 @@ impl SnesDebuggerController {
     /// run-to on its way, holds the restarted game on its first instruction:
     /// the stop headed for, the breakpoint hit and the traces belong to the run
     /// before and are dropped. A closed debugger lets the game run.
+    ///
+    /// The APU's own debugger stops and the hold on the SPC700 are cleared by the console's
+    /// reset (`SnesSystemBus::reset`); this clears only the controller's view of the run.
     pub fn game_reset(&mut self, snes: &mut Snes) {
         if self.debugger_open || self.heading_for_stop() {
             self.stop(snes, false, Stop::default());
@@ -1016,6 +1019,57 @@ mod tests {
         run_until_paused(&mut dbg, &mut snes, 2);
         assert_eq!(dbg.hit_breakpoint(), Some(BreakpointKind::Pc(CODE)));
         assert!(probe(&snes).instructions >= 2, "it ran on and came back");
+    }
+
+    /// nr-vzvj: one reset returns every component to its reset value: the 65816's registers
+    /// (fullsnes 65XX exceptions table), WRIO ($FF), the APU debugger's stops, and the debugger's
+    /// own view of the run before.
+    #[test]
+    fn a_reset_returns_cpu_wrio_apu_stops_and_debugger_view_to_their_reset_values() {
+        use crate::snes::bus::SnesBus;
+        // clc ; xce ; rep #$30 ; ldx #$1234 ; ldy #$5678 ; lda #$0100 ; tcd ; bra *
+        let code = [
+            0x18, 0xFB, 0xC2, 0x30, 0xA2, 0x34, 0x12, 0xA0, 0x78, 0x56, 0xA9, 0x00, 0x01, 0x5B,
+            0x80, 0xFE,
+        ];
+        for soft in [true, false] {
+            let mut snes = snes_running(&code);
+            let mut dbg = SnesDebuggerController::new(false);
+            for _ in 0..3 {
+                dbg.run_frame(&mut snes, &mut |_| {});
+                snes.clear_ready_to_render();
+            }
+            let before = probe(&snes);
+            assert_eq!((before.x, before.y, before.d), (0x1234, 0x5678, 0x0100));
+            snes.bus_mut_for_tests().unwrap().write(0x00_4201, 0x00);
+            dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(BOOT_WAIT));
+            snes.reset(true); // the boot ROM runs again, into the armed breakpoint
+            run_until_paused(&mut dbg, &mut snes, 5);
+            assert!(dbg.spc_hit_breakpoint().is_some(), "the SPC700 is held");
+            assert_ne!(snes.spc_stop(), None);
+            snes.bus_mut_for_tests().unwrap().write(0x00_4201, 0x00);
+
+            snes.reset(soft);
+            dbg.game_reset(&mut snes);
+
+            let after = probe(&snes);
+            assert_eq!(
+                (after.x, after.y, after.d),
+                (0x34, 0x78, 0), // X=1 clears the high bytes, the low ones stay; D is cleared
+                "CPU registers (soft={soft})"
+            );
+            let bus = snes.bus_mut_for_tests().unwrap();
+            assert_eq!(bus.read(0x00_4213) & 0x80, 0x80, "WRIO (soft={soft})");
+            assert_eq!(snes.spc_stop(), None, "APU hold (soft={soft})");
+            assert_eq!(dbg.spc_hit_breakpoint(), None, "SPC hit (soft={soft})");
+            assert!(dbg.trace().is_empty(), "trace (soft={soft})");
+            assert!(dbg.is_paused() && dbg.is_debugger_open());
+            assert_eq!(
+                pc(&snes),
+                CODE,
+                "restarted game held at its first instruction"
+            );
+        }
     }
 
     #[test]
