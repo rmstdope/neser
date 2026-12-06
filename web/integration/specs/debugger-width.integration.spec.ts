@@ -374,3 +374,31 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
         expect(await sidewaysOverflow(panel)).toEqual([]);
     });
 });
+
+// Working out which zoom steps fit measures a hidden replica, never the live picture (nr-mafw): the
+// live canvas is written only with the size a click chose, so the debugger beside it never narrows.
+test.describe("Zoom availability is measured without resizing the live picture (nr-mafw)", () => {
+    test("Given the NES debugger open, when + and - are clicked, then the live canvas's CSS width only ever holds the sizes before and after the click", async ({ page }) => {
+        await openNes(page, 1700, 1000);
+        await page.evaluate(() => {
+            const canvas = document.getElementById("screen") as HTMLCanvasElement;
+            const seen: string[] = [];
+            (window as unknown as { __widths: string[] }).__widths = seen;
+            new MutationObserver((records) => {
+                for (const r of records) seen.push(r.oldValue ?? "");
+            }).observe(canvas, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+        });
+        const width = () => page.locator("#screen").evaluate((el) => (el as HTMLElement).style.width);
+
+        for (const button of ["#screen-minus", "#screen-plus"]) {
+            const before = await width();
+            await page.evaluate(() => { (window as unknown as { __widths: string[] }).__widths.length = 0; });
+            await page.locator(button).click();
+            const after = await width();
+            expect(after, `${button} changed the picture`).not.toBe(before);
+            const written = await page.evaluate(() => (window as unknown as { __widths: string[] }).__widths);
+            const widths = new Set(written.map((style) => /width:\s*([^;]+);/.exec(style)?.[1] ?? ""));
+            for (const w of widths) expect([before, after]).toContain(w);
+        }
+    });
+});
