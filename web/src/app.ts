@@ -1,3 +1,4 @@
+import { replayFinishedNote } from "./ui/replay_note";
 import init, {
     WasmNes,
     WasmGb,
@@ -3373,9 +3374,12 @@ function step(timestamp: number) {
         const wasmElapsedMs = performance.now() - wasmT0;
 
         // Stop when a pure replay has played every recorded frame
-        if (recorder()?.autorun_playback_finished()) {
+        const finished = recorder();
+        if (finished?.autorun_playback_finished()) {
+            // Read before stop(): stopping ends the run, and its counts with it.
+            const note = replayFinishedNote(finished.autorun_crc_mismatches(), finished.autorun_checkpoints_verified());
             stop();
-            toastOverlay.show("Replay finished.");
+            toastOverlay.show(note);
             return;
         }
 
