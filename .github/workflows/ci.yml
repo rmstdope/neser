@@ -231,7 +231,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
 
     steps:
       - uses: actions/checkout@v6
@@ -421,15 +421,15 @@ jobs:
       - name: Test web frontend
         run: pnpm install --frozen-lockfile && pnpm test
 
-  # Four shards on separate runners, each with the same setup and build (nr-ks6). fail-fast is off
+  # Five shards on separate runners, each with the same setup and build (nr-ks6). fail-fast is off
   # so a red shard does not cancel the other and hide its failures. Not a protected check, so the
   # per-shard names need no fan-in job.
   web-integration:
-    name: web-integration (${{ matrix.shard }}/4)
+    name: web-integration (${{ matrix.shard }}/5)
     # Pinned, not ubuntu-latest: Playwright 1.60 refuses ubuntu26.04 (nr-7sn1). Move it together
     # with a Playwright that supports the new image.
     runs-on: ubuntu-24.04
-    # The tests take about nine minutes on a shard (nr-mlko, one worker). The limit was raised to 30 when installing
+    # The tests take about ten minutes on a shard (nr-mlko, one worker). The limit was raised to 30 when installing
     # Playwright's system packages from a slow apt mirror took up to eleven; that step no longer
     # touches apt unless a library is missing (nr-2e2l).
     timeout-minutes: 30
@@ -438,7 +438,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
 
     steps:
       - uses: actions/checkout@v6
@@ -503,10 +503,12 @@ jobs:
         # Playwright splits shards by test count, so the weights place the cuts, and not in plain
         # file order: it groups tests by worker hash first, so a spec with launch options of its
         # own (dialog-centring-scrollbars) sorts after every other. Weights equal to the shard sizes
-        # place the cuts exactly. 113:81:88:51 is what scripts/web_shard_weights.py computed from
-        # run 47639837199 (nr-qwhh.3, shards 1170 s and 910 s at 214:119); it predicts 515, 520, 510
-        # and 513 s of tests, so a shard takes about 10 min with its ~150 s of build and setup
-        # (nr-mlko; four shards, not three: three leave the longest near 14 min). Every new spec
+        # place the cuts exactly. 94:40:70:72:57 is what scripts/web_shard_weights.py computed from
+        # the four shards of PR 3601's first run (47649508656), whose tests took 547-838 s at
+        # 113:81:88:51; it predicts 572-577 s of tests per shard, so a shard takes about 12 min with
+        # its ~150 s of build and setup (nr-mlko). Four shards left the longest test step near
+        # 12 min, since the suite ran about 40% slower than on the two-shard run it was first sized
+        # from. Every new spec
         # moves the cuts. To recompute, save the test step's log of every shard of a recent run
         # (gh run view --job <id> --log > shardN.log; the list reporter prints each test's duration)
         # and run: python scripts/web_shard_weights.py shard*.log (--shards N changes the count; then
@@ -515,9 +517,9 @@ jobs:
         # to an even split, so check it then.
         # NESER_WEB_PREBUILT makes Playwright's webServer serve the build above.
         env:
-          PWTEST_SHARD_WEIGHTS: "113:81:88:51"
+          PWTEST_SHARD_WEIGHTS: "94:40:70:72:57"
           NESER_WEB_PREBUILT: "1"
-        run: pnpm run test:integration:web --shard=${{ matrix.shard }}/4 --reporter=list
+        run: pnpm run test:integration:web --shard=${{ matrix.shard }}/5 --reporter=list
       # Playwright keeps a trace, the error context and screenshots for every failed test under
       # test-results/; without this upload a red run leaves only the call log (nr-dv5). Each shard
       # uploads under its own name: a second upload to the same name fails.

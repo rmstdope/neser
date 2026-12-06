@@ -105,9 +105,9 @@ class BestCutsTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    """main() with Playwright's listing replaced: four tests in group order, the last unmeasured."""
+    """main() with Playwright's listing replaced: five tests in group order, the last unmeasured."""
 
-    ORDER: ClassVar[list[str]] = [f"{APP} › t{i}" for i in range(4)]
+    ORDER: ClassVar[list[str]] = [f"{APP} › t{i}" for i in range(5)]
 
     def fake_list(self, env: dict[str, str] | None = None, shard: str | None = None) -> list[str]:
         if shard is None:
@@ -133,22 +133,23 @@ class MainTest(unittest.TestCase):
 
     def test_prints_the_even_cut_and_names_unmeasured_tests(self) -> None:
         log = "\n".join(f"  ✓   {i} {APP}:{i}:5 › t{i} ({s}s)" for i, s in enumerate([30.0, 10.0, 20.0]))
-        # t3 is counted at the mean, 20 s: 30 | 10 + 20 + 20 is 30:50, 30 + 10 | 20 + 20 is 40:40.
+        # t3 and t4 are counted at the mean, 20 s: 30 + 10 | 20 + 20 + 20 is 40:60, as near half as 30 + 10 + 20 | 20 + 20 is 60:40; the tie goes to the smaller cut.
         self.assertEqual(
             self.run_main(log, "--shards", "2").splitlines(),
             [
-                'PWTEST_SHARD_WEIGHTS: "2:2"',
+                'PWTEST_SHARD_WEIGHTS: "2:3"',
                 "shard 1/2: 2 tests, 40 s",
-                "shard 2/2: 2 tests, 40 s",
+                "shard 2/2: 3 tests, 60 s",
                 f"not in the logs, counted at the mean of 20.0 s: {APP} › t3",
+                f"not in the logs, counted at the mean of 20.0 s: {APP} › t4",
             ],
         )
 
-    def test_four_shards_by_default(self) -> None:
-        log = "\n".join(f"  ✓   {i} {APP}:{i}:5 › t{i} ({s}s)" for i, s in enumerate([10.0, 10.0, 10.0, 10.0]))
+    def test_five_shards_by_default(self) -> None:
+        log = "\n".join(f"  ✓   {i} {APP}:{i}:5 › t{i} ({s}s)" for i, s in enumerate([10.0] * 5))
         self.assertEqual(
             self.run_main(log).splitlines()[:2],
-            ['PWTEST_SHARD_WEIGHTS: "1:1:1:1"', "shard 1/4: 1 tests, 10 s"],
+            ['PWTEST_SHARD_WEIGHTS: "1:1:1:1:1"', "shard 1/5: 1 tests, 10 s"],
         )
 
     def test_refuses_logs_without_passing_tests(self) -> None:

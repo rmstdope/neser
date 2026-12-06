@@ -8,7 +8,7 @@ candidate count, and picks the counts whose summed CI durations come nearest eac
 Usage, from the repository root, with the logs of every shard of one or more CI runs::
 
     gh run view --job <job id> --log > shard.log      # once per web-integration job
-    python scripts/web_shard_weights.py [--shards N] shard1.log shard2.log ... (N is 4 by default)
+    python scripts/web_shard_weights.py [--shards N] shard1.log shard2.log ... (N is 5 by default)
 
 It prints the weights to put in ``.github/workflows/ci.yml`` and the time each shard is predicted
 to take. Weights equal to the shard sizes place the cut exactly: Playwright floors w1 * N / sum.
@@ -29,7 +29,7 @@ PASSED = re.compile(
     r" \((?P<value>[\d.]+)(?P<unit>ms|s|m)\)\s*$"
 )
 LISTED = re.compile(r"^\s+(?P<file>web/integration/specs/\S+?):\d+:\d+(?P<title> › .*\S)\s*$")
-DEFAULT_SHARDS = 4
+DEFAULT_SHARDS = 5
 UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0}
 
 
