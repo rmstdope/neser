@@ -6,6 +6,8 @@ import { recordToasts, toastsShown } from "../helpers/toast.helpers";
 
 const ESSENTIAL_CONTROL_SELECTORS = ["#library", "#library-choose", "#library-open", "#settings-open"];
 
+const notAGame = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a game") };
+
 test.describe("web app shell", () => {
     test("renders essential controls", async ({ page }) => {
         await page.goto("/");
@@ -89,7 +91,7 @@ test.describe("web app shell", () => {
         await page.goto("/");
         await expect(page.locator("#rec-overlay")).toBeHidden();
 
-        await page.locator("#rom").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a game") });
+        await page.locator("#rom").setInputFiles(notAGame);
 
         const alert = page.locator("#library-error");
         await expect(alert).toBeVisible();
@@ -104,6 +106,47 @@ test.describe("web app shell", () => {
         await expect(status).toHaveCSS("color", "rgb(242, 113, 138)");
         // Readable: the error colours the words, never a box behind them.
         await expect(status).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    });
+
+    test("Given no game yet, when a file is refused, then no Last game card names it", async ({ page }) => {
+        await page.goto("/");
+
+        await page.locator("#rom").setInputFiles(notAGame);
+
+        await expect(page.locator("#library-error-title")).toHaveText("Couldn’t open “notes.txt”");
+        await expect(page.locator("#library-again")).toBeHidden();
+    });
+
+    test("Given an ejected game, when a file is refused, then Last game still names it and starts it", async ({ page }) => {
+        await page.goto("/");
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+        await page.locator("#stop").click();
+        await waitForIdleState(page);
+
+        await page.locator("#rom").setInputFiles(notAGame);
+
+        await expect(page.locator("#library-error-title")).toHaveText("Couldn’t open “notes.txt”");
+        await expect(page.locator("#library-again-name")).toHaveText("cpu");
+        await page.locator("#start").click();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).toHaveText("cpu");
+    });
+
+    test("Given a running game, when a refused file is dropped, then Last game names the game, not the file", async ({ page }) => {
+        await page.goto("/");
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+
+        const dataTransfer = await page.evaluateHandle(() => {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File(["not a game"], "notes.txt", { type: "text/plain" }));
+            return transfer;
+        });
+        await page.dispatchEvent("body", "drop", { dataTransfer });
+
+        await expect(page.locator("#library-error-title")).toHaveText("Couldn’t open “notes.txt”");
+        await expect(page.locator("#library-again-name")).toHaveText("cpu");
     });
 
     test("accepts every supported ROM file in the file picker once start-up installs the wasm table", async ({ page }) => {
