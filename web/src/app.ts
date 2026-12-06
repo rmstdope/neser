@@ -8,6 +8,7 @@ import init, {
     key_binding_table,
     player_key_table,
     rom_extension_table,
+    run_to_wait_words,
     snes_firmware_chips_json,
     snes_dsp_firmware_is_genuine,
     snes_rom_dsp_chip
@@ -136,7 +137,7 @@ import { renderDisasmLines } from "./debugger/debugger_disasm";
 import { GbaDebuggerView } from "./debugger/gba_debugger_view";
 import { SnesDebuggerView } from "./debugger/snes_debugger_view";
 import { holdBeforeRunTo, letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
-import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
+import { RunToWait, type RunToEvent, type WaitWordsSource } from "./debugger/run_to_wait";
 import { barPauseAction, controlsPaused, debuggerF5Action } from "./debugger/debugger_run";
 import { DEBUGGER_CLOSE_ID, debuggerHeaderHtml, isPressOfDebuggerClose } from "./debugger/debugger_header";
 import { newGbaPpuViewerUi } from "./debugger/gba_ppu_viewer";
@@ -215,7 +216,10 @@ const debuggerPanel = document.getElementById("debugger-panel");
  * dimmed stop the panel still shows. A stop, Pause, a step or leaving the game ends it. Every
  * decorate also puts on the running state (nr-fqll) while the panel shows a game running.
  */
-const runToWait = debuggerPanel ? new RunToWait(debuggerPanel, () => debuggerShowsRunning()) : null;
+const wasmWaitWords: WaitWordsSource = (event, irqTimerOff) => JSON.parse(run_to_wait_words(event, irqTimerOff));
+const runToWait = debuggerPanel
+    ? new RunToWait(debuggerPanel, wasmWaitWords, () => debuggerShowsRunning())
+    : null;
 
 // Use WebGL for rendering with filter support
 const gl = canvas.getContext("webgl", SCREEN_CONTEXT_ATTRIBUTES)!;

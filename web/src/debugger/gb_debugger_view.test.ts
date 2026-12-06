@@ -4,6 +4,7 @@ import { GbDebuggerView, type GbDebuggerCore, type GbDebuggerHooks } from "./gb_
 import { writeGbDebuggerGame } from "./gb_debugger_storage";
 import { newGbPpuViewerUi } from "./gb_ppu_viewer";
 import { RunToWait } from "./run_to_wait";
+import { agreedWaitWords } from "./run_to_wait_fixture";
 
 const SNAPSHOT = {
     regs: {
@@ -45,7 +46,7 @@ function setUp(kept = storage()) {
     const hooks: GbDebuggerHooks = {
         continueRun: vi.fn(), stepOver: vi.fn(), stepInto: vi.fn(), running: () => true, resume: vi.fn(),
     };
-    const wait = new RunToWait(panel);
+    const wait = new RunToWait(panel, agreedWaitWords);
     const view = new GbDebuggerView(panel, core as unknown as GbDebuggerCore, "game.gb", kept, hooks, newGbPpuViewerUi(), wait);
     return { panel, core, hooks, wait, view };
 }

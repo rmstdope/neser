@@ -2,9 +2,9 @@
 //! debugger is still waiting for, over the dimmed stop it was pressed at.
 //!
 //! The words and the timing are here, once for the desktop debuggers of the Game Boy, the
-//! Game Boy Advance and the Super Nintendo. The web's twin is `web/src/debugger/run_to_wait.ts`;
-//! its last line differs, since the browser's Continue became Pause there (nr-fqll). Each side's
-//! tests pin its own agreed words.
+//! Game Boy Advance and the Super Nintendo. The web takes the title and first line from here through
+//! `wasm::run_to_wait_words` and writes only its own last line, since the browser's Continue
+//! became Pause there (nr-fqll). `wasm_tests.rs` pins the export's words.
 
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,24 @@ pub enum RunToEvent {
     Timer,
     /// The Super Nintendo's H/V timer interrupt.
     Irq,
+    /// The Super Nintendo's Run to next scanline. Only the web draws a card for it.
+    Scanline,
+}
+
+impl RunToEvent {
+    /// The event the web debugger names `key`, as its Run to buttons do.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "frame" => Self::NextFrame,
+            "scanline" => Self::Scanline,
+            "vblank" => Self::VBlank,
+            "stat" => Self::Stat,
+            "hblank" => Self::HBlank,
+            "timer" => Self::Timer,
+            "irq" => Self::Irq,
+            _ => return None,
+        })
+    }
 }
 
 /// How long a Run to may take before the card shows, so a quick one never flashes it.
@@ -46,6 +64,7 @@ pub fn wait_card_words(event: RunToEvent, paused: bool) -> WaitCardWords {
         RunToEvent::HBlank => ("HBlank", "the next HBlank event"),
         RunToEvent::Timer => ("Timer", "the next Timer event"),
         RunToEvent::Irq => ("IRQ", "the next IRQ event"),
+        RunToEvent::Scanline => ("next scanline", "the next scanline"),
     };
     let first = if paused {
         format!("The game is paused. When it resumes, it runs on until {until} or a breakpoint.")
@@ -58,6 +77,17 @@ pub fn wait_card_words(event: RunToEvent, paused: bool) -> WaitCardWords {
         lines: [first, "Continue (F5) lets it run freely.".to_string()],
         amber_first: false,
     }
+}
+
+/// The card's words with a Run to IRQ's first line replaced while the game has the timer
+/// interrupt turned off.
+pub fn card_words(event: RunToEvent, paused: bool, irq_timer_off: bool) -> WaitCardWords {
+    let mut words = wait_card_words(event, paused);
+    if irq_timer_off && event == RunToEvent::Irq {
+        words.lines[0] = IRQ_TIMER_OFF.to_string();
+        words.amber_first = true;
+    }
+    words
 }
 
 /// A Run to on its way, since the moment it was pressed.
@@ -79,14 +109,8 @@ impl RunToWait {
     /// The card to show at `now`: none until half a second has passed. While the
     /// game has the timer interrupt turned off, a Run to IRQ says so instead.
     pub fn card(&self, now: Instant, paused: bool, irq_timer_off: bool) -> Option<WaitCardWords> {
-        (now.saturating_duration_since(self.since) >= CARD_DELAY).then(|| {
-            let mut words = wait_card_words(self.event, paused);
-            if irq_timer_off && self.event == RunToEvent::Irq {
-                words.lines[0] = IRQ_TIMER_OFF.to_string();
-                words.amber_first = true;
-            }
-            words
-        })
+        (now.saturating_duration_since(self.since) >= CARD_DELAY)
+            .then(|| card_words(self.event, paused, irq_timer_off))
     }
 }
 
@@ -112,6 +136,7 @@ pub fn next_wait(
 
 /// The card as a debugger window draws it: its words, and the rects of any open PPU viewer, which
 /// is dimmed with the stop under it.
+#[cfg(feature = "native")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaitCard {
     pub words: WaitCardWords,
@@ -120,11 +145,13 @@ pub struct WaitCard {
 
 /// The dimming under a waiting card: the panel's own blue at 65 %, so what is
 /// under it shows at 35 %, as on the web.
+#[cfg(feature = "native")]
 pub const WAIT_DIM: egui::Color32 = egui::Color32::from_rgba_premultiplied(6, 10, 16, 166);
 
 /// Dim `lower` (everything under the window's button rows) and `card.dim_also`, and paint the card
 /// in the middle of `lower`: no wider than 380 points nor than `lower` less 16, its words wrapped.
 /// Paint only, on a layer above every window: nothing on it can be focused or pressed.
+#[cfg(feature = "native")]
 pub fn draw_wait_card(ctx: &egui::Context, lower: egui::Rect, card: &WaitCard) {
     use egui::{Color32, FontId, Stroke, StrokeKind, pos2, vec2};
 
@@ -210,7 +237,7 @@ pub fn draw_wait_card(ctx: &egui::Context, lower: egui::Rect, card: &WaitCard) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 pub(crate) mod tests {
     use super::*;
 
@@ -388,6 +415,48 @@ pub(crate) mod tests {
                 Some(wait_card_words(RunToEvent::Irq, paused))
             );
         }
+    }
+
+    #[test]
+    fn the_web_names_its_run_tos_by_key() {
+        let keys = [
+            ("frame", RunToEvent::NextFrame),
+            ("scanline", RunToEvent::Scanline),
+            ("vblank", RunToEvent::VBlank),
+            ("stat", RunToEvent::Stat),
+            ("hblank", RunToEvent::HBlank),
+            ("timer", RunToEvent::Timer),
+            ("irq", RunToEvent::Irq),
+        ];
+        for (key, event) in keys {
+            assert_eq!(RunToEvent::from_key(key), Some(event));
+        }
+        assert_eq!(RunToEvent::from_key("nonsense"), None);
+    }
+
+    #[test]
+    fn a_run_to_next_scanline_says_what_it_waits_for() {
+        let words = wait_card_words(RunToEvent::Scanline, false);
+        assert_eq!(words.title, "Running to next scanline…");
+        assert_eq!(
+            words.lines[0],
+            "The game runs on until the next scanline or a breakpoint."
+        );
+    }
+
+    #[test]
+    fn card_words_apply_the_timer_off_line_to_irq_only() {
+        let off = card_words(RunToEvent::Irq, false, true);
+        assert_eq!(off.lines[0], TIMER_OFF);
+        assert!(off.amber_first);
+        assert_eq!(
+            card_words(RunToEvent::Irq, false, false),
+            wait_card_words(RunToEvent::Irq, false)
+        );
+        assert_eq!(
+            card_words(RunToEvent::Timer, true, true),
+            wait_card_words(RunToEvent::Timer, true)
+        );
     }
 
     #[test]
