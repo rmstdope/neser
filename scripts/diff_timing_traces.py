@@ -14,6 +14,12 @@ charged by one emulator to the instruction before the boundary and
 by the other to the one after it. The totals still agree. These lines are listed, never
 failed. See scripts/reference_capture/README.md, "Tracing against Mesen2".
 
+Two more line kinds come from ``timing_trace io`` / ``mesen2_io_trace.lua`` and
+``timing_trace ram`` / ``mesen2_ram_dump.lua`` (nr-bxlv): ``R|W <addr> <value> clk=<dec>``, one
+per register or mapper access, and ``nmi=<n> clk=<dec> ram=<hex>``, CPU RAM at an NMI entry.
+They are diffed the same way, and a divergence names the access or the first RAM address whose
+value differs.
+
 Usage::
 
     python -m scripts.diff_timing_traces neser.txt mesen.txt [--context 5] [--baseline N]
@@ -36,6 +42,8 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 _LINE = re.compile(r"^(?:nmi=(\d+) )?pc=([0-9A-Fa-f]+) clk=(\d+)\s*$")
+_IO_LINE = re.compile(r"^([RW]) ([0-9A-Fa-f]{4}) ([0-9A-Fa-f]{2}) clk=(\d+)\s*$")
+_RAM_LINE = re.compile(r"^nmi=(\d+) clk=(\d+) ram=((?:[0-9A-Fa-f]{2})*)\s*$")
 
 
 class Line(NamedTuple):
@@ -44,13 +52,29 @@ class Line(NamedTuple):
     pc: int
     clk: int
     nmi: int | None
+    # "pc" for an instruction or NMI line, "R"/"W" for an io line (``pc`` is its address and
+    # ``value`` the byte), "ram" for a RAM dump (``ram`` is its bytes).
+    kind: str = "pc"
+    value: int | None = None
+    ram: bytes | None = None
 
 
 def parse_lines(lines: Iterable[str]) -> list[Line]:
     """Parse every trace line, dropping anything else (load messages, blank lines)."""
     parsed = []
     for line in lines:
-        match = _LINE.match(line.strip())
+        text = line.strip()
+        io_match = _IO_LINE.match(text)
+        if io_match:
+            kind, addr, value, clk = io_match.groups()
+            parsed.append(Line(int(addr, 16), int(clk), None, kind, int(value, 16)))
+            continue
+        ram_match = _RAM_LINE.match(text)
+        if ram_match:
+            nmi, clk, ram = ram_match.groups()
+            parsed.append(Line(0, int(clk), int(nmi), "ram", None, bytes.fromhex(ram)))
+            continue
+        match = _LINE.match(text)
         if match:
             nmi = int(match.group(1)) if match.group(1) is not None else None
             parsed.append(Line(int(match.group(2), 16), int(match.group(3)), nmi))
@@ -80,8 +104,9 @@ def diff_traces(a: list[Line], b: list[Line], baseline: int | None = None) -> Di
         result.compared = index + 1
         if left.nmi != right.nmi:
             return _diverge(result, index, f"nmi {left.nmi} vs {right.nmi}")
-        if left.pc != right.pc:
-            return _diverge(result, index, f"pc {left.pc:06X} vs {right.pc:06X}")
+        mismatch = _content_mismatch(left, right)
+        if mismatch:
+            return _diverge(result, index, mismatch)
         offset = left.clk - right.clk
         if offset == result.baseline:
             continue
@@ -98,6 +123,32 @@ def diff_traces(a: list[Line], b: list[Line], baseline: int | None = None) -> Di
     return result
 
 
+def _content_mismatch(left: Line, right: Line) -> str:
+    """Why two lines at the same ordinal differ in what they say (not when); "" if they agree."""
+    if left.kind == "ram" and right.kind == "ram":
+        a, b = left.ram or b"", right.ram or b""
+        differing = [i for i in range(max(len(a), len(b))) if a[i : i + 1] != b[i : i + 1]]
+        if not differing:
+            return ""
+        first = differing[0]
+        return f"ram ${first:04X}: {_byte_at(a, first)} vs {_byte_at(b, first)} ({len(differing)} bytes differ)"
+    if left.kind != right.kind or left.pc != right.pc:
+        if "pc" == left.kind == right.kind:
+            return f"pc {left.pc:06X} vs {right.pc:06X}"
+        return f"{_what(left)} vs {_what(right)}"
+    if left.value != right.value:
+        return f"{left.kind} ${left.pc:04X} value {left.value:02X} vs {right.value:02X}"
+    return ""
+
+
+def _byte_at(data: bytes, index: int) -> str:
+    return f"{data[index]:02X}" if index < len(data) else "--"
+
+
+def _what(line: Line) -> str:
+    return f"{line.kind} ${line.pc:04X}" if line.kind in ("R", "W") else line.kind
+
+
 def _diverge(result: DiffResult, index: int, reason: str) -> DiffResult:
     result.divergence = index
     result.reason = reason
@@ -107,6 +158,10 @@ def _diverge(result: DiffResult, index: int, reason: str) -> DiffResult:
 def _format(line: Line | None) -> str:
     if line is None:
         return "<end of trace>"
+    if line.kind in ("R", "W"):
+        return f"{line.kind} {line.pc:04X} {line.value or 0:02X} clk={line.clk}"
+    if line.kind == "ram":
+        return f"nmi={line.nmi} clk={line.clk} ram=<{len(line.ram or b'')} bytes>"
     nmi = f"nmi={line.nmi} " if line.nmi is not None else ""
     return f"{nmi}pc={line.pc:06X} clk={line.clk}"
 

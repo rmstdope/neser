@@ -10,8 +10,14 @@
 //! - **Exec trace** ([`TraceMode::Exec`]): one line per executed instruction between two
 //!   NMI entries, the window the NMI log pointed at.
 //!
-//! The Mesen2 halves are `scripts/reference_capture/mesen2_nmi_clock.lua` and
-//! `mesen2_exec_trace.lua`. Both sides stamp an instruction with the clock *before its
+//! - **I/O log** ([`TraceMode::Io`], NES): every register and mapper read or write with its
+//!   value and clock, over the same NMI window, so a drift that runs through a value read from
+//!   hardware shows which value differed (nr-bxlv).
+//! - **RAM dump** ([`TraceMode::Ram`], NES): CPU RAM at each NMI entry, the first frame whose
+//!   game state differs.
+//!
+//! The Mesen2 halves are `scripts/reference_capture/mesen2_nmi_clock.lua`,
+//! `mesen2_exec_trace.lua`, `mesen2_io_trace.lua` and `mesen2_ram_dump.lua`. Both sides stamp an instruction with the clock *before its
 //! opcode fetch*, which is what a Mesen2 `exec` callback reports (nr-4cl). The clock is the
 //! CPU cycle count on the NES and the master clock on the SNES, Mesen2's `masterClock` on
 //! each. One known exception: an SNES WAI woken with the interrupt masked runs its two wake
@@ -37,6 +43,18 @@ use std::rc::Rc;
 /// 1,700 frames (half a minute of NTSC play): longer than any load with NMI off.
 const MAX_TICKS_BETWEEN_NMIS: u64 = 100_000_000;
 
+/// One CPU bus access, as the NES core's access log records it (nr-bxlv).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BusAccess {
+    /// A write; a read otherwise.
+    pub write: bool,
+    pub addr: u16,
+    pub value: u8,
+    /// The CPU cycle count at the access, this cycle included: what Mesen2's memory callback
+    /// reads (its cycle count is bumped before the bus access).
+    pub clk: u64,
+}
+
 /// What a console exposes so its timing can be traced against Mesen2.
 pub trait TimingProbe {
     /// The address of the next instruction: the PC on the NES, `PBR << 16 | PC` on the SNES.
@@ -47,6 +65,16 @@ pub trait TimingProbe {
     fn nmis_taken(&self) -> u64;
     /// Instructions the CPU has executed since power-on.
     fn instructions_executed(&self) -> u64;
+    /// Switch the CPU's bus-access log on or off (NES only; the others have none).
+    fn set_access_trace(&mut self, _on: bool) {}
+    /// Drain the bus accesses logged since the last call.
+    fn take_accesses(&mut self) -> Vec<BusAccess> {
+        Vec::new()
+    }
+    /// The 2 KiB of CPU RAM (NES only).
+    fn trace_ram(&self) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// The slice of a console the trace loop drives; narrow so it can be tested with a double.
@@ -69,6 +97,13 @@ pub enum TraceMode {
     /// `from_nmi` (0: from power-on) up to, not including, the first instruction of entry
     /// `to_nmi`.
     Exec { from_nmi: u64, to_nmi: u64 },
+    /// One `R|W <addr> <value> clk=<dec>` line per register or mapper access (NES only, nr-bxlv)
+    /// in the same window as [`TraceMode::Exec`]: reads of $2000-$401F, writes to $2000-$5FFF
+    /// and $8000-$FFFF (see [`is_io_access`]).
+    Io { from_nmi: u64, to_nmi: u64 },
+    /// One `nmi=<n> clk=<dec> ram=<hex>` line for each of the first `nmis` NMI entries: the
+    /// 2 KiB of CPU RAM as the handler's first opcode fetch is about to see it (NES only).
+    Ram { nmis: u64 },
 }
 
 /// The `timing_trace` binary's command line: which ROM, and which trace.
@@ -87,7 +122,7 @@ pub struct TraceArgs {
 pub const DEFAULT_NMIS: u64 = 3600;
 
 /// The usage line `timing_trace` prints with every argument error.
-pub const USAGE: &str = "usage: timing_trace nmi <rom> --out <path> [--nmis N]\n       timing_trace exec <rom> --out <path> --from-nmi A [--to-nmi B]\n       either also takes neser's NES flags (--nes-...), see neser --help";
+pub const USAGE: &str = "usage: timing_trace nmi <rom> --out <path> [--nmis N]\n       timing_trace exec <rom> --out <path> --from-nmi A [--to-nmi B]\n       timing_trace io <rom> --out <path> --from-nmi A [--to-nmi B]   (NES)\n       timing_trace ram <rom> --out <path> [--nmis N]                  (NES)\n       any also takes neser's NES flags (--nes-...), see neser --help";
 
 /// Whether `neser`'s flag `name` is one of the NES configuration's, which leaves out the
 /// `--trace-*` switches that share its table.
@@ -103,9 +138,9 @@ pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
     let [kind, rom_path, options @ ..] = args else {
         return Err(USAGE.to_string());
     };
-    let is_exec = match kind.as_str() {
-        "nmi" => false,
-        "exec" => true,
+    let (is_window, takes_nmis) = match kind.as_str() {
+        "nmi" | "ram" => (false, true),
+        "exec" | "io" => (true, false),
         other => return Err(fail(format!("unknown trace '{other}'"))),
     };
 
@@ -121,9 +156,9 @@ pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
             continue;
         }
         let slot = match option.as_str() {
-            "--nmis" if !is_exec => &mut nmis,
-            "--from-nmi" if is_exec => &mut from_nmi,
-            "--to-nmi" if is_exec => &mut to_nmi,
+            "--nmis" if takes_nmis => &mut nmis,
+            "--from-nmi" if is_window => &mut from_nmi,
+            "--to-nmi" if is_window => &mut to_nmi,
             other => {
                 let (name, inline_value) = match other.split_once('=') {
                     Some((name, _)) => (name, true),
@@ -157,19 +192,27 @@ pub fn parse_args(args: &[String]) -> Result<TraceArgs, String> {
     }
 
     let out = out.ok_or_else(|| fail("needs --out <path>".to_string()))?;
-    let mode = if is_exec {
-        let from_nmi = from_nmi.ok_or_else(|| fail("exec needs --from-nmi".to_string()))?;
+    let mode = if is_window {
+        let from_nmi = from_nmi.ok_or_else(|| fail(format!("{kind} needs --from-nmi")))?;
         let to_nmi = to_nmi.unwrap_or(from_nmi.saturating_add(1));
         if to_nmi <= from_nmi {
             return Err(fail("--to-nmi must be after --from-nmi".to_string()));
         }
-        TraceMode::Exec { from_nmi, to_nmi }
+        if kind == "io" {
+            TraceMode::Io { from_nmi, to_nmi }
+        } else {
+            TraceMode::Exec { from_nmi, to_nmi }
+        }
     } else {
         let nmis = nmis.unwrap_or(DEFAULT_NMIS);
         if nmis == 0 {
             return Err(fail("--nmis must be at least 1".to_string()));
         }
-        TraceMode::NmiClock { nmis }
+        if kind == "ram" {
+            TraceMode::Ram { nmis }
+        } else {
+            TraceMode::NmiClock { nmis }
+        }
     };
     Ok(TraceArgs {
         rom_path: rom_path.clone(),
@@ -206,10 +249,26 @@ pub fn run_trace(
 ) -> Result<(), String> {
     match console {
         Console::Nes(nes) => trace(nes.as_mut(), mode, out),
+        Console::Snes(_) if matches!(mode, TraceMode::Io { .. } | TraceMode::Ram { .. }) => {
+            Err("the io and ram traces support the NES only".to_string())
+        }
         Console::Snes(snes) => trace(snes.as_mut(), mode, out),
         Console::GameBoy(_) | Console::GameBoyAdvance(_) => {
             Err("timing traces support NES and SNES only".to_string())
         }
+    }
+}
+
+/// Whether an access belongs in the I/O log: the PPU, APU and controller registers (reads and
+/// writes), and the writes that reach a mapper's registers. PRG RAM at $6000-$7FFF is left
+/// out, since a game writes it constantly. The cycles a DMA halts the CPU for re-read the
+/// halted address without being logged (they are dummy reads: a register read twice by a halt
+/// shows once); the DMA's own transfers are logged.
+pub fn is_io_access(access: &BusAccess) -> bool {
+    match access.addr {
+        0x2000..=0x401F => true,
+        0x4020..=0x5FFF | 0x8000..=0xFFFF => access.write,
+        _ => false,
     }
 }
 
@@ -219,9 +278,13 @@ pub(crate) fn trace<S: TraceStepper + ?Sized>(
     out: &mut impl Write,
 ) -> Result<(), String> {
     let target = match *mode {
-        TraceMode::NmiClock { nmis } => nmis,
-        TraceMode::Exec { to_nmi, .. } => to_nmi,
+        TraceMode::NmiClock { nmis } | TraceMode::Ram { nmis } => nmis,
+        TraceMode::Exec { to_nmi, .. } | TraceMode::Io { to_nmi, .. } => to_nmi,
     };
+    let write_err = |err: std::io::Error| format!("cannot write the trace: {err}");
+    if matches!(mode, TraceMode::Io { .. }) {
+        stepper.set_access_trace(true);
+    }
     let mut logged_nmis = 0u64;
     let mut last_nmis = stepper.nmis_taken();
     let mut ticks_since_entry = 0u64;
@@ -236,8 +299,10 @@ pub(crate) fn trace<S: TraceStepper + ?Sized>(
             ticks_since_entry = 0;
         }
         let done = match *mode {
-            TraceMode::NmiClock { nmis: wanted } => logged_nmis >= wanted,
-            TraceMode::Exec { to_nmi, .. } => nmis >= to_nmi,
+            TraceMode::NmiClock { nmis: wanted } | TraceMode::Ram { nmis: wanted } => {
+                logged_nmis >= wanted
+            }
+            TraceMode::Exec { to_nmi, .. } | TraceMode::Io { to_nmi, .. } => nmis >= to_nmi,
         };
         if done {
             return Ok(());
@@ -246,9 +311,29 @@ pub(crate) fn trace<S: TraceStepper + ?Sized>(
             return Err(stall_message(target, nmis));
         }
 
+        // The RAM a handler's first instruction will see is the RAM before this tick runs it.
+        let ram = match mode {
+            TraceMode::Ram { .. } if nmis > logged_nmis => stepper.trace_ram(),
+            _ => None,
+        };
         let executed_before = stepper.instructions_executed();
         stepper.run_tick();
         ticks_since_entry += 1;
+        if let TraceMode::Io { from_nmi, .. } = *mode {
+            let accesses = stepper.take_accesses();
+            if nmis >= from_nmi {
+                for access in accesses.iter().filter(|access| is_io_access(access)) {
+                    let kind = if access.write { 'W' } else { 'R' };
+                    writeln!(
+                        out,
+                        "{kind} {:04X} {:02X} clk={}",
+                        access.addr, access.value, access.clk
+                    )
+                    .map_err(write_err)?;
+                }
+            }
+            continue;
+        }
         if stepper.instructions_executed() == executed_before {
             continue;
         }
@@ -257,12 +342,18 @@ pub(crate) fn trace<S: TraceStepper + ?Sized>(
                 logged_nmis = nmis;
                 format!("nmi={nmis} pc={pc:06X} clk={clk}")
             }
+            TraceMode::Ram { .. } if nmis > logged_nmis => {
+                logged_nmis = nmis;
+                let ram = ram.ok_or("the ram trace needs a console with CPU RAM")?;
+                let hex: String = ram.iter().map(|byte| format!("{byte:02X}")).collect();
+                format!("nmi={nmis} clk={clk} ram={hex}")
+            }
             TraceMode::Exec { from_nmi, .. } if nmis >= from_nmi => {
                 format!("pc={pc:06X} clk={clk}")
             }
             _ => continue,
         };
-        writeln!(out, "{line}").map_err(|err| format!("cannot write the trace: {err}"))?;
+        writeln!(out, "{line}").map_err(write_err)?;
     }
 }
 
@@ -309,6 +400,10 @@ mod tests {
         points: Vec<Point>,
         index: usize,
         executed: u64,
+        /// The accesses the tick from point `.0` makes.
+        accesses: Vec<(usize, BusAccess)>,
+        last_tick: Option<usize>,
+        ram: Vec<u8>,
     }
 
     impl Scripted {
@@ -317,6 +412,9 @@ mod tests {
                 points,
                 index: 0,
                 executed: 0,
+                accesses: Vec::new(),
+                last_tick: None,
+                ram: vec![0; 4],
             }
         }
 
@@ -338,10 +436,22 @@ mod tests {
         fn instructions_executed(&self) -> u64 {
             self.executed
         }
+        fn take_accesses(&mut self) -> Vec<BusAccess> {
+            let tick = self.last_tick.take();
+            self.accesses
+                .iter()
+                .filter(|(at, _)| Some(*at) == tick)
+                .map(|(_, access)| *access)
+                .collect()
+        }
+        fn trace_ram(&self) -> Option<Vec<u8>> {
+            Some(self.ram.clone())
+        }
     }
 
     impl TraceStepper for Scripted {
         fn run_tick(&mut self) -> u8 {
+            self.last_tick = Some(self.index);
             if self.index < self.points.len() {
                 if self.points[self.index].executes {
                     self.executed += 1;
@@ -357,6 +467,94 @@ mod tests {
         let mut out = Vec::new();
         trace(&mut cpu, &mode, &mut out)?;
         Ok(String::from_utf8(out).unwrap())
+    }
+
+    fn access(write: bool, addr: u16, value: u8, clk: u64) -> BusAccess {
+        BusAccess {
+            write,
+            addr,
+            value,
+            clk,
+        }
+    }
+
+    #[test]
+    fn io_logs_registers_and_mapper_writes_inside_the_window_only() {
+        let mut cpu = Scripted::new(vec![
+            at(0x8000, 7, 0),
+            at(0x8003, 10, 0), // before the window
+            at(0x9000, 30, 1),
+            at(0x9003, 34, 1),
+            at(0x9006, 40, 1),
+            at(0x9000, 70, 2), // entry 2 ends the window
+        ]);
+        cpu.accesses = vec![
+            (1, access(true, 0x2000, 0x80, 12)),  // outside the window
+            (2, access(false, 0x9000, 0xAD, 31)), // an opcode fetch from ROM: not I/O
+            (2, access(false, 0x2002, 0xE0, 33)),
+            (3, access(true, 0x2001, 0x1E, 37)),
+            (3, access(true, 0x0300, 0x01, 38)),  // RAM
+            (3, access(true, 0x6000, 0x01, 38)),  // PRG RAM
+            (4, access(true, 0x8000, 0x03, 41)),  // a mapper register
+            (4, access(false, 0x8000, 0x03, 42)), // a ROM read, not a register
+            (4, access(false, 0x4016, 0x41, 43)),
+        ];
+        let mut out = Vec::new();
+        trace(
+            &mut cpu,
+            &TraceMode::Io {
+                from_nmi: 1,
+                to_nmi: 2,
+            },
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "R 2002 E0 clk=33\nW 2001 1E clk=37\nW 8000 03 clk=41\nR 4016 41 clk=43\n"
+        );
+    }
+
+    #[test]
+    fn ram_dumps_the_ram_before_each_entrys_first_instruction() {
+        let mut cpu = Scripted::new(vec![
+            at(0x8000, 7, 0),
+            at(0x9000, 30, 1),
+            at(0x9001, 32, 1),
+            at(0x9000, 70, 2),
+        ]);
+        cpu.ram = vec![0xDE, 0xAD, 0x00, 0x0F];
+        let mut out = Vec::new();
+        trace(&mut cpu, &TraceMode::Ram { nmis: 2 }, &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "nmi=1 clk=30 ram=DEAD000F\nnmi=2 clk=70 ram=DEAD000F\n"
+        );
+    }
+
+    #[test]
+    fn parse_io_and_ram_take_the_windows_of_exec_and_nmi() {
+        assert_eq!(
+            parse(&["io", "g.nes", "--out", "o", "--from-nmi", "4"])
+                .unwrap()
+                .mode,
+            TraceMode::Io {
+                from_nmi: 4,
+                to_nmi: 5
+            }
+        );
+        assert_eq!(
+            parse(&["ram", "g.nes", "--out", "o", "--nmis", "9"])
+                .unwrap()
+                .mode,
+            TraceMode::Ram { nmis: 9 }
+        );
+        assert_eq!(
+            parse(&["ram", "g.nes", "--out", "o"]).unwrap().mode,
+            TraceMode::Ram { nmis: DEFAULT_NMIS }
+        );
+        assert!(parse(&["io", "g.nes", "--out", "o"]).is_err());
+        assert!(parse(&["ram", "g.nes", "--out", "o", "--from-nmi", "1"]).is_err());
     }
 
     #[test]
@@ -688,6 +886,62 @@ mod tests {
             nmi_log("roms/nes/automated_tests/nmi_sync/demo_ntsc.nes", 3),
             "nmi=1 pc=008100 clk=652795\nnmi=2 pc=008100 clk=682575\nnmi=3 pc=008100 clk=712358\n"
         );
+    }
+
+    #[test]
+    fn a_real_nes_rom_logs_its_io_accesses_as_mesen2s_memory_callbacks_report_them() {
+        // Mesen2 2.1.1's mesen2_io_trace.lua on this ROM, entry 2 up to entry 3, wrote 263 lines
+        // (2026-12-06) and diff_timing_traces found them identical at offset 0 to NESER's: the
+        // OAM DMA's 256 $2004 writes come from the DMA, so they are logged too.
+        let mut console =
+            load_for_trace("roms/nes/automated_tests/nmi_sync/demo_ntsc.nes", &[]).unwrap();
+        let mut out = Vec::new();
+        let mode = TraceMode::Io {
+            from_nmi: 2,
+            to_nmi: 3,
+        };
+        run_trace(&mut console, &mode, &mut out).unwrap();
+        let log = String::from_utf8(out).unwrap();
+        assert_eq!(log.lines().count(), 263);
+        assert!(
+            log.starts_with("W 2003 00 clk=682606\nW 4014 82 clk=682612\nW 2004 76 clk=682616\n")
+        );
+    }
+
+    #[test]
+    fn io_and_ram_traces_are_refused_for_the_snes() {
+        let mut console = load_for_trace(
+            "roms/snes/automated_tests/snes_test_roms/undisbeliever-ppu-window/window-precalculated-single.sfc",
+            &[],
+        )
+        .unwrap();
+        for mode in [
+            TraceMode::Io {
+                from_nmi: 0,
+                to_nmi: 1,
+            },
+            TraceMode::Ram { nmis: 1 },
+        ] {
+            assert_eq!(
+                run_trace(&mut console, &mode, &mut Vec::new()).unwrap_err(),
+                "the io and ram traces support the NES only"
+            );
+        }
+    }
+
+    #[test]
+    fn a_real_nes_rom_dumps_its_ram_at_each_nmi_entry() {
+        let mut console =
+            load_for_trace("roms/nes/automated_tests/nmi_sync/demo_ntsc.nes", &[]).unwrap();
+        let mut out = Vec::new();
+        run_trace(&mut console, &TraceMode::Ram { nmis: 2 }, &mut out).unwrap();
+        let log = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("nmi=1 clk=652795 ram="));
+        assert!(lines[1].starts_with("nmi=2 clk=682575 ram="));
+        let ram = lines[1].split("ram=").nth(1).unwrap();
+        assert_eq!(ram.len(), 2 * 0x800, "2 KiB as hex");
     }
 
     #[test]
