@@ -7,7 +7,7 @@
 //!
 //! Not modelled: the anti-alias/resample filter (every `AA_MODE` point-samples), dedither, divot,
 //! gamma and gamma dither, the line-buffer test registers, the leap pattern, the hardware errata,
-//! and latching of `V_VIDEO` per frame.
+//! and latching of `V_VIDEO` per frame (the picture reads the live register).
 
 const CPU_HZ: u64 = 93_750_000;
 const NTSC_VI_HZ: u64 = 48_681_812;
@@ -66,8 +66,6 @@ pub struct Vi {
     /// V_CURRENT's value: the half-line, its bit 0 the field.
     current: u32,
     frames: u64,
-    /// Reads of V_CURRENT so far (what a program polling for a line spends).
-    pub line_reads: u64,
 }
 
 impl Vi {
@@ -85,7 +83,6 @@ impl Vi {
             acc: 0,
             current: 0,
             frames: 0,
-            line_reads: 0,
         }
     }
 
@@ -116,13 +113,10 @@ impl Vi {
         self.regs[V_TOTAL] & 1 == 0
     }
 
-    pub fn read(&mut self, addr: u32) -> u32 {
+    pub fn read(&self, addr: u32) -> u32 {
         let reg = ((addr >> 2) & 15) as usize;
         match reg {
-            V_CURRENT => {
-                self.line_reads += 1;
-                self.current
-            }
+            V_CURRENT => self.current,
             0..=13 => self.regs[reg],
             _ => 0,
         }
@@ -170,7 +164,9 @@ impl Vi {
     }
 
     /// V_INTR against V_CURRENT. In a progressive mode bit 0 of V_INTR is ignored; in an interlaced
-    /// one a clear bit 0 also matches the line before on the odd field (a hardware quirk).
+    /// one a clear bit 0 also matches the line before on the odd field (a hardware quirk). n64brew
+    /// (`Video Interface`, VI_V_INTR) works the V_INTR=0 case out: it fires at V_CURRENT 524, the
+    /// last line of the even field, as well as at 0.
     fn interrupt_matches(&self) -> bool {
         let (cur, intr, total) = (self.current, self.regs[V_INTR], self.regs[V_TOTAL]);
         if cur >> 1 == intr >> 1 && (!self.interlaced() || intr & 1 == 1 || cur & 1 == 0) {
@@ -201,7 +197,7 @@ impl Vi {
         );
         let (y_scale, y_offset) = (
             self.regs[Y_SCALE] & 0xFFF,
-            (self.regs[Y_SCALE] >> 16) & 0x3FF,
+            (self.regs[Y_SCALE] >> 16) & 0xFFF,
         );
         let stride = self.regs[WIDTH] as usize;
         let origin = self.regs[ORIGIN] as usize;
@@ -421,11 +417,15 @@ mod tests {
     }
 
     #[test]
-    fn reading_v_current_is_counted() {
+    fn the_offsets_keep_their_integer_bits() {
         let mut vi = Vi::new(Region::Ntsc);
-        vi.read(REG_V_CURRENT);
-        vi.read(REG_V_CURRENT);
-        assert_eq!(vi.line_reads, 2);
+        picture_setup(&mut vi, 3);
+        vi.write(REG_WIDTH, 2);
+        vi.write(REG_X_SCALE, (0x400 << 16) | 0x400); // offset 1.0, scale 1.0
+        vi.write(REG_Y_SCALE, (0x400 << 16) | 0x400);
+        let mut ram = vec![0u8; 1 << 16];
+        ram[(2 + 1) * 4] = 77; // line 1, column 1
+        assert_eq!(vi.scan_out(&ram).unwrap().rgba[0], 77);
     }
 
     fn picture_setup(vi: &mut Vi, bits: u32) {

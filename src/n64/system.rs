@@ -380,6 +380,23 @@ mod tests {
     }
 
     #[test]
+    fn the_vi_interrupt_reaches_the_cpu_line_and_a_v_current_write_drops_it() {
+        let mut b = bus();
+        b.write32(0x0430_000C, 0b10 << 6); // MI_MASK: VI on
+        b.write32(0x0440_0000, 3);
+        b.write32(0x0440_0018, 525);
+        b.write32(0x0440_001C, 3093);
+        b.write32(0x0440_000C, 2);
+        assert!(!b.mi.line());
+        b.tick(5_960);
+        assert_eq!(b.read32(0x0440_0010), 2);
+        assert!(b.mi.line());
+        assert_eq!(b.read32(0x0430_0008) & 8, 8);
+        b.write32(0x0440_0010, 0);
+        assert!(!b.mi.line());
+    }
+
+    #[test]
     fn rdram_round_trips_every_access_width() {
         let mut b = bus();
         b.write64(0x100, 0x0123_4567_89AB_CDEF);
