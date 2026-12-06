@@ -522,7 +522,7 @@ jobs:
         # Every new spec moves the cuts. To recompute, save the test step's log of every shard of
         # one or more recent runs
         # (gh run view --job <id> --log > shardN.log; the list reporter prints each test's duration)
-        # and run: python scripts/web_shard_weights.py shard*.log (--shards N changes the count; then
+        # and run: python scripts/web_shard_weights.py --shards 8 shard*.log (--shards N changes the count, 5 by default; then
         # change the matrix, the --shard=n/N below and the job name to match). PWTEST_SHARD_WEIGHTS
         # is read by the Playwright 1.60 CLI; a Playwright upgrade that drops it silently falls back
         # to an even split, so check it then.
