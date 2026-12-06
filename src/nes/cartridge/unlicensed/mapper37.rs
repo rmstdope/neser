@@ -45,12 +45,7 @@ impl Mapper37 {
     const CHR_1K_BANK_SIZE: usize = 0x0400; // 1 KiB (same as MMC3)
     const CHR_BANK_MASK: usize = Self::CHR_1K_BANK_SIZE - 1;
 
-    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
-        // The outer register at $6000-$7FFF is writable only while the MMC3's $A001 gate
-        // is open, which the MMC3 core tracks through its PRG-RAM enable, so it keeps the
-        // 8 KiB window it always had (no RAM is reported through wram_size; NESdev
-        // INES_Mapper_037 / INES_Mapper_047), whatever the header says.
-        ctx.set_board_prg_ram(1);
+    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
         let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_rom = ctx.prg_rom;
         let chr_rom = ctx.chr_rom;

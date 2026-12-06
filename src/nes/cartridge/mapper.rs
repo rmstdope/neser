@@ -2536,6 +2536,45 @@ mod tests {
         }
     }
 
+    /// With a header that says no PRG-RAM, $6000 is open bus, yet the $A001 gate the
+    /// outer-register wrappers (49, 52, 259, 339, 344, 345) test still follows what the
+    /// game writes there: the register must not die with the RAM chip (nr-0pw1).
+    #[test]
+    fn a_header_without_prg_ram_leaves_6000_open_bus_but_the_a001_gate_works() {
+        for mapper in [4u16, 12, 44, 49, 52, 74, 118, 119, 195, 259, 339, 344, 345] {
+            let mut m = create_mapper(
+                MapperContext::new_for_test(
+                    mapper,
+                    vec![0u8; 512 * 1024],
+                    vec![0u8; 256 * 1024],
+                    NametableLayout::Horizontal,
+                )
+                .with_prg_ram_banks(0),
+            )
+            .expect("mapper is supported");
+            m.write_prg(0xA001, 0x80);
+            m.write_prg(0x6000, 0x55);
+            assert_eq!(
+                m.read_prg_open_bus(0x6000, 0x5C),
+                0x5C,
+                "mapper {mapper}: $6000 without PRG-RAM is open bus"
+            );
+        }
+        let mut mmc3 = crate::nes::cartridge::nintendo::mmc3::MMC3Mapper::new_with_irq_mode(
+            vec![0u8; 32 * 1024],
+            vec![0u8; 8 * 1024],
+            NametableLayout::Horizontal,
+            false,
+            0,
+        );
+        mmc3.write_prg(0xA001, 0x80);
+        assert!(mmc3.is_prg_ram_enabled() && mmc3.is_prg_ram_writable());
+        mmc3.write_prg(0xA001, 0xC0);
+        assert!(mmc3.is_prg_ram_enabled() && !mmc3.is_prg_ram_writable());
+        mmc3.write_prg(0xA001, 0x00);
+        assert!(!mmc3.is_prg_ram_enabled());
+    }
+
     /// The header-sizing rule lives in `MapperContext` (nr-4q3): every PRG-RAM store is
     /// made by `new_prg_ram_store`, the one `PrgRam::new` outside `common.rs`, where the type
     /// lives. A mapper sizing its own store, whatever the size argument is called, skips the
@@ -2575,7 +2614,9 @@ mod tests {
     /// `PrgRam::new` does, and the `PrgRam::new` search cannot see it: the 60 MMC3 wrappers
     /// kept 8 KiB that way, and mappers 103 and 125 and the Super Magic Card still did
     /// (nr-0pw1). Size such a store from `header_prg_ram_banks_8k` after declaring the
-    /// board's fixed size with `set_board_prg_ram`.
+    /// board's fixed size with `set_board_prg_ram`. Fixed `[0; N]` array stores are not
+    /// covered yet (on-chip RAM such as the X1005's and the FDS's is genuinely fixed and
+    /// needs an allowlist).
     #[test]
     fn no_mapper_holds_a_fixed_size_vec_prg_ram_store() {
         fn is_fixed_size(expr: &str) -> bool {

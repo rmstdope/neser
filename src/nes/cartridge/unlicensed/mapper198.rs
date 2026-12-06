@@ -54,7 +54,11 @@ pub struct Mapper198 {
 }
 
 impl Mapper198 {
-    pub fn new(ctx: MapperContext) -> Self {
+    pub fn new(mut ctx: MapperContext) -> Self {
+        // This board has a fixed 8 KiB of PRG-RAM at $6000-$7FFF, whatever the header says
+        // (NESdev INES_Mapper_198).
+        ctx.set_board_prg_ram(1);
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_rom = ctx.prg_rom;
         let mirroring = ctx.mirroring;
         // 640 KiB ROM with 1 bank of 8KB PRG-RAM (battery-backed at $6000).
@@ -63,7 +67,7 @@ impl Mapper198 {
             vec![], // no CHR-ROM; CHR-RAM managed by this wrapper
             mirroring,
             false,
-            1, // 1 × 8 KB PRG-RAM bank at $6000–$7FFF
+            prg_ram_banks_8k, // 1 × 8 KB PRG-RAM bank at $6000–$7FFF
         );
         Self {
             inner,

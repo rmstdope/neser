@@ -43,9 +43,19 @@ impl Mapper134 {
     const PRG_BANK_MASK: usize = 0x2000 - 1; // 8 KiB
     const CHR_1K_BANK_MASK: usize = 0x0400 - 1; // 1 KiB
 
-    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // This board has no PRG-RAM ($6000-$7FFF is not RAM), whatever the header says
+        // (NESdev INES_Mapper_134).
+        ctx.set_board_prg_ram(0);
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false, 0),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                ctx.prg_rom,
+                ctx.chr_rom,
+                ctx.mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             outer: 0,
         }
     }

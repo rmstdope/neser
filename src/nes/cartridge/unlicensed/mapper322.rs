@@ -93,14 +93,18 @@ pub struct Mapper322 {
 }
 
 impl Mapper322 {
-    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // This board has no PRG-RAM ($6000-$7FFF is not RAM), whatever the header says
+        // (NESdev INES_Mapper_322).
+        ctx.set_board_prg_ram(0);
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         Self {
             mmc3: MMC3Mapper::new_with_irq_mode(
                 ctx.prg_rom,
                 ctx.chr_rom,
                 ctx.mirroring,
-                false, // standard MMC3 IRQ
-                0,     // no PRG-RAM; $6000–$7FFF is the outer-bank register
+                false,            // standard MMC3 IRQ
+                prg_ram_banks_8k, // no PRG-RAM; $6000–$7FFF is the outer-bank register
             ),
             reg: 0,
         }

@@ -62,11 +62,20 @@ impl Mapper292 {
     /// Extra Index Register R bit: which Extra Data Register the next read fills.
     const INDEX_R: u8 = 0x20;
 
-    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // This board has no PRG-RAM ($6000-$7FFF is not RAM), whatever the header says
+        // (NESdev INES_Mapper_292).
+        ctx.set_board_prg_ram(0);
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         // Dragon Fighter has no PRG-RAM; $6000–$7FFF is the extra-register window.
         // Pass prg_ram_banks_8k = 0 so the inner MMC3 does not allocate PRG-RAM.
-        let inner =
-            MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false, 0);
+        let inner = MMC3Mapper::new_with_irq_mode(
+            ctx.prg_rom,
+            ctx.chr_rom,
+            ctx.mirroring,
+            false,
+            prg_ram_banks_8k,
+        );
         Self {
             inner,
             extra_index: 0,

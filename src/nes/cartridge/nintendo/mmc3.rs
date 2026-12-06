@@ -154,7 +154,6 @@ impl MMC3Mapper {
         } else {
             prg_ram_banks_8k as usize * Self::PRG_RAM_SIZE
         };
-        let has_prg_ram = prg_ram_size > 0;
         let mirroring = ctx.mirroring;
 
         let capabilities = MapperCapabilities {
@@ -176,7 +175,7 @@ impl MMC3Mapper {
         let mut mapper = Self {
             base,
             prg_ram: vec![0; prg_ram_size],
-            prg_ram_enabled: has_prg_ram,
+            prg_ram_enabled: true,
             prg_ram_write_protected: false,
             bank_select: 0,
             regs: [0; 8],
@@ -266,11 +265,9 @@ impl MMC3Mapper {
     }
 
     fn update_prg_ram_control(&mut self, value: u8) {
-        if self.prg_ram.is_empty() {
-            self.prg_ram_enabled = false;
-            self.prg_ram_write_protected = false;
-            return;
-        }
+        // The $A001 bits are the board's gate whether or not a RAM chip sits behind it:
+        // wrappers whose $6000 outer register is gated by them keep working on a header
+        // that says no PRG-RAM. Reads and writes of the store itself check it is present.
         self.prg_ram_enabled = (value & Self::PRG_RAM_ENABLE_MASK) != 0;
         self.prg_ram_write_protected = (value & Self::PRG_RAM_WRITE_PROTECT_MASK) != 0;
     }
@@ -452,20 +449,19 @@ impl MMC3Mapper {
         self.base.write_chr_at_index(mapped_addr, value);
     }
 
-    /// Returns true if the PRG-RAM window is enabled and writable (used by
-    /// multicart mappers that gate the block register behind PRG-RAM control).
+    /// Returns true if $A001 has the PRG-RAM window enabled and not write-protected (used
+    /// by multicart mappers that gate the block register behind it). It tracks the raw
+    /// $A001 bits and does not depend on a RAM chip being present.
     pub fn is_prg_ram_writable(&self) -> bool {
-        !self.prg_ram.is_empty() && self.prg_ram_enabled && !self.prg_ram_write_protected
+        self.prg_ram_enabled && !self.prg_ram_write_protected
     }
 
     /// Returns true if the PRG-RAM window is currently enabled ($A001 bit 7).
     ///
     /// Unlike `is_prg_ram_writable`, this only checks the cached enable flag and
-    /// does not consider the write-protect flag. However, when no PRG-RAM is
-    /// present, the mapper forces this flag false, so this is not a generic proxy
-    /// for raw `$A001.7` state on no-WRAM boards. Used by MMC3 variant mappers
-    /// (e.g., mapper 259 BMC-F15) that gate outer-bank register writes behind
-    /// the PRG-RAM enable bit on boards that actually provide PRG-RAM.
+    /// does not consider the write-protect flag. It is the raw `$A001.7` state whether
+    /// or not PRG-RAM is present. Used by MMC3 variant mappers (e.g., mapper 259
+    /// BMC-F15) that gate outer-bank register writes behind the PRG-RAM enable bit.
     pub fn is_prg_ram_enabled(&self) -> bool {
         self.prg_ram_enabled
     }
