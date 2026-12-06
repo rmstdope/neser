@@ -16,8 +16,6 @@ nr-qwhh.4	Loads from 32 bit address (0x80xxxxxxxx) while using 64 bit addressing
 nr-qwhh.4	Loads from 32 bit address uncached (0xA0xxxxxxxx) while using 64 bit addressing mode
 nr-qwhh.4	Loads from 64 bit address (0x90xxxxxx_xxxxxxxx) while using 64 bit addressing mode
 nr-qwhh.4	Loads from 64 bit address (0x98xxxxxx_xxxxxxxx) while using 64 bit addressing mode
-nr-qwhh.14	MULT (randomized)
 nr-qwhh.4	RE user mode loads: cached/uncached + COP1
 nr-qwhh.4	RE user mode stores: cached/uncached + COP1
-nr-qwhh.14	MULT
 nr-qwhh.4	Reserved COP1 encodings raise FPE (unimplemented)
