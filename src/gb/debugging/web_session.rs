@@ -188,6 +188,12 @@ impl GbWebDebugger {
         }
     }
 
+    /// Replaces the breakpoints and watches with those in `text`, laid out as a `.debug` file;
+    /// empty text clears both.
+    pub fn restore_text(&mut self, text: &str) {
+        self.restore(text, text);
+    }
+
     /// Everything the panel shows, as JSON.
     pub fn snapshot_json(&mut self, gb: &GameBoy) -> String {
         let snap = gb.create_debugger_snapshot(self.controller.view_state_mut());
@@ -916,5 +922,25 @@ mod tests {
             debugger.run_frame(&mut debugged);
         }
         assert_eq!(cycles(&debugged), cycles(&plain));
+    }
+
+    #[test]
+    fn restore_text_brings_back_breakpoints_and_watches_and_empty_text_clears() {
+        let gb = game(&loop_rom(0x00, &LOOP_PROGRAM));
+        let mut dbg = GbWebDebugger::new();
+        assert!(dbg.add_breakpoint("frame", "61"));
+        dbg.add_watch(0xFF40);
+        let breakpoints = dbg.saved_breakpoints();
+        let text = format!("{breakpoints}\n{}", dbg.saved_watches());
+
+        let mut again = GbWebDebugger::new();
+        again.restore_text(&text);
+        assert_eq!(again.saved_breakpoints(), breakpoints);
+        assert_eq!(again.saved_watches(), dbg.saved_watches());
+        assert!(again.snapshot_json(&gb).contains("FRM=61"));
+
+        again.restore_text("");
+        assert_eq!(again.saved_breakpoints(), "");
+        assert_eq!(again.saved_watches(), "");
     }
 }
