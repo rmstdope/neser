@@ -133,7 +133,7 @@ import { createGamepadInitToastNotifier } from "./ui/gamepad_init_toast";
 import { renderDisasmLines } from "./debugger/debugger_disasm";
 import { GbaDebuggerView } from "./debugger/gba_debugger_view";
 import { SnesDebuggerView } from "./debugger/snes_debugger_view";
-import { letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
+import { holdBeforeRunTo, letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
 import { RunToWait, type RunToEvent } from "./debugger/run_to_wait";
 import { barPauseAction, controlsPaused, debuggerF5Action } from "./debugger/debugger_run";
 import { DEBUGGER_CLOSE_ID, debuggerHeaderHtml, isPressOfDebuggerClose } from "./debugger/debugger_header";
@@ -967,8 +967,8 @@ let emulator: ActiveEmulator | null = null;
 /** Convenience alias for NES-specific code paths. Non-null only when emulator.kind === "nes". */
 let nes: WasmNes | null = null;
 /**
- * A GBA or SNES game's CPU debugger panel and the core it drives; made when the game starts, gone
- * with its core. The NES and Game Boy panels are drawn by this page itself (`debuggerCore`).
+ * An NES, GBA or SNES game's CPU debugger panel and the core it drives; made when the game starts,
+ * gone with its core. The Game Boy panel is still drawn and driven by this page itself (`gbCore`).
  */
 let cpuDebugger: { view: CpuPanelView; core: CpuPanelCore } | null = null;
 
@@ -2546,10 +2546,18 @@ function drawDebuggerPanel(opening: boolean) {
         updateGbDebuggerPanel(gb);
         return;
     }
-    if (cpuDebugger) {
-        cpuDebugger.view.render();
-        return;
-    }
+    cpuDebugger?.view.render(opening);
+}
+
+/** The NES panel's view: drawn by this page, with nothing kept in the browser or between openings. */
+const nesDebuggerView: CpuPanelView = {
+    render: (opening = false) => drawNesDebuggerPanel(opening),
+    opened() {},
+    closed() {},
+    restore() {},
+};
+
+function drawNesDebuggerPanel(opening: boolean) {
     if (!nes || !debuggerPanel) return;
     let snap;
     try {
@@ -2744,24 +2752,19 @@ function hideDebuggerPanel() {
     syncPauseDisplay();
 }
 
-/** The running game's core when its console has a debugger (NES and Game Boy; the GBA's and SNES's are `cpuDebugger`). */
-function debuggerCore(): WasmNes | WasmGb | null {
-    return nes ?? gbCore();
-}
-
 /** The running core when it is a Game Boy's. */
 function gbCore(): WasmGb | null {
     return emulator?.kind === "gb" ? emulator.inst : null;
 }
 
-/** Whether the docked panel is showing. A Game Boy, GBA or SNES game's panel stays up through a step over or run-to. */
+/** Whether the docked panel is showing. It stays up through a step over or run-to. */
 function debuggerPanelShown(): boolean {
     return debuggerPanel !== null && !debuggerPanel.classList.contains("hidden");
 }
 
 /** The running game's core, of whichever console, as far as pausing and continuing it goes. */
-function debuggedCore(): CpuPanelCore | WasmNes | WasmGb | null {
-    return cpuDebugger?.core ?? debuggerCore();
+function debuggedCore(): CpuPanelCore | WasmGb | null {
+    return cpuDebugger?.core ?? gbCore();
 }
 
 /** Whether the debugger has the game stopped. */
@@ -2779,8 +2782,7 @@ function debuggerShowsRunning(): boolean {
 
 /**
  * Whether the debugger holds the game, so its keys also keep what they do in the panel: stopped, or
- * a Game Boy, GBA or SNES Run to on its way with the panel open. Running freely after Continue, the game
- * has its keys.
+ * a Run to on its way with the panel open. Running freely after Continue, the game has its keys.
  */
 function debuggerHoldsGame(): boolean {
     return debuggerHeld() || ((!!gbCore() || !!cpuDebugger) && debuggerPanelShown() && !!runToWait?.waiting);
@@ -2795,14 +2797,17 @@ const gbaPpuViewerUi = newGbaPpuViewerUi();
 const snesPpuViewerUi = newSnesPpuViewerUi();
 
 /**
- * A GBA or SNES game just loaded gets its debugger panel, with the breakpoints and watches kept for
- * it; a game shared by playing together gets none of them, so nothing stops it on one side only.
+ * An NES, GBA or SNES game just loaded gets its debugger panel; a GBA or SNES one with the
+ * breakpoints and watches kept for it. A game shared by playing together gets none of those, so
+ * nothing stops it on one side only.
  */
 function attachCpuDebugger(romName: string) {
     cpuDebugger = null;
     if (!emulator || !debuggerPanel) return;
     const storage = browserStorage();
-    if (emulator.kind === "gba") {
+    if (emulator.kind === "nes") {
+        cpuDebugger = { view: nesDebuggerView, core: emulator.inst };
+    } else if (emulator.kind === "gba") {
         const gba = emulator.inst;
         const view = new GbaDebuggerView(debuggerPanel, gba, romName, storage, debuggerContinueOrPause, gbaPpuViewerUi, runToWait);
         cpuDebugger = { view, core: gba };
@@ -2815,8 +2820,8 @@ function attachCpuDebugger(romName: string) {
 
 /** Leaving the game, or sharing it: its debugger closes and the core lets the game run. */
 function closeDebuggerForGame() {
-    const core = debuggerCore();
-    if (core?.is_debugger_open()) core.debugger_continue();
+    const gb = gbCore();
+    if (gb?.is_debugger_open()) gb.debugger_continue();
     if (cpuDebugger) {
         letGameRun(cpuDebugger.core);
         cpuDebugger.view.closed();
@@ -2831,22 +2836,17 @@ function debuggerOpen() {
         showDebuggerPanel();
         return;
     }
-    const core = debuggerCore();
-    if (!core) return;
-    core.debugger_open();
+    const gb = gbCore();
+    if (!gb) return;
+    gb.debugger_open();
     showDebuggerPanel();
 }
 
 /** The bug button on an open panel: the panel closes and the game runs on. */
 function debuggerClose() {
-    const core = debuggerCore();
-    if (cpuDebugger) {
-        cpuDebugger.core.debugger_continue();
-    } else if (core) {
-        core.debugger_continue();
-    } else {
-        return;
-    }
+    const core = debuggedCore();
+    if (!core) return;
+    core.debugger_continue();
     cpuDebugger?.view.closed();
     hideDebuggerPanel();
     // Closing lets the game run on, whatever stopped it (nr-4k3v).
@@ -2933,7 +2933,7 @@ function debuggerBugButton() {
     }
 }
 
-/** F10 and F11 on a GBA or SNES game: a closed panel opens first, as the NES's does. */
+/** F10 and F11 on an NES, GBA or SNES game: a closed panel opens first, holding the game. */
 function cpuDebuggerStep(step: (core: CpuPanelCore) => void): boolean {
     if (!cpuDebugger) return false;
     const { core, view } = cpuDebugger;
@@ -2953,12 +2953,11 @@ function debuggerStepOver() {
     // Running under the open panel, the steps are greyed and F10 and F11 wait with them (nr-fqll).
     if (!running || debuggerShowsRunning()) return;
     if (cpuDebuggerStep((core) => core.debugger_step_over())) return;
-    const core = debuggerCore();
-    if (!core) return;
+    const gb = gbCore();
     // A Game Boy game steps only while the debugger holds it.
-    if (core instanceof WasmGb && !core.is_debugger_open()) return;
+    if (!gb?.is_debugger_open()) return;
     runToWait?.end();
-    core.debugger_step_over();
+    gb.debugger_step_over();
     showDebuggerPanel();
 }
 
@@ -2966,11 +2965,10 @@ function debuggerStepInto() {
     if (refusedWhilePlaying()) return;
     if (!running || debuggerShowsRunning()) return;
     if (cpuDebuggerStep((core) => core.debugger_step_into())) return;
-    const core = debuggerCore();
-    if (!core) return;
-    if (core instanceof WasmGb && !core.is_debugger_open()) return;
+    const gb = gbCore();
+    if (!gb?.is_debugger_open()) return;
     runToWait?.end();
-    core.debugger_step_into();
+    gb.debugger_step_into();
     showDebuggerPanel();
 }
 
@@ -2991,13 +2989,10 @@ function cyclePaletteAction() {
     updatePaletteButton();
 }
 
-/**
- * An NES Run to button. Pressed while the game runs under the panel, the game is held first: only
- * opening the debugger turns the core's CPU Trace on (nr-fqll).
- */
+/** An NES Run to button: the NES core runs to its event within the call. */
 function nesRunTo(run: (core: WasmNes) => void) {
     if (!nes || !running) return;
-    if (!nes.is_debugger_open()) nes.debugger_open();
+    holdBeforeRunTo(nes);
     run(nes);
     showDebuggerPanel();
 }
@@ -3229,11 +3224,11 @@ function wireGbDebuggerPanel(gb: WasmGb) {
     };
     const redraw = () => updateGbDebuggerPanel(gb);
     // Pressed while a step over or run-to is on its way, a run-to takes over from it. Pressed while
-    // the game runs freely, the game is held first, since the core runs to an event only from a
-    // stop (nr-fqll); it then runs on from wherever it was.
+    // the game runs freely, the game is held first (`holdBeforeRunTo`); it then runs on from
+    // wherever it was.
     const runTo = (event: RunToEvent, start: () => void) => () => {
         if (!running) return;
-        if (!gb.is_debugger_open()) gb.debugger_open();
+        holdBeforeRunTo(gb);
         start();
         if (gb.is_debugger_open()) return;
         runToWait?.start(event);
@@ -3897,12 +3892,12 @@ debuggerButtonSwitch.addEventListener("change", () => {
 });
 document.getElementById("debugger-open")!.addEventListener("click", () => debuggerBugButton());
 
-/** The bug button shows while switched on and an NES or Game Boy game runs, pressed while the panel is open. */
+/** The bug button shows while switched on and a game with a debugger runs, pressed while the panel is open. */
 function updateDebuggerButton() {
     const button = document.getElementById("debugger-open");
     const toggle = document.getElementById("settings-debugger-button") as HTMLInputElement | null;
     if (!button || !toggle) return;
-    const hasDebugger = !!debuggerCore() || !!cpuDebugger;
+    const hasDebugger = !!debuggedCore();
     button.classList.toggle("hidden", !(toggle.checked && hasDebugger && running));
     button.setAttribute("aria-pressed", hasDebugger && debuggerPanelShown() ? "true" : "false");
 }

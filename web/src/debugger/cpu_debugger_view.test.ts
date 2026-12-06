@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { letGameRun, setAsideForSharedGame, type CpuPanelCore } from "./cpu_debugger_view";
+import { holdBeforeRunTo, letGameRun, setAsideForSharedGame, type CpuPanelCore } from "./cpu_debugger_view";
 
 /** A core whose debugger is closed with a run-to still on its way, as after Run to IRQ. */
 class RunningToCore implements CpuPanelCore {
@@ -24,5 +24,30 @@ describe("letting a game go from its CPU debugger", () => {
         const core = new RunningToCore();
         setAsideForSharedGame(core);
         expect(core.calls).toEqual(["continue", 'restore ""']);
+    });
+});
+
+describe("holding the game before a Run to (nr-fqll)", () => {
+    const core = (held: boolean) => {
+        const calls: string[] = [];
+        return { calls, is_debugger_open: () => held, debugger_open: () => void calls.push("open") };
+    };
+
+    it("holds a running game and says it was running", () => {
+        const running = core(false);
+        expect(holdBeforeRunTo(running)).toBe(false);
+        expect(running.calls).toEqual(["open"]);
+    });
+
+    it("leaves a held game alone and says it was held", () => {
+        const held = core(true);
+        expect(holdBeforeRunTo(held)).toBe(true);
+        expect(held.calls).toEqual([]);
+    });
+
+    it("holds a running game the console's own way when given one", () => {
+        const running = core(false);
+        holdBeforeRunTo(running, () => void running.calls.push("own"));
+        expect(running.calls).toEqual(["own"]);
     });
 });

@@ -37,8 +37,23 @@ export type CpuPanelCore = {
     debugger_step_over(): void;
     debugger_step_into(): void;
     debugger_take_stop(): boolean;
-    debugger_restore_text(text: string): void;
+    /** Absent on a console whose panel keeps nothing in the browser (the NES). */
+    debugger_restore_text?(text: string): void;
 };
+
+/**
+ * The one rule before any Run to, on every console: a running game is held first, since the core
+ * runs to an event only from a stop and only opening the debugger turns its CPU Trace on
+ * (nr-fqll). Returns whether the game was held already.
+ */
+export function holdBeforeRunTo(
+    core: Pick<CpuPanelCore, "is_debugger_open" | "debugger_open">,
+    hold: () => void = () => core.debugger_open(),
+): boolean {
+    const held = core.is_debugger_open();
+    if (!held) hold();
+    return held;
+}
 
 /**
  * Leaving the game, or sharing it: the core lets the game run. A run-to or step over still on its
@@ -54,12 +69,13 @@ export function letGameRun(core: CpuPanelCore): void {
  */
 export function setAsideForSharedGame(core: CpuPanelCore): void {
     letGameRun(core);
-    core.debugger_restore_text("");
+    core.debugger_restore_text?.("");
 }
 
 /** What the page does with a console's panel. */
 export interface CpuPanelView {
-    render(): void;
+    /** Draws the panel; `opening` when it was hidden until now. */
+    render(opening?: boolean): void;
     opened(): void;
     /** The panel closes; the next opening starts afresh where the console says so. */
     closed(): void;
@@ -214,13 +230,11 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
 
     /**
      * A run-to button pressed: its card, if it gets one, shows after its own half second. Pressed
-     * while the game runs, the game is held first, since the core runs to an event only from a stop
-     * (nr-fqll); it then runs on from wherever it was, and the panel is not drawn again: it keeps
+     * while the game runs, the game is held first (`holdBeforeRunTo`); it then runs on from wherever it was, and the panel is not drawn again: it keeps
      * showing the last stop until the next one.
      */
     private runTo(index: number): void {
-        const held = this.core.is_debugger_open();
-        if (!held) this.holdForRunTo();
+        const held = holdBeforeRunTo(this.core, () => this.holdForRunTo());
         this.core.debugger_run_to(index);
         const event = this.runToEvents[index] ?? null;
         if (event === null) this.runToWait?.end();
