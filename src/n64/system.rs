@@ -2,9 +2,10 @@
 //!
 //! Specification: n64brew `Memory map`. [`SystemBus`] owns everything the CPU can address:
 //! RDRAM, the RSP's DMEM and IMEM, the RCP register windows, the cartridge, PIF RAM. The
-//! register blocks of hardware not built yet (RSP, RDP, VI, AI, SI, RI) are stubs, each named
+//! register blocks of hardware not built yet (RSP, RDP, VI, RI) are stubs, each named
 //! below with the bead that replaces it.
 
+use crate::n64::ai::Ai;
 use crate::n64::bus::Bus;
 use crate::n64::cartridge::Cartridge;
 use crate::n64::cpu::Vr4300;
@@ -36,6 +37,7 @@ pub struct SystemBus {
     /// The RDP and its DPC registers (0x04100000).
     pub rdp: Rdp,
     pub si: Si,
+    pub ai: Ai,
     /// A word written to the cartridge bus and for how many more cycles the PI is busy with it: until
     /// then every read of the bus returns it (n64brew `Memory map`, PI external bus).
     cart_latch: Option<(u32, u64)>,
@@ -63,6 +65,7 @@ impl SystemBus {
             pi: Pi::new(),
             rdp: Rdp::new(),
             si: Si::default(),
+            ai: Ai::new(),
             cart_latch: None,
             pif_ram: [0; 64],
             rdram_regs: [
@@ -115,6 +118,9 @@ impl SystemBus {
             } else {
                 latch.1 -= cycles;
             }
+        }
+        if self.ai.tick(cycles, &self.rdram) {
+            self.mi.raise(Source::Ai);
         }
         if let Some(t) = self.pi.tick(cycles) {
             for chunk in plan_dma(t.dram_addr, t.cart_addr, t.length).chunks {
@@ -282,6 +288,7 @@ impl Bus for SystemBus {
                     self.vi_regs.get(reg).copied().unwrap_or(0)
                 }
             }
+            0x0450_0000..=0x045F_FFFF => self.ai.read(addr),
             0x0460_0000..=0x046F_FFFF => self.pi.read(addr),
             0x0480_0000..=0x048F_FFFF => self
                 .si
@@ -323,6 +330,11 @@ impl Bus for SystemBus {
             }
             0x0430_0000..=0x043F_FFFF => self.mi.write(addr, value),
             0x0440_0000..=0x0440_0037 => self.vi_regs[((addr - 0x0440_0000) / 4) as usize] = value,
+            0x0450_0000..=0x045F_FFFF => {
+                if self.ai.write(addr, value) {
+                    self.mi.clear(Source::Ai);
+                }
+            }
             0x0460_0000..=0x046F_FFFF => {
                 if self.pi.write(addr, value) {
                     self.mi.clear(Source::Pi);
@@ -397,6 +409,17 @@ impl N64 {
     /// sees the state at its next controller read.
     pub fn set_controller(&mut self, port: usize, state: Option<ControllerState>) {
         self.bus.si.pif.set_controller(port, state);
+    }
+
+    /// The stereo frames the audio interface has played since the last call, at
+    /// [`Self::audio_sample_rate`].
+    pub fn take_audio(&mut self) -> Vec<(i16, i16)> {
+        self.bus.ai.take_samples()
+    }
+
+    /// The rate, in Hz, the DAC is set to play at.
+    pub fn audio_sample_rate(&self) -> f64 {
+        self.bus.ai.sample_rate()
     }
 
     /// One CPU step, then the RCP catches up and MI drives the CPU's interrupt line.
@@ -731,6 +754,20 @@ mod tests {
         let mut b = bus();
         b.write32(0x0480_0000, 0xFFFF_FFFF);
         assert_eq!(b.read32(0x0480_0000), 0x00FF_FFF8);
+    }
+
+    #[test]
+    fn the_ai_interrupt_rises_as_a_buffer_starts_and_the_status_write_lowers_it() {
+        let mut b = bus();
+        b.write32(0x0450_0008, 1);
+        b.write32(0x0450_0010, 1103);
+        b.write32(0x0450_0004, 16);
+        b.tick(1);
+        assert_eq!(b.read32(0x0430_0008) & 4, 4);
+        b.write32(0x0450_000C, 0);
+        assert_eq!(b.read32(0x0430_0008) & 4, 0);
+        b.tick(10_000);
+        assert_eq!(b.ai.take_samples().len(), 4);
     }
 
     #[test]
