@@ -332,6 +332,9 @@ impl SnesDebuggerController {
     /// run-to on its way, holds the restarted game on its first instruction:
     /// the stop headed for, the breakpoint hit and the traces belong to the run
     /// before and are dropped. A closed debugger lets the game run.
+    ///
+    /// The APU's own debugger stops and the hold on the SPC700 are cleared by the console's
+    /// reset (`SnesSystemBus::reset`); this clears only the controller's view of the run.
     pub fn game_reset(&mut self, snes: &mut Snes) {
         if self.debugger_open || self.heading_for_stop() {
             self.stop(snes, false, Stop::default());

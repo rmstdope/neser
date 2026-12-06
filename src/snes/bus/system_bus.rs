@@ -325,8 +325,9 @@ impl SnesSystemBus {
     /// load to overwrite it).
     ///
     /// Called at power-on and again on a hard reset; a soft reset preserves RAM.
-    /// On a hard reset, [`SnesSystemBus::reset_sa1_to_power_on`] must run first
-    /// so I-RAM is not refilled underneath a running SA-1.
+    /// On a live console, reset through [`SnesSystemBus::reset`] with
+    /// [`ResetKind::Hard`] rather than calling this: it puts the SA-1 back under
+    /// reset-hold first, so I-RAM is not refilled underneath a running SA-1.
     pub fn initialize_power_on_ram(&mut self, mode: RamInitMode) {
         crate::platform::ram_init::initialize_ram(&mut self.wram, mode);
         self.ppu.borrow_mut().initialize_power_on_ram(mode);
