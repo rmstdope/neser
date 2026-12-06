@@ -980,6 +980,8 @@ function allocateFrameTextureStorage() {
 }
 
 let romBytes: Uint8Array | null = null;
+/** The game from a file or the library that last loaded, which a file that fails to load must not displace (nr-lz3y). */
+let loadedGame: { bytes: Uint8Array; metadata: { name: string; size: number; bytes: Uint8Array } | null } | null = null;
 let romMetadata: { name: string; size: number; bytes: Uint8Array } | null = null;
 let saveStateController: { save(): Promise<boolean>; load(): Promise<boolean> } | null = null;
 let saveSlot: SaveSlotState = "empty";
@@ -1781,9 +1783,6 @@ function hideLibraryError() {
 }
 
 /** Takes `bytes` as the game to start; `received` is the network game's package when it came from the host. */
-/** The game that last loaded, which a file that fails to load must not displace (nr-lz3y). */
-let loadedGame: { bytes: Uint8Array; metadata: { name: string; size: number; bytes: Uint8Array } | null; received: GamePackage | null } | null = null;
-
 async function applyRomBytes(bytes: Uint8Array, name: string, received: GamePackage | null = null) {
     receivedGame = received;
     romBytes = bytes;
@@ -2112,7 +2111,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
 
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
         emulator!.inst.load_rom(romBytes, romName);
-        loadedGame = { bytes: romBytes, metadata: romMetadata, received: receivedGame };
+        loadedGame = receivedGame ? null : { bytes: romBytes, metadata: romMetadata };
         attachCpuDebugger(romName);
         gbaPipeline.restartHistory();
         filterUntouched = false;
@@ -2160,9 +2159,12 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         const noWebGl = err instanceof Error && err.message.includes("WebGL");
         setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
         // The file that failed is not the last game: the library keeps naming the one that loaded.
-        romBytes = loadedGame?.bytes ?? null;
-        romMetadata = loadedGame?.metadata ?? null;
-        receivedGame = loadedGame?.received ?? null;
+        // A network game's own failure is the join flow's to handle, as before.
+        if (!receivedGame) {
+            romBytes = loadedGame?.bytes ?? null;
+            romMetadata = loadedGame?.metadata ?? null;
+            void refreshSaveStateController();
+        }
         updateEmulationButtons();
         // Only reset emulator if wasm/webgl initialization failed
         // Don't reset on simple ROM load errors so we can retry

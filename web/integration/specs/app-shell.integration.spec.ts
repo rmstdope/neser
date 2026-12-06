@@ -149,6 +149,15 @@ test.describe("web app shell", () => {
         await expect(page.locator("#game-name")).toHaveText("cpu");
     });
 
+    test("Given no game yet, when a file that fails to load is picked, then no Last game card names it", async ({ page }) => {
+        await page.goto("/");
+
+        await page.locator("#rom").setInputFiles({ name: "junk.sfc", mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
+
+        await expect(page.locator("#status")).toContainText("Failed to load ROM");
+        await expect(page.locator("#library-again")).toBeHidden();
+    });
+
     test("Given a running game, when a refused file is dropped, then Last game names the game, not the file", async ({ page }) => {
         await page.goto("/");
         await loadRomFromFileInput(page);
