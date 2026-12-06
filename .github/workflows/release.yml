@@ -32,14 +32,17 @@ jobs:
             archive_format: tar.gz
             verify_flags: --require-unix-executable
             smoke_binary: ./neser
-          - os: macos-15-intel
+          # Intel, cross-built on the Apple-silicon runner: GitHub names Intel images only by
+          # numbered labels, which retire under a release (macos-13, nr-x4a7's macos-14).
+          - os: macos-latest
             target: x86_64-apple-darwin
             binary: neser
             archive_format: tar.gz
             verify_flags: --require-unix-executable
             smoke_binary: ./neser
           # Apple silicon. A pinned label retires under the release: macos-14 cancelled v2.0.0's
-          # aarch64 build and skipped the publish (nr-x4a7); scripts/test_release_workflow.py checks it.
+          # aarch64 build and skipped the publish (nr-x4a7); scripts/test_release_workflow.py
+          # rejects every numbered macOS label (nr-gtow).
           - os: macos-latest
             target: aarch64-apple-darwin
             binary: neser
@@ -72,6 +75,11 @@ jobs:
       - name: Install native dependencies (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libdbus-1-dev
+
+      # The Intel archive's smoke test runs the x86_64 binary on an Apple-silicon runner.
+      - name: Install Rosetta (Intel macOS archive)
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true
 
       - name: Build
         run: cargo build --release --features native --target ${{ matrix.target }}
