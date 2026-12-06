@@ -5,6 +5,20 @@ import { loadGbaRomFromFileInput, loadRomFromFileInput, openApp, waitForIdleStat
 const { defaultBrowserType: _portraitBrowser, ...phonePortrait } = devices["Pixel 7"];
 const { defaultBrowserType: _landscapeBrowser, ...phoneLandscape } = devices["Pixel 7 landscape"];
 
+/** Two painted frames on: whatever a tap or a close set going on the page has had its turn. */
+const framesPass = (page: import("@playwright/test").Page) =>
+    page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+// TEMP nr-2ecl timing: where do the ~12 s between phone tests go?
+let endedAt = 0;
+test.beforeEach(async ({ page: _p }, info) => console.log(`TIMING since-last-test-end ${endedAt ? Date.now() - endedAt : 0} ms before "${info.title.slice(0, 40)}"`));
+test.afterEach(async ({ page }, info) => {
+    const t = Date.now();
+    await page.goto("about:blank");
+    console.log(`TIMING about:blank ${Date.now() - t} ms after "${info.title.slice(0, 40)}"`);
+    endedAt = Date.now();
+});
+
 test.describe("Phone, held upright", () => {
     test.use(phonePortrait);
 
@@ -125,7 +139,7 @@ test.describe("Phone, held upright", () => {
         await startAndOpenSheet(page);
         await page.locator("#hh-settings").tap();
         await expect(page.locator("#settings-panel")).toBeVisible();
-        await page.waitForTimeout(300);
+        await framesPass(page);
         await waitForPausedState(page);
         await page.locator("#settings-close").tap();
         await waitForRunningState(page);
@@ -135,7 +149,7 @@ test.describe("Phone, held upright", () => {
         await startAndOpenSheet(page);
         await page.locator("#hh-help").tap();
         await expect(page.locator("#help-panel")).toBeVisible();
-        await page.waitForTimeout(300);
+        await framesPass(page);
         await waitForPausedState(page);
         await page.locator("#help-close").tap();
         await waitForRunningState(page);

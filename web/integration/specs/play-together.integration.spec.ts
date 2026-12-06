@@ -168,19 +168,22 @@ async function confirmEnd(page: Page) {
  * `prepareJoiner` runs on the joiner's page before it opens, as an init script must.
  */
 async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joiner: Page) => Promise<void>): Promise<Page> {
-    await openApp(host);
+    let t0 = Date.now();
+    const lap = (n: string) => { console.log(`TIMING ${n} ${Date.now() - t0} ms`); t0 = Date.now(); };
+    await openApp(host); lap("openApp host");
     await loadRomFromFileInput(host);
-    await waitForRunningState(host);
-    const joiner = await secondBrowser(browser);
+    await waitForRunningState(host); lap("host running");
+    const joiner = await secondBrowser(browser); lap("second browser");
     await prepareJoiner?.(joiner);
-    await openApp(joiner);
-    await connect(host, joiner);
+    await openApp(joiner); lap("openApp joiner");
+    await connect(host, joiner); lap("connect");
     await panel(host).getByRole("button", { name: "Start game" }).click();
     for (const page of [host, joiner]) {
         await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS });
         await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
         await waitForPlaying(page);
     }
+    lap("count and play");
     return joiner;
 }
 
@@ -194,7 +197,7 @@ async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joine
  */
 async function tamperWithHostLink(host: Page) {
     await host.addInitScript(() => {
-        const tamper = { corruptHash: false, stateDelayMs: 0, dropState: false };
+        const tamper = { corruptHash: false, stateDelayMs: 0, dropState: false, hashesSent: 0 };
         (window as unknown as { __tamper: typeof tamper }).__tamper = tamper;
         const send = RTCDataChannel.prototype.send;
         let lastHashFrame = -1;
@@ -209,6 +212,7 @@ async function tamperWithHostLink(host: Page) {
                     const frame = new DataView(bytes.buffer, bytes.byteOffset + flagAt + 1, 4).getUint32(0, true);
                     const fresh = frame !== lastHashFrame;
                     lastHashFrame = frame;
+                    if (fresh) tamper.hashesSent++;
                     if (tamper.corruptHash && fresh) {
                         tamper.corruptHash = false;
                         const changed = bytes.slice();
@@ -448,8 +452,11 @@ test.describe("Play together", () => {
         test.slow();
         await tamperWithHostLink(host);
         const joiner = await startPlaying(host, browser);
-        // Two real games, compared once a second, play on unseen while they match.
-        await host.waitForTimeout(4000);
+        // Two real games, compared once a second, play on unseen while they match: after the host
+        // has sent four new hashes to compare, no resync has come.
+        await expect
+            .poll(() => host.evaluate(() => (window as unknown as { __tamper: { hashesSent: number } }).__tamper.hashesSent), { timeout: CONNECT_TIMEOUT_MS })
+            .toBeGreaterThanOrEqual(4);
         for (const page of [host, joiner]) await expect(resyncScreen(page)).toHaveCount(0);
         // The joiner's window is phone-narrow: its chip keeps the dot and the response time.
         await joiner.setViewportSize({ width: 700, height: 800 });

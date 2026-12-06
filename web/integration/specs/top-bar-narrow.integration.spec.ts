@@ -10,10 +10,12 @@ const NAMES = ["Play together", "Record", "Library", "Settings", "Keys and contr
 const SHRINKING = ["#netplay-open", "#record-open", "#library-open"];
 
 async function runGame(page: Page) {
-    await openApp(page);
+    let t0 = Date.now();
+    const lap = (n: string) => { console.log(`TIMING ${n} ${Date.now() - t0} ms`); t0 = Date.now(); };
+    await openApp(page); lap("openApp");
     await loadRomFromFileInput(page);
-    await waitForRunningState(page);
-    await releaseCapturedMouse(page);
+    await waitForRunningState(page); lap("load+running");
+    await releaseCapturedMouse(page); lap("release");
 }
 
 /** Every shown top-bar button lies wholly inside the window, and the page does not scroll sideways. */
