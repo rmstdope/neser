@@ -77,7 +77,7 @@ impl Mapper267 {
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
         Self {
-            mmc3: MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
+            mmc3: MMC3Mapper::new_with_irq_mode(
                 ctx.prg_rom,
                 ctx.chr_rom,
                 ctx.mirroring,

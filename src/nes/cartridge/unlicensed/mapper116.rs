@@ -32,9 +32,16 @@ impl Mapper116 {
     const MODE_SELECT_MASK: u16 = 0x4100;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let mmc3_mirroring = u8::from(matches!(ctx.mirroring, NametableLayout::Horizontal));
         let mut mapper = Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                ctx.prg_rom,
+                ctx.chr_rom,
+                ctx.mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             mode: 0,
             vrc2_chr: [0xFF, 0xFF, 0xFF, 0xFF, 4, 5, 6, 7],
             vrc2_prg: [0, 1],

@@ -21,7 +21,6 @@ use crate::nes::cartridge::mapper::{Mapper, MapperCapabilities};
 const MAPPER_NUMBER: u16 = 103;
 const PRG_BANK_SIZE_8K: usize = 8 * 1024;
 const CHR_BANK_SIZE_8K: usize = 8 * 1024;
-const WORK_RAM_SIZE: usize = 16 * 1024;
 
 pub struct Mapper103 {
     base: BaseMapper,
@@ -32,7 +31,10 @@ pub struct Mapper103 {
 }
 
 impl Mapper103 {
-    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // The PEC-586 carries a fixed 16 KiB of work RAM (NESdev INES_Mapper_103),
+        // whatever the header says.
+        ctx.set_board_prg_ram(2);
         let capabilities = MapperCapabilities {
             has_dynamic_mirroring: true,
             max_prg_ram_kb: 16,
@@ -48,7 +50,7 @@ impl Mapper103 {
             initial_mirroring: ctx.mirroring,
             prg_ram_disabled: false,
             prg_reg: 0,
-            work_ram: vec![0; WORK_RAM_SIZE],
+            work_ram: vec![0; ctx.header_prg_ram_banks_8k() as usize * PRG_BANK_SIZE_8K],
         };
         mapper.update_state();
         mapper

@@ -37,7 +37,10 @@ pub struct Mapper125 {
 }
 
 impl Mapper125 {
-    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // The FDS conversion board carries a fixed 8 KiB of WRAM at $C000-$DFFF
+        // (NESdev INES_Mapper_125), whatever the header says.
+        ctx.set_board_prg_ram(1);
         let capabilities = MapperCapabilities {
             prg_bank_size_kb: 8,
             chr_bank_size_kb: 8,
@@ -51,7 +54,7 @@ impl Mapper125 {
         let mut mapper = Self {
             base,
             prg_reg: 0,
-            wram: vec![0; 8 * 1024],
+            wram: vec![0; ctx.header_prg_ram_banks_8k() as usize * PRG_BANK_SIZE],
         };
         mapper.apply_state();
         mapper

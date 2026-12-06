@@ -71,6 +71,7 @@ impl Mapper219 {
     const CHR_BANK_SIZE: usize = 0x0400; // 1 KB
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_bank_count = ctx.prg_rom.len() / Self::PRG_BANK_SIZE;
         // Power-on: map the last 4 banks across the four 8 KB slots.
         let prg_pages = [
@@ -79,7 +80,13 @@ impl Mapper219 {
             prg_bank_count.saturating_sub(2),
             prg_bank_count.saturating_sub(1),
         ];
-        let mmc3 = MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false);
+        let mmc3 = MMC3Mapper::new_with_irq_mode(
+            ctx.prg_rom,
+            ctx.chr_rom,
+            ctx.mirroring,
+            false,
+            prg_ram_banks_8k,
+        );
         Self {
             mmc3,
             prg_pages,

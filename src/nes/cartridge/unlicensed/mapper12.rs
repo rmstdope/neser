@@ -41,11 +41,18 @@ impl Mapper12 {
     const CHR_BANK_MASK: usize = Self::CHR_1K_BANK_SIZE - 1;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_rom = ctx.prg_rom;
         let chr_rom = ctx.chr_rom;
         let mirroring = ctx.mirroring;
         Self {
-            inner: MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, mirroring, true),
+            inner: MMC3Mapper::new_with_irq_mode(
+                prg_rom,
+                chr_rom,
+                mirroring,
+                true,
+                prg_ram_banks_8k,
+            ),
             chr_ext_lo: false,
             chr_ext_hi: false,
         }
@@ -128,7 +135,7 @@ impl Mapper for Mapper12 {
     }
 
     fn wram_size(&self) -> usize {
-        8 * 1024
+        self.inner.wram_size()
     }
 
     fn registers_snapshot(&self) -> Vec<u8> {

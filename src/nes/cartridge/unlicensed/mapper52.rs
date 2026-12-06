@@ -66,6 +66,7 @@ impl Mapper52 {
     }
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let legacy_1mb_profile =
             Self::is_legacy_1mb_profile(ctx.submapper, ctx.prg_rom.len(), ctx.chr_rom.len());
         let prg_rom = ctx.prg_rom;
@@ -73,7 +74,13 @@ impl Mapper52 {
         let mirroring = ctx.mirroring;
         let submapper = ctx.submapper;
         Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                prg_rom,
+                chr_rom,
+                mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             outer: 0,
             locked: false,
             submapper,
@@ -93,11 +100,18 @@ impl Mapper52 {
         chr_rom: Vec<u8>,
         mirroring: NametableLayout,
         submapper: u8,
+        prg_ram_banks_8k: u8,
     ) -> Self {
         let legacy_1mb_profile =
             Self::is_legacy_1mb_profile(submapper, prg_rom.len(), chr_rom.len());
         Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                prg_rom,
+                chr_rom,
+                mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             outer: 0,
             locked: false,
             submapper,
@@ -306,7 +320,7 @@ impl Mapper for Mapper52 {
     }
 
     fn wram_size(&self) -> usize {
-        0x2000 // 8KB PRG-RAM; outer register overlaps but is write-only
+        self.mmc3.wram_size()
     }
 
     fn load_wram_snapshot(&mut self, data: &[u8]) {

@@ -65,13 +65,8 @@ impl Mapper292 {
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
         // Dragon Fighter has no PRG-RAM; $6000–$7FFF is the extra-register window.
         // Pass prg_ram_banks_8k = 0 so the inner MMC3 does not allocate PRG-RAM.
-        let inner = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
-            ctx.prg_rom,
-            ctx.chr_rom,
-            ctx.mirroring,
-            false,
-            0,
-        );
+        let inner =
+            MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false, 0);
         Self {
             inner,
             extra_index: 0,

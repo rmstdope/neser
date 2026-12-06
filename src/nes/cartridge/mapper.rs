@@ -2508,6 +2508,34 @@ mod tests {
         }
     }
 
+    /// The MMC3-based wrappers size their PRG-RAM from the header, not a fixed 8 KiB
+    /// (nr-0pw1): a header with none leaves $6000 without RAM unless the board declares it.
+    #[test]
+    fn mmc3_wrappers_take_prg_ram_from_the_header() {
+        let wram = |mapper: u16, ctx: fn(MapperContext) -> MapperContext| {
+            create_mapper(ctx(MapperContext::new_for_test(
+                mapper,
+                vec![0u8; 512 * 1024],
+                vec![0u8; 256 * 1024],
+                NametableLayout::Horizontal,
+            )))
+            .expect("mapper is supported")
+            .wram_size()
+        };
+        for mapper in [12, 14, 44, 74, 118, 119, 195, 245, 249, 250] {
+            assert_eq!(
+                wram(mapper, |c| c.with_prg_ram_banks(0)),
+                0,
+                "mapper {mapper}: none"
+            );
+            assert_eq!(
+                wram(mapper, |c| c.with_prg_ram_banks(1)),
+                8192,
+                "mapper {mapper}: 8 KiB"
+            );
+        }
+    }
+
     /// The header-sizing rule lives in `MapperContext` (nr-4q3): every PRG-RAM store is
     /// made by `new_prg_ram_store`, the one `PrgRam::new` outside `common.rs`, where the type
     /// lives. A mapper sizing its own store, whatever the size argument is called, skips the
@@ -2540,6 +2568,61 @@ mod tests {
         assert!(
             offenders.is_empty(),
             "size PRG-RAM with MapperContext::new_prg_ram_store (declare a board's fixed size with set_board_prg_ram), not PrgRam::new: {offenders:?}"
+        );
+    }
+
+    /// A fixed-size `vec!` store named like PRG-RAM skips the header rule as surely as
+    /// `PrgRam::new` does, and the `PrgRam::new` search cannot see it: the 60 MMC3 wrappers
+    /// kept 8 KiB that way, and mappers 103 and 125 and the Super Magic Card still did
+    /// (nr-0pw1). Size such a store from `header_prg_ram_banks_8k` after declaring the
+    /// board's fixed size with `set_board_prg_ram`.
+    #[test]
+    fn no_mapper_holds_a_fixed_size_vec_prg_ram_store() {
+        fn is_fixed_size(expr: &str) -> bool {
+            let expr = expr.trim();
+            expr.starts_with(|c: char| c.is_ascii_digit())
+                || (!expr.is_empty()
+                    && expr
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+        }
+        fn walk(dir: &std::path::Path, offenders: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("cartridge dir is readable") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    walk(&path, offenders);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).expect("source is readable");
+                    for (n, line) in text.lines().enumerate() {
+                        let lower = line.to_ascii_lowercase();
+                        let names_prg_ram = ["prg_ram", "wram", "work_ram", "sram"]
+                            .iter()
+                            .any(|name| lower.contains(name));
+                        if !names_prg_ram || line.trim_start().starts_with("//") {
+                            continue;
+                        }
+                        let Some(at) = line.find("vec![0") else {
+                            continue;
+                        };
+                        let rest = &line[at..];
+                        let Some(size) = rest.split_once("; ").map(|(_, s)| s) else {
+                            continue;
+                        };
+                        let size = size.split(']').next().unwrap_or("");
+                        let size = size.split(['*', '<', '/']).next().unwrap_or("");
+                        if is_fixed_size(size) {
+                            offenders.push(format!("{}:{}", path.display(), n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/nes/cartridge");
+        let mut offenders = Vec::new();
+        walk(&dir, &mut offenders);
+        assert!(
+            offenders.is_empty(),
+            "size PRG-RAM from MapperContext::header_prg_ram_banks_8k after set_board_prg_ram, not a fixed vec!: {offenders:?}"
         );
     }
 

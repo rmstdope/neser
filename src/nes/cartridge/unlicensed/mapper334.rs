@@ -70,7 +70,7 @@ impl Mapper334 {
 
     pub fn new(ctx: MapperContext) -> Self {
         let jumper = ctx.submapper == 1;
-        let mmc3 = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
+        let mmc3 = MMC3Mapper::new_with_irq_mode(
             ctx.prg_rom,
             ctx.chr_rom,
             ctx.mirroring,

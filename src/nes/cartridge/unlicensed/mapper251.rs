@@ -21,11 +21,12 @@ impl Mapper251 {
     const MAPPER_NUMBER: u8 = 251;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_rom = ctx.prg_rom;
         let chr_rom = ctx.chr_rom;
         let mirroring = ctx.mirroring;
         Self {
-            inner: Mapper45::new_internal(prg_rom, chr_rom, mirroring),
+            inner: Mapper45::new_internal(prg_rom, chr_rom, mirroring, prg_ram_banks_8k),
         }
     }
 }

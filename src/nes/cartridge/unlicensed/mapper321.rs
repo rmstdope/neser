@@ -62,7 +62,7 @@ impl Mapper321 {
     const MAPPER_NUMBER: u16 = 321;
 
     pub fn new(ctx: MapperContext) -> Self {
-        let mmc3 = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
+        let mmc3 = MMC3Mapper::new_with_irq_mode(
             ctx.prg_rom,
             ctx.chr_rom,
             ctx.mirroring,

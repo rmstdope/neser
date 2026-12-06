@@ -45,13 +45,7 @@ impl Mapper134 {
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
         Self {
-            mmc3: MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
-                ctx.prg_rom,
-                ctx.chr_rom,
-                ctx.mirroring,
-                false,
-                0,
-            ),
+            mmc3: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false, 0),
             outer: 0,
         }
     }

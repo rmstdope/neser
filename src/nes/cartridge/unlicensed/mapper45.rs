@@ -50,19 +50,27 @@ impl Mapper45 {
     const CHR_BANK_MASK: usize = Self::CHR_1K_BANK_SIZE - 1;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_rom = ctx.prg_rom;
         let chr_rom = ctx.chr_rom;
         let mirroring = ctx.mirroring;
-        Self::new_internal(prg_rom, chr_rom, mirroring)
+        Self::new_internal(prg_rom, chr_rom, mirroring, prg_ram_banks_8k)
     }
 
     pub(crate) fn new_internal(
         prg_rom: Vec<u8>,
         chr_rom: Vec<u8>,
         mirroring: NametableLayout,
+        prg_ram_banks_8k: u8,
     ) -> Self {
         let mut mapper = Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                prg_rom,
+                chr_rom,
+                mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             regs: [0x00, 0x00, 0x00, 0x00],
             write_ptr: 0,
             locked: false,
@@ -210,7 +218,7 @@ impl Mapper for Mapper45 {
     }
 
     fn wram_size(&self) -> usize {
-        8 * 1024
+        self.mmc3.wram_size()
     }
 
     fn reset(&mut self) {

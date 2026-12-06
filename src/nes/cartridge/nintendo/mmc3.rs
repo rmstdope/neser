@@ -96,7 +96,6 @@ impl MMC3Mapper {
     const PRG_BANK_SIZE: usize = 0x2000; // 8KB
     const CHR_BANK_SIZE: usize = 0x0400; // 1KB
     const PRG_RAM_SIZE: usize = 0x2000; // 8KB
-    const DEFAULT_PRG_RAM_BANKS_8K: u8 = 1;
 
     const PRG_RAM_ENABLE_MASK: u8 = 0b1000_0000;
     const PRG_RAM_WRITE_PROTECT_MASK: u8 = 0b0100_0000;
@@ -115,35 +114,11 @@ impl MMC3Mapper {
         Self::new_internal(ctx, prg_ram_banks_8k, use_alternate_irq)
     }
 
-    /// Create an MMC3 mapper with explicit IRQ behavior mode.
-    /// Used by MMC3-based multicart wrappers (mappers 12, 37, 44, etc.).
-    pub fn new_with_irq_mode(
-        prg_rom: Vec<u8>,
-        chr_rom: Vec<u8>,
-        mirroring: NametableLayout,
-        use_alternate_irq: bool,
-    ) -> Self {
-        let ctx = crate::nes::cartridge::mapper::MapperContext {
-            mapper: 4,
-            submapper: 0,
-            prg_rom,
-            chr_rom,
-            mirroring,
-            prg_ram_banks_8k: Self::DEFAULT_PRG_RAM_BANKS_8K,
-            prg_ram_size_specified: true,
-            battery_backed_prg_ram: false,
-            hardware_type: crate::nes::cartridge::HardwareType::NesNtsc,
-            chr_ram_size_bytes: None,
-            crc32: 0,
-            vs_hardware_type: None,
-        };
-        Self::new_internal(ctx, Self::DEFAULT_PRG_RAM_BANKS_8K, use_alternate_irq)
-    }
-
     /// Create an MMC3 mapper with explicit IRQ behavior mode and PRG-RAM bank count.
-    /// Used by MMC3-based wrappers that need to control whether PRG-RAM is present
-    /// (e.g., mapper 292 which has no PRG-RAM at $6000–$7FFF).
-    pub fn new_with_irq_mode_and_prg_ram_banks(
+    /// Used by MMC3-based wrappers (mappers 12, 37, 44, etc.). The wrapper passes
+    /// `ctx.header_prg_ram_banks_8k()` (the header-sizing rule), or the bank count its
+    /// board fixes after declaring it with `MapperContext::set_board_prg_ram`.
+    pub fn new_with_irq_mode(
         prg_rom: Vec<u8>,
         chr_rom: Vec<u8>,
         mirroring: NametableLayout,
@@ -737,7 +712,7 @@ mod tests {
         let chr_rom = banked_data(1024, 8);
 
         let mut mapper =
-            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, false);
+            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, false, 1);
         mapper.write_prg(0x6000, 0xAA);
         assert_eq!(mapper.read_prg(0x6000), 0xAA);
     }
@@ -1149,7 +1124,7 @@ mod tests {
         let chr_rom = banked_data(1024, 16);
 
         let mut mapper =
-            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, false);
+            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, false, 1);
 
         // Set latch to a non-zero value
         mapper.write_prg(0xC000, 5);
@@ -1523,6 +1498,7 @@ mod tests {
             chr_rom.clone(),
             NametableLayout::Vertical,
             false,
+            1,
         );
 
         // Configure all 8 bank registers
@@ -1571,7 +1547,7 @@ mod tests {
 
         // Create fresh mapper and restore
         let mut restored =
-            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, false);
+            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, false, 1);
         restored.restore_registers(&registers);
         restored.load_wram_snapshot(&prg_ram);
 
@@ -1596,6 +1572,7 @@ mod tests {
             chr_rom.clone(),
             NametableLayout::Horizontal,
             false,
+            1,
         );
 
         // Configure IRQ
@@ -1621,7 +1598,7 @@ mod tests {
 
         // Create fresh mapper and restore
         let mut restored =
-            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, false);
+            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, false, 1);
         restored.restore_registers(&registers);
 
         // Verify IRQ state is preserved
@@ -1650,6 +1627,7 @@ mod tests {
             chr_rom.clone(),
             NametableLayout::FourScreen,
             false,
+            1,
         );
 
         // Configure some state to make the test more realistic
@@ -1671,6 +1649,7 @@ mod tests {
             chr_rom.clone(),
             NametableLayout::Horizontal,
             false,
+            1,
         );
         restored_fourscreen.restore_registers(&registers_fourscreen);
 
@@ -1686,6 +1665,7 @@ mod tests {
             chr_rom.clone(),
             NametableLayout::SingleScreen,
             false,
+            1,
         );
 
         // Configure some state
@@ -1702,7 +1682,7 @@ mod tests {
 
         // Restore to fresh mapper and verify SingleScreen is restored
         let mut restored_singlescreen =
-            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Vertical, false);
+            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Vertical, false, 1);
         restored_singlescreen.restore_registers(&registers_singlescreen);
 
         assert_eq!(
@@ -1724,6 +1704,7 @@ mod tests {
             chr_rom.clone(),
             NametableLayout::Horizontal,
             false,
+            1,
         );
         assert!(!mapper_default.use_alternate_irq);
 
@@ -1733,13 +1714,14 @@ mod tests {
             chr_rom.clone(),
             NametableLayout::Horizontal,
             false,
+            1,
         )
         .with_irq_mode(true);
         assert!(mapper_alternate.use_alternate_irq);
 
         // Verify new_with_irq_mode still works
         let mapper_explicit =
-            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, true);
+            MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, NametableLayout::Horizontal, true, 1);
         assert!(mapper_explicit.use_alternate_irq);
     }
 
@@ -1751,6 +1733,7 @@ mod tests {
             vec![0; 128 * 1024],
             NametableLayout::Horizontal,
             false,
+            1,
         );
 
         // Enable PRG-RAM (bit 7 = 1)

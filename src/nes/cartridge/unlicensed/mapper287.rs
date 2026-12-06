@@ -64,13 +64,7 @@ impl Mapper287 {
     const NROM_INNER_MASK: u8 = 0x03;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
-        let mmc3 = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
-            ctx.prg_rom,
-            ctx.chr_rom,
-            ctx.mirroring,
-            false,
-            0,
-        );
+        let mmc3 = MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false, 0);
         Self { mmc3, ex_reg: 0 }
     }
 

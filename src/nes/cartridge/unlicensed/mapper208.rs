@@ -79,13 +79,7 @@ pub struct Mapper208 {
 impl Mapper208 {
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
         let mut mapper = Self {
-            inner: MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
-                ctx.prg_rom,
-                ctx.chr_rom,
-                ctx.mirroring,
-                false,
-                1,
-            ),
+            inner: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false, 1),
             ex_regs: [0; 6],
         };
         mapper.ex_regs[5] = 3; // PRG block initialised to 3 at power-on

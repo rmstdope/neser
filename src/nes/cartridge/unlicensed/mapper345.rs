@@ -31,11 +31,13 @@ impl Mapper345 {
     const CHR_1K_BANK_MASK: usize = Self::CHR_1K_BANK_SIZE - 1;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_rom = ctx.prg_rom;
         let chr_seed = ctx.chr_rom;
         let mirroring = ctx.mirroring;
 
-        let mut mmc3 = MMC3Mapper::new_with_irq_mode(prg_rom, vec![], mirroring, false);
+        let mut mmc3 =
+            MMC3Mapper::new_with_irq_mode(prg_rom, vec![], mirroring, false, prg_ram_banks_8k);
 
         if !chr_seed.is_empty() {
             let mut chr_ram = ChrMemory::new_ram(8 * 1024);

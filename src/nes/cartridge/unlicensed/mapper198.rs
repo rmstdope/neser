@@ -58,7 +58,7 @@ impl Mapper198 {
         let prg_rom = ctx.prg_rom;
         let mirroring = ctx.mirroring;
         // 640 KiB ROM with 1 bank of 8KB PRG-RAM (battery-backed at $6000).
-        let inner = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
+        let inner = MMC3Mapper::new_with_irq_mode(
             prg_rom,
             vec![], // no CHR-ROM; CHR-RAM managed by this wrapper
             mirroring,

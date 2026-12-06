@@ -113,7 +113,11 @@ impl SuperMagicCardMapper {
     /// * `chr_rom`   — CHR-ROM data when present; otherwise mapper uses CHR-RAM
     /// * `mirroring` — initial nametable mirroring from the iNES header
     /// * `submapper` — iNES 2.0 submapper (0 is remapped to 1 per spec)
-    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // The Super Magic Card carries 32 KiB of battery-backed WRAM, banked through $4500
+        // (NESdev "Super Magic Card"), whatever the header says.
+        ctx.set_board_prg_ram(4);
+        let wram = vec![0; ctx.header_prg_ram_banks_8k() as usize * 0x2000];
         let mapper = ctx.mapper;
         let submapper = ctx.submapper;
         let chr_is_ram = ctx.chr_rom.is_empty();
@@ -134,7 +138,7 @@ impl SuperMagicCardMapper {
         }
         let mirroring = ctx.mirroring;
         if mapper == 17 {
-            Self::new_mapper17(base, mirroring, submapper)
+            Self::new_mapper17(base, mirroring, submapper, wram)
         } else {
             // mappers 6 and 8; resolve submapper for SMC power-on state
             let effective_submapper = if mapper == 8 {
@@ -144,11 +148,16 @@ impl SuperMagicCardMapper {
             } else {
                 submapper
             };
-            Self::new_with_submapper(base, mirroring, effective_submapper)
+            Self::new_with_submapper(base, mirroring, effective_submapper, wram)
         }
     }
 
-    pub fn new_with_submapper(base: BaseMapper, mirroring: NametableLayout, submapper: u8) -> Self {
+    pub fn new_with_submapper(
+        base: BaseMapper,
+        mirroring: NametableLayout,
+        submapper: u8,
+        wram: Vec<u8>,
+    ) -> Self {
         // Per NesDev spec, the emulator simulates writing
         //   [$42FF] = (submapper << 5) | (horizontalMirroring ? 0x10 : 0x00)
         // at power-on:
@@ -164,7 +173,7 @@ impl SuperMagicCardMapper {
 
         Self {
             base,
-            wram: vec![0; WRAM_SIZE_32K],
+            wram,
             scratch_ram: Vec::new(),
             trainer_load_address: 0x7000,
             latch_mode,
@@ -202,7 +211,12 @@ impl SuperMagicCardMapper {
     ///   `$4510–$4517 = [0, 1, 2, 3, 4, 5, 6, 7]` — identity mapping: slot N → CHR bank N
     ///
     /// The `submapper` field encodes the trainer load address (submapper 0 → $7000).
-    pub fn new_mapper17(base: BaseMapper, mirroring: NametableLayout, submapper: u8) -> Self {
+    pub fn new_mapper17(
+        base: BaseMapper,
+        mirroring: NametableLayout,
+        submapper: u8,
+        wram: Vec<u8>,
+    ) -> Self {
         let num_banks_8k = base.prg_rom().len() / PRG_BANK_SIZE_8K;
         let n = num_banks_8k as u8;
 
@@ -236,7 +250,7 @@ impl SuperMagicCardMapper {
 
         Self {
             base,
-            wram: vec![0; WRAM_SIZE_32K],
+            wram,
             scratch_ram: vec![0; 0x1000], // 4 KiB scratch RAM at $5000–$5FFF
             trainer_load_address,
             latch_mode: 1,
@@ -718,7 +732,7 @@ impl Mapper for SuperMagicCardMapper {
     }
 
     fn wram_size(&self) -> usize {
-        WRAM_SIZE_32K
+        self.wram.len()
     }
 
     fn wram_snapshot(&self) -> Vec<u8> {
