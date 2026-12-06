@@ -183,10 +183,18 @@ fn shifts_32_bit_sign_extend_and_64_bit_do_not() {
         0x0F00_0000
     );
     assert_eq!(
-        one(r(0, 0, 1, 2, 4, 0x03), &[(1, 0x8000_0000)])
+        one(r(0, 0, 1, 2, 4, 0x03), &[(1, 0xFFFF_FFFF_8000_0000)])
             .unwrap()
             .gpr(2),
         0xFFFF_FFFF_F800_0000
+    );
+    // SRA shifts the whole 64-bit register and keeps the low word (nemu64-test, SRA with a
+    // register whose upper half is not the sign extension of the lower).
+    assert_eq!(
+        one(r(0, 0, 1, 2, 4, 0x03), &[(1, 0x8000_0000)])
+            .unwrap()
+            .gpr(2),
+        0x0800_0000
     );
     assert_eq!(
         one(r(0, 3, 1, 2, 0, 0x04), &[(1, 1), (3, 33)])
@@ -602,8 +610,15 @@ fn linked_load_store_conditional() {
 }
 
 #[test]
-fn cache_and_sync_are_no_ops() {
-    assert!(one(i(0x2F, 1, 0, 0), &[(1, 0xFFFF_FFFF_8000_2001)]).is_ok());
+fn cache_only_checks_alignment_and_sync_is_a_no_op() {
+    assert!(one(i(0x2F, 1, 0, 0), &[(1, 0xFFFF_FFFF_8000_2000)]).is_ok());
+    assert_eq!(
+        one(i(0x2F, 1, 0, 0), &[(1, 0xFFFF_FFFF_8000_2001)]).err(),
+        Some(Exception::AddressError {
+            vaddr: 0xFFFF_FFFF_8000_2001,
+            store: false
+        })
+    );
     assert!(one(r(0, 0, 0, 0, 0, 0x0F), &[]).is_ok());
 }
 
