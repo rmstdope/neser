@@ -1700,7 +1700,7 @@ mod tests {
         std::fs::read("roms/snes/automated_tests/blargg_apu/spc_smp.sfc").expect("test ROM")
     }
 
-    /// An SNES web console as `WasmSnes` builds it: checkpoint states packed.
+    /// An SNES web console; it packs its checkpoint states by `packs_checkpoint_states`.
     fn packing_web_snes() -> WebConsole<crate::snes::console::Snes> {
         web_snes()
     }
