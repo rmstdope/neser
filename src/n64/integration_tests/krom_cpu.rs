@@ -2,7 +2,7 @@
 //!
 //! The ROMs (`roms/n64/automated_tests/krom_cputest`, Unlicense, from
 //! <https://github.com/PeterLemon/N64> `CPUTest/CPU`) do their own checking: each result row ends
-//! in the word PASS drawn in a green font or FAIL drawn in a red one, at x = 528 of a 640x480 RGBA32
+//! in the word PASS drawn in a green font or FAIL drawn in a red one, at x = 528 (560 in LL_LLD_SC_SCD) of a 640x480 RGBA32
 //! frame buffer at RDRAM 0x100000. There is no video interface yet, so the test reads the pixels
 //! straight out of RDRAM once the ROM reaches its idle loop.
 
@@ -37,6 +37,7 @@ const ROMS: &[(&str, usize)] = &[
     ("CPULD", 39),
     ("CPULH", 14),
     ("CPULW", 30),
+    ("LL_LLD_SC_SCD", 9),
     ("CPUSB", 11),
     ("CPUSD", 39),
     ("CPUSH", 9),
@@ -88,7 +89,7 @@ fn run(name: &str) -> (usize, usize) {
     for row in 3..HEIGHT / 8 {
         let (mut green, mut red) = (false, false);
         for y in row * 8..row * 8 + 8 {
-            for x in RESULT_X..RESULT_X + 32 {
+            for x in RESULT_X..RESULT_X + 64 {
                 let a = FRAMEBUFFER + (y * WIDTH + x) * 4;
                 match u32::from_be_bytes(bus.rdram[a..a + 4].try_into().unwrap()) {
                     GREEN => green = true,

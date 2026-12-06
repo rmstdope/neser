@@ -1,0 +1,614 @@
+ADD (overflow in delay, not taken)
+ADD (overflow in delay, taken)
+ADD (overflow, into R0)
+ADD (overflow, negative)
+ADD (overflow, positive)
+ADDI (overflow)
+ADDI (overflow, into R0)
+ADDIOpcodeTest
+ADDIOpcodeTestIntoR0
+ADDIOpcodeTestIntoR0WithOffset0
+ADDIOpcodeTestLargeNegative1
+ADDIOpcodeTestLargeNegative2
+ADDIOpcodeTestLower12Bit
+ADDIOpcodeTestLower12BitNegative
+ADDIOpcodeTestUpper4Bit
+ADDIOpcodeTestUpper4BitNegative
+ADDIOpcodeTestWithNegativeImmediate
+ADDIOpcodeTestWithOffsetZero
+ADDIOpcodeTestWithOffsetZeroAndR0
+ADDIOpcodeTestWithR0
+ADDIUOpcodeTest
+ADDIUOpcodeTestIntoR0
+ADDIUOpcodeTestLargeNegative1
+ADDIUOpcodeTestLargeNegative2
+ADDIUOpcodeTestLower12Bit
+ADDIUOpcodeTestLower12BitNegative
+ADDIUOpcodeTestUpper4Bit
+ADDIUOpcodeTestUpper4BitNegative
+ADDIUOpcodeTestWithNegativeImmediate
+ADDIUOpcodeTestWithOffsetZero
+ADDIUOpcodeTestWithOffsetZeroAndR0
+ADDIUOpcodeTestWithOffsetZeroIntoItself
+ADDIUOpcodeTestWithR0
+ADDOpcodeTest
+ADDOpcodeTestBothAreR0
+ADDOpcodeTestInputOutput1
+ADDOpcodeTestInputOutput2
+ADDOpcodeTestInputOutput3
+ADDOpcodeTestIntoR0
+ADDOpcodeTestRSIsR0
+ADDOpcodeTestRTIsR0
+ADDOpcodeTestWithItself
+ADDUOpcodeTest
+ADDUOpcodeTestBothAreR0
+ADDUOpcodeTestInputOutput1
+ADDUOpcodeTestInputOutput2
+ADDUOpcodeTestInputOutput3
+ADDUOpcodeTestIntoR0
+ADDUOpcodeTestRSIsR0
+ADDUOpcodeTestRTIsR0
+ADDUOpcodeTestWithItself
+ANDIOpcodeTest1
+ANDIOpcodeTest2
+ANDIOpcodeTest3
+ANDIOpcodeTest4
+ANDIOpcodeTest5
+ANDIOpcodeTestIntoR0
+ANDIOpcodeTestWithOffsetZero
+ANDIOpcodeTestWithOffsetZeroAndR0
+ANDIOpcodeTestWithR0
+ANDOpcodeTest
+ANDOpcodeTestBothAreR0
+ANDOpcodeTestInputOutput1
+ANDOpcodeTestInputOutput2
+ANDOpcodeTestInputOutput3
+ANDOpcodeTestIntoR0
+ANDOpcodeTestRSIsR0
+ANDOpcodeTestRTIsR0
+ANDOpcodeTestWithItself
+BEQ: Within delay slot of J, but not taken
+BGEZAL: Changes its own condition
+BGEZAL: Not taken
+BGEZAL: Taken
+BGEZAL: Within delay slot of J, but not taken
+BGEZALL: Not taken
+BGEZALL: Taken
+BadVAddr (readonly)
+Break
+Break (delay slot)
+CACHE dcache create dirty exclusive (0x0D) then store/writeback
+CACHE dcache hit writeback invalidate (0x15)
+CACHE dcache index writeback invalidate clears valid (TagLo via load tag)
+CACHE dcache store tag then load tag (TagLo)
+CACHE icache fill (0x14) loads line from memory
+CACHE icache hit invalidate clears valid when line hits
+CACHE icache hit writeback (0x18) pushes line to RAM
+CACHE icache index invalidate clears valid (TagLo via load tag)
+CACHE icache store tag then load tag (TagLo)
+CO operand bits: ERET executes regardless
+CO operand bits: TLBP executes regardless
+CO operand bits: TLBR executes regardless
+CO operand bits: funct 0x10 raises RI regardless
+CO operand bits: reserved functs stay no-ops
+COP0 CFC0/CTC0/BC0 are recognised (no RI)
+COP0Usable (masking)
+COP1 unusable beats reserved-decode (CopUnusable)
+COP1Usable (CFC1)
+COP1Usable (CTC1)
+COP1Usable (DCFC1)
+COP1Usable (DCTC1)
+COP1Usable (DMFC1)
+COP1Usable (DMTC1)
+COP1Usable (LDC1)
+COP1Usable (LWC1)
+COP1Usable (MFC1)
+COP1Usable (MTC1)
+COP1Usable (SDC1)
+COP1Usable (SWC1)
+COP1Usable (masking)
+COP2Usable (CFC2)
+COP2Usable (CTC2)
+COP2Usable (DCFC2)
+COP2Usable (DCTC2)
+COP2Usable (DMFC2)
+COP2Usable (DMTC2)
+COP2Usable (MFC2)
+COP2Usable (MTC2)
+COP2Usable (masking)
+COP3Usable (MFC3)
+COP3Usable (masking)
+CacheErr (masking)
+Compare (past)
+Compare (signalling)
+Config
+Config (masking)
+Context (masking)
+Context (sign extension)
+Count
+DADD (overflow)
+DADD (overflow, into R0)
+DADDI (overflow)
+DADDI (overflow, into R0)
+DADDIOpcodeTest
+DADDIOpcodeTestIntoR0
+DADDIOpcodeTestIntoR0WithOffset0
+DADDIOpcodeTestLargeNegative1
+DADDIOpcodeTestLargeNegative2
+DADDIOpcodeTestWithNegativeImmediate
+DADDIOpcodeTestWithOffsetZero
+DADDIOpcodeTestWithOffsetZeroAndR0
+DADDIOpcodeTestWithR0
+DADDIUOpcodeTest
+DADDIUOpcodeTestIntoR0
+DADDIUOpcodeTestLargeNegative1
+DADDIUOpcodeTestLargeNegative2
+DADDIUOpcodeTestNoOverflowNegative
+DADDIUOpcodeTestNoOverflowPositive
+DADDIUOpcodeTestWithNegativeImmediate
+DADDIUOpcodeTestWithOffsetZero
+DADDIUOpcodeTestWithOffsetZeroAndR0
+DADDIUOpcodeTestWithR0
+DADDOpcodeTest
+DADDOpcodeTestBothAreR0
+DADDOpcodeTestInputOutput1
+DADDOpcodeTestInputOutput2
+DADDOpcodeTestInputOutput3
+DADDOpcodeTestIntoR0
+DADDOpcodeTestRSIsR0
+DADDOpcodeTestRTIsR0
+DADDOpcodeTestWithItself
+DADDUOpcodeTest
+DADDUOpcodeTestBothAreR0
+DADDUOpcodeTestInputOutput1
+DADDUOpcodeTestInputOutput2
+DADDUOpcodeTestInputOutput3
+DADDUOpcodeTestIntoR0
+DADDUOpcodeTestRSIsR0
+DADDUOpcodeTestRTIsR0
+DADDUOpcodeTestWithItself
+DCACHE: cached LW observes word written uncached
+DCACHE: cached LW stale after uncached SW until invalidate
+DCACHE: hit writeback pushes dirty line to RAM
+DDIV
+DDIVU
+DIV
+DIVU
+DMULT
+DMULTU
+DSLL32OpcodeTest
+DSLL32OpcodeTestFromR0
+DSLL32OpcodeTestFromR0Shift0
+DSLL32OpcodeTestIntoItself
+DSLL32OpcodeTestIntoItself0
+DSLL32OpcodeTestIntoR0Shift0
+DSLL32OpcodeTestShift0
+DSLLOpcodeTest
+DSLLOpcodeTestFromR0
+DSLLOpcodeTestFromR0Shift0
+DSLLOpcodeTestIntoItself
+DSLLOpcodeTestIntoItself0
+DSLLOpcodeTestIntoR0Shift0
+DSLLOpcodeTestShift0
+DSLLVOpcodeTest
+DSLLVOpcodeTestFromR0
+DSLLVOpcodeTestFromR0Shift0
+DSLLVOpcodeTestIntoItself
+DSLLVOpcodeTestIntoItself0
+DSLLVOpcodeTestIntoR0Shift0
+DSLLVOpcodeTestShift0
+DSLLVOpcodeTestShift1
+DSLLVOpcodeTestShiftTargetAndSourceSame1
+DSLLVOpcodeTestShiftTargetAndSourceSame2
+DSLLVOpcodeTestShiftTargetAndSourceSame3
+DSLLVOpcodeTestShiftTooLarge
+DSRA32
+DSRA32OpcodeTest
+DSRA32OpcodeTestFromR0
+DSRA32OpcodeTestFromR0Shift0
+DSRA32OpcodeTestIntoItself
+DSRA32OpcodeTestIntoItself0
+DSRA32OpcodeTestIntoR0Shift0
+DSRA32OpcodeTestShift0
+DSRAOpcodeTest
+DSRAOpcodeTestFromR0
+DSRAOpcodeTestFromR0Shift0
+DSRAOpcodeTestIntoItself
+DSRAOpcodeTestIntoItself0
+DSRAOpcodeTestIntoR0Shift0
+DSRAOpcodeTestShift0
+DSRAVOpcodeTest
+DSRAVOpcodeTestFromR0
+DSRAVOpcodeTestFromR0Shift0
+DSRAVOpcodeTestIntoItself
+DSRAVOpcodeTestIntoItself0
+DSRAVOpcodeTestIntoR0Shift0
+DSRAVOpcodeTestShift0
+DSRAVOpcodeTestShift1
+DSRAVOpcodeTestShiftTargetAndSourceSame1
+DSRAVOpcodeTestShiftTargetAndSourceSame2
+DSRAVOpcodeTestShiftTargetAndSourceSame3
+DSRAVOpcodeTestShiftTargetAndSourceSame4
+DSRAVOpcodeTestShiftTooLarge
+DSRL32
+DSRL32OpcodeTest
+DSRL32OpcodeTestFromR0
+DSRL32OpcodeTestFromR0Shift0
+DSRL32OpcodeTestIntoItself
+DSRL32OpcodeTestIntoItself0
+DSRL32OpcodeTestIntoR0Shift0
+DSRL32OpcodeTestShift0
+DSRLOpcodeTest
+DSRLOpcodeTestFromR0
+DSRLOpcodeTestFromR0Shift0
+DSRLOpcodeTestIntoItself
+DSRLOpcodeTestIntoItself0
+DSRLOpcodeTestIntoR0Shift0
+DSRLOpcodeTestShift0
+DSRLVOpcodeTest
+DSRLVOpcodeTestFromR0
+DSRLVOpcodeTestFromR0Shift0
+DSRLVOpcodeTestIntoItself
+DSRLVOpcodeTestIntoItself0
+DSRLVOpcodeTestIntoR0Shift0
+DSRLVOpcodeTestShift0
+DSRLVOpcodeTestShift1
+DSRLVOpcodeTestShiftTargetAndSourceSame1
+DSRLVOpcodeTestShiftTargetAndSourceSame2
+DSRLVOpcodeTestShiftTargetAndSourceSame3
+DSRLVOpcodeTestShiftTargetAndSourceSame4
+DSRLVOpcodeTestShiftTooLarge
+DSUB (overflow)
+DSUB (overflow, into R0)
+DSUBOpcodeTest
+DSUBOpcodeTestBothAreR0
+DSUBOpcodeTestInputOutput1
+DSUBOpcodeTestInputOutput2
+DSUBOpcodeTestInputOutput3
+DSUBOpcodeTestIntoR0
+DSUBOpcodeTestRSIsR0
+DSUBOpcodeTestRTIsR0
+DSUBOpcodeTestWithItself
+DSUBUOpcodeTest
+DSUBUOpcodeTestBothAreR0
+DSUBUOpcodeTestInputOutput1
+DSUBUOpcodeTestInputOutput2
+DSUBUOpcodeTestInputOutput3
+DSUBUOpcodeTestIntoR0
+DSUBUOpcodeTestNoOverflowNegativeMinusPositive
+DSUBUOpcodeTestRSIsR0
+DSUBUOpcodeTestRTIsR0
+DSUBUOpcodeTestWithItself
+EntryHi (masking)
+EntryLo0 (masking 64bit)
+EntryLo0 (masking)
+EntryLo0/1/Hi after TLBWI/TLBR
+EntryLo1 (masking 64bit)
+EntryLo1 (masking)
+ErrorEPC (no masking)
+ExceptPC (no masking)
+HI/LO: MFLO/MFHI right after mult/div
+HI/LO: mult/div right after MFLO/MFHI
+ICACHE: fetch matches instruction words in RAM
+ICACHE: uncached patch does not affect fetched line until invalidate
+Index (masking)
+J: Within delay slot of another J
+JAL: Read RA within delay slot
+JAL: Within delay slot of J
+JAL: Within delay slot of JALR
+JALR: Read RA within delay slot
+JALR: Simple
+JALR: With register change in delay slot
+JALR: With same register
+JALR: Within delay slot of JALR
+JR: Register change in delay slot
+JR: Simple
+JR: Within delay slot of JALR
+LL (sign extension + LLAddr)
+LL/SC: LLAddr is observational; SC gates on LLBit only
+LLAddr (32 bit)
+LLD (load linked doubleword)
+LUIOpcodeTest1
+LUIOpcodeTest2
+LUIOpcodeTestIntoR0
+LW TLB Miss or Address Exception (64 bit addressing mode)
+LW tlb miss test (32 bit)
+LW with address not sign extended
+LW with address not sign extended (64 bit)
+Loads from 32 bit address (0x80xxxxxxxx) while using 64 bit addressing mode
+Loads from 32 bit address uncached (0xA0xxxxxxxx) while using 64 bit addressing mode
+Loads from 64 bit address (0x90xxxxxx_xxxxxxxx) (limits)
+Loads from 64 bit address (0x90xxxxxx_xxxxxxxx) while using 64 bit addressing mode
+Loads from 64 bit address (0x98xxxxxx_xxxxxxxx) while using 64 bit addressing mode
+MFC2/MTC2/DMFC2/DMTC2
+MULT
+MULT (randomized)
+MULTU
+NOROpcodeTest
+NOROpcodeTestBothAreR0
+NOROpcodeTestInputOutput1
+NOROpcodeTestInputOutput2
+NOROpcodeTestInputOutput3
+NOROpcodeTestIntoR0
+NOROpcodeTestRSIsR0
+NOROpcodeTestRTIsR0
+NOROpcodeTestWithItself
+ORIOpcodeTest1
+ORIOpcodeTest2
+ORIOpcodeTest3
+ORIOpcodeTest4
+ORIOpcodeTestIntoR0
+ORIOpcodeTestWithOffsetZero
+ORIOpcodeTestWithOffsetZeroAndR0
+ORIOpcodeTestWithR0
+OROpcodeTest
+OROpcodeTestBothAreR0
+OROpcodeTestInputOutput1
+OROpcodeTestInputOutput2
+OROpcodeTestInputOutput3
+OROpcodeTestIntoR0
+OROpcodeTestRSIsR0
+OROpcodeTestRTIsR0
+OROpcodeTestWithItself
+PErr (masking)
+PageMask (masking)
+PageMask after TLBWI/TLBR
+Privilege: 64-bit instructions reserved in non-kernel mode
+Privilege: COP0 unusable in supervisor mode
+Privilege: COP0 unusable in user mode
+Privilege: kernel->supervisor via ERET and trap return
+Privilege: kernel->user via ERET and trap return
+Privilege: memory accesses
+ProcessorRevisionID (masking)
+RE dcache single-pass: fill(RE=1) then writeback(RE=0)
+RE icache single-pass: fill(RE=1) then writeback(RE=0)
+RE unmapped access keeps raw BadVAddr (no xor tweak)
+RE user mode LL/LLD/SC/SCD: swap + link (LLAddr ignored)
+RE user mode execute from uncached and cached code pages
+RE user mode loads: cached/uncached + COP1
+RE user mode partial loads matrix (all offsets)
+RE user mode partial stores matrix (all offsets)
+RE user mode stores: cached/uncached + COP1
+Reserved (31)
+Reserved (31) (delay slot)
+Reserved COP0 (CO=1) function codes are no-ops
+Reserved COP1 encodings raise FPE (unimplemented)
+Reserved integer/COP0 encodings raise RI
+SC (successful store conditional)
+SC after ERET fails and keeps LLAddr
+SCD (successful store conditional doubleword)
+SCD after ERET fails and keeps LLAddr
+SLL
+SLLOpcodeTest
+SLLOpcodeTestFromR0
+SLLOpcodeTestFromR0Shift0
+SLLOpcodeTestIntoItself
+SLLOpcodeTestIntoItself0
+SLLOpcodeTestIntoR0Shift0
+SLLOpcodeTestShift0
+SLLOpcodeTestSignExtension
+SLLVOpcodeTest
+SLLVOpcodeTestFromR0
+SLLVOpcodeTestFromR0Shift0
+SLLVOpcodeTestIntoItself
+SLLVOpcodeTestIntoItself0
+SLLVOpcodeTestIntoR0Shift0
+SLLVOpcodeTestShift0
+SLLVOpcodeTestShiftTargetAndSourceSame1
+SLLVOpcodeTestShiftTargetAndSourceSame2
+SLLVOpcodeTestShiftTargetAndSourceSame3
+SLLVOpcodeTestShiftTooLarge
+SLLVOpcodeTestSignExtension
+SLTIOpcodeTest1
+SLTIOpcodeTest2
+SLTIOpcodeTest3
+SLTIOpcodeTest4
+SLTIOpcodeTest5
+SLTIOpcodeTest6
+SLTIOpcodeTestEqual
+SLTIOpcodeTestIntoR0
+SLTIOpcodeTestNegativeAgainst0
+SLTIOpcodeTestPositiveAgainst0
+SLTIOpcodeTestR0Against0
+SLTIOpcodeTestWithR0
+SLTIOpcodeTestWithR0_1
+SLTIUOpcodeTest1
+SLTIUOpcodeTest2
+SLTIUOpcodeTest3
+SLTIUOpcodeTest4
+SLTIUOpcodeTestEqual
+SLTIUOpcodeTestIntoR0
+SLTIUOpcodeTestNegativeAgainst0
+SLTIUOpcodeTestPositiveAgainst0
+SLTIUOpcodeTestR0Against0
+SLTIUOpcodeTestWithR0
+SLTIUOpcodeTestWithR0_1
+SLTOpcodeTest
+SLTOpcodeTest2
+SLTOpcodeTest3
+SLTOpcodeTest4
+SLTOpcodeTest5
+SLTOpcodeTest6
+SLTOpcodeTest7
+SLTOpcodeTest8
+SLTOpcodeTestIntoR0
+SLTOpcodeTestWithR0Neg
+SLTOpcodeTestWithR0Pos
+SLTOpcodeTestWithSelf
+SLTUOpcodeTest
+SLTUOpcodeTest2
+SLTUOpcodeTest3
+SLTUOpcodeTest4
+SLTUOpcodeTest5
+SLTUOpcodeTest6
+SLTUOpcodeTest7
+SLTUOpcodeTest8
+SLTUOpcodeTestIntoR0
+SLTUOpcodeTestWithR0Neg
+SLTUOpcodeTestWithR0Pos
+SLTUOpcodeTestWithSelf
+SRA
+SRAOpcodeTest
+SRAOpcodeTest2
+SRAOpcodeTestFromR0
+SRAOpcodeTestFromR0Shift0
+SRAOpcodeTestIntoItself
+SRAOpcodeTestIntoItself0
+SRAOpcodeTestIntoR0Shift0
+SRAOpcodeTestShift0
+SRAVOpcodeTest
+SRAVOpcodeTest2
+SRAVOpcodeTestFromR0
+SRAVOpcodeTestFromR0Shift0
+SRAVOpcodeTestIntoItself
+SRAVOpcodeTestIntoItself0
+SRAVOpcodeTestIntoR0Shift0
+SRAVOpcodeTestShift0
+SRAVOpcodeTestShiftTargetAndSourceSame1
+SRAVOpcodeTestShiftTargetAndSourceSame2
+SRAVOpcodeTestShiftTargetAndSourceSame3
+SRAVOpcodeTestShiftTargetAndSourceSame4
+SRAVOpcodeTestShiftTooLarge
+SRL
+SRLOpcodeTest
+SRLOpcodeTestFromR0
+SRLOpcodeTestFromR0Shift0
+SRLOpcodeTestIntoItself
+SRLOpcodeTestIntoItself0
+SRLOpcodeTestIntoR0Shift0
+SRLOpcodeTestShift0
+SRLVOpcodeTest
+SRLVOpcodeTestFromR0
+SRLVOpcodeTestFromR0Shift0
+SRLVOpcodeTestIntoItself
+SRLVOpcodeTestIntoItself0
+SRLVOpcodeTestIntoR0Shift0
+SRLVOpcodeTestShift0
+SRLVOpcodeTestShiftTargetAndSourceSame1
+SRLVOpcodeTestShiftTargetAndSourceSame2
+SRLVOpcodeTestShiftTargetAndSourceSame3
+SRLVOpcodeTestShiftTargetAndSourceSame4
+SRLVOpcodeTestShiftTooLarge
+SUB (overflow)
+SUB (overflow, into R0)
+SUBOpcodeTest
+SUBOpcodeTestBothAreR0
+SUBOpcodeTestInputOutput1
+SUBOpcodeTestInputOutput2
+SUBOpcodeTestInputOutput3
+SUBOpcodeTestIntoR0
+SUBOpcodeTestRSIsR0
+SUBOpcodeTestRTIsR0
+SUBOpcodeTestWithItself
+SUBUOpcodeTest
+SUBUOpcodeTestBothAreR0
+SUBUOpcodeTestInputOutput1
+SUBUOpcodeTestInputOutput2
+SUBUOpcodeTestInputOutput3
+SUBUOpcodeTestIntoR0
+SUBUOpcodeTestRSIsR0
+SUBUOpcodeTestRTIsR0
+SUBUOpcodeTestWithItself
+SW with address not sign extended
+SW with address not sign extended (64 bit)
+ShiftsIntoR0
+SoftwareInterrupt1 (enabled)
+SoftwareInterrupt1 (interrupts disabled)
+SoftwareInterrupt1 (masked)
+SoftwareInterrupt12 (enabled)
+SoftwareInterrupt2 (enabled)
+SoftwareInterrupt2 (interrupts disabled)
+SoftwareInterrupt2 (masked)
+StartupTest
+Status (masking)
+Status (upper 32 bit ignored)
+Syscall
+Syscall (delay slot)
+TEQ
+TEQI
+TGE
+TGEI
+TGEIU
+TGEU
+TLB: BEQ last in 4K, delay on next PFN (32-bit VA)
+TLB: BEQ last in 4K, delay on next PFN (64-bit VA)
+TLB: Execute code from a tlb mapped 64 bit location
+TLB: Execute code mapped in 4k page
+TLB: Execute code that is not currently tlb mapped
+TLB: Execute mapped branch with has a non-mapped delay slot
+TLB: Expect TLB miss on R mismatch (64 bit addressing mode)
+TLB: JR last in 4K, delay on next PFN (32-bit VA)
+TLB: JR last in 4K, delay on next PFN (64-bit VA)
+TLB: Read after 16M page, expect TLBL
+TLB: Read after 16k page, expect TLBL
+TLB: Read after 1M page, expect TLBL
+TLB: Read after 256k page, expect TLBL
+TLB: Read after 4M page, expect TLBL
+TLB: Read after 4k page, expect TLBL
+TLB: Read after 64k page, expect TLBL
+TLB: Read inside 4k page which isn't valid from a delay slot, expect TLBL
+TLB: Read inside 4k page which isn't valid, expect TLBL
+TLB: Store after 4k page, expect TLBS
+TLB: Store inside 4k page which isn't dirty and not valid. TLBS wins over Mod
+TLB: Store inside 4k page which isn't dirty, expect Mod
+TLB: Store inside 4k page which isn't valid, expect TLBS
+TLB: Store misaligned after 4k page, expect TLBS
+TLB: TLBL on first fetch after ERET (ExceptPC is EPC)
+TLB: Use TLB for reading (64 bit addressing mode)
+TLB: Use and match via TLBP
+TLB: Use and test reading, match via ASID
+TLB: Use and test reading, match via global (1)
+TLB: Use and test, match via global (0)
+TLB: branch in branch, inner BEQ on next PFN (32-bit VA)
+TLB: branch in branch, inner BEQ on next PFN (64-bit VA)
+TLB: branch in branch, inner in outer delay (32-bit VA)
+TLB: branch in branch, inner in outer delay (64-bit VA)
+TLB: linear icache across split 4K PFN (32-bit VA)
+TLB: linear icache across split 4K PFN (64-bit VA)
+TLT
+TLTI
+TLTIU
+TLTU
+TNE
+TNE (taken in delay slot of not taken branch)
+TNE (taken in delay slot of taken branch)
+TNEI
+TagHi (masking)
+TagLo (masking)
+TearDownTest
+Unaligned CACHE (data) address
+Unaligned CACHE (instruction) address
+Unaligned LW exception
+Unaligned LW exception (delay slot)
+Unaligned LW exception (with high bits of context set)
+Unaligned LWC1 exception (with high bits of context set)
+Unaligned SW exception
+Unaligned jump exception
+Unaligned jump exception with delay slot
+Unused COP0 Registers (with extra mtc0)
+Unused COP0 Registers (with extra unrelated instructions)
+Unused COP0 Registers (write/read)
+Wired (masking)
+Wired OOB/Random
+Wired/Random
+Write Random expect ignored
+XContext (masking)
+XContext (masking, mixed)
+XORIOpcodeTest1
+XORIOpcodeTest2
+XORIOpcodeTest3
+XORIOpcodeTest4
+XORIOpcodeTest5
+XORIOpcodeTestIntoR0
+XORIOpcodeTestWithOffsetZero
+XORIOpcodeTestWithOffsetZeroAndR0
+XORIOpcodeTestWithR0
+XOROpcodeTest
+XOROpcodeTestBothAreR0
+XOROpcodeTestInputOutput1
+XOROpcodeTestInputOutput2
+XOROpcodeTestInputOutput3
+XOROpcodeTestIntoR0
+XOROpcodeTestRSIsR0
+XOROpcodeTestRTIsR0
+XOROpcodeTestWithItself
