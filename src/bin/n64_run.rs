@@ -34,7 +34,7 @@ fn main() {
     let image = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     match run_image(&image, &options) {
         Ok(report) => {
-            print!("{}", report.output);
+            print!("{}{}", report.output, line_break_after(&report.output));
             if let Some(file) = screenshot {
                 match &report.frame {
                     Some(frame) => write_png(&file, frame),
@@ -78,4 +78,30 @@ fn write_png(file: &str, frame: &neser::n64::vi::Frame) {
         .write_header()
         .and_then(|mut w| w.write_image_data(&frame.rgba))
         .unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+}
+
+/// What must be printed after the ROM's output so the status line starts a line of its own: a newline when the output
+/// stopped mid-line, nothing when it is empty or already ends in one.
+fn line_break_after(output: &str) -> &'static str {
+    if output.is_empty() || output.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line_break_after;
+
+    #[test]
+    fn partial_output_gets_a_line_break_before_the_status_line() {
+        assert_eq!(line_break_after("Heap range: "), "\n");
+    }
+
+    #[test]
+    fn output_ending_in_a_newline_or_empty_output_gets_none() {
+        assert_eq!(line_break_after("done\n"), "");
+        assert_eq!(line_break_after(""), "");
+    }
 }
