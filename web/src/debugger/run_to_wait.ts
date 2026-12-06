@@ -1,8 +1,8 @@
 /**
  * The waiting card (nr-8q1n): a Run to that has not stopped within half a second says what the
  * debugger is still waiting for, over the dimmed stop it was pressed at. Its title and first line
- * are the desktop's too (`src/platform/debugging/run_to_wait.rs`); the last line is the browser's own
- * since Continue there became Pause (nr-fqll). Both are pinned to the agreed words by their tests.
+ * are the desktop's, taken from `src/platform/debugging/run_to_wait.rs` through the wasm binding; the last line is the browser's own
+ * since Continue there became Pause (nr-fqll). The desktop's tests pin the shared words.
  */
 
 import { decorateDebuggerRun } from "./debugger_run";
@@ -21,29 +21,22 @@ export interface RunToWaitWords {
     amberFirst: boolean;
 }
 
-/** A Run to IRQ's first line while the game has the timer interrupt turned off. */
-const IRQ_TIMER_OFF =
-    "The game has the H/V timer interrupt turned off ($4200), so there is no IRQ to stop at until it turns it on.";
+/** The title and first line, as the desktop's `run_to_wait.rs` words them. */
+export interface SharedWaitWords {
+    title: string;
+    first: string;
+    amberFirst: boolean;
+}
 
-const EVENTS: Record<RunToEvent, [name: string, until: string]> = {
-    frame: ["next frame", "the next frame"],
-    scanline: ["next scanline", "the next scanline"],
-    vblank: ["VBlank", "the next VBlank event"],
-    stat: ["STAT", "the next STAT event"],
-    hblank: ["HBlank", "the next HBlank event"],
-    timer: ["Timer", "the next Timer event"],
-    irq: ["IRQ", "the next IRQ event"],
-};
+/** Where the shared words come from: the wasm export `run_to_wait_words`, parsed (see app.ts). */
+export type WaitWordsSource = (event: RunToEvent, irqTimerOff: boolean) => SharedWaitWords;
 
-export function runToWaitWords(event: RunToEvent, irqTimerOff = false): RunToWaitWords {
-    const [name, until] = EVENTS[event];
-    const first = `The game runs on until ${until} or a breakpoint.`;
-    const amberFirst = irqTimerOff && event === "irq";
-    return {
-        title: `Running to ${name}…`,
-        lines: [amberFirst ? IRQ_TIMER_OFF : first, "Pause (F5) stops it where it is."],
-        amberFirst,
-    };
+/** The last line is the browser's own: Continue there is Pause (nr-fqll). */
+const LAST_LINE = "Pause (F5) stops it where it is.";
+
+export function runToWaitWords(source: WaitWordsSource, event: RunToEvent, irqTimerOff = false): RunToWaitWords {
+    const { title, first, amberFirst } = source(event, irqTimerOff);
+    return { title, lines: [first, LAST_LINE], amberFirst };
 }
 
 /** Everything below the button rows, on the GB, GBA and SNES panels alike. */
@@ -87,6 +80,7 @@ export class RunToWait {
 
     constructor(
         private readonly panel: HTMLElement,
+        private readonly words: WaitWordsSource,
         private readonly isRunning: () => boolean = () => false,
     ) {}
 
@@ -136,7 +130,7 @@ export class RunToWait {
         if (!show) return;
         const timerOff = this.irqTimerOff?.();
         this.drawnTimerOff = timerOff ?? null;
-        const words = runToWaitWords(this.event!, timerOff);
+        const words = runToWaitWords(this.words, this.event!, timerOff);
         below.append(cardElement(this.panel.ownerDocument, words));
     }
 }

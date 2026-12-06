@@ -6,6 +6,7 @@ import { SnesDebuggerView, type SnesDebuggerCore } from "./snes_debugger_view";
 import { BREAKPOINTS_OPEN_STORAGE_KEY, snesDebugStorageKey, type SnesDebuggerSnapshot } from "./snes_debugger_panel";
 import { BREAKPOINTS_OPEN_STORAGE_KEY as GBA_FOLD_KEY } from "./gba_debugger_panel";
 import { RUN_TO_CARD_DELAY_MS, RunToWait } from "./run_to_wait";
+import { agreedWaitWords } from "./run_to_wait_fixture";
 import { newSnesPpuViewerUi, type SnesPpuInfo, type SnesPpuViewerUi } from "./snes_ppu_viewer";
 import { snesPpuInfo } from "./snes_ppu_viewer_fixture";
 
@@ -242,7 +243,7 @@ describe("the SNES debugger panel at work", () => {
 
     it("puts the Running to IRQ card up after half a second, and a step takes it down", () => {
         vi.useFakeTimers();
-        const wait = new RunToWait(panel);
+        const wait = new RunToWait(panel, agreedWaitWords);
         const v = view(wait);
         v.render();
         click("[data-gdbg-run='4']");
@@ -258,7 +259,7 @@ describe("the SNES debugger panel at work", () => {
     it("says on the Run to IRQ card that the game has the timer off, and only there", () => {
         vi.useFakeTimers();
         core.timerOff = true;
-        const wait = new RunToWait(panel);
+        const wait = new RunToWait(panel, agreedWaitWords);
         view(wait).render();
         click("[data-gdbg-run='4']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
@@ -272,7 +273,7 @@ describe("the SNES debugger panel at work", () => {
 
     it("gives Run to next scanline its own card words", () => {
         vi.useFakeTimers();
-        const wait = new RunToWait(panel);
+        const wait = new RunToWait(panel, agreedWaitWords);
         view(wait).render();
         click("[data-gdbg-run='1']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);
@@ -412,7 +413,7 @@ describe("the SNES panel's PPU viewer at work", () => {
 
     it("lays the waiting card over the viewer during a Run to", () => {
         vi.useFakeTimers();
-        newView(new RunToWait(panel)).render();
+        newView(new RunToWait(panel, agreedWaitWords)).render();
         click("#gdbg-ppu");
         click("[data-gdbg-run='4']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS + 1);

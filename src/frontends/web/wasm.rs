@@ -939,6 +939,24 @@ pub fn gamepad_init_toast_message(gamepads_enabled: bool, detected_controllers: 
     shared_gamepad_init_toast_message(gamepads_enabled, detected_controllers)
 }
 
+/// The waiting card's title and first line for the web debugger's Run to `event` (`frame`,
+/// `scanline`, `vblank`, `stat`, `hblank`, `timer` or `irq`), as JSON `{title, first, amberFirst}`;
+/// empty for an unknown key. The web writes its own last line (nr-63z9.4).
+#[wasm_bindgen]
+pub fn run_to_wait_words(event: &str, irq_timer_off: bool) -> String {
+    use crate::platform::debugging::run_to_wait::{RunToEvent, card_words};
+    let Some(event) = RunToEvent::from_key(event) else {
+        return String::new();
+    };
+    let words = card_words(event, false, irq_timer_off);
+    serde_json::json!({
+        "title": words.title,
+        "first": words.lines[0],
+        "amberFirst": words.amber_first,
+    })
+    .to_string()
+}
+
 /// Execute a single step-over operation on the NES CPU.
 ///
 /// If the current instruction is a JSR ($20), runs until the instruction at

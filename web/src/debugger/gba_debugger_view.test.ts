@@ -6,6 +6,7 @@ import { GbaDebuggerView, type GbaDebuggerCore } from "./gba_debugger_view";
 import { gbaDebugStorageKey, type GbaDebuggerSnapshot } from "./gba_debugger_panel";
 import { newGbaPpuViewerUi, type GbaPpuInfo, type GbaPpuViewerUi } from "./gba_ppu_viewer";
 import { RUN_TO_CARD_DELAY_MS, RunToWait } from "./run_to_wait";
+import { agreedWaitWords } from "./run_to_wait_fixture";
 
 /** A core that keeps breakpoints and watches as plain lists and records what it was asked. */
 class FakeCore implements GbaDebuggerCore {
@@ -447,7 +448,7 @@ describe("the GBA debugger view while a Run to is on its way", () => {
 
     beforeEach(() => {
         vi.useFakeTimers();
-        wait = new RunToWait(panel);
+        wait = new RunToWait(panel, agreedWaitWords);
         view = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => continued++, newGbaPpuViewerUi(), wait);
         view.render();
     });

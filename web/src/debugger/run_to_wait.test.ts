@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RUN_TO_CARD_DELAY_MS, RunToWait, runToWaitWords, type RunToEvent } from "./run_to_wait";
+import { agreedWaitWords } from "./run_to_wait_fixture";
 
 const LAST_LINE = "Pause (F5) stops it where it is.";
 
@@ -18,7 +19,7 @@ describe("runToWaitWords", () => {
             ["scanline", "Running to next scanline…", "The game runs on until the next scanline or a breakpoint."],
         ];
         for (const [event, title, first] of cases) {
-            expect(runToWaitWords(event)).toEqual({ title, lines: [first, LAST_LINE], amberFirst: false });
+            expect(runToWaitWords(agreedWaitWords, event)).toEqual({ title, lines: [first, LAST_LINE], amberFirst: false });
         }
     });
 
@@ -41,7 +42,7 @@ describe("RunToWait", () => {
     beforeEach(() => {
         vi.useFakeTimers();
         panel = document.createElement("div");
-        wait = new RunToWait(panel);
+        wait = new RunToWait(panel, agreedWaitWords);
         draw();
     });
     afterEach(() => vi.useRealTimers());
@@ -159,7 +160,7 @@ describe("RunToWait", () => {
         nes.innerHTML =
             `<div class="debugger-controls"><button id="dbg-continue">Continue (F5)</button></div>` +
             `<div class="debugger-body">Code</div>`;
-        const nesWait = new RunToWait(nes, () => running);
+        const nesWait = new RunToWait(nes, agreedWaitWords, () => running);
         nesWait.decorate();
         expect(nes.querySelector("#dbg-continue")!.textContent).toBe("Pause (F5)");
         expect(nes.classList.contains("dbg-running")).toBe(true);
@@ -171,7 +172,7 @@ describe("RunToWait", () => {
     });
 
     it("shows no running line while its own Run to is on its way", () => {
-        const runningWait = new RunToWait(panel, () => true);
+        const runningWait = new RunToWait(panel, agreedWaitWords, () => true);
         runningWait.start("timer");
         expect(panel.querySelector(".dbg-run-line")).toBeNull();
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);

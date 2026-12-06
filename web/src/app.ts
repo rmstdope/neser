@@ -8,6 +8,7 @@ import init, {
     key_binding_table,
     player_key_table,
     rom_extension_table,
+    run_to_wait_words,
     snes_firmware_chips_json,
     snes_dsp_firmware_is_genuine,
     snes_rom_dsp_chip
@@ -213,7 +214,9 @@ const debuggerPanel = document.getElementById("debugger-panel");
  * dimmed stop the panel still shows. A stop, Pause, a step or leaving the game ends it. Every
  * decorate also puts on the running state (nr-fqll) while the panel shows a game running.
  */
-const runToWait = debuggerPanel ? new RunToWait(debuggerPanel, () => debuggerShowsRunning()) : null;
+const runToWait = debuggerPanel ? new RunToWait(debuggerPanel, (event, irqTimerOff) => JSON.parse(run_to_wait_words(event, irqTimerOff)), () =>
+          debuggerShowsRunning()
+      ) : null;
 
 // Use WebGL for rendering with filter support
 const gl = canvas.getContext("webgl", SCREEN_CONTEXT_ATTRIBUTES)!;

@@ -5,6 +5,7 @@ use crate::nes::console::SaveState;
 use crate::nes::input::ArkanoidState;
 use crate::wasm::{
     WasmNes, gamepad_init_toast_message, key_binding_table, player_key_table, rom_extension_table,
+    run_to_wait_words,
 };
 use crate::wasm_gb::WasmGb;
 use crate::wasm_gba::WasmGba;
@@ -195,6 +196,16 @@ fn gamepad_init_toast_export_uses_shared_wording() {
         gamepad_init_toast_message(true, 1),
         "Gamepad found: using 1 gamepad"
     );
+}
+
+#[wasm_bindgen_test]
+fn run_to_wait_words_export_gives_the_desktops_title_and_first_line() {
+    assert_eq!(
+        run_to_wait_words("scanline", false),
+        r#"{"amberFirst":false,"first":"The game runs on until the next scanline or a breakpoint.","title":"Running to next scanline…"}"#
+    );
+    assert!(run_to_wait_words("irq", true).contains(r#""amberFirst":true"#));
+    assert_eq!(run_to_wait_words("nonsense", false), "");
 }
 
 #[wasm_bindgen_test]

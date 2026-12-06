@@ -5,7 +5,6 @@ pub mod disasm;
 pub mod interrupt;
 mod logging;
 pub mod run_to;
-#[cfg(feature = "native")]
 pub mod run_to_wait;
 #[cfg(feature = "native")]
 pub mod snapshot;
