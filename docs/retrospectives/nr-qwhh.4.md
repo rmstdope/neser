@@ -2,7 +2,7 @@
 
 - **Implementer:** Wolverine
 - **Date:** 2026-12-06
-- **PR:** #TBD
+- **PR:** #3603
 
 ## The bead's note named the wrong owner for four failures
 
@@ -34,6 +34,6 @@ part. The comments at the top of `thelemmy/nemu64-test` `src/tests/cop1/mod.rs` 
 
 **Cost:** four test rounds of about ten minutes each.
 
-**Prevent by:** the n64-hardware-research skill should point at that comment block under COP1.
+**Prevent by:** the n64-hardware-research skill now points at that comment block under nemu64-test (changed in this PR).
 
 **Seen before:** not established.

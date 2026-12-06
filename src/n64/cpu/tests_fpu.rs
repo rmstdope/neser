@@ -127,7 +127,7 @@ fn fcr0_reads_the_revision_and_fcr31_round_trips_its_defined_bits() {
     let (mut cpu, mut ram) = setup(&[cfc1(1, 0), ctc1(2, 31), cfc1(3, 31)], false);
     cpu.set_gpr(2, 0xFFFF_FFFF_FF00_0003);
     for _ in 0..3 {
-        cpu.step_raw(&mut ram).unwrap_or(());
+        cpu.step_raw(&mut ram).unwrap();
     }
     assert_eq!(cpu.gpr(1), 0x0A00);
     assert_eq!(
@@ -317,7 +317,11 @@ fn bc1t_and_bc1f_branch_on_the_condition_bit() {
     cpu.set_fcr31(COND);
     cpu.step_raw(&mut ram).unwrap();
     cpu.step_raw(&mut ram).unwrap();
-    assert_eq!(cpu.pc(), BASE + 4 + 4 + 8 - 4 + 4 - 4, "taken");
+    assert_eq!(
+        cpu.pc(),
+        BASE + 4 + 2 * 4,
+        "taken: delay slot address + offset"
+    );
     let (mut cpu, mut ram) = setup(&[bc1(1, 0), 0, 0, 0], false);
     cpu.step_raw(&mut ram).unwrap();
     cpu.step_raw(&mut ram).unwrap();
@@ -536,4 +540,108 @@ fn directed_rounding_of_double_operations() {
             "sqrt(2) in mode {mode}"
         );
     }
+}
+
+fn lwc1(ft: u32, base: u32, off: u32) -> u32 {
+    (0x31 << 26) | (base << 21) | (ft << 16) | off
+}
+fn ldc1(ft: u32, base: u32, off: u32) -> u32 {
+    (0x35 << 26) | (base << 21) | (ft << 16) | off
+}
+fn swc1(ft: u32, base: u32, off: u32) -> u32 {
+    (0x39 << 26) | (base << 21) | (ft << 16) | off
+}
+
+#[test]
+fn lwc1_with_an_odd_register_in_fr0_writes_the_high_half_of_the_even_one() {
+    let (mut cpu, mut ram) = setup(&[lwc1(1, 4, 0)], false);
+    cpu.set_gpr(4, 0xFFFF_FFFF_8000_2000);
+    ram.write32(0x2000, 0xCAFE_F00D);
+    cpu.set_fpr_raw(0, 0x1111_1111_2222_2222);
+    cpu.step_raw(&mut ram).unwrap();
+    assert_eq!(cpu.fpr_raw(0), 0xCAFE_F00D_2222_2222);
+}
+
+#[test]
+fn ldc1_and_sdc1_in_fr0_use_the_even_register_of_the_pair() {
+    let (mut cpu, mut ram) = setup(&[ldc1(1, 4, 0)], false);
+    cpu.set_gpr(4, 0xFFFF_FFFF_8000_2000);
+    ram.write32(0x2000, 0x0102_0304);
+    ram.write32(0x2004, 0x0506_0708);
+    cpu.step_raw(&mut ram).unwrap();
+    assert_eq!(cpu.fpr_raw(0), 0x0102_0304_0506_0708);
+}
+
+#[test]
+fn a_misaligned_ldc1_is_an_address_error() {
+    let (mut cpu, mut ram) = setup(&[ldc1(0, 4, 4)], true);
+    cpu.set_gpr(4, 0xFFFF_FFFF_8000_2000);
+    assert_eq!(
+        cpu.step_raw(&mut ram),
+        Err(Exception::AddressError {
+            vaddr: 0xFFFF_FFFF_8000_2004,
+            store: false
+        })
+    );
+}
+
+#[test]
+fn swc1_in_kernel_mode_stores_without_the_reverse_endian_swap() {
+    let (mut cpu, mut ram) = setup(&[swc1(0, 4, 0)], true);
+    // The reverse-endian swap is nemu64-test's `RE user mode ... + COP1` groups' to prove.
+    cpu.cp0_mut().write(STATUS, (CU1 | FR) as u64);
+    cpu.set_gpr(4, 0xFFFF_FFFF_8000_2000);
+    cpu.set_fpr_raw(0, 0x1234_5678);
+    cpu.step_raw(&mut ram).unwrap();
+    assert_eq!(ram.read32(0x2000), 0x1234_5678, "kernel mode: no swap");
+}
+
+#[test]
+fn reserved_bc1_conditions_and_dcfc1_dctc1_are_unimplemented_operations() {
+    for word in [
+        (0x11 << 26) | (8 << 21) | (4 << 16),
+        cop1(3, 0, 0, 0, 0),
+        cop1(7, 0, 0, 0, 0),
+    ] {
+        let (cpu, r) = run(&[word], true, &[], 0);
+        assert_eq!(r, Err(Exception::FloatingPoint), "{word:08x}");
+        assert_eq!(cpu.fcr31() & CAUSE_E, CAUSE_E);
+    }
+}
+
+#[test]
+fn out_of_range_float_to_integer_conversions_are_unimplemented_operations() {
+    // CVT.W.D = 0x24, CVT.L.D = 0x25.
+    for (funct, value) in [
+        (0x24, 2147483648.0),
+        (0x24, -2147483649.0),
+        (0x25, 9007199254740992.0),
+    ] {
+        let (_, r) = run(&[cop1(D, 0, 1, 0, funct)], true, &[(1, f64b(value))], 0);
+        assert_eq!(r, Err(Exception::FloatingPoint), "{funct:#x} {value}");
+    }
+}
+
+#[test]
+fn long_to_single_rounds_once_not_twice() {
+    // 2^40 + 2^16 + 1 is just above the midpoint between two singles (their spacing is 2^17).
+    let v: u64 = (1 << 40) + (1 << 16) + 1;
+    let single = |mode| {
+        let (cpu, r) = run(&[cop1(L, 0, 1, 0, 0x20)], true, &[(1, v)], mode);
+        assert!(r.is_ok());
+        cpu.fpr_raw(0) as u32
+    };
+    let down = ((1u64 << 40) as f32).to_bits();
+    assert_eq!(single(1), down, "toward zero");
+    assert_eq!(single(2), down + 1, "toward +inf");
+    assert_eq!(single(0), down + 1, "nearest: above the halfway point");
+    // 55 bits (2^54 + 2^30 + 1): a double drops the last 1, leaving an exact tie that rounds to even (down); the
+    // single rounding must still go up.
+    let v: u64 = (1 << 54) + (1 << 30) + 1;
+    let (cpu, _) = run(&[cop1(L, 0, 1, 0, 0x20)], true, &[(1, v)], 0);
+    assert_eq!(
+        cpu.fpr_raw(0) as u32,
+        ((1u64 << 54) as f32).to_bits() + 1,
+        "tie broken by the lost bit"
+    );
 }

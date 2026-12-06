@@ -35,7 +35,8 @@ fn imm_u(i: u32) -> u64 {
 }
 
 /// LWR: a partial word leaves the upper half of the register alone; only a whole one (`shift` 0)
-/// sign-extends.
+/// sign-extends. This departs from ares (which always sign-extends) on the evidence of
+/// nemu64-test, which was checked on hardware: do not "fix" it back.
 fn lwr_result(old: u64, word: u32, shift: u32) -> u64 {
     if shift == 0 {
         sext32(word)
