@@ -116,6 +116,27 @@ it("findNextVisibleZoomHeight returns null when no visible zoom-in step exists",
     expect(next).toBe(null);
 });
 
+it("findNextVisibleZoomHeight refuses a zoom-in that would draw less than one step larger (nr-z1iz)", () => {
+    // 3.2x beside the docked debugger: 840 is asked for but the layout draws 5px more than now.
+    const displayByHeight = new Map([
+        [720, 720],
+        [840, 725],
+        [960, 725],
+        [1080, 725],
+        [1200, 725],
+        [1320, 725],
+        [1440, 725],
+    ]);
+    const next = findNextVisibleZoomHeight({
+        direction: "in",
+        currentHeight: 720,
+        step: 120,
+        measureDisplayHeight: (height: number) => displayByHeight.get(height)!,
+    });
+
+    expect(next).toBe(null);
+});
+
 const ASPECT = 256 / 240;
 const cssWidthFor = (height: number) => `${Math.round(height * ASPECT)}px`;
 

@@ -42,8 +42,10 @@ export function findNextVisibleZoomHeight({
         }
 
         const trialDisplayHeight = measureDisplayHeight(trialHeight);
+        // A zoom-in must draw a whole step larger (less one pixel of rounding), never nudge the
+        // picture a few pixels because the layout clamped it (nr-z1iz).
         const movedInDirection = direction === "in"
-            ? trialDisplayHeight > startDisplayHeight
+            ? trialDisplayHeight >= startDisplayHeight + step - 1
             : trialDisplayHeight < startDisplayHeight;
 
         if (movedInDirection) {
