@@ -540,6 +540,8 @@ class MapperToolAppLayoutTests(unittest.TestCase):
                     rom_files_csv_path=rom_files_db_path,
                 )
                 async with app.run_test() as pilot:
+                    # The startup scan fills the table from a worker; a highlight before that does nothing.
+                    await app.workers.wait_for_complete()
                     await pilot.pause()
                     table = app.query_one("#rom-database", DataTable)
                     app.call_after_refresh = Mock()  # type: ignore[method-assign]
