@@ -1,8 +1,10 @@
 //! Mapper 329 – EDU2000 board
 //!
 //! Specifications:
-//! - NesDev wiki: unavailable due to network restriction (Cloudflare 403).
-//! - Fallback: Mesen2 `Edu2000.h` (primary reference used).
+//! - NESdev wiki "UNIF to NES 2.0 Mapping": `*-EDU2000` is 329.0 with 32K PRG-RAM, 8K CHR-RAM.
+//!   The "NES 2.0 Mapper 329" page assigns 329 to the Keyboard Transformer and notes EDU2000 was
+//!   its original use with more than 8 KiB PRG-RAM, giving no exact size.
+//! - Register layout: Mesen2 `Edu2000.h` (NESdev gives none).
 //!
 //! # Hardware overview
 //!

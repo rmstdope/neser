@@ -2650,12 +2650,12 @@ mod tests {
             (
                 "mapper329.rs",
                 "wram: [0;",
-                "EDU2000 board has 32 KiB of work RAM in four 8 KiB pages selected by register bits 7:6; the window needs all four whatever the header says (NESdev INES_Mapper_329 was unreachable, Mesen2 Edu2000.h is the source)",
+                "NESdev wiki \"UNIF to NES 2.0 Mapping\": `*-EDU2000` is mapper 329.0 with PRG-RAM 32K, so the board carries 32 KiB whatever the header says (the \"NES 2.0 Mapper 329\" page assigns 329 to the Keyboard Transformer and notes EDU2000 was its original use with more than 8 KiB PRG-RAM, giving no exact size; the four 8 KiB pages are behind register bits 7:6)",
             ),
             (
                 "mapper307.rs",
                 "wram: [0;",
-                "Kaiser KS7037 board has 8 KiB of WRAM as two 4 KiB pages at $6000 and $B000; fixed by the board (NESdev INES_Mapper_307 was unreachable, Mesen2 Kaiser7037.h is the source)",
+                "NESdev wiki \"NES 2.0 Mapper 307\": \"CPU $6000-$6FFF: 4 KiB fixed PRG-RAM bank #0\" and \"CPU $B000-$BFFF: 4 KiB fixed PRG-RAM bank #1\", i.e. 8 KiB (also UNIF to NES 2.0 Mapping: `*-KS7037` 307.0, PRG-RAM 8K)",
             ),
         ];
         fn is_fixed_size(expr: &str) -> bool {
