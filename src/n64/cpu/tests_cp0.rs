@@ -273,7 +273,7 @@ fn translate_with_entry(
     cp0_write(&mut cpu, ENTRY_LO1, lo1);
     cp0_write(&mut cpu, PAGE_MASK, mask);
     cpu.cp0_mut().tlb_write(0);
-    cpu.cp0().translate(vaddr, false)
+    cpu.cp0().translate(vaddr, false).map(|(paddr, _)| paddr)
 }
 
 // EntryLo: PFN << 6, C << 3, D = bit 2, V = bit 1, G = bit 0.
@@ -368,11 +368,11 @@ fn kseg0_and_kseg1_map_to_the_low_512_mib_unmapped() {
     cp0_write(&mut cpu, STATUS, 0);
     assert_eq!(
         cpu.cp0().translate(0xFFFF_FFFF_8000_1234, false),
-        Ok(0x1234)
+        Ok((0x1234, true))
     );
     assert_eq!(
         cpu.cp0().translate(0xFFFF_FFFF_A000_1234, false),
-        Ok(0x1234)
+        Ok((0x1234, false))
     );
 }
 
@@ -507,7 +507,7 @@ fn xkphys_is_unmapped_and_kernel_only_in_64_bit_mode() {
     cp0_write(&mut cpu, STATUS, STATUS_KX as u64);
     assert_eq!(
         cpu.cp0().translate(0x9000_0000_0000_1234, false),
-        Ok(0x1234)
+        Ok((0x1234, false))
     );
     cp0_write(&mut cpu, STATUS, (STATUS_UX | 0x10) as u64);
     assert!(matches!(

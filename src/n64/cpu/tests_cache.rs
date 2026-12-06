@@ -1,0 +1,276 @@
+//! The caches and CACHE, against the VR4300 manual's CACHE chapter and nemu64-test's behaviour.
+
+use super::{Exception, Vr4300};
+use crate::n64::bus::Bus;
+
+struct Ram(Vec<u8>);
+
+impl Bus for Ram {
+    fn read32(&mut self, addr: u32) -> u32 {
+        let a = addr as usize;
+        u32::from_be_bytes(self.0[a..a + 4].try_into().unwrap())
+    }
+    fn write32(&mut self, addr: u32, value: u32) {
+        let a = addr as usize;
+        self.0[a..a + 4].copy_from_slice(&value.to_be_bytes());
+    }
+}
+
+const KSEG0: u64 = 0xFFFF_FFFF_8000_0000;
+const KSEG1: u64 = 0xFFFF_FFFF_A000_0000;
+const PROGRAM: u32 = 0x1000;
+const SCRATCH: u32 = 0x800;
+const DATA: u32 = 0x2000;
+
+fn i(op: u32, rs: u32, rt: u32, imm: u32) -> u32 {
+    (op << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+}
+
+const LW: u32 = 0x23;
+const SW: u32 = 0x2B;
+const CACHE: u32 = 0x2F;
+
+/// A CPU with r1 = DATA in kseg0 and r2 = DATA in kseg1; `step` runs one instruction at a time.
+struct Rig {
+    cpu: Vr4300,
+    ram: Ram,
+    next: u32,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let mut cpu = Vr4300::new();
+        cpu.set_gpr(1, KSEG0 + DATA as u64);
+        cpu.set_gpr(2, KSEG1 + DATA as u64);
+        Rig {
+            cpu,
+            ram: Ram(vec![0; 0x10000]),
+            next: SCRATCH,
+        }
+    }
+
+    /// Runs `word` uncached (from kseg1), so the program itself never touches the I-cache.
+    fn exec(&mut self, word: u32) -> Result<(), Exception> {
+        self.ram.write32(self.next, word);
+        self.cpu.reset_to(KSEG1 + self.next as u64);
+        self.cpu.step_raw(&mut self.ram)
+    }
+
+    fn cache(&mut self, op: u32) {
+        self.exec(i(CACHE, 1, op, 0)).unwrap();
+    }
+
+    fn lw(&mut self) -> u32 {
+        self.exec(i(LW, 1, 3, 0)).unwrap();
+        self.cpu.gpr(3) as u32
+    }
+
+    fn sw_cached(&mut self, v: u64) {
+        self.cpu.set_gpr(4, v);
+        self.exec(i(SW, 1, 4, 0)).unwrap();
+    }
+
+    fn tag_lo(&self) -> u32 {
+        self.cpu.cp0().tag_lo()
+    }
+}
+
+const I_INDEX_INVALIDATE: u32 = 0;
+const D_INDEX_WRITEBACK_INVALIDATE: u32 = 1;
+const I_INDEX_LOAD_TAG: u32 = 4;
+const D_INDEX_LOAD_TAG: u32 = 5;
+const I_INDEX_STORE_TAG: u32 = 8;
+const D_INDEX_STORE_TAG: u32 = 9;
+const D_CREATE_DIRTY_EXCLUSIVE: u32 = 13;
+const I_HIT_INVALIDATE: u32 = 16;
+const D_HIT_INVALIDATE: u32 = 17;
+const I_FILL: u32 = 20;
+const D_HIT_WRITEBACK_INVALIDATE: u32 = 21;
+const I_HIT_WRITEBACK: u32 = 24;
+const D_HIT_WRITEBACK: u32 = 25;
+
+#[test]
+fn kseg0_is_cached_and_kseg1_is_uncached() {
+    let cpu = Vr4300::new();
+    assert_eq!(cpu.translate(KSEG0 + 0x40, false), Ok((0x40, true)));
+    assert_eq!(cpu.translate(KSEG1 + 0x40, false), Ok((0x40, false)));
+}
+
+#[test]
+fn cached_lw_is_stale_after_an_uncached_store_until_hit_invalidate() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 0x0102_0304);
+    assert_eq!(t.lw(), 0x0102_0304);
+    t.ram.write32(DATA, 0xAABB_CCDD);
+    assert_eq!(t.lw(), 0x0102_0304);
+    t.cache(D_HIT_INVALIDATE);
+    assert_eq!(t.lw(), 0xAABB_CCDD);
+}
+
+#[test]
+fn a_cached_store_reaches_ram_only_on_hit_writeback() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 0xAAAA_AAAA);
+    t.lw();
+    t.sw_cached(0xBBBB_BBBB);
+    assert_eq!(t.ram.read32(DATA), 0xAAAA_AAAA);
+    t.cache(D_HIT_WRITEBACK);
+    assert_eq!(t.ram.read32(DATA), 0xBBBB_BBBB);
+    // The line stays valid: the store is still what a cached load sees.
+    t.ram.write32(DATA, 0);
+    assert_eq!(t.lw(), 0xBBBB_BBBB);
+}
+
+#[test]
+fn a_store_miss_allocates_the_line() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA + 4, 0x1234_5678);
+    t.sw_cached(0x9999_9999);
+    // The rest of the line was loaded, and RAM has not seen the store.
+    assert_eq!(t.ram.read32(DATA), 0);
+    t.cpu.set_gpr(1, KSEG0 + DATA as u64 + 4);
+    assert_eq!(t.lw(), 0x1234_5678);
+}
+
+#[test]
+fn hit_writeback_invalidate_writes_back_and_drops_the_line() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 1);
+    t.lw();
+    t.sw_cached(2);
+    t.cache(D_HIT_WRITEBACK_INVALIDATE);
+    assert_eq!(t.ram.read32(DATA), 2);
+    t.cache(D_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo(), DATA >> 12 << 8);
+}
+
+#[test]
+fn hit_invalidate_discards_a_dirty_line() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 1);
+    t.lw();
+    t.sw_cached(2);
+    t.cache(D_HIT_INVALIDATE);
+    assert_eq!(t.ram.read32(DATA), 1);
+}
+
+#[test]
+fn index_writeback_invalidate_writes_dirty_lines_to_the_tag_address() {
+    let mut t = Rig::new();
+    t.lw();
+    t.sw_cached(7);
+    t.cache(D_INDEX_WRITEBACK_INVALIDATE);
+    assert_eq!(t.ram.read32(DATA), 7);
+    t.cache(D_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo() >> 6 & 3, 0);
+}
+
+#[test]
+fn a_conflicting_line_writes_the_dirty_victim_back() {
+    let mut t = Rig::new();
+    t.lw();
+    t.sw_cached(7);
+    // 8 KiB further: the same index, another tag.
+    t.cpu.set_gpr(1, KSEG0 + DATA as u64 + 0x2000);
+    t.lw();
+    assert_eq!(t.ram.read32(DATA), 7);
+}
+
+#[test]
+fn create_dirty_exclusive_makes_a_dirty_line_without_loading() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 0x5555_5555);
+    t.cache(D_CREATE_DIRTY_EXCLUSIVE);
+    t.cache(D_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo() >> 6 & 3, 3);
+    t.sw_cached(0xC0FFEE);
+    t.cache(D_HIT_WRITEBACK);
+    assert_eq!(t.ram.read32(DATA), 0xC0FFEE);
+}
+
+#[test]
+fn dcache_store_tag_then_load_tag_round_trips_and_is_never_dirty() {
+    let mut t = Rig::new();
+    let tag = (DATA >> 12 << 8) | (3 << 6);
+    t.cpu.cp0_mut().set_tag_lo(tag);
+    t.cache(D_INDEX_STORE_TAG);
+    t.cpu.cp0_mut().set_tag_lo(0);
+    t.cache(D_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo(), tag);
+    t.ram.write32(DATA, 9);
+    t.cache(D_INDEX_WRITEBACK_INVALIDATE);
+    assert_eq!(t.ram.read32(DATA), 9);
+    // Invalidating keeps the tag.
+    t.cache(D_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo(), DATA >> 12 << 8);
+}
+
+/// Runs the instruction at `PROGRAM` through the I-cache (from kseg0).
+fn fetch_at(t: &mut Rig) -> u32 {
+    t.cpu.reset_to(KSEG0 + PROGRAM as u64);
+    t.cpu.step_raw(&mut t.ram).unwrap();
+    t.cpu.gpr(5) as u32
+}
+
+const ORI_R5: u32 = 0x3400_0000 | (5 << 16);
+
+#[test]
+fn fetch_stays_stale_after_an_uncached_patch_until_hit_invalidate() {
+    let mut t = Rig::new();
+    t.ram.write32(PROGRAM, ORI_R5 | 0x1111);
+    assert_eq!(fetch_at(&mut t), 0x1111);
+    t.ram.write32(PROGRAM, ORI_R5 | 0x2222);
+    assert_eq!(fetch_at(&mut t), 0x1111);
+    t.cpu.set_gpr(1, KSEG0 + PROGRAM as u64);
+    t.cache(I_HIT_INVALIDATE);
+    assert_eq!(fetch_at(&mut t), 0x2222);
+}
+
+#[test]
+fn icache_fill_loads_the_line_and_index_invalidate_drops_it() {
+    let mut t = Rig::new();
+    t.cpu.set_gpr(1, KSEG0 + PROGRAM as u64);
+    t.ram.write32(PROGRAM, ORI_R5 | 0x3333);
+    t.cache(I_FILL);
+    t.ram.write32(PROGRAM, ORI_R5 | 0x4444);
+    assert_eq!(fetch_at(&mut t), 0x3333);
+    t.cache(I_INDEX_INVALIDATE);
+    assert_eq!(fetch_at(&mut t), 0x4444);
+}
+
+#[test]
+fn icache_hit_writeback_pushes_the_line_to_ram() {
+    let mut t = Rig::new();
+    t.cpu.set_gpr(1, KSEG0 + PROGRAM as u64);
+    t.ram.write32(PROGRAM, ORI_R5 | 0x4444);
+    fetch_at(&mut t);
+    t.ram.write32(PROGRAM, ORI_R5 | 0x5555);
+    t.cache(I_HIT_WRITEBACK);
+    assert_eq!(t.ram.read32(PROGRAM), ORI_R5 | 0x4444);
+    assert_eq!(fetch_at(&mut t), 0x4444);
+}
+
+#[test]
+fn icache_tags_load_store_and_invalidate_keeps_the_tag() {
+    let mut t = Rig::new();
+    t.cpu.set_gpr(1, KSEG0 + PROGRAM as u64);
+    let tag = (PROGRAM >> 12 << 8) | (2 << 6);
+    t.cpu.cp0_mut().set_tag_lo(tag);
+    t.cache(I_INDEX_STORE_TAG);
+    t.cpu.cp0_mut().set_tag_lo(0);
+    t.cache(I_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo(), tag);
+    t.cache(I_INDEX_INVALIDATE);
+    t.cache(I_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo(), PROGRAM >> 12 << 8);
+}
+
+#[test]
+fn uncached_accesses_bypass_the_caches() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 1);
+    t.exec(i(LW, 2, 3, 0)).unwrap();
+    t.ram.write32(DATA, 2);
+    t.exec(i(LW, 2, 3, 0)).unwrap();
+    assert_eq!(t.cpu.gpr(3), 2);
+}

@@ -1,0 +1,293 @@
+//! The VR4300's caches and the CACHE instruction (nr-qwhh.13).
+//!
+//! The instruction cache is 16 KiB of 32-byte lines and the data cache 8 KiB of 16-byte lines,
+//! both direct mapped and indexed by virtual address (instruction bits 13:5, data bits 12:4); a
+//! line's tag is the physical address >> 12. The data cache is write-back and write-allocate.
+//! Nothing keeps RAM and the caches coherent but the program: a store through an uncached address
+//! is not seen by a cached load of the line until CACHE invalidates it, and a cached store reaches
+//! RAM only when its line is written back. Timing and parity are not modelled.
+
+use super::{Exception, Vr4300};
+use crate::n64::bus::Bus;
+
+const LINES: usize = 512;
+
+#[derive(Debug, Clone, Default)]
+struct ILine {
+    valid: bool,
+    tag: u32,
+    data: [u32; 8],
+}
+
+#[derive(Debug, Clone, Default)]
+struct DLine {
+    valid: bool,
+    dirty: bool,
+    tag: u32,
+    data: [u32; 4],
+}
+
+/// The line index of an access: the page-offset bits come from the physical address (equal to the
+/// virtual ones), the bits above from the virtual address, which is what makes two mappings of
+/// one page alias.
+fn index(vaddr: u64, paddr: u32, shift: u32, mask: u32) -> usize {
+    ((((paddr & 0xFFF) | (vaddr as u32 & 0x3000)) >> shift) & mask) as usize
+}
+
+fn dindex(vaddr: u64, paddr: u32) -> usize {
+    index(vaddr, paddr, 4, 0x1FF)
+}
+
+fn iindex(vaddr: u64, paddr: u32) -> usize {
+    index(vaddr, paddr, 5, 0x1FF)
+}
+
+/// The physical address of the line at `index` holding `tag`.
+fn line_address(tag: u32, index: usize, shift: u32) -> u32 {
+    (tag << 12) | (((index as u32) << shift) & 0xFFF)
+}
+
+#[derive(Debug, Clone)]
+pub struct ICache {
+    lines: Vec<ILine>,
+}
+
+impl ICache {
+    pub fn new() -> Self {
+        Self {
+            lines: vec![ILine::default(); LINES],
+        }
+    }
+
+    fn fill(&mut self, bus: &mut impl Bus, index: usize, paddr: u32) {
+        let base = paddr & !0x1F;
+        let line = &mut self.lines[index];
+        for (n, word) in line.data.iter_mut().enumerate() {
+            *word = bus.read32(base + 4 * n as u32);
+        }
+        line.tag = paddr >> 12;
+        line.valid = true;
+    }
+
+    /// The instruction word at `paddr`, filling the line on a miss.
+    pub fn fetch(&mut self, bus: &mut impl Bus, vaddr: u64, paddr: u32) -> u32 {
+        let index = iindex(vaddr, paddr);
+        let line = &self.lines[index];
+        if !(line.valid && line.tag == paddr >> 12) {
+            self.fill(bus, index, paddr);
+        }
+        self.lines[index].data[((paddr >> 2) & 7) as usize]
+    }
+}
+
+impl Default for ICache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DCache {
+    lines: Vec<DLine>,
+}
+
+impl DCache {
+    pub fn new() -> Self {
+        Self {
+            lines: vec![DLine::default(); LINES],
+        }
+    }
+
+    fn hits(&self, index: usize, paddr: u32) -> bool {
+        let line = &self.lines[index];
+        line.valid && line.tag == paddr >> 12
+    }
+
+    /// Writes the line back if it is valid and dirty.
+    fn write_back(&mut self, bus: &mut impl Bus, index: usize) {
+        let line = &mut self.lines[index];
+        if line.valid && line.dirty {
+            let base = line_address(line.tag, index, 4);
+            for (n, word) in line.data.iter().enumerate() {
+                bus.write32(base + 4 * n as u32, *word);
+            }
+            line.dirty = false;
+        }
+    }
+
+    /// Makes the line for `paddr` the one at `index`: writes the victim back, then loads it (or,
+    /// for create dirty exclusive, leaves the data as it was).
+    fn allocate(&mut self, bus: &mut impl Bus, index: usize, paddr: u32, load: bool) {
+        self.write_back(bus, index);
+        let base = paddr & !0xF;
+        let line = &mut self.lines[index];
+        if load {
+            for (n, word) in line.data.iter_mut().enumerate() {
+                *word = bus.read32(base + 4 * n as u32);
+            }
+        }
+        line.tag = paddr >> 12;
+        line.valid = true;
+        line.dirty = false;
+    }
+}
+
+impl Default for DCache {
+    /// No lines at all: what `Vr4300` swaps in while a cached access borrows the real cache.
+    fn default() -> Self {
+        Self { lines: Vec::new() }
+    }
+}
+
+/// The bus as a cached load or store sees it: through the data cache.
+pub struct CachedData<'a, B: Bus> {
+    cache: &'a mut DCache,
+    bus: &'a mut B,
+    vaddr: u64,
+}
+
+impl<'a, B: Bus> CachedData<'a, B> {
+    pub fn new(cache: &'a mut DCache, bus: &'a mut B, vaddr: u64) -> Self {
+        Self { cache, bus, vaddr }
+    }
+
+    fn line(&mut self, addr: u32) -> usize {
+        let index = dindex(self.vaddr, addr);
+        if !self.cache.hits(index, addr) {
+            self.cache.allocate(self.bus, index, addr, true);
+        }
+        index
+    }
+}
+
+impl<B: Bus> Bus for CachedData<'_, B> {
+    fn read32(&mut self, addr: u32) -> u32 {
+        let index = self.line(addr);
+        self.cache.lines[index].data[((addr >> 2) & 3) as usize]
+    }
+
+    fn write32(&mut self, addr: u32, value: u32) {
+        let index = self.line(addr);
+        let line = &mut self.cache.lines[index];
+        line.data[((addr >> 2) & 3) as usize] = value;
+        line.dirty = true;
+    }
+}
+
+// CACHE operations: the instruction's rt field is `operation << 2 | cache`, cache 0 the
+// instruction cache and 1 the data cache.
+const I_INDEX_INVALIDATE: u32 = 0;
+const D_INDEX_WRITEBACK_INVALIDATE: u32 = 1;
+const I_INDEX_LOAD_TAG: u32 = 4;
+const D_INDEX_LOAD_TAG: u32 = 5;
+const I_INDEX_STORE_TAG: u32 = 8;
+const D_INDEX_STORE_TAG: u32 = 9;
+const D_CREATE_DIRTY_EXCLUSIVE: u32 = 13;
+const I_HIT_INVALIDATE: u32 = 16;
+const D_HIT_INVALIDATE: u32 = 17;
+const I_FILL: u32 = 20;
+const D_HIT_WRITEBACK_INVALIDATE: u32 = 21;
+const I_HIT_WRITEBACK: u32 = 24;
+const D_HIT_WRITEBACK: u32 = 25;
+
+/// TagLo: the physical address >> 12 at bits 27:8, the line's state at 7:6.
+fn tag_lo(tag: u32, state: u32) -> u32 {
+    ((tag & 0xF_FFFF) << 8) | (state << 6)
+}
+
+impl Vr4300 {
+    /// CACHE `op` on `vaddr`. Index operations use only the address's index bits; the others
+    /// translate it first, so they can raise TLB exceptions.
+    pub(super) fn cache_op(
+        &mut self,
+        op: u32,
+        vaddr: u64,
+        bus: &mut impl Bus,
+    ) -> Result<(), Exception> {
+        if vaddr & 3 != 0 {
+            return Err(Exception::AddressError {
+                vaddr,
+                store: false,
+            });
+        }
+        let index_only = matches!(
+            op,
+            I_INDEX_INVALIDATE
+                | D_INDEX_WRITEBACK_INVALIDATE
+                | I_INDEX_LOAD_TAG
+                | D_INDEX_LOAD_TAG
+                | I_INDEX_STORE_TAG
+                | D_INDEX_STORE_TAG
+        );
+        // For an index operation the physical address only supplies the index bits.
+        let paddr = if index_only {
+            vaddr as u32 & 0x1FFF_FFFF
+        } else {
+            self.translate(vaddr, false)?.0
+        };
+        let (di, ii) = (dindex(vaddr, paddr), iindex(vaddr, paddr));
+        match op {
+            I_INDEX_INVALIDATE => self.icache.lines[ii].valid = false,
+            I_INDEX_LOAD_TAG => {
+                let line = &self.icache.lines[ii];
+                let state = if line.valid { 2 } else { 0 };
+                self.cp0.set_tag_lo(tag_lo(line.tag, state));
+            }
+            I_INDEX_STORE_TAG => {
+                let t = self.cp0.tag_lo();
+                let line = &mut self.icache.lines[ii];
+                line.tag = (t >> 8) & 0xF_FFFF;
+                line.valid = (t >> 6) & 2 != 0;
+            }
+            I_HIT_INVALIDATE | I_HIT_WRITEBACK => {
+                let line = &mut self.icache.lines[ii];
+                if line.valid && line.tag == paddr >> 12 {
+                    if op == I_HIT_INVALIDATE {
+                        line.valid = false;
+                    } else {
+                        let base = line_address(line.tag, ii, 5);
+                        for (n, word) in line.data.iter().enumerate() {
+                            bus.write32(base + 4 * n as u32, *word);
+                        }
+                    }
+                }
+            }
+            I_FILL => self.icache.fill(bus, ii, paddr),
+            D_INDEX_WRITEBACK_INVALIDATE => {
+                self.dcache.write_back(bus, di);
+                self.dcache.lines[di].valid = false;
+            }
+            D_INDEX_LOAD_TAG => {
+                let line = &self.dcache.lines[di];
+                let state = if line.valid { 3 } else { 0 };
+                self.cp0.set_tag_lo(tag_lo(line.tag, state));
+            }
+            D_INDEX_STORE_TAG => {
+                let t = self.cp0.tag_lo();
+                let line = &mut self.dcache.lines[di];
+                line.tag = (t >> 8) & 0xF_FFFF;
+                line.valid = (t >> 6) & 3 == 3;
+                line.dirty = false;
+            }
+            D_CREATE_DIRTY_EXCLUSIVE => {
+                if !self.dcache.hits(di, paddr) {
+                    self.dcache.allocate(bus, di, paddr, false);
+                }
+                self.dcache.lines[di].dirty = true;
+            }
+            D_HIT_INVALIDATE => {
+                if self.dcache.hits(di, paddr) {
+                    self.dcache.lines[di].valid = false;
+                }
+            }
+            D_HIT_WRITEBACK_INVALIDATE | D_HIT_WRITEBACK if self.dcache.hits(di, paddr) => {
+                self.dcache.write_back(bus, di);
+                if op == D_HIT_WRITEBACK_INVALIDATE {
+                    self.dcache.lines[di].valid = false;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
