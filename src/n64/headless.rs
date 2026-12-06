@@ -64,6 +64,11 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
             break;
         }
     }
+    // The loop only looks every 1024 steps; look once more so text printed in the last
+    // steps is not reported as missing.
+    if let Some(text) = &options.until {
+        stopped_on_text |= n64.bus.isviewer_output().contains(text.as_str());
+    }
     Ok(RunReport {
         title,
         entry,
@@ -112,7 +117,11 @@ mod tests {
 
     #[test]
     fn run_image_reports_the_entry_reached_and_the_text_printed_through_isviewer() {
-        let report = run_image(&printing_rom(), &RunOptions::default()).unwrap();
+        let options = RunOptions {
+            max_steps: 10_000,
+            until: None,
+        };
+        let report = run_image(&printing_rom(), &options).unwrap();
         assert_eq!(report.title, "PRINTS");
         assert_eq!(report.entry, 0xFFFF_FFFF_8000_0400);
         assert_eq!(report.output, "ok\n");
@@ -144,18 +153,20 @@ mod tests {
 
     #[test]
     fn a_run_that_never_sees_its_text_says_it_hit_the_budget() {
-        let waiting = |until: Option<&str>, text: &str| {
+        let waiting = |until: Option<&str>, max_steps: u64| {
             let options = RunOptions {
-                max_steps: 5000,
-                until: until.map(|_| text.to_string()),
+                max_steps,
+                until: until.map(str::to_string),
             };
             run_image(&printing_rom(), &options)
                 .unwrap()
                 .hit_step_budget
         };
-        assert!(waiting(Some("never"), "never"));
-        assert!(!waiting(Some("ok"), "ok"));
-        assert!(!waiting(None, ""));
+        assert!(waiting(Some("never"), 5000));
+        assert!(!waiting(Some("ok"), 5000));
+        assert!(!waiting(None, 5000));
+        // Printed before the budget ended, though no 1024-step check followed it.
+        assert!(!waiting(Some("ok"), 1000));
     }
 
     #[test]
