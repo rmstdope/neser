@@ -121,6 +121,8 @@ import {
 } from "./display/canvas_size";
 import {
     zoomLevelLabel, probeNextZoomHeight, probeZoomAvailability, MIN_CANVAS_HEIGHT } from "./display/zoom_controls";
+import type { ZoomProbeCanvas } from "./display/zoom_controls";
+import { withZoomProbe } from "./display/zoom_probe";
 import { createToastContainer, createToastOverlay, drainNesToasts } from "./ui/toast_overlay";
 import {
     browserStorage,
@@ -2697,12 +2699,8 @@ function showDebuggerPanel() {
     const opening = debuggerPanel.classList.contains("hidden");
     debuggerPanel.classList.remove("hidden");
     updateDebuggerPanel(opening);
-    // Fits the picture to the docked debugger, and lets + and - say what that leaves room for. Its
-    // probes briefly resize the picture, and the debugger beside it, which can pull the hexdump rows
-    // back towards the left: they are put back where the redraw left them (nr-93jv).
-    const hexdumpScrollLeft = hexdumpScrollLeftToKeep(debuggerPanel, false);
+    // Fits the picture to the docked debugger, and lets + and - say what that leaves room for.
     updateZoomButtonState();
-    restoreHexdumpScrollLeft(debuggerPanel, hexdumpScrollLeft);
     // Docked under a picture already at 1x on a short window, it can open below the fold: scroll just
     // far enough for its top to show, so F5 visibly does something.
     if (opening) window.scrollBy(0, scrollToShowDockedDebugger(debuggerPanel.getBoundingClientRect().top, window.innerHeight));
@@ -4944,6 +4942,12 @@ function resizeCanvasForCurrentDisplayMode() {
     }
 }
 
+/** Runs a zoom measurement on a hidden replica of the picture's layout (nr-mafw), leaving the page as it is. */
+function measureZoom<T>(run: (probe: ZoomProbeCanvas) => T): T {
+    const root = document.getElementById("game-view") as HTMLElement;
+    return withZoomProbe(canvas, root, debuggerPanel, run);
+}
+
 /** The windowed CSS width a zoom height would get; probes set only this, never the backing store. */
 function windowedCssWidthFor(height: number) {
     return computeWindowedCanvasSize(height, NES_ASPECT_RATIO, window.devicePixelRatio || 1).cssWidth;
@@ -4977,15 +4981,16 @@ function updateZoomButtonState() {
         return;
     }
 
-    // The windowed size at the current height, which the probes measure from and leave in place.
+    // The windowed size at the current height, which also fits the picture to a docked debugger.
     // It costs no reallocation when the canvas already has it, the usual case.
     updateCanvasSize(currentHeight);
-    const { canZoomIn, canZoomOut } = probeZoomAvailability({
-        canvas,
+    // The steps are measured on a hidden replica of the page's layout, never on the live picture.
+    const { canZoomIn, canZoomOut } = measureZoom((probe) => probeZoomAvailability({
+        canvas: probe,
         currentHeight,
         step: SCALE_STEP,
         cssWidthFor: windowedCssWidthFor,
-    });
+    }));
 
     screenMinusBtn.disabled = !canZoomOut;
     screenPlusBtn.disabled = !canZoomIn;
@@ -4998,13 +5003,13 @@ function applyZoom(direction: "in" | "out") {
         return;
     }
 
-    const nextHeight = probeNextZoomHeight({
-        canvas,
+    const nextHeight = measureZoom((probe) => probeNextZoomHeight({
+        canvas: probe,
         direction,
         currentHeight,
         step: SCALE_STEP,
         cssWidthFor: windowedCssWidthFor,
-    });
+    }));
     if (nextHeight === null) {
         updateZoomButtonState();
         return;
