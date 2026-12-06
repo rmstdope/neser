@@ -60,14 +60,27 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("mv artifacts/neser-x86_64-unknown-linux-gnu/neser", workflow)
         self.assertNotIn("artifacts/neser-linux-x86_64", workflow)
 
-    def test_release_workflow_uses_supported_intel_macos_runner(self) -> None:
-        """The x86_64 macOS archive must use a current Intel runner label."""
+    def test_release_workflow_names_no_pinned_macos_runner(self) -> None:
+        """No job may name a macOS image GitHub retires on a schedule (nr-gtow).
 
-        workflow_path = Path(__file__).parents[1] / ".github/workflows/release.yml"
-        workflow = workflow_path.read_text(encoding="utf-8")
+        Only `macos-latest` follows GitHub's supported image; every numbered label
+        (macos-13, -14, -15, -15-intel, ...) retires under a release, and release.yml runs only
+        on a tag push, so it is found at release time. The Intel archive is therefore
+        cross-built on the Apple-silicon `macos-latest` runner.
+        """
 
+        workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        for line in workflow.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            for label in re.findall(r"\bmacos-[A-Za-z0-9-]+", line):
+                self.assertEqual(
+                    label,
+                    "macos-latest",
+                    f"release.yml pins a macOS runner that retires: {line.strip()}",
+                )
         self.assertIn(
-            "- os: macos-15-intel\n            target: x86_64-apple-darwin",
+            "- os: macos-latest\n            target: x86_64-apple-darwin",
             workflow,
         )
 
