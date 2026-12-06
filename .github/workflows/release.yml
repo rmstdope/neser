@@ -76,10 +76,11 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libdbus-1-dev
 
-      # The Intel archive's smoke test runs the x86_64 binary on an Apple-silicon runner.
+      # The Intel archive's smoke test runs the x86_64 binary on an Apple-silicon runner. If
+      # Rosetta retires and this breaks, skip that target's smoke test; never pin an image again.
       - name: Install Rosetta (Intel macOS archive)
         if: matrix.target == 'x86_64-apple-darwin'
-        run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true
+        run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license
 
       - name: Build
         run: cargo build --release --features native --target ${{ matrix.target }}
