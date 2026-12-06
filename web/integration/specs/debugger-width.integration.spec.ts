@@ -242,12 +242,18 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
     /** Everything else in the right column, which never moves sideways. */
     const STILL = [".debugger-regs-block", ".debugger-hexdump-controls", ".debugger-hexdump-title", ".debugger-oam-title", ".debugger-watch-title"];
 
+    // A redraw replaces the rows, so these read them through the panel, which stays: a locator that
+    // resolves the rows and then evaluates on them can land on rows a redraw has already removed,
+    // and those read 0 sideways (nr-21wx).
     async function rows(panel: Locator) {
-        return panel.locator(ROWS).evaluate((el) => ({
-            left: el.scrollLeft,
-            max: el.scrollWidth - el.clientWidth,
-            overflowX: getComputedStyle(el).overflowX,
-        }));
+        return panel.evaluate((root, selector) => {
+            const el = root.querySelector(selector)!;
+            return {
+                left: el.scrollLeft,
+                max: el.scrollWidth - el.clientWidth,
+                overflowX: getComputedStyle(el).overflowX,
+            };
+        }, ROWS);
     }
 
     async function scrollRowsRight(panel: Locator) {
@@ -268,7 +274,8 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
      * the column scrolled up or down to the last row; the rows' sideways place stays as it was.
      */
     async function hiddenRows(panel: Locator) {
-        return panel.locator(ROWS).evaluate((el) => {
+        return panel.evaluate((root, selector) => {
+            const el = root.querySelector(selector)!;
             const place = el.scrollLeft;
             const hidden = [...el.children].filter((row) => {
                 row.scrollIntoView({ block: "nearest" });
@@ -281,7 +288,7 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
                 return !inside || drawn === null || !row.contains(drawn);
             });
             return hidden.length;
-        });
+        }, ROWS);
     }
 
     test("Given a 1280x800 window and an NES game, when the debugger opens, then all 16 rows show, with Sprites (OAM) under them", async ({ page }) => {
