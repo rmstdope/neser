@@ -147,37 +147,8 @@ import {
     computeScrollViewportRects,
 } from "./debugger/ppu_viewer_layout";
 import { clampScrollTop, sanitizeScrollTop } from "./debugger/ppu_viewer_scroll";
-import {
-    GB_MEMORY_ROWS,
-    type GbBreakpointKind,
-    type GbDebuggerSnapshot,
-    buildGbDebuggerPanelHtml,
-    gbRegionStart,
-    newGbPanelUi,
-    stepGbMemoryBase,
-} from "./debugger/gb_debugger_panel";
-import {
-    readGbDebuggerFolds,
-    readGbDebuggerGame,
-    readGbPpuViewerUi,
-    writeGbDebuggerFolds,
-    writeGbDebuggerGame,
-    writeGbPpuViewerUi,
-} from "./debugger/gb_debugger_storage";
-import {
-    GB_MAP_SIZE,
-    GB_TILE_BANK_HEIGHT,
-    GB_TILE_BANK_WIDTH,
-    type GbPpuInfo,
-    type GbPpuTab,
-    type GbSwatch,
-    buildGbPpuViewerHtml,
-    gbPaletteReadout,
-    gbTileAt,
-    gbTileReadout,
-    resolveGbViewerPalette,
-    stepGbViewerPalette,
-} from "./debugger/gb_ppu_viewer";
+import { GbDebuggerView } from "./debugger/gb_debugger_view";
+import { readGbPpuViewerUi } from "./debugger/gb_debugger_storage";
 import { computeMouseCursorStyle } from "./display/cursor_visibility";
 import {
     shouldForwardArkanoidMouseInput,
@@ -967,8 +938,8 @@ let emulator: ActiveEmulator | null = null;
 /** Convenience alias for NES-specific code paths. Non-null only when emulator.kind === "nes". */
 let nes: WasmNes | null = null;
 /**
- * A GBA or SNES game's CPU debugger panel and the core it drives; made when the game starts, gone
- * with its core. The NES and Game Boy panels are drawn by this page itself (`debuggerCore`).
+ * A Game Boy, GBA or SNES game's CPU debugger panel and the core it drives; made when the game
+ * starts, gone with its core. The NES panel is drawn by this page itself (`debuggerCore`).
  */
 let cpuDebugger: { view: CpuPanelView; core: CpuPanelCore } | null = null;
 
@@ -2093,7 +2064,6 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
 
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
         emulator!.inst.load_rom(romBytes, romName);
-        restoreGbDebugger(romName);
         attachCpuDebugger(romName);
         gbaPipeline.restartHistory();
         filterUntouched = false;
@@ -2531,7 +2501,7 @@ function syncPpuViewerScrollState() {
 /**
  * Redraws the docked panel; `opening` when it was hidden until now, so the hexdump rows start at the
  * left. The NES and Game Boy panels are drawn afresh, so focus on the Continue/Pause button or the ×
- * is given back after (the GBA and SNES view keeps its own focus).
+ * is given back after (the GBA and SNES views keep their own focus).
  */
 function updateDebuggerPanel(opening = false) {
     const focused = document.activeElement?.id;
@@ -2541,11 +2511,6 @@ function updateDebuggerPanel(opening = false) {
 }
 
 function drawDebuggerPanel(opening: boolean) {
-    const gb = gbCore();
-    if (gb) {
-        updateGbDebuggerPanel(gb);
-        return;
-    }
     if (cpuDebugger) {
         cpuDebugger.view.render();
         return;
@@ -2734,24 +2699,14 @@ function hideDebuggerPanel() {
     }
     // The bug button or leaving the game: nothing is waited for any more.
     runToWait?.end();
-    // A hidden panel shows no stop, so a breakpoint the game reaches again within the very next
-    // frame (before a frame ever sees it running) still brings the panel back.
-    gbDebuggerDrawnStopped = false;
-    // Closing the debugger closes the Game Boy PPU viewer with it.
-    gbPpuViewerOpen = false;
     updateZoomButtonState();
     updateDebuggerButton();
     syncPauseDisplay();
 }
 
-/** The running game's core when its console has a debugger (NES and Game Boy; the GBA's and SNES's are `cpuDebugger`). */
-function debuggerCore(): WasmNes | WasmGb | null {
-    return nes ?? gbCore();
-}
-
-/** The running core when it is a Game Boy's. */
-function gbCore(): WasmGb | null {
-    return emulator?.kind === "gb" ? emulator.inst : null;
+/** The running game's core when the page draws its panel itself (NES; the others' are `cpuDebugger`). */
+function debuggerCore(): WasmNes | null {
+    return nes;
 }
 
 /** Whether the docked panel is showing. A Game Boy, GBA or SNES game's panel stays up through a step over or run-to. */
@@ -2760,7 +2715,7 @@ function debuggerPanelShown(): boolean {
 }
 
 /** The running game's core, of whichever console, as far as pausing and continuing it goes. */
-function debuggedCore(): CpuPanelCore | WasmNes | WasmGb | null {
+function debuggedCore(): CpuPanelCore | WasmNes | null {
     return cpuDebugger?.core ?? debuggerCore();
 }
 
@@ -2783,7 +2738,7 @@ function debuggerShowsRunning(): boolean {
  * has its keys.
  */
 function debuggerHoldsGame(): boolean {
-    return debuggerHeld() || ((!!gbCore() || !!cpuDebugger) && debuggerPanelShown() && !!runToWait?.waiting);
+    return debuggerHeld() || (!!cpuDebugger && debuggerPanelShown() && !!runToWait?.waiting);
 }
 
 /**
@@ -2793,16 +2748,30 @@ function debuggerHoldsGame(): boolean {
 const gbaPpuViewerUi = newGbaPpuViewerUi();
 /** The SNES PPU viewer's choices, kept the same way. */
 const snesPpuViewerUi = newSnesPpuViewerUi();
+/** The Game Boy PPU viewer's tab, map, sprite and palette, remembered in this browser. */
+const gbPpuViewerUi = readGbPpuViewerUi(browserStorage());
 
 /**
- * A GBA or SNES game just loaded gets its debugger panel, with the breakpoints and watches kept for
+ * A Game Boy, GBA or SNES game just loaded gets its debugger panel, with the breakpoints and watches kept for
  * it; a game shared by playing together gets none of them, so nothing stops it on one side only.
  */
 function attachCpuDebugger(romName: string) {
     cpuDebugger = null;
     if (!emulator || !debuggerPanel) return;
     const storage = browserStorage();
-    if (emulator.kind === "gba") {
+    if (emulator.kind === "gb") {
+        const gb = emulator.inst;
+        const hooks = {
+            continueRun: debuggerContinueOrPause,
+            stepOver: debuggerStepOver,
+            stepInto: debuggerStepInto,
+            running: () => running,
+            resume: () => {
+                if (!paused) resumeFrameLoop();
+            },
+        };
+        cpuDebugger = { view: new GbDebuggerView(debuggerPanel, gb, romName, storage, hooks, gbPpuViewerUi, runToWait), core: gb };
+    } else if (emulator.kind === "gba") {
         const gba = emulator.inst;
         const view = new GbaDebuggerView(debuggerPanel, gba, romName, storage, debuggerContinueOrPause, gbaPpuViewerUi, runToWait);
         cpuDebugger = { view, core: gba };
@@ -2862,8 +2831,6 @@ function debuggerContinue() {
     const core = debuggedCore();
     if (!core) return;
     core.debugger_continue();
-    // The next stop, even within the very next frame, draws the panel again.
-    gbDebuggerDrawnStopped = false;
     runToWait?.decorate();
     // One pause (nr-4k3v): a pause the bar made before the debugger opened is the debugger's stop
     // now, so Continue lets the game run and leaves no second pause behind.
@@ -2933,10 +2900,14 @@ function debuggerBugButton() {
     }
 }
 
-/** F10 and F11 on a GBA or SNES game: a closed panel opens first, as the NES's does. */
+/**
+ * F10 and F11 on a Game Boy, GBA or SNES game: on a GBA or SNES game a closed panel opens first, as
+ * the NES's does; a Game Boy game steps only while the debugger holds it.
+ */
 function cpuDebuggerStep(step: (core: CpuPanelCore) => void): boolean {
     if (!cpuDebugger) return false;
     const { core, view } = cpuDebugger;
+    if (emulator?.kind === "gb" && !core.is_debugger_open()) return true;
     if (!core.is_debugger_open() && !debuggerPanelShown()) {
         core.debugger_open();
         view.opened();
@@ -2955,8 +2926,6 @@ function debuggerStepOver() {
     if (cpuDebuggerStep((core) => core.debugger_step_over())) return;
     const core = debuggerCore();
     if (!core) return;
-    // A Game Boy game steps only while the debugger holds it.
-    if (core instanceof WasmGb && !core.is_debugger_open()) return;
     runToWait?.end();
     core.debugger_step_over();
     showDebuggerPanel();
@@ -2968,7 +2937,6 @@ function debuggerStepInto() {
     if (cpuDebuggerStep((core) => core.debugger_step_into())) return;
     const core = debuggerCore();
     if (!core) return;
-    if (core instanceof WasmGb && !core.is_debugger_open()) return;
     runToWait?.end();
     core.debugger_step_into();
     showDebuggerPanel();
@@ -3065,305 +3033,6 @@ function debuggerHexdumpGoToAddress() {
     debuggerHexdumpError = "";
     nes!.debugger_hexdump_set_base(parsed.value!);
     showDebuggerPanel();
-}
-
-// ── The Game Boy debugger panel ───────────────────────────────────────────────
-
-/** The Game Boy panel's typing, refusals, folds and Memory view; a new game starts it afresh. */
-let gbPanelUi = newGbPanelUi(readGbDebuggerFolds(browserStorage()));
-/** Whether the panel last drew the Game Boy stopped, so a stop the game reaches by itself is seen. */
-let gbDebuggerDrawnStopped = false;
-/** Whether the PPU viewer covers the panel; it opens only when asked, never after a reload. */
-let gbPpuViewerOpen = false;
-/** The PPU viewer's tab, map, sprite and palette, remembered in this browser. */
-let gbPpuViewerUi = readGbPpuViewerUi(browserStorage());
-
-/** A Game Boy game that has just loaded: a fresh panel, and the breakpoints and watches kept for it. */
-function restoreGbDebugger(game: string) {
-    const gb = gbCore();
-    if (!gb) return;
-    gbPanelUi = newGbPanelUi(readGbDebuggerFolds(browserStorage()));
-    gbDebuggerDrawnStopped = false;
-    gbPpuViewerOpen = false;
-    const saved = readGbDebuggerGame(browserStorage(), game);
-    if (saved) gb.debugger_restore(saved.breakpoints, saved.watches);
-}
-
-/** Keeps this game's breakpoints and watches in this browser. */
-function saveGbDebugger(gb: WasmGb) {
-    if (!romMetadata) return;
-    writeGbDebuggerGame(browserStorage(), romMetadata.name, {
-        breakpoints: gb.debugger_saved_breakpoints(),
-        watches: gb.debugger_saved_watches(),
-    });
-}
-
-/**
- * Called after every frame: a Game Boy game the debugger has stopped by itself (a breakpoint, or a
- * step over or run-to landing) shows the panel at that point.
- */
-function noticeGbDebuggerStop() {
-    const gb = gbCore();
-    if (!gb) return;
-    const stopped = gb.is_debugger_open();
-    if (stopped) runToWait?.end();
-    if (stopped && !gbDebuggerDrawnStopped) showDebuggerPanel();
-    gbDebuggerDrawnStopped = stopped;
-}
-
-function updateGbDebuggerPanel(gb: WasmGb) {
-    if (!debuggerPanel) return;
-    let snap: GbDebuggerSnapshot;
-    try {
-        snap = JSON.parse(gb.debugger_snapshot_json());
-    } catch {
-        return;
-    }
-    const memory = Array.from(gb.debugger_memory(gbPanelUi.memoryBase, GB_MEMORY_ROWS * 16));
-    let ppuInfo: GbPpuInfo | null = null;
-    if (gbPpuViewerOpen) {
-        try {
-            ppuInfo = JSON.parse(gb.debugger_ppu_info_json());
-        } catch {
-            ppuInfo = null;
-        }
-    }
-    const kept = (selector: string) => debuggerPanel!.querySelector(selector)?.scrollTop ?? 0;
-    const rightScroll = kept(".debugger-regs-scroll");
-    const viewerScroll = kept(".gb-ppu-body");
-    const viewerHtml = ppuInfo ? buildGbPpuViewerHtml(ppuInfo, gbPpuViewerUi) : null;
-    debuggerPanel.innerHTML = buildGbDebuggerPanelHtml(snap, memory, gbPanelUi, viewerHtml);
-    const restore = (selector: string, top: number) => {
-        const el = debuggerPanel!.querySelector(selector);
-        if (el) el.scrollTop = top;
-    };
-    restore(".debugger-regs-scroll", rightScroll);
-    restore(".gb-ppu-body", viewerScroll);
-    // The current instruction is scrolled into view inside the Disassembly, never the page.
-    const code = debuggerPanel.querySelector<HTMLElement>("#dbg-gb-disasm");
-    const current = debuggerPanel.querySelector<HTMLElement>("#dbg-gb-disasm .disasm-current");
-    if (code && current) {
-        code.scrollTop = Math.max(0, current.offsetTop - code.offsetTop - (code.clientHeight - current.offsetHeight) / 2);
-    }
-    gbDebuggerDrawnStopped = gb.is_debugger_open();
-    wireGbDebuggerPanel(gb);
-    if (ppuInfo) drawGbPpuViewer(gb, ppuInfo);
-    runToWait?.decorate();
-}
-
-/** Draws the open PPU viewer's pictures and wires its tabs, buttons and read-outs. */
-function drawGbPpuViewer(gb: WasmGb, info: GbPpuInfo) {
-    const panel = debuggerPanel!;
-    const ui = gbPpuViewerUi;
-    const choose = (change: () => void) => () => {
-        change();
-        writeGbPpuViewerUi(browserStorage(), gbPpuViewerUi);
-        updateGbDebuggerPanel(gb);
-    };
-    const onClick = (id: string, handler: () => void) => panel.querySelector(`#${id}`)?.addEventListener("click", handler);
-    const readout = (text: string) => {
-        const line = panel.querySelector("#dbg-gb-ppu-readout");
-        if (line) line.textContent = text;
-    };
-    for (const tab of ["tiles", "backgrounds", "sprites", "palettes"] as GbPpuTab[]) {
-        onClick(`dbg-gb-ppu-tab-${tab}`, choose(() => { ui.tab = tab; }));
-    }
-
-    if (ui.tab === "tiles") {
-        const palette = resolveGbViewerPalette(ui.palette, info.color).index;
-        panel.querySelectorAll<HTMLCanvasElement>("canvas.gb-ppu-tiles").forEach((canvas) => {
-            const bank = Number(canvas.dataset.bank);
-            drawRgbaToCanvas(canvas.id, gb.debugger_ppu_tiles_rgba(bank, palette), GB_TILE_BANK_WIDTH, GB_TILE_BANK_HEIGHT);
-            canvas.addEventListener("mousemove", (event) => {
-                const x = (event.offsetX / canvas.clientWidth) * GB_TILE_BANK_WIDTH;
-                const y = (event.offsetY / canvas.clientHeight) * GB_TILE_BANK_HEIGHT;
-                readout(gbTileReadout(gbTileAt(x, y), bank, info.color));
-            });
-            canvas.addEventListener("mouseleave", () => readout(gbTileReadout(null, bank, info.color)));
-        });
-        onClick("dbg-gb-ppu-pal-prev", choose(() => { ui.palette = stepGbViewerPalette(ui.palette, info.color, -1); }));
-        onClick("dbg-gb-ppu-pal-next", choose(() => { ui.palette = stepGbViewerPalette(ui.palette, info.color, 1); }));
-    } else if (ui.tab === "backgrounds") {
-        drawRgbaToCanvas("dbg-gb-ppu-map", gb.debugger_ppu_map_rgba(ui.map), GB_MAP_SIZE, GB_MAP_SIZE);
-        onClick("dbg-gb-ppu-map-0", choose(() => { ui.map = 0; }));
-        onClick("dbg-gb-ppu-map-1", choose(() => { ui.map = 1; }));
-    } else if (ui.tab === "sprites") {
-        const height = info.tall_sprites ? 16 : 8;
-        info.sprites.forEach((sprite, index) => {
-            if (sprite.on_screen) {
-                const pixels = gb.debugger_ppu_sprite_rgba(index);
-                drawRgbaToCanvas(`dbg-gb-ppu-sprite-pic-${index}`, pixels, 8, height);
-                if (index === ui.sprite) drawRgbaToCanvas("dbg-gb-ppu-sprite-detail", pixels, 8, height);
-            }
-            onClick(`dbg-gb-ppu-sprite-${index}`, choose(() => { ui.sprite = index; }));
-        });
-    } else {
-        panel.querySelectorAll<HTMLElement>(".gb-ppu-swatch").forEach((square) => {
-            const swatch: GbSwatch = {
-                kind: square.dataset.kind as GbSwatch["kind"],
-                palette: Number(square.dataset.palette),
-                colour: Number(square.dataset.colour),
-            };
-            square.addEventListener("mouseenter", () => readout(gbPaletteReadout(info, swatch)));
-            square.addEventListener("mouseleave", () => readout(gbPaletteReadout(info, null)));
-        });
-    }
-}
-
-function wireGbDebuggerPanel(gb: WasmGb) {
-    const panel = debuggerPanel!;
-    const el = <T extends HTMLElement>(id: string) => panel.querySelector<T>(`#${id}`);
-    const onClick = (id: string, handler: () => void) => el(id)?.addEventListener("click", handler);
-    const onEnter = (id: string, handler: () => void) =>
-        el(id)?.addEventListener("keydown", (event) => {
-            if ((event as KeyboardEvent).key === "Enter") {
-                event.preventDefault();
-                handler();
-            }
-        });
-    const onTyping = (id: string, keep: (text: string) => void) =>
-        el<HTMLInputElement>(id)?.addEventListener("input", (event) => keep((event.target as HTMLInputElement).value));
-    // Breakpoints and watches change only while the game is held, so their rows match the core's.
-    const held = (handler: () => void) => () => {
-        if (gb.is_debugger_open()) handler();
-    };
-    const redraw = () => updateGbDebuggerPanel(gb);
-    // Pressed while a step over or run-to is on its way, a run-to takes over from it. Pressed while
-    // the game runs freely, the game is held first, since the core runs to an event only from a
-    // stop (nr-fqll); it then runs on from wherever it was.
-    const runTo = (event: RunToEvent, start: () => void) => () => {
-        if (!running) return;
-        if (!gb.is_debugger_open()) gb.debugger_open();
-        start();
-        if (gb.is_debugger_open()) return;
-        runToWait?.start(event);
-        gbDebuggerDrawnStopped = false;
-        if (!paused) resumeFrameLoop();
-    };
-
-    onClick("dbg-continue", debuggerContinueOrPause);
-    onClick("dbg-step-over", debuggerStepOver);
-    onClick("dbg-step-into", debuggerStepInto);
-    onClick("dbg-toggle-ppu-viewer", () => {
-        gbPpuViewerOpen = !gbPpuViewerOpen;
-        redraw();
-    });
-    onClick("dbg-run-next-frame", runTo("frame", () => gb.debugger_run_to_next_frame()));
-    onClick("dbg-gb-run-to-vblank", runTo("vblank", () => gb.debugger_run_to_interrupt("vblank")));
-    onClick("dbg-gb-run-to-stat", runTo("stat", () => gb.debugger_run_to_interrupt("stat")));
-    onClick("dbg-gb-run-to-timer", runTo("timer", () => gb.debugger_run_to_interrupt("timer")));
-
-    // ── Breakpoints ──
-    panel.querySelectorAll<HTMLInputElement>("input[id^='dbg-gb-bp-on-']").forEach((box) => {
-        const index = Number(box.id.slice("dbg-gb-bp-on-".length));
-        box.addEventListener("change", held(() => {
-            gb.debugger_breakpoint_set_enabled(index, box.checked);
-            saveGbDebugger(gb);
-            redraw();
-        }));
-    });
-    panel.querySelectorAll<HTMLButtonElement>("button[id^='dbg-gb-bp-rm-']").forEach((x) => {
-        const index = Number(x.id.slice("dbg-gb-bp-rm-".length));
-        x.addEventListener("click", held(() => {
-            gb.debugger_breakpoint_remove(index);
-            saveGbDebugger(gb);
-            redraw();
-        }));
-    });
-    el<HTMLSelectElement>("dbg-gb-bp-kind")?.addEventListener("change", (event) => {
-        gbPanelUi.breakpointKind = (event.target as HTMLSelectElement).value as GbBreakpointKind;
-    });
-    onTyping("dbg-gb-bp-value", (text) => { gbPanelUi.breakpointDraft = text; });
-    const addBreakpoint = held(() => {
-        if (gb.debugger_breakpoint_add(gbPanelUi.breakpointKind, gbPanelUi.breakpointDraft)) {
-            gbPanelUi.breakpointDraft = "";
-            gbPanelUi.breakpointError = false;
-            saveGbDebugger(gb);
-        } else {
-            gbPanelUi.breakpointError = true;
-        }
-        redraw();
-    });
-    onClick("dbg-gb-bp-add", addBreakpoint);
-    onEnter("dbg-gb-bp-value", addBreakpoint);
-
-    // ── Memory Watch ──
-    panel.querySelectorAll<HTMLInputElement>("input[id^='dbg-gb-watch-addr-']").forEach((box) => {
-        const index = Number(box.id.slice("dbg-gb-watch-addr-".length));
-        box.addEventListener("input", () => gbPanelUi.watchRowDrafts.set(index, box.value));
-        onEnter(box.id, held(() => {
-            const address = parseWatchAddressInput(box.value);
-            if (address === null) {
-                gbPanelUi.watchRowErrors.add(index);
-            } else {
-                gbPanelUi.watchRowErrors.delete(index);
-                gbPanelUi.watchRowDrafts.delete(index);
-                gb.debugger_watch_update(index, address);
-                saveGbDebugger(gb);
-            }
-            redraw();
-        }));
-    });
-    panel.querySelectorAll<HTMLButtonElement>("button[id^='dbg-gb-watch-rm-']").forEach((x) => {
-        const index = Number(x.id.slice("dbg-gb-watch-rm-".length));
-        x.addEventListener("click", held(() => {
-            // The rows below move up, so what was typed in them no longer belongs to their place.
-            gbPanelUi.watchRowDrafts.clear();
-            gbPanelUi.watchRowErrors.clear();
-            gb.debugger_watch_remove(index);
-            saveGbDebugger(gb);
-            redraw();
-        }));
-    });
-    onTyping("dbg-gb-watch-add-input", (text) => { gbPanelUi.watchAddDraft = text; });
-    const addWatch = held(() => {
-        const address = parseWatchAddressInput(gbPanelUi.watchAddDraft);
-        if (address === null) {
-            gbPanelUi.watchAddError = true;
-        } else {
-            gb.debugger_watch_add(address);
-            gbPanelUi.watchAddDraft = "";
-            gbPanelUi.watchAddError = false;
-            saveGbDebugger(gb);
-        }
-        redraw();
-    });
-    onClick("dbg-gb-watch-add", addWatch);
-    onEnter("dbg-gb-watch-add-input", addWatch);
-
-    // ── Memory ──
-    const showMemoryAt = (base: number) => {
-        gbPanelUi.memoryBase = base;
-        gbPanelUi.memoryDraft = null;
-        gbPanelUi.memoryError = false;
-        redraw();
-    };
-    el<HTMLSelectElement>("dbg-gb-mem-region")?.addEventListener("change", (event) =>
-        showMemoryAt(gbRegionStart((event.target as HTMLSelectElement).value)));
-    onTyping("dbg-gb-mem-addr", (text) => { gbPanelUi.memoryDraft = text; });
-    const goToAddress = () => {
-        const address = parseWatchAddressInput(gbPanelUi.memoryDraft ?? "");
-        if (gbPanelUi.memoryDraft === null) return;
-        if (address === null) {
-            gbPanelUi.memoryError = true;
-            redraw();
-        } else {
-            showMemoryAt(address & 0xfff0);
-        }
-    };
-    onClick("dbg-gb-mem-go", goToAddress);
-    onEnter("dbg-gb-mem-addr", goToAddress);
-    onClick("dbg-gb-mem-prev", () => showMemoryAt(stepGbMemoryBase(gbPanelUi.memoryBase, -16)));
-    onClick("dbg-gb-mem-next", () => showMemoryAt(stepGbMemoryBase(gbPanelUi.memoryBase, 16)));
-
-    // ── Folds, remembered in this browser ──
-    const onFold = (id: string, keep: (open: boolean) => void) =>
-        el<HTMLDetailsElement>(id)?.addEventListener("toggle", (event) => {
-            keep((event.target as HTMLDetailsElement).open);
-            writeGbDebuggerFolds(browserStorage(), gbPanelUi.folds);
-        });
-    onFold("dbg-gb-breakpoints", (open) => { gbPanelUi.folds.breakpoints = open; });
-    onFold("dbg-gb-memory", (open) => { gbPanelUi.folds.memory = open; });
 }
 
 function stop() {
@@ -3689,7 +3358,6 @@ function step(timestamp: number) {
             frame = playFrame;
         } else {
             frame = emulator!.kind === "gba" ? emulator!.inst.render_frame_rgb() : emulator!.inst.render_frame_rgba();
-            noticeGbDebuggerStop();
             // A breakpoint, or the end of a step over or run-to: the panel opens or shows where it stopped.
             if (cpuDebugger?.core.debugger_take_stop()) {
                 runToWait?.end();
