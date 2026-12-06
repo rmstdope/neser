@@ -79,6 +79,7 @@ import { DEFAULT_VOLUME, parseStoredVolume, readStoredVolume, volumeIconState, v
 import { filterLibrary, groupLibrary, renderLibrary, renderNewsWave, type LibraryGroup, type LibrarySystem } from "./ui/library";
 import { applyPendingThumbnail, createRecentGamesStore, keepThumbnail, renderRecentGames, type RecentGame } from "./rom/recent_games";
 import { frameThumbnail } from "./display/thumbnail";
+import { frameSizeChange } from "./display/frame_size";
 import { createSavePreviewStore, savedAgo, savedAtLine, type SavePreview } from "./save-state/save_preview";
 import { createSettingsPanel, gamepadLines, renderKeyList } from "./ui/settings_panel";
 import { belongsToOpenDialog, isEditableKeyboardTarget } from "./shortcuts/keyboard_target";
@@ -789,6 +790,15 @@ const gbaPipeline = createGbaPipeline(gl, {
 });
 
 function renderFrameWithCurrentPipeline(frame: Uint8Array, sourceFormat: number = gl.RGBA): boolean {
+    // A SNES frame is 512 wide in hi-res and 448 high interlaced: the texture follows it, unaveraged.
+    const resized = emulator?.kind === "snes" ? frameSizeChange({ width, height }, emulator.inst) : null;
+    if (resized) {
+        ({ width, height } = resized);
+        if (nesTexture) {
+            gl.bindTexture(gl.TEXTURE_2D, nesTexture);
+            allocateFrameTextureStorage();
+        }
+    }
     lastFrame = { frame, format: sourceFormat };
     if (isGbaLook(currentFilter)) {
         return gbaPipeline.render(currentFilter, frame, sourceFormat, width, height, canvas.width, canvas.height);

@@ -2469,8 +2469,13 @@ fn wasm_snes_render_frame_rgba_returns_expected_size_with_rom() {
     snes.load_rom(&rom, "test.sfc")
         .expect("valid rom should load");
     let frame = snes.render_frame_rgba().to_vec();
-    // SNES native: 256 × 224 pixels in RGBA (4 bytes per pixel)
+    // SNES native: 256 × 224 pixels in RGBA (4 bytes per pixel), and the frame says its own size
     assert_eq!(frame.len(), 256 * 224 * 4);
+    assert_eq!((snes.frame_width(), snes.frame_height()), (256, 224));
+    assert_eq!(
+        frame.len() as u32,
+        snes.frame_width() * snes.frame_height() * 4
+    );
 }
 
 #[wasm_bindgen_test]
