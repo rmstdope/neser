@@ -7,7 +7,7 @@
 //! `known_failures.txt` names it and the bead that owns the fix. A known failure that starts
 //! passing fails the test too, so the list can only shrink.
 
-use crate::n64::test_system::boot_libdragon;
+use crate::n64::test_system::boot_rom;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -15,22 +15,20 @@ fn rom_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roms/n64/automated_tests/nemu64_test")
 }
 
-/// `loaded_rom_end` of the vendored ROM's ELF: where its .bss starts.
-const LOADED_IMAGE_END: usize = 0x2143C0;
 const INSTRUCTION_BUDGET: u64 = 400_000_000;
 
 fn run() -> String {
     let rom = std::fs::read(rom_dir().join("n64-systemtest.z64")).expect("nemu64-test ROM");
-    let (mut cpu, mut bus) = boot_libdragon(&rom, LOADED_IMAGE_END);
+    let mut n64 = boot_rom(&rom);
     for n in 0..INSTRUCTION_BUDGET {
-        cpu.step(&mut bus);
-        if n % 4096 == 0 && bus.isviewer_output.contains("Finished in ") {
-            return bus.isviewer_output;
+        n64.step();
+        if n % 4096 == 0 && n64.bus.isviewer_output().contains("Finished in ") {
+            return n64.bus.isviewer_output().to_string();
         }
     }
     panic!(
         "nemu64-test did not finish; it printed:\n{}",
-        bus.isviewer_output
+        n64.bus.isviewer_output()
     );
 }
 

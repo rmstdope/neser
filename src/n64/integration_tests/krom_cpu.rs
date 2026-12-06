@@ -6,7 +6,6 @@
 //! frame buffer at RDRAM 0x100000. There is no video interface yet, so the test reads the pixels
 //! straight out of RDRAM once the ROM reaches its idle loop.
 
-use crate::n64::test_system::boot_hle;
 use std::path::PathBuf;
 
 const FRAMEBUFFER: usize = 0x10_0000;
@@ -82,10 +81,10 @@ fn run(name: &str) -> (usize, usize) {
 /// [`run`] for any ROM that draws its results the way Krom's CPUTest ROMs do.
 pub(super) fn run_path(path: &std::path::Path) -> (usize, usize) {
     let rom = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let (mut cpu, mut bus) = boot_hle(&rom);
+    let mut n64 = crate::n64::test_system::boot_rom(&rom);
     for _ in 0..INSTRUCTION_BUDGET {
-        cpu.step(&mut bus);
-        if bus.vi_line_reads >= SPIN_READS {
+        n64.step();
+        if n64.bus.vi_line_reads >= SPIN_READS {
             break;
         }
     }
@@ -96,7 +95,7 @@ pub(super) fn run_path(path: &std::path::Path) -> (usize, usize) {
         for y in row * 8..row * 8 + 8 {
             for x in RESULT_X..RESULT_X + 64 {
                 let a = FRAMEBUFFER + (y * WIDTH + x) * 4;
-                match u32::from_be_bytes(bus.rdram[a..a + 4].try_into().unwrap()) {
+                match u32::from_be_bytes(n64.bus.rdram[a..a + 4].try_into().unwrap()) {
                     GREEN => green = true,
                     RED => red = true,
                     _ => {}
