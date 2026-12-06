@@ -74,10 +74,11 @@ class PackageReleaseTests(unittest.TestCase):
             write_text(
                 repo_root / "src/platform/shaders.rs",
                 """
-pub const SHADER_PRESETS: &[(&str, &str)] = &[
+pub const SHADER_PRESETS: &[(&str, &str, u8)] = &[
     (
         "crt",
         "vendor/slang-shaders/crt/preset.slangp",
+        NES | SNES,
     ),
 ];
 """,

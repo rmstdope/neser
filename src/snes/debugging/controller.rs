@@ -24,6 +24,7 @@ use super::spc_disasm::spc_line_at;
 use super::trace::{CpuTrace, TraceEntry};
 use crate::gba::debugging::snapshot::Watch;
 use crate::platform::debugging::breakpoints::{BreakpointKind, BreakpointList, EvalContext};
+use crate::platform::debugging::run_to::{RunTo, RunToTarget};
 use crate::platform::emulator::Emulator;
 use crate::snes::apu::debug::{SpcDebugHooks, SpcStop};
 use crate::snes::console::{Snes, SnesDebugProbe};
@@ -80,10 +81,9 @@ pub struct SnesDebugWatches {
     pub spc: Vec<Watch>,
 }
 
-/// A one-shot stop armed by a run-to button. It lives here, not in the
-/// breakpoint list, so it never shows there or in the `.debug` file.
+/// What a SNES run-to button waits for; armed through the platform's `RunTo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RunTo {
+enum SnesRunToTarget {
     /// Stop once the frame counter reaches this value.
     Frame(u64),
     /// Stop once the scanline differs from this one.
@@ -96,13 +96,38 @@ enum RunTo {
     Irq(u64),
 }
 
-impl RunTo {
+/// What a SNES run-to is judged against: the latest probe, and the level an edge-triggered
+/// target (VBlank, HBlank) last saw.
+struct SnesRunToCore {
+    probe: SnesDebugProbe,
+    level: bool,
+}
+
+impl SnesRunToTarget {
     /// The level whose rise ends an edge-triggered run-to.
     fn level(self, probe: &SnesDebugProbe) -> bool {
         match self {
-            RunTo::VBlank => probe.in_vblank,
-            RunTo::HBlank => probe.in_hblank,
-            RunTo::Frame(_) | RunTo::Scanline(_) | RunTo::Irq(_) => false,
+            Self::VBlank => probe.in_vblank,
+            Self::HBlank => probe.in_hblank,
+            Self::Frame(_) | Self::Scanline(_) | Self::Irq(_) => false,
+        }
+    }
+}
+
+impl RunToTarget for SnesRunToTarget {
+    type Core = SnesRunToCore;
+
+    fn has_happened(&self, core: &mut SnesRunToCore) -> bool {
+        match *self {
+            Self::Frame(target) => core.probe.frame >= target,
+            Self::Scanline(from) => core.probe.scanline != from,
+            Self::Irq(from) => core.probe.timer_irq_matches != from,
+            Self::VBlank | Self::HBlank => {
+                let level = self.level(&core.probe);
+                let rose = level && !core.level;
+                core.level = level;
+                rose
+            }
         }
     }
 }
@@ -116,7 +141,7 @@ pub struct SnesDebuggerController {
     step_over_target: Option<u32>,
     /// PC whose breakpoint is skipped on the first check after continuing.
     ignore_once_at_pc: Option<u32>,
-    run_to: Option<RunTo>,
+    run_to: RunTo<SnesRunToTarget>,
     /// The level an edge-triggered run-to last saw.
     run_to_level: bool,
     /// The breakpoint that stopped the game, until it steps or runs on.
@@ -149,7 +174,7 @@ impl SnesDebuggerController {
             breakpoints: BreakpointList::new(),
             step_over_target: None,
             ignore_once_at_pc: None,
-            run_to: None,
+            run_to: RunTo::default(),
             run_to_level: false,
             hit: None,
             trace,
@@ -260,7 +285,7 @@ impl SnesDebuggerController {
         self.spc_breakpoint_stop |= stop.spc_hit.is_some();
         self.step_over_target = None;
         self.spc_step_over_target = None;
-        self.run_to = None;
+        self.run_to.clear();
         if !keep_trace {
             self.trace.clear();
             self.spc_trace.clear();
@@ -292,7 +317,7 @@ impl SnesDebuggerController {
         !self.paused
             && (self.step_over_target.is_some()
                 || self.spc_step_over_target.is_some()
-                || self.run_to.is_some())
+                || self.run_to.is_armed())
     }
 
     /// A step, run-to or Continue asked for while a step over or run-to is on its way takes
@@ -438,10 +463,10 @@ impl SnesDebuggerController {
         }
     }
 
-    fn run_to(&mut self, snes: &mut Snes, target: RunTo) {
+    fn run_to(&mut self, snes: &mut Snes, target: SnesRunToTarget) {
         self.continue_from_debugger(snes);
         self.run_to_level = snes.debug_probe().is_some_and(|p| target.level(&p));
-        self.run_to = Some(target);
+        self.run_to.arm(target);
     }
 
     /// Apply what the CPU window asked for this frame.
@@ -513,17 +538,17 @@ impl SnesDebuggerController {
             into(self, snes);
         } else if moves.run_to_next_frame {
             let next = probe.map_or(1, |p| p.frame + 1);
-            self.run_to(snes, RunTo::Frame(next));
+            self.run_to(snes, SnesRunToTarget::Frame(next));
         } else if moves.run_to_next_scanline {
             let line = probe.map_or(0, |p| p.scanline);
-            self.run_to(snes, RunTo::Scanline(line));
+            self.run_to(snes, SnesRunToTarget::Scanline(line));
         } else if moves.run_to_vblank {
-            self.run_to(snes, RunTo::VBlank);
+            self.run_to(snes, SnesRunToTarget::VBlank);
         } else if moves.run_to_hblank {
-            self.run_to(snes, RunTo::HBlank);
+            self.run_to(snes, SnesRunToTarget::HBlank);
         } else if moves.run_to_irq {
             let matches = probe.map_or(0, |p| p.timer_irq_matches);
-            self.run_to(snes, RunTo::Irq(matches));
+            self.run_to(snes, SnesRunToTarget::Irq(matches));
         } else if moves.continue_run {
             self.continue_from_debugger(snes);
         }
@@ -544,7 +569,7 @@ impl SnesDebuggerController {
         // the trace stepped so far; any other stop opens the debugger afresh.
         let keep_trace = self.step_over_target.is_some()
             || self.spc_step_over_target.is_some()
-            || self.run_to.is_some();
+            || self.run_to.is_armed();
         while !snes.is_ready_to_render() {
             if armed && let Some(stop) = self.stops_before_step(snes) {
                 self.stop(snes, keep_trace, stop);
@@ -569,7 +594,7 @@ impl SnesDebuggerController {
             || self.spc_breakpoints.iter().any(|bp| bp.enabled)
             || self.step_over_target.is_some()
             || self.spc_step_over_target.is_some()
-            || self.run_to.is_some()
+            || self.run_to.is_armed()
     }
 
     /// Arm the APU with the SPC700's enabled breakpoints, its step over and,
@@ -587,7 +612,7 @@ impl SnesDebuggerController {
                 BreakpointKind::WriteAddress(addr) => hooks.write_breakpoints.push(addr),
                 BreakpointKind::Cycle(n) => hooks.cycle_breakpoints.push(n),
                 // Frame breakpoints are the console's, judged after each step.
-                BreakpointKind::Frame(_) | BreakpointKind::GbInterrupt(_) => {}
+                BreakpointKind::Frame(_) => {}
             }
         }
         let idle = hooks == SpcDebugHooks::default();
@@ -690,18 +715,12 @@ impl SnesDebuggerController {
             })
             .map(|bp| bp.kind);
         let spc_hit = spc_held.and_then(spc_breakpoint).or(spc_frame);
-        let run_to_hit = match self.run_to {
-            Some(RunTo::Frame(target)) => probe.frame >= target,
-            Some(RunTo::Scanline(from)) => probe.scanline != from,
-            Some(RunTo::Irq(from)) => probe.timer_irq_matches != from,
-            Some(target) => {
-                let level = target.level(&probe);
-                let rose = level && !self.run_to_level;
-                self.run_to_level = level;
-                rose
-            }
-            None => false,
+        let mut run_to_core = SnesRunToCore {
+            probe,
+            level: self.run_to_level,
         };
+        let run_to_hit = self.run_to.has_happened(&mut run_to_core);
+        self.run_to_level = run_to_core.level;
         (hit.is_some() || spc_held.is_some() || spc_hit.is_some() || run_to_hit)
             .then_some(Stop { hit, spc_hit })
     }

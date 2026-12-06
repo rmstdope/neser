@@ -958,7 +958,7 @@ impl Emulator for GameBoy {
     }
 
     fn allowed_shaders(&self) -> &'static [&'static str] {
-        &["none", "dmg"]
+        crate::gb::console::config::GB_FILTER_NAMES
     }
 
     fn load_rom(&mut self, bytes: &[u8], name: &str) -> Result<(), String> {
@@ -1933,6 +1933,7 @@ mod tests {
         use crate::platform::emulator::Emulator;
         let gb = make_gameboy();
         let shaders = gb.allowed_shaders();
+        assert_eq!(shaders, crate::filter_names!(crate::platform::shaders::GB));
         assert!(
             shaders.contains(&"none"),
             "GB must allow the 'none' (stock) shader"

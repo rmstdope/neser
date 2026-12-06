@@ -42,8 +42,6 @@ pub fn format_breakpoint(kind: &BreakpointKind<u32>) -> String {
         BreakpointKind::Cycle(n) => format!("Cycle {n}"),
         BreakpointKind::WriteAddress(addr) => format!("Write {addr:08X}"),
         BreakpointKind::Frame(n) => format!("Frame {n}"),
-        // No GBA picker word makes one; named as the platform names it.
-        other => other.to_string(),
     }
 }
 

@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-_PRESET_PATH_RE = re.compile(r'\(\s*"[^"]+"\s*,\s*"([^"]+)"\s*,?\s*\)', re.MULTILINE)
+_PRESET_PATH_RE = re.compile(r'\(\s*"[^"]+"\s*,\s*"([^"]+)"\s*,?[^()]*\)', re.MULTILINE)
 _REFERENCE_RE = re.compile(r'^\s*#reference\s+"([^"]+)"')
 _SHADER_RE = re.compile(r"^\s*shader\d+\s*=\s*(.+)$")
 _INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"')

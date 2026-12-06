@@ -47,9 +47,8 @@ impl Config {
     /// window_height=896
     ///
     /// # Shader/filter
-    /// # NES valid values: crt, ntsc, smooth, pal, none
+    /// # Valid values per console: see `platform::shaders::SHADER_PRESETS`
     /// nes-filter=crt
-    /// # GB valid values: dmg, none
     /// gb-filter=dmg
     ///
     /// # APU channel toggles
@@ -96,8 +95,8 @@ impl Config {
         }
         SHADER_PRESETS
             .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, path)| (*path).to_string())
+            .find(|(n, _, _)| *n == name)
+            .map(|(_, path, _)| (*path).to_string())
             .ok_or_else(|| format!("Filter '{}' has no shader path defined", name))
     }
 
@@ -345,30 +344,6 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use crate::platform::config::Config;
-
-    #[test]
-    fn gb_filter_names_are_none_and_dmg() {
-        assert_eq!(
-            crate::gb::console::config::GB_FILTER_NAMES,
-            &["none", "dmg"]
-        );
-    }
-
-    #[test]
-    fn snes_filter_names_are_the_nes_shaders_in_f4_order() {
-        assert_eq!(
-            crate::snes::console::config::SNES_FILTER_NAMES,
-            crate::nes::console::NES_FILTER_NAMES
-        );
-    }
-
-    #[test]
-    fn nes_filter_names_are_the_nes_shaders() {
-        assert_eq!(
-            crate::nes::console::NES_FILTER_NAMES,
-            &["none", "crt", "smooth", "ntsc", "pal"]
-        );
-    }
 
     #[test]
     fn config_file_key_reaches_each_core() {

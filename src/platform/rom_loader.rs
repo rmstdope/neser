@@ -4,12 +4,14 @@
 //! same startup sequence: detect the system from the file extension, read the
 //! ROM, construct the matching [`Console`], hand the ROM to it, and apply any
 //! configuration the cartridge header implies. Keeping that in one place stops
-//! the two paths from drifting — in particular, a duplicated loader that forgot
+//! the paths from drifting — in particular, a duplicated loader that forgot
 //! `apply_rom_timing_mode` would silently capture PAL NES ROMs at NTSC timing.
 //!
 //! The console comes back powered on and ready to run, as the web frontend's
 //! `load_rom` leaves it: no caller resets it again (nr-sc7).
 
+use crate::nes::cartridge::Cartridge;
+use crate::nes::console::Nes;
 use crate::platform::app_context::SharedAppContext;
 use crate::platform::emulator::{Console, SystemType};
 use crate::platform::frontend_toasts::cartridge_load_toast_message;
@@ -119,22 +121,22 @@ fn insert_rom(mut console: Console, rom_bytes: &[u8], rom_path: &str) -> Result<
     Ok(console)
 }
 
-/// Build a NES console, applying the cartridge header's timing mode.
+/// The one NES load step, shared by every frontend: parse `rom_bytes` with the console's ROM
+/// database, apply the cartridge's timing mode to the configuration, and load it into `nes`,
+/// which comes back powered on. Returns whether the timing mode was applied, for the caller's
+/// `log_hardware_selection`; any reporting around the call stays with the caller.
 ///
-/// The NES path is separate because the cartridge must be parsed *before* the
-/// console exists: its timing mode feeds the configuration that
-/// `Console::new_nes` then reads.
-fn build_nes_console(
+/// `nes` may have been built before the ROM was known: inserting the cartridge rebuilds its
+/// hardware from the configuration, so it then runs at the ROM's timing.
+pub fn load_nes_cartridge(
     app_context: &SharedAppContext,
+    nes: &mut Nes,
     rom_bytes: &[u8],
-    rom_path: &str,
-) -> Result<Console, String> {
-    let rom_db = crate::nes::cartridge::load_rom_db();
-    let cartridge =
-        crate::nes::cartridge::Cartridge::load_from_file(rom_bytes, rom_path, Some(&rom_db))
-            .map_err(|err| format!("Failed to load cartridge {rom_path}: {err}"))?;
-
-    app_context
+    rom_name: &str,
+) -> Result<bool, String> {
+    let cartridge = Cartridge::load_from_file(rom_bytes, rom_name, Some(nes.rom_db()))
+        .map_err(|err| err.to_string())?;
+    let applied = app_context
         .borrow_mut()
         .config_mut()
         .apply_rom_timing_mode(cartridge.rom_timing_mode());
@@ -145,11 +147,26 @@ fn build_nes_console(
         eprintln!("{warning}");
     }
 
+    nes.load_cartridge(cartridge);
+    Ok(applied)
+}
+
+/// Build a NES console, applying the cartridge header's timing mode.
+///
+/// The NES path is separate because the cartridge must be parsed *before* the
+/// console exists: its timing mode feeds the configuration that
+/// `Console::new_nes` then reads.
+fn build_nes_console(
+    app_context: &SharedAppContext,
+    rom_bytes: &[u8],
+    rom_path: &str,
+) -> Result<Console, String> {
     let mut console = Console::new_nes(app_context.clone());
-    console
+    let nes = console
         .as_nes_mut()
-        .expect("Console::new_nes always returns the Nes variant")
-        .load_cartridge(cartridge);
+        .expect("Console::new_nes always returns the Nes variant");
+    load_nes_cartridge(app_context, nes, rom_bytes, rom_path)
+        .map_err(|err| format!("Failed to load cartridge {rom_path}: {err}"))?;
 
     Ok(console)
 }
@@ -499,6 +516,28 @@ mod tests {
         let console = load_console(&app_context, &rom_path).expect("SNES ROM should load");
 
         assert_eq!(console.system_type(), SystemType::Snes);
+    }
+
+    #[test]
+    fn load_nes_cartridge_runs_a_pal_rom_at_pal_timing_on_a_console_built_beforehand() {
+        // Given an NTSC-configured NES built before its ROM is known (as the desktop's
+        // cartridge switch, the web and frame_bench build it)
+        let app_context = make_app_context();
+        let mut nes = crate::nes::console::Nes::new(app_context.clone());
+
+        // When a PAL ROM is loaded through the shared NES load step
+        let applied = load_nes_cartridge(&app_context, &mut nes, &minimal_nes_rom(true), "pal.nes")
+            .expect("PAL NES ROM should load");
+
+        // Then the timing was applied and the console runs PAL frames
+        assert!(applied);
+        let model = app_context.borrow().config().nes.hardware_model;
+        assert_eq!(model.timing_mode(), crate::nes::cartridge::TimingMode::Pal);
+        // ...and the console that was built beforehand itself runs PAL, not just the config.
+        assert!(std::ptr::eq(
+            nes.ppu().borrow().timing().region(),
+            crate::nes::cartridge::TimingMode::Pal.region()
+        ));
     }
 
     #[test]

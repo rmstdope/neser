@@ -10,6 +10,7 @@ use crate::platform::debugging::breakpoints::{
     BreakpointKind, BreakpointList, EvalContext, GbInterruptKind,
 };
 use crate::platform::debugging::controller::DebuggerControllerCore;
+use crate::platform::debugging::run_to::{RunTo, RunToTarget};
 
 // Opcodes for CALL and RST instructions (for step-over)
 const CALL_OPCODE: u8 = 0xCD; // CALL n16
@@ -44,13 +45,53 @@ pub enum GbDebuggerCommand {
     RunToInterrupt(GbInterruptKind),
 }
 
+/// What a Game Boy Run to waits for; armed through the platform's `RunTo`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GbRunToTarget {
+    /// Stop once the PPU's frame count reaches this value.
+    Frame(u64),
+    /// Stop once the hardware requests this interrupt (IE and IME aside), or where it is
+    /// already pending and about to be taken.
+    Interrupt(GbInterruptKind),
+}
+
+/// What the controller reads off the core for a Run to to judge; read only while one is armed.
+struct GbRunToProbe {
+    frame: u64,
+    /// The interrupts requested since the last probe (drained by reading).
+    requests: u8,
+    ie: u8,
+    if_reg: u8,
+    ime: bool,
+}
+
+impl RunToTarget for GbRunToTarget {
+    type Core = GbRunToProbe;
+
+    fn has_happened(&self, probe: &mut GbRunToProbe) -> bool {
+        match *self {
+            Self::Frame(target) => probe.frame >= target,
+            // Pan Docs (Interrupts): IF is set when the condition occurs, so a game that never
+            // enables VBlank still has one.
+            Self::Interrupt(kind) => probe.requests & kind.bit_mask() != 0,
+        }
+    }
+
+    fn about_to_happen(&self, probe: &GbRunToProbe) -> bool {
+        match *self {
+            Self::Interrupt(kind) => probe.ime && (probe.ie & probe.if_reg & kind.bit_mask()) != 0,
+            Self::Frame(_) => false,
+        }
+    }
+}
+
 /// Central debugger state for Game Boy.
 pub struct GbDebuggerController {
     /// Shared core debugger state (paused, breakpoints, temporary breakpoint, etc.)
     core: DebuggerControllerCore<GbInterruptKind>,
     view_state: GbDebuggerViewState,
-    /// Tracks breakpoints added by run_to operations that should be removed after hitting
-    run_to_breakpoint: Option<BreakpointKind>,
+    /// The Run to on its way, kept out of the user's breakpoint list.
+    run_to: RunTo<GbRunToTarget>,
 }
 
 impl GbDebuggerController {
@@ -59,7 +100,7 @@ impl GbDebuggerController {
         Self {
             core: DebuggerControllerCore::new(config_breakpoints, debugger_enabled),
             view_state: GbDebuggerViewState::default(),
-            run_to_breakpoint: None,
+            run_to: RunTo::default(),
         }
     }
 
@@ -92,6 +133,7 @@ impl GbDebuggerController {
     pub fn has_armed_breakpoints(&self) -> bool {
         self.core.breakpoints().iter().any(|bp| bp.enabled)
             || self.core.temporary_breakpoint.is_some()
+            || self.run_to.is_armed()
     }
 
     // ── Debugger open/close ────────────────────────────────────────────
@@ -101,9 +143,7 @@ impl GbDebuggerController {
         // Clear any leftover temporary breakpoints from previous run-to operations
         self.clear_temporary_breakpoint();
         // Remove run_to breakpoint if it was hit
-        if let Some(kind) = self.run_to_breakpoint.take() {
-            self.core.breakpoints_mut().remove_first_matching(&kind);
-        }
+        self.run_to.clear();
         gb.set_cpu_trace_enabled(true);
         self.core.paused = true;
         self.core.debugger_open = true;
@@ -112,16 +152,13 @@ impl GbDebuggerController {
     /// Forget the stop a step over or run-to still on its way has left, so the game runs freely.
     fn drop_pending_stops(&mut self) {
         self.clear_temporary_breakpoint();
-        if let Some(kind) = self.run_to_breakpoint.take() {
-            self.core.breakpoints_mut().remove_first_matching(&kind);
-        }
+        self.run_to.clear();
     }
 
     /// Whether a step over or run-to is on its way: the game runs, and the stop it heads for is
     /// armed.
     fn heading_for_stop(&self) -> bool {
-        !self.core.paused
-            && (self.core.temporary_breakpoint.is_some() || self.run_to_breakpoint.is_some())
+        !self.core.paused && (self.core.temporary_breakpoint.is_some() || self.run_to.is_armed())
     }
 
     /// A step or run-to asked for while a step over or run-to is on its way takes over: the game
@@ -261,9 +298,7 @@ impl GbDebuggerController {
         }
 
         let target_frame = gb.cpu.bus.ppu().frame_count() + 1;
-        let kind = BreakpointKind::Frame(target_frame);
-        self.core.breakpoints_mut().add(kind);
-        self.run_to_breakpoint = Some(kind);
+        self.run_to.arm(GbRunToTarget::Frame(target_frame));
     }
 
     /// Run until next scanline.
@@ -291,9 +326,7 @@ impl GbDebuggerController {
         // Only a request made from here on stops the run.
         gb.cpu.bus.take_irq_requests();
 
-        let bp_kind = BreakpointKind::GbInterrupt(kind);
-        self.core.breakpoints_mut().add(bp_kind);
-        self.run_to_breakpoint = Some(bp_kind);
+        self.run_to.arm(GbRunToTarget::Interrupt(kind));
     }
 
     /// Apply UI actions from the debugger interface.
@@ -532,6 +565,7 @@ impl GbDebuggerController {
             .breakpoints()
             .iter()
             .any(|bp| bp.enabled && bp.is_hit(&ctx))
+            || (self.run_to.is_armed() && self.run_to.is_about_to_happen(&Self::run_to_probe(gb)))
     }
 
     fn check_post_instruction_breakpoints<B: GbBus>(&mut self, gb: &mut Gb<B>) -> bool {
@@ -575,18 +609,29 @@ impl GbDebuggerController {
         // this extra clear ensures the debugger doesn't hold stale write info.
         gb.cpu.clear_last_write_addr();
 
-        hit || self.run_to_interrupt_requested(gb)
+        hit || self.run_to_has_happened(gb)
     }
 
-    /// Whether the hardware requested the interrupt a run-to waits for during the instruction
-    /// just run.
-    fn run_to_interrupt_requested<B: GbBus>(&self, gb: &mut Gb<B>) -> bool {
-        match self.run_to_breakpoint {
-            Some(BreakpointKind::GbInterrupt(kind)) => {
-                gb.cpu.bus.take_irq_requests() & kind.bit_mask() != 0
-            }
-            _ => false,
+    /// What a Run to judges, read off the core. The interrupt requests are drained only by the
+    /// post-instruction check, so the pre-instruction one cannot swallow a request.
+    fn run_to_probe<B: GbBus>(gb: &Gb<B>) -> GbRunToProbe {
+        GbRunToProbe {
+            frame: gb.cpu.bus.ppu().frame_count(),
+            requests: 0,
+            ie: gb.read_for_debugger(0xFFFF),
+            if_reg: gb.read_for_debugger(0xFF0F),
+            ime: gb.cpu.ime,
         }
+    }
+
+    /// Whether the armed Run to's target happened during the instruction just run.
+    fn run_to_has_happened<B: GbBus>(&mut self, gb: &mut Gb<B>) -> bool {
+        if !self.run_to.is_armed() {
+            return false;
+        }
+        let mut probe = Self::run_to_probe(gb);
+        probe.requests = gb.cpu.bus.take_irq_requests();
+        self.run_to.has_happened(&mut probe)
     }
 
     // ── Temporary breakpoint management ────────────────────────────────
@@ -982,13 +1027,9 @@ mod tests {
 
         ctrl.apply_ui_action(&mut gb, action);
 
-        // Should have added a Frame breakpoint (not a temporary PC breakpoint)
-        assert!(
-            ctrl.breakpoints()
-                .iter()
-                .any(|bp| matches!(bp.kind, BreakpointKind::Frame(_))),
-            "should have added Frame breakpoint"
-        );
+        // The run to is armed, and sits in no breakpoint list
+        assert!(ctrl.has_armed_breakpoints(), "the run to is armed");
+        assert!(ctrl.breakpoints().is_empty(), "not in the breakpoint list");
         assert!(!ctrl.is_paused(), "should be running");
         assert!(!ctrl.is_debugger_open(), "debugger should be closed");
     }
@@ -1008,14 +1049,8 @@ mod tests {
 
         ctrl.apply_ui_action(&mut gb, action);
 
-        // Should have added a GbInterrupt breakpoint (not a temporary PC breakpoint)
-        assert!(
-            ctrl.breakpoints().iter().any(|bp| matches!(
-                bp.kind,
-                BreakpointKind::GbInterrupt(GbInterruptKind::VBlank)
-            )),
-            "should have added VBlank interrupt breakpoint"
-        );
+        assert!(ctrl.has_armed_breakpoints(), "the run to is armed");
+        assert!(ctrl.breakpoints().is_empty(), "not in the breakpoint list");
         assert!(!ctrl.is_paused(), "should be running");
         assert!(!ctrl.is_debugger_open(), "debugger should be closed");
     }
@@ -1072,10 +1107,10 @@ mod tests {
         };
         ctrl.apply_ui_action(&mut gb, action);
         assert!(!ctrl.is_debugger_open());
-        let kinds: Vec<_> = ctrl.breakpoints().iter().map(|bp| bp.kind).collect();
+        assert!(ctrl.breakpoints().is_empty(), "not in the breakpoint list");
         assert_eq!(
-            kinds,
-            vec![BreakpointKind::GbInterrupt(GbInterruptKind::VBlank)]
+            ctrl.run_to.target(),
+            Some(GbRunToTarget::Interrupt(GbInterruptKind::VBlank))
         );
     }
 
