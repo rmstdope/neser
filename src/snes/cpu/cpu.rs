@@ -10316,7 +10316,8 @@ impl Cpu<SnesSystemBus> {
     }
 
     /// Snapshot the PPU's visible framebuffer as opaque RGBA8888.
-    pub fn screen_snapshot_rgba(&self) -> Vec<u8> {
+    #[cfg(test)]
+    pub(crate) fn screen_snapshot_rgba(&self) -> Vec<u8> {
         self.bus.ppu_screen_snapshot_rgba()
     }
 
