@@ -421,15 +421,15 @@ jobs:
       - name: Test web frontend
         run: pnpm install --frozen-lockfile && pnpm test
 
-  # Two shards on separate runners, each with the same setup and build (nr-ks6). fail-fast is off
+  # Four shards on separate runners, each with the same setup and build (nr-ks6). fail-fast is off
   # so a red shard does not cancel the other and hide its failures. Not a protected check, so the
   # per-shard names need no fan-in job.
   web-integration:
-    name: web-integration (${{ matrix.shard }}/2)
+    name: web-integration (${{ matrix.shard }}/4)
     # Pinned, not ubuntu-latest: Playwright 1.60 refuses ubuntu26.04 (nr-7sn1). Move it together
     # with a Playwright that supports the new image.
     runs-on: ubuntu-24.04
-    # The tests take about seven minutes on a shard (nr-y7yu, one worker). The limit was raised to 30 when installing
+    # The tests take about nine minutes on a shard (nr-mlko, one worker). The limit was raised to 30 when installing
     # Playwright's system packages from a slow apt mirror took up to eleven; that step no longer
     # touches apt unless a library is missing (nr-2e2l).
     timeout-minutes: 30
@@ -438,7 +438,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
 
     steps:
       - uses: actions/checkout@v6
@@ -500,20 +500,24 @@ jobs:
       - name: Type-check web frontend
         run: pnpm run typecheck
       - name: Run web integration tests
-        # Playwright splits shards by test count, so the weights place the cut, and not in plain
+        # Playwright splits shards by test count, so the weights place the cuts, and not in plain
         # file order: it groups tests by worker hash first, so a spec with launch options of its
         # own (dialog-centring-scrollbars) sorts after every other. Weights equal to the shard sizes
-        # place the cut exactly. 107:60 is what scripts/web_shard_weights.py computed from main's
-        # runs 46250633120 and 46245803260, whose shards were 426 s/1258 s and 324 s/1068 s at
-        # 29:30; it predicts 761 s and 777 s (nr-uwqk). Every new spec moves the cut: rerun the
-        # script on the latest shard logs (gh run view --job <id> --log), which the list reporter
-        # fills with each test's duration. PWTEST_SHARD_WEIGHTS is read by the Playwright 1.60 CLI;
-        # a Playwright upgrade that drops it silently falls back to an even split, so check it then.
+        # place the cuts exactly. 113:81:88:51 is what scripts/web_shard_weights.py computed from
+        # run 47639837199 (nr-qwhh.3, shards 1170 s and 910 s at 214:119); it predicts 515, 520, 510
+        # and 513 s of tests, so a shard takes about 10 min with its ~150 s of build and setup
+        # (nr-mlko; four shards, not three: three leave the longest near 14 min). Every new spec
+        # moves the cuts. To recompute, save the test step's log of every shard of a recent run
+        # (gh run view --job <id> --log > shardN.log; the list reporter prints each test's duration)
+        # and run: python scripts/web_shard_weights.py shard*.log (--shards N changes the count; then
+        # change the matrix, the --shard=n/N below and the job name to match). PWTEST_SHARD_WEIGHTS
+        # is read by the Playwright 1.60 CLI; a Playwright upgrade that drops it silently falls back
+        # to an even split, so check it then.
         # NESER_WEB_PREBUILT makes Playwright's webServer serve the build above.
         env:
-          PWTEST_SHARD_WEIGHTS: "107:60"
+          PWTEST_SHARD_WEIGHTS: "113:81:88:51"
           NESER_WEB_PREBUILT: "1"
-        run: pnpm run test:integration:web --shard=${{ matrix.shard }}/2 --reporter=list
+        run: pnpm run test:integration:web --shard=${{ matrix.shard }}/4 --reporter=list
       # Playwright keeps a trace, the error context and screenshots for every failed test under
       # test-results/; without this upload a red run leaves only the call log (nr-dv5). Each shard
       # uploads under its own name: a second upload to the same name fails.

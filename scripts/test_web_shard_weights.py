@@ -9,7 +9,7 @@ from typing import ClassVar
 from unittest import mock
 
 from scripts import web_shard_weights
-from scripts.web_shard_weights import best_cut, format_weights, list_ids, parse_durations
+from scripts.web_shard_weights import best_cuts, format_weights, list_ids, parse_durations
 
 APP = "web/integration/specs/app-shell.integration.spec.ts"
 
@@ -70,30 +70,38 @@ class ListIdsTest(unittest.TestCase):
         self.assertEqual(list_ids(output), [f"{APP} › web app shell › renders essential controls"])
 
 
-class BestCutTest(unittest.TestCase):
-    def test_picks_the_count_nearest_half(self) -> None:
-        durations = [10.0, 10.0, 10.0, 70.0]  # 100 s; three tests make 30, four make 100
+class BestCutsTest(unittest.TestCase):
+    def test_picks_the_counts_nearest_each_quarter(self) -> None:
+        durations = [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 30.0]  # 100 s: quarters at 25, 50, 75
 
-        def shard_one(k: int) -> float:
+        def prefix(k: int) -> float:
             return sum(durations[:k])
 
-        self.assertEqual(best_cut(len(durations), shard_one), 3)
+        self.assertEqual(best_cuts(len(durations), prefix, 4), [2, 5, 7])
+
+    def test_two_shards_cut_at_half(self) -> None:
+        durations = [10.0, 10.0, 10.0, 70.0]
+
+        def prefix(k: int) -> float:
+            return sum(durations[:k])
+
+        self.assertEqual(best_cuts(len(durations), prefix, 2), [3])
 
     def test_stays_put_across_a_group_that_cannot_be_split(self) -> None:
         # A serial group of four tests (k = 2..5 reach it) goes to shard 1 whole once its first test is in.
-        def shard_one(k: int) -> float:
+        def prefix(k: int) -> float:
             return [0.0, 5.0, 45.0, 45.0, 45.0, 45.0, 60.0, 90.0][k]
 
-        self.assertEqual(best_cut(7, shard_one), 2)
+        self.assertEqual(best_cuts(7, prefix, 2), [2])
 
     def test_never_leaves_a_shard_empty(self) -> None:
-        def shard_one(k: int) -> float:
-            return [0.0, 100.0, 101.0][k]
+        def prefix(k: int) -> float:
+            return [0.0, 100.0, 101.0, 102.0][k]
 
-        self.assertEqual(best_cut(2, shard_one), 1)
+        self.assertEqual(best_cuts(3, prefix, 3), [1, 2])
 
-    def test_weights_are_the_two_shard_sizes(self) -> None:
-        self.assertEqual(format_weights(70, 167), "70:97")
+    def test_weights_are_the_shard_sizes(self) -> None:
+        self.assertEqual(format_weights([70, 50, 40, 7]), "70:50:40:7")
 
 
 class MainTest(unittest.TestCase):
@@ -101,13 +109,16 @@ class MainTest(unittest.TestCase):
 
     ORDER: ClassVar[list[str]] = [f"{APP} › t{i}" for i in range(4)]
 
-    def fake_list(self, env: dict[str, str] | None = None, shard: bool = False) -> list[str]:
-        if not shard:
+    def fake_list(self, env: dict[str, str] | None = None, shard: str | None = None) -> list[str]:
+        if shard is None:
             return list(self.ORDER)
         assert env is not None
-        return self.ORDER[: int(env["PWTEST_SHARD_WEIGHTS"].split(":")[0])]
+        sizes = [int(size) for size in env["PWTEST_SHARD_WEIGHTS"].split(":")]
+        index = int(shard.split("/")[0]) - 1
+        start = sum(sizes[:index])
+        return self.ORDER[start : start + sizes[index]]
 
-    def run_main(self, log: str) -> str:
+    def run_main(self, log: str, *options: str) -> str:
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "shard.log")
             with open(path, "w", encoding="utf-8") as file:
@@ -117,19 +128,27 @@ class MainTest(unittest.TestCase):
                 mock.patch.object(web_shard_weights, "playwright_list", self.fake_list),
                 contextlib.redirect_stdout(out),
             ):
-                self.assertEqual(web_shard_weights.main([path]), 0)
+                self.assertEqual(web_shard_weights.main([*options, path]), 0)
         return out.getvalue()
 
     def test_prints_the_even_cut_and_names_unmeasured_tests(self) -> None:
         log = "\n".join(f"  ✓   {i} {APP}:{i}:5 › t{i} ({s}s)" for i, s in enumerate([30.0, 10.0, 20.0]))
         # t3 is counted at the mean, 20 s: 30 | 10 + 20 + 20 is 30:50, 30 + 10 | 20 + 20 is 40:40.
         self.assertEqual(
-            self.run_main(log).splitlines(),
+            self.run_main(log, "--shards", "2").splitlines(),
             [
                 'PWTEST_SHARD_WEIGHTS: "2:2"',
-                "shard 1: 2 tests, 40 s; shard 2: 2 tests, 40 s",
+                "shard 1/2: 2 tests, 40 s",
+                "shard 2/2: 2 tests, 40 s",
                 f"not in the logs, counted at the mean of 20.0 s: {APP} › t3",
             ],
+        )
+
+    def test_four_shards_by_default(self) -> None:
+        log = "\n".join(f"  ✓   {i} {APP}:{i}:5 › t{i} ({s}s)" for i, s in enumerate([10.0, 10.0, 10.0, 10.0]))
+        self.assertEqual(
+            self.run_main(log, "--shards", "4").splitlines()[:2],
+            ['PWTEST_SHARD_WEIGHTS: "1:1:1:1"', "shard 1/4: 1 tests, 10 s"],
         )
 
     def test_refuses_logs_without_passing_tests(self) -> None:
