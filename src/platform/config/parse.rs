@@ -96,8 +96,8 @@ impl Config {
         }
         SHADER_PRESETS
             .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, path)| (*path).to_string())
+            .find(|(n, _, _)| *n == name)
+            .map(|(_, path, _)| (*path).to_string())
             .ok_or_else(|| format!("Filter '{}' has no shader path defined", name))
     }
 
@@ -351,14 +351,6 @@ mod tests {
         assert_eq!(
             crate::gb::console::config::GB_FILTER_NAMES,
             &["none", "dmg"]
-        );
-    }
-
-    #[test]
-    fn snes_filter_names_are_the_nes_shaders_in_f4_order() {
-        assert_eq!(
-            crate::snes::console::config::SNES_FILTER_NAMES,
-            crate::nes::console::NES_FILTER_NAMES
         );
     }
 

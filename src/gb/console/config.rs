@@ -9,7 +9,7 @@ use crate::gb::ppu::GbPalette;
 use crate::platform::config::CliFlag;
 
 /// Names accepted by `--gb-filter` / `gb-filter` (see `platform::shaders::SHADER_PRESETS`).
-pub(crate) const GB_FILTER_NAMES: &[&str] = &["none", "dmg"];
+pub(crate) const GB_FILTER_NAMES: &[&str] = crate::filter_names!(crate::platform::shaders::GB);
 
 /// GB-specific CLI flags, defined here so that the GB module owns its flag
 /// declarations and parsing logic. These are chained into the global flag list
@@ -17,7 +17,10 @@ pub(crate) const GB_FILTER_NAMES: &[&str] = &["none", "dmg"];
 pub(crate) const GB_CLI_FLAGS: &[CliFlag] = &[
     CliFlag {
         flag: "--gb-filter",
-        help: Some("Game Boy shader filter: dmg or none"),
+        help: Some(crate::filter_help!(
+            "Game Boy shader filter: ",
+            crate::platform::shaders::GB
+        )),
         has_value: true,
     },
     CliFlag {

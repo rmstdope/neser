@@ -19,7 +19,7 @@ pub use rom_hints::RomHints;
 pub(crate) use cli::{CLI_FLAGS, NES_OPTIONAL_BOOL_FLAGS};
 
 /// Names accepted by `--nes-filter` / `nes-filter` (see `platform::shaders::SHADER_PRESETS`).
-pub(crate) const NES_FILTER_NAMES: &[&str] = &["none", "crt", "smooth", "ntsc", "pal"];
+pub(crate) const NES_FILTER_NAMES: &[&str] = crate::filter_names!(crate::platform::shaders::NES);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HardwareModel {

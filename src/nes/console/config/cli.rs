@@ -25,7 +25,10 @@ pub(crate) const CLI_FLAGS: &[CliFlag] = &[
     },
     CliFlag {
         flag: "--nes-filter",
-        help: Some("NES shader filter: crt, ntsc, smooth, pal, or none"),
+        help: Some(crate::filter_help!(
+            "NES shader filter: ",
+            crate::platform::shaders::NES
+        )),
         has_value: true,
     },
     CliFlag {

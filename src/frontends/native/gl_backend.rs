@@ -1405,8 +1405,8 @@ impl GlBackend {
         let short_name = path.and_then(|p| {
             crate::platform::shaders::SHADER_PRESETS
                 .iter()
-                .find(|(_, preset_path)| *preset_path == p)
-                .map(|(name, _)| (*name).to_owned())
+                .find(|(_, preset_path, _)| *preset_path == p)
+                .map(|(name, _, _)| (*name).to_owned())
         });
         log_info(format!(
             "Switched to filter: {}",

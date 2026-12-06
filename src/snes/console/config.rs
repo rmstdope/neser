@@ -4,13 +4,16 @@ use crate::platform::config::{CliFlag, parse_cli_string_arg};
 use crate::snes::input::{GamePeripheral, SnesControllerType};
 
 /// Names accepted by `--snes-filter` / `snes-filter` (see `platform::shaders::SHADER_PRESETS`),
-/// in the order F4 cycles them: the NES looks.
-pub(crate) const SNES_FILTER_NAMES: &[&str] = &["none", "crt", "smooth", "ntsc", "pal"];
+/// in the order F4 cycles them.
+pub(crate) const SNES_FILTER_NAMES: &[&str] = crate::filter_names!(crate::platform::shaders::SNES);
 
 pub(crate) const SNES_CLI_FLAGS: &[CliFlag] = &[
     CliFlag {
         flag: "--snes-filter",
-        help: Some("SNES shader filter: crt, ntsc, smooth, pal, or none"),
+        help: Some(crate::filter_help!(
+            "SNES shader filter: ",
+            crate::platform::shaders::SNES
+        )),
         has_value: true,
     },
     CliFlag {
