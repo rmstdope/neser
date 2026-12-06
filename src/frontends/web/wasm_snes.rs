@@ -234,7 +234,13 @@ impl WasmSnes {
     #[wasm_bindgen]
     pub fn render_frame_rgba(&mut self) -> js_sys::Uint8Array {
         if !self.web.rom_loaded() {
-            self.web.core().write_rgba_into(&mut self.frame_rgba_buffer);
+            // Black whatever the core holds: a load that failed leaves the old game in it.
+            self.frame_rgba_buffer.clear();
+            self.frame_rgba_buffer
+                .resize((Snes::SCREEN_WIDTH * Snes::SCREEN_HEIGHT * 4) as usize, 0);
+            for chunk in self.frame_rgba_buffer.as_chunks_mut::<4>().0 {
+                chunk[3] = 0xFF;
+            }
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
         self.run_until_frame_ready();

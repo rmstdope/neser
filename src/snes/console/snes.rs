@@ -92,7 +92,10 @@ impl Snes {
             Some(cpu) => cpu.bus().ppu_write_rgba_into(out),
             None => {
                 out.clear();
-                out.extend([0, 0, 0, 255].repeat((SCREEN_WIDTH * SCREEN_HEIGHT) as usize));
+                out.resize((SCREEN_WIDTH * SCREEN_HEIGHT * 4) as usize, 0);
+                for pixel in out.as_chunks_mut::<4>().0 {
+                    pixel[3] = 255;
+                }
             }
         }
     }
