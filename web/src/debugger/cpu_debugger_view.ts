@@ -230,8 +230,9 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
 
     /**
      * A run-to button pressed: its card, if it gets one, shows after its own half second. Pressed
-     * while the game runs, the game is held first (`holdBeforeRunTo`); it then runs on from wherever it was, and the panel is not drawn again: it keeps
-     * showing the last stop until the next one.
+     * while the game runs, the game is held first (`holdBeforeRunTo`); it then runs on from
+     * wherever it was, and the panel is not drawn again: it keeps showing the last stop until the
+     * next one.
      */
     private runTo(index: number): void {
         const held = holdBeforeRunTo(this.core, () => this.holdForRunTo());
