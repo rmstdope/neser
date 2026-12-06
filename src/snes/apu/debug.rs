@@ -233,7 +233,9 @@ impl SnesApu {
     ///
     /// The boundary it reaches is judged as the tick loop judges one, so the
     /// pause reports a stop that applies there and a release leaves it once.
-    /// No instruction is started: a release comes before the SPC700 runs on.
+    /// No instruction is started, so the boundary is judged again by the tick
+    /// loop: a release (which re-arms the skip) must come before the SPC700
+    /// runs on, as the controller always does.
     pub fn debug_settle(&mut self) {
         while !self.spc_frozen && self.spc700.has_in_progress_op() {
             self.run_spc_cycle();
@@ -582,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn a_settle_uses_up_the_skip_as_the_tick_loop_does() {
+    fn a_settle_uses_up_the_skip_so_a_run_on_needs_a_release_first() {
         let mut apu = running(0x0200, &LOADS);
         armed(
             &mut apu,
@@ -594,7 +596,11 @@ mod tests {
         apu.debug_settle();
         assert_eq!(apu.debug_stop(), None, "the release skips it");
         tick_until(&mut apu, 2_000, held);
-        assert_eq!(apu.debug_stop(), Some(SpcStop::Pc(0x0200)), "once");
+        assert_eq!(
+            apu.debug_stop(),
+            Some(SpcStop::Pc(0x0200)),
+            "the settle used the skip up; a release must precede a run"
+        );
         assert_eq!(apu.debug_view().cycles, 0);
     }
 

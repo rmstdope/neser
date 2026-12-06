@@ -1907,7 +1907,7 @@ mod tests {
                 }
                 Path::HostStep => {
                     assert_eq!(snes.spc_stop(), None);
-                    assert!((0x0203..=0x0204).contains(&spc(&snes).pc));
+                    assert_eq!(spc(&snes).pc, 0x0203, "given up at the return, not past it");
                 }
                 Path::OwnStep => {
                     assert_eq!(snes.spc_stop(), Some(SpcStop::Step));
