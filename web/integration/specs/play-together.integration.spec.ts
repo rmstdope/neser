@@ -255,10 +255,11 @@ const SHORT_RESYNC_LIMIT_MS = 1_000;
  * The count before the games play (`countdown.ts`) takes a second a step, three steps, every time
  * it runs, and a test passes through it up to four times with two pages each starved by the
  * other's software GPU (nr-iy4h). What the tests check is what the count says and that the game
- * plays after it, not how long a step is, so the page's one-second timer is cut to this. It is
- * long enough for Playwright's polling (100, 250, 500 ms) to see each number.
+ * plays after it, not how long a step is, so the page's one-second timer is cut to this. The
+ * whole count stays up for 1.2 s, more than twice Playwright's steady 500 ms polling, so the
+ * checks of what it says see it even on a starved page.
  */
-const SHORT_COUNT_STEP_MS = 250;
+const SHORT_COUNT_STEP_MS = 400;
 const COUNT_STEP_MS = 1_000;
 
 /**
