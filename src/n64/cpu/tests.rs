@@ -458,7 +458,7 @@ fn loads_extend_by_width_and_signedness() {
     let mut ram = Ram(vec![0; 0x10000]);
     ram.write32(0x2000, 0x8180_7F01);
     ram.write32(0x2004, 0xFEDC_BA98);
-    let base = 0xFFFF_FFFF_8000_2000u64;
+    let base = 0xFFFF_FFFF_A000_2000u64;
     let load = |op: u32, off: u32| {
         let (mut cpu, mut r2) = setup(&[i(op, 1, 2, off)]);
         r2.0[0x2000..0x2008].copy_from_slice(&ram.0[0x2000..0x2008]);
@@ -526,7 +526,7 @@ fn stores_write_big_endian() {
         ],
         4,
         &[
-            (1, 0xFFFF_FFFF_8000_2000),
+            (1, 0xFFFF_FFFF_A000_2000),
             (2, 0xAABB_CCDD),
             (3, 0x1122_3344_5566_7788),
         ],
@@ -539,7 +539,7 @@ fn stores_write_big_endian() {
 
 #[test]
 fn unaligned_word_loads_and_stores() {
-    let base = 0xFFFF_FFFF_8000_2000u64;
+    let base = 0xFFFF_FFFF_A000_2000u64;
     let mut ram = Ram(vec![0; 0x10000]);
     ram.write32(0x2000, 0x0102_0304);
     ram.write32(0x2004, 0x0506_0708);
@@ -575,7 +575,7 @@ fn unaligned_word_loads_and_stores() {
 
 #[test]
 fn unaligned_doubleword_loads_and_stores() {
-    let base = 0xFFFF_FFFF_8000_2000u64;
+    let base = 0xFFFF_FFFF_A000_2000u64;
     let mut ram = Ram(vec![0; 0x10000]);
     ram.write64(0x2000, 0x0102_0304_0506_0708);
     let exec = |word: u32, rt: u64, ram: &mut Ram| {
@@ -605,7 +605,7 @@ fn unaligned_doubleword_loads_and_stores() {
 
 #[test]
 fn linked_load_store_conditional() {
-    let a = 0xFFFF_FFFF_8000_2000u64;
+    let a = 0xFFFF_FFFF_A000_2000u64;
     let (cpu, mut ram) = run(
         &[i(0x30, 1, 2, 0), i(0x38, 1, 3, 0), i(0x38, 1, 4, 0)],
         3,

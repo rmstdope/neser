@@ -8,17 +8,22 @@
 //! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors, TLB faults
 //! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
 //! results unwritten; [`Vr4300::step`] delivers them through CP0 (vector, EPC, Cause, Status), takes
-//! pending interrupts and ticks Count (nr-qwhh.3). COP1 is the FPU's (nr-qwhh.4).
+//! pending interrupts and ticks Count (nr-qwhh.3). The caches and CACHE are in `cache` (nr-qwhh.13).
+//! COP1 is the FPU's (nr-qwhh.4).
 
+mod cache;
 pub mod cp0;
 mod exec;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_cache;
+#[cfg(test)]
 mod tests_cp0;
 pub mod tlb;
 
 use crate::n64::bus::Bus;
+use cache::{DCache, ICache};
 use cp0::{Cp0, code};
 
 /// What the integer core reports instead of executing an instruction.
@@ -73,6 +78,8 @@ pub struct Vr4300 {
     in_delay_slot: bool,
     cycles: u64,
     cp0: Cp0,
+    icache: ICache,
+    dcache: DCache,
     /// What the COP2 moves read back: the last value written (the VR4300 has no COP2).
     cop2_latch: u64,
 }
@@ -95,6 +102,8 @@ impl Vr4300 {
             in_delay_slot: false,
             cycles: 0,
             cp0: Cp0::new(),
+            icache: ICache::new(),
+            dcache: DCache::new(),
             cop2_latch: 0,
         }
     }
@@ -221,14 +230,18 @@ impl Vr4300 {
                 store: false,
             });
         }
-        let paddr = self.translate(self.pc, false)?;
+        let (paddr, cached) = self.translate(self.pc, false)?;
         // Reverse-endian user mode fetches the other word of the doubleword.
         let paddr = if self.cp0.reverse_endian() {
             paddr ^ 4
         } else {
             paddr
         };
-        let instruction = bus.read32(paddr);
+        let instruction = if cached {
+            self.icache.fetch(bus, self.pc, paddr)
+        } else {
+            bus.read32(paddr)
+        };
         let (pc, next_pc, in_delay_slot) = (self.pc, self.next_pc, self.in_delay_slot);
         self.pc = next_pc;
         self.next_pc = next_pc.wrapping_add(4);
@@ -245,7 +258,7 @@ impl Vr4300 {
     }
 
     /// Virtual to physical through the segments and the TLB.
-    pub(crate) fn translate(&self, vaddr: u64, store: bool) -> Result<u32, Exception> {
+    pub(crate) fn translate(&self, vaddr: u64, store: bool) -> Result<(u32, bool), Exception> {
         self.cp0.translate(vaddr, store)
     }
 }

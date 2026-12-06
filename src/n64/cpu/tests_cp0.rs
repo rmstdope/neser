@@ -273,7 +273,7 @@ fn translate_with_entry(
     cp0_write(&mut cpu, ENTRY_LO1, lo1);
     cp0_write(&mut cpu, PAGE_MASK, mask);
     cpu.cp0_mut().tlb_write(0);
-    cpu.cp0().translate(vaddr, false)
+    cpu.cp0().translate(vaddr, false).map(|(paddr, _)| paddr)
 }
 
 // EntryLo: PFN << 6, C << 3, D = bit 2, V = bit 1, G = bit 0.
@@ -368,11 +368,11 @@ fn kseg0_and_kseg1_map_to_the_low_512_mib_unmapped() {
     cp0_write(&mut cpu, STATUS, 0);
     assert_eq!(
         cpu.cp0().translate(0xFFFF_FFFF_8000_1234, false),
-        Ok(0x1234)
+        Ok((0x1234, true))
     );
     assert_eq!(
         cpu.cp0().translate(0xFFFF_FFFF_A000_1234, false),
-        Ok(0x1234)
+        Ok((0x1234, false))
     );
 }
 
@@ -507,11 +507,47 @@ fn xkphys_is_unmapped_and_kernel_only_in_64_bit_mode() {
     cp0_write(&mut cpu, STATUS, STATUS_KX as u64);
     assert_eq!(
         cpu.cp0().translate(0x9000_0000_0000_1234, false),
-        Ok(0x1234)
+        Ok((0x1234, false))
     );
     cp0_write(&mut cpu, STATUS, (STATUS_UX | 0x10) as u64);
     assert!(matches!(
         cpu.cp0().translate(0x9000_0000_0000_1234, false),
         Err(Exception::AddressError { .. })
     ));
+}
+
+#[test]
+fn a_tlb_entry_is_uncached_only_when_its_c_field_is_2() {
+    let cached = |c: u64| {
+        let lo = VALID | (c << 3);
+        let mut cpu = Vr4300::new();
+        cp0_write(&mut cpu, STATUS, 0);
+        cp0_write(&mut cpu, ENTRY_HI, 0x0040_0000);
+        cp0_write(&mut cpu, ENTRY_LO0, lo);
+        cp0_write(&mut cpu, ENTRY_LO1, lo);
+        cp0_write(&mut cpu, PAGE_MASK, 0);
+        cpu.cp0_mut().tlb_write(0);
+        cpu.cp0().translate(0x0040_0123, false).unwrap().1
+    };
+    assert!(!cached(2));
+    assert!(cached(3));
+}
+
+#[test]
+fn xkphys_and_the_64_bit_compatibility_segments_report_their_cacheability() {
+    let mut cpu = Vr4300::new();
+    cp0_write(&mut cpu, STATUS, STATUS_KX as u64);
+    assert!(cpu.cp0().translate(0x9800_0000_0000_1234, false).unwrap().1);
+    assert!(!cpu.cp0().translate(0x9000_0000_0000_1234, false).unwrap().1);
+    assert!(cpu.cp0().translate(0xFFFF_FFFF_8000_1234, false).unwrap().1);
+    assert!(!cpu.cp0().translate(0xFFFF_FFFF_A000_1234, false).unwrap().1);
+}
+
+#[test]
+fn cache_in_user_mode_is_coprocessor_unusable_and_does_nothing() {
+    // cache 0x11 (data hit invalidate), 0(r0)
+    let (mut cpu, mut ram) = user_setup(&[(0x2F << 26) | (0x11 << 16)]);
+    cpu.step(&mut ram);
+    assert_eq!((cpu.cp0().cause() >> 2) & 31, code::CPU);
+    assert_eq!((cpu.cp0().cause() >> 28) & 3, 0);
 }

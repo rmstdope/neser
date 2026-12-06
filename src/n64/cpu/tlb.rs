@@ -74,9 +74,10 @@ impl Cp0 {
         }
     }
 
-    /// Virtual to physical. Faults are returned with their TLB side effects not yet applied: the
+    /// Virtual to physical, and whether the access goes through the caches. Faults are returned
+    /// with their TLB side effects not yet applied: the
     /// CPU does that when it delivers the exception (it needs `&mut`).
-    pub fn translate(&self, vaddr: u64, store: bool) -> Result<u32, Exception> {
+    pub fn translate(&self, vaddr: u64, store: bool) -> Result<(u32, bool), Exception> {
         let address_error = Exception::AddressError { vaddr, store };
         let kernel = self.kernel_mode();
         let supervisor = self.supervisor_mode();
@@ -92,7 +93,7 @@ impl Cp0 {
                 0..=0x7FFF_FFFF => mapped = true,
                 0x8000_0000..=0xBFFF_FFFF => {
                     return if kernel {
-                        Ok(low & 0x1FFF_FFFF)
+                        Ok((low & 0x1FFF_FFFF, low < 0xA000_0000))
                     } else {
                         Err(address_error)
                     };
@@ -122,7 +123,8 @@ impl Cp0 {
             if !kernel || (vaddr >> 32) & 0x07FF_FFFF != 0 {
                 return Err(address_error);
             }
-            return Ok(vaddr as u32);
+            // Bits 61:59 are the cache attribute: 2 is uncached.
+            return Ok((vaddr as u32, (vaddr >> 59) & 7 != 2));
         } else if (0xC000_0000_0000_0000..0xC000_00FF_8000_0000).contains(&vaddr) {
             if !kernel {
                 return Err(address_error);
@@ -133,7 +135,7 @@ impl Cp0 {
             match low {
                 0x8000_0000..=0xBFFF_FFFF => {
                     return if kernel {
-                        Ok(low & 0x1FFF_FFFF)
+                        Ok((low & 0x1FFF_FFFF, low < 0xA000_0000))
                     } else {
                         Err(address_error)
                     };
@@ -158,7 +160,7 @@ impl Cp0 {
         self.lookup(vaddr, store, wide)
     }
 
-    fn lookup(&self, vaddr: u64, store: bool, xtlb: bool) -> Result<u32, Exception> {
+    fn lookup(&self, vaddr: u64, store: bool, xtlb: bool) -> Result<(u32, bool), Exception> {
         let asid = self.entry_hi & 0xFF;
         let Some(e) = self.tlb.iter().find(|e| e.matches(vaddr, asid)) else {
             return Err(Exception::TlbMiss { vaddr, store, xtlb });
@@ -172,6 +174,8 @@ impl Cp0 {
             return Err(Exception::TlbModified { vaddr });
         }
         let frame = ((lo >> 6) as u64) << 12;
-        Ok(((frame & !(page - 1)) | (vaddr & (page - 1))) as u32)
+        let paddr = ((frame & !(page - 1)) | (vaddr & (page - 1))) as u32;
+        // The C field: 2 is uncached.
+        Ok((paddr, (lo >> 3) & 7 != 2))
     }
 }

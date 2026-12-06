@@ -1,17 +1,8 @@
-nr-qwhh.13	CACHE dcache create dirty exclusive (0x0D) then store/writeback
-nr-qwhh.13	CACHE dcache hit writeback invalidate (0x15)
-nr-qwhh.13	CACHE dcache index writeback invalidate clears valid (TagLo via load tag)
-nr-qwhh.13	CACHE icache hit invalidate clears valid when line hits
-nr-qwhh.13	CACHE icache hit writeback (0x18) pushes line to RAM
-nr-qwhh.13	CACHE icache index invalidate clears valid (TagLo via load tag)
 nr-qwhh.4	COP1Usable (DCFC1)
 nr-qwhh.4	COP1Usable (DCTC1)
 nr-qwhh.4	COP2Usable (DCFC2)
 nr-qwhh.4	COP2Usable (DCTC2)
 nr-qwhh.4	COP3Usable (MFC3)
-nr-qwhh.13	DCACHE: cached LW stale after uncached SW until invalidate
-nr-qwhh.13	DCACHE: hit writeback pushes dirty line to RAM
-nr-qwhh.13	ICACHE: uncached patch does not affect fetched line until invalidate
 nr-qwhh.4	Loads from 32 bit address (0x80xxxxxxxx) while using 64 bit addressing mode
 nr-qwhh.4	Loads from 32 bit address uncached (0xA0xxxxxxxx) while using 64 bit addressing mode
 nr-qwhh.4	Loads from 64 bit address (0x90xxxxxx_xxxxxxxx) while using 64 bit addressing mode

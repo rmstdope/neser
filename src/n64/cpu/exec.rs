@@ -1,5 +1,6 @@
 //! Instruction decode and execution.
 
+use super::cache::{CachedData, DCache};
 use super::{Exception, Vr4300, cp0};
 use crate::n64::bus::Bus;
 
@@ -396,14 +397,11 @@ impl Vr4300 {
         let rt = rt_of(i);
         let vaddr = self.gpr[rs_of(i)].wrapping_add(imm_s(i));
         if op == 0x2F {
-            // CACHE: no cache is modelled, but its address must be word aligned.
-            if vaddr & 3 != 0 {
-                return Err(Exception::AddressError {
-                    vaddr,
-                    store: false,
-                });
+            // CACHE is a COP0-class instruction: kernel mode or Status.CU0 only.
+            if !self.cp0.coprocessor_usable(0) {
+                return Err(Exception::CoprocessorUnusable(0));
             }
-            return Ok(());
+            return self.cache_op(rt as u32, vaddr, bus);
         }
         let store = matches!(op, 0x28..=0x2E | 0x38 | 0x3C | 0x3F);
         let size = match op {
@@ -415,7 +413,28 @@ impl Vr4300 {
         if vaddr & (size - 1) != 0 {
             return Err(Exception::AddressError { vaddr, store });
         }
-        let paddr = self.translate(vaddr, store)?;
+        let (paddr, cached) = self.translate(vaddr, store)?;
+        if cached {
+            // The cache is taken out of `self` so the view can borrow it beside the registers.
+            let mut cache = std::mem::replace(&mut self.dcache, DCache::taken());
+            let mut view = CachedData::new(&mut cache, bus, vaddr);
+            let result = self.memory_access(op, rt, paddr, size, &mut view);
+            self.dcache = cache;
+            result
+        } else {
+            self.memory_access(op, rt, paddr, size, bus)
+        }
+    }
+
+    /// A load or store of kind `op` at physical address `paddr`, through `bus`.
+    fn memory_access(
+        &mut self,
+        op: u32,
+        rt: usize,
+        paddr: u32,
+        size: u64,
+        bus: &mut impl Bus,
+    ) -> Result<(), Exception> {
         let t = self.gpr[rt];
         if self.cp0.reverse_endian() {
             // User mode with Status.RE: the data bus is read as little endian.

@@ -304,6 +304,15 @@ impl Cp0 {
         }
     }
 
+    /// TagLo, where the CACHE instruction's load and store tag operations meet the cache.
+    pub fn tag_lo(&self) -> u32 {
+        self.tag_lo
+    }
+
+    pub fn set_tag_lo(&mut self, value: u32) {
+        self.tag_lo = value;
+    }
+
     /// Records the physical address of an LL/LLD.
     pub fn set_ll_addr(&mut self, paddr: u32) {
         self.ll_addr = paddr >> 4;
