@@ -578,14 +578,9 @@ fn wasm_nes_run_to_stop_is_reported_once() {
 
 #[wasm_bindgen_test]
 fn wasm_gb_pc_breakpoint_stop_is_reported_once() {
-    let mut rom = vec![0u8; 0x8000];
-    // 0100: NOP; JR 0100
-    rom[0x0100..0x0103].copy_from_slice(&[0x00, 0x18, 0xFD]);
-    rom[0x014D] = rom[0x0134..=0x014C]
-        .iter()
-        .fold(0u8, |acc, &b| acc.wrapping_sub(b).wrapping_sub(1));
     let mut gb = WasmGb::new();
-    gb.load_rom(&rom, "stop.gb").expect("load minimal GB ROM");
+    gb.load_rom(&idling_gb_rom(0x00), "stop.gb")
+        .expect("load minimal GB ROM");
     assert!(gb.debugger_breakpoint_add("pc", "0100"));
     // The boot ROM runs first.
     for _ in 0..400 {

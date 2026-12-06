@@ -943,7 +943,7 @@ pub fn gamepad_init_toast_message(gamepads_enabled: bool, detected_controllers: 
 ///
 /// If the current instruction is a JSR ($20), runs until the instruction at
 /// the return address (PC + 3) is reached; otherwise executes one CPU tick.
-/// Returns whether it stepped over a JSR.
+/// Returns whether it stepped over a JSR, also when it gave up before the return.
 fn step_over_instruction(nes: &mut Nes) -> bool {
     const JSR_OPCODE: u8 = 0x20;
     const MAX_STEPS: usize = 1_000_000;
