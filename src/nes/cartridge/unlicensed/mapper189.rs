@@ -54,13 +54,17 @@ pub struct Mapper189 {
 }
 
 impl Mapper189 {
-    pub fn new(ctx: MapperContext) -> Self {
-        let inner = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
+    pub fn new(mut ctx: MapperContext) -> Self {
+        // This board has no PRG-RAM ($6000-$7FFF is not RAM), whatever the header says
+        // (NESdev INES_Mapper_189).
+        ctx.set_board_prg_ram(0);
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
+        let inner = MMC3Mapper::new_with_irq_mode(
             ctx.prg_rom,
             ctx.chr_rom,
             ctx.mirroring,
             false,
-            0, // no PRG-RAM
+            prg_ram_banks_8k, // no PRG-RAM
         );
         Self { inner, prg_reg: 0 }
     }

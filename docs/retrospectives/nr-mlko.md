@@ -6,6 +6,6 @@
 
 **Cost.** One extra CI round and a fifth shard; the longest test step is still above the bead's 10 minutes on a bad run.
 
-**Prevent by.** Treat the script's predicted seconds as a balance of the shards against each other, not as wall time: recompute from the latest run's logs after the suite changes (the ci.yml comment says how), and read the step timings, not the summed durations, when judging the result. The sibling speed-up bead (nr-2ecl) is what moves the whole level.
+**Prevent by.** Treat the script's predicted seconds as a balance of the shards against each other, not as wall time: recompute from the logs of two or more recent runs after the suite changes (one run's weights were not enough: play-together and top-bar-narrow took 277 s on one run and 467 s on the next) (the ci.yml comment says how), and read the step timings, not the summed durations, when judging the result. The sibling speed-up bead (nr-2ecl) is what moves the whole level.
 
 **Seen before.** nothing like it yet.

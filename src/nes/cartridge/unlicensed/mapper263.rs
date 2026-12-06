@@ -64,8 +64,15 @@ impl Mapper263 {
     const MAPPER_NUMBER: u16 = 263;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                ctx.prg_rom,
+                ctx.chr_rom,
+                ctx.mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
         }
     }
 

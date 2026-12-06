@@ -3180,6 +3180,45 @@ mod tests {
         );
     }
 
+    // nr-gk8b: NESdev PPU registers: a $2007 read below $3F00 returns the buffer, not the byte
+    // at v, and refills the buffer from v; writing $2006 does not touch the buffer. So the
+    // first read after a $2006 write returns whatever the previous read left there, however
+    // many writes came between. On the MMC3 verification ROM (m004.0) NESER and Mesen2 agree on
+    // this; the one differing byte was a nametable cell the ROM never wrote, in the bank the
+    // MMC3's power-on mirroring leaves uncleared (docs/retrospectives/nr-gk8b.md).
+    #[test]
+    fn test_ppudata_first_read_after_address_write_returns_the_stale_buffer() {
+        let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+        for (hi, lo, value) in [(0x20, 0x0F, 0xAA), (0x20, 0x10, 0x20)] {
+            ppu.write_address(hi, false);
+            ppu.write_address(lo, false);
+            ppu.flush_pending_vram_addr();
+            ppu.write_data(value);
+        }
+        ppu.write_address(0x20, false);
+        ppu.write_address(0x0F, false);
+        ppu.flush_pending_vram_addr();
+        ppu.read_data(); // the stale buffer, 0; the buffer now holds $200F
+        // Back-to-back reads within 6 dots are ignored (nr-6wgi); clear that so each one counts.
+        ppu.ignore_vram_read = 0;
+        assert_eq!(ppu.read_data(), 0xAA, "second read returns the byte at v");
+        assert_eq!(
+            ppu.registers.data_buffer(),
+            0x20,
+            "and the buffer now holds the byte at v + 1"
+        );
+        // A $2006 pair writes v; the buffer keeps the $2010 byte until the next read.
+        ppu.write_address(0x20, false);
+        ppu.write_address(0x0F, false);
+        ppu.flush_pending_vram_addr();
+        ppu.ignore_vram_read = 0;
+        assert_eq!(
+            ppu.read_data(),
+            0x20,
+            "first read after $2006 is the old buffer"
+        );
+    }
+
     // nr-6wgi: Super Spy Hunter's random-number routine reads a $2007 mirror mid-frame. During
     // rendering the read buffer refills from the address on the PPU bus, the rendering fetch
     // in progress (NESdev PPU registers: PPUDATA reads during rendering hit an unpredictable

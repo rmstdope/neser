@@ -65,11 +65,18 @@ impl Mapper165 {
     const CHR_4K_PAGE_SIZE: usize = 0x1000;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_rom = ctx.prg_rom;
         let chr_rom = ctx.chr_rom;
         let mirroring = ctx.mirroring;
         Self {
-            inner: MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, mirroring, false),
+            inner: MMC3Mapper::new_with_irq_mode(
+                prg_rom,
+                chr_rom,
+                mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             chr_latch: [false; 2],
             chr_ram: vec![0u8; CHR_RAM_SIZE],
             pending_latch_update: None,

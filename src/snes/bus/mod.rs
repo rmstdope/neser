@@ -10,4 +10,4 @@ pub use bus::TestBus;
 #[allow(unused_imports)]
 pub use bus::{SnesBus, StubBus};
 #[allow(unused_imports)]
-pub use system_bus::{SnesBusOptions, SnesSystemBus};
+pub use system_bus::{ResetKind, SnesBusOptions, SnesSystemBus};

@@ -113,14 +113,18 @@ impl Mapper296 {
     const MMC1_PRG_MODE_MASK: u8 = 0x0C; // bits 3:2
     const MMC1_CHR_MODE_BIT: u8 = 0x10; // bit 4
 
-    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        // This board has no PRG-RAM ($6000-$7FFF is not RAM), whatever the header says
+        // (NESdev INES_Mapper_296).
+        ctx.set_board_prg_ram(0);
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         // No PRG-RAM on VT3x (it is a SOC, RAM is on-chip and not accessible here)
-        let mmc3 = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
+        let mmc3 = MMC3Mapper::new_with_irq_mode(
             ctx.prg_rom,
             ctx.chr_rom,
             ctx.mirroring,
             false,
-            0,
+            prg_ram_banks_8k,
         );
         Self {
             mmc3,

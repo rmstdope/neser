@@ -42,11 +42,18 @@ impl Mapper254 {
         let mut ctx = ctx;
         ctx.clamp_board_prg_ram(0..=1);
         let prg_ram = ctx.new_prg_ram_store();
+        let ctx_prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let prg_rom = ctx.prg_rom;
         let chr_rom = ctx.chr_rom;
         let mirroring = ctx.mirroring;
         Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(prg_rom, chr_rom, mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                prg_rom,
+                chr_rom,
+                mirroring,
+                false,
+                ctx_prg_ram_banks_8k,
+            ),
             prg_ram,
             protection_disabled: false,
             xor_mask: 0,

@@ -210,7 +210,7 @@ impl MMC1Mapper {
 
         let mut mapper = Self {
             base,
-            prg_ram: vec![0; 8192],
+            prg_ram: vec![0; ctx.header_prg_ram_banks_8k() as usize * 8192],
             shift_register: MMC1_SHIFT_REGISTER_POWER_ON,
             write_count: 0,
             control: MMC1_DEFAULT_CONTROL,

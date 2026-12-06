@@ -31,12 +31,19 @@ impl Mapper121 {
     const KIB_256: usize = 256 * 1024;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         // A9711 carries 256 KiB PRG-ROM; only it pairs that with 512 KiB CHR-ROM.
         let chr_a18_from_ppu_a12 =
             ctx.chr_rom.len() > Self::KIB_256 && ctx.prg_rom.len() <= Self::KIB_256;
         let mut mapper = Self {
             chr_a18_from_ppu_a12,
-            mmc3: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                ctx.prg_rom,
+                ctx.chr_rom,
+                ctx.mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             ex_regs: [0; Self::EX_REGS_SIZE],
         };
         mapper.reset_ex_regs();

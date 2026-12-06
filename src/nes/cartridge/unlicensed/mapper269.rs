@@ -76,9 +76,16 @@ impl Mapper269 {
     const CHR_BANK_MASK: usize = Self::CHR_1K_BANK_SIZE - 1;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let chr = Self::unscramble_chr_from_prg(&ctx.prg_rom);
         Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, chr, ctx.mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                ctx.prg_rom,
+                chr,
+                ctx.mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             ex_regs: [0, 0, 0x0F, 0],
             ex_reg_idx: 0,
         }
