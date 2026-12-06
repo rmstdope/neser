@@ -1,4 +1,5 @@
 import { replayFinishedNote } from "./ui/replay_note";
+import { ownedFrame } from "./netplay/owned_frame";
 import init, {
     WasmNes,
     WasmGb,
@@ -3954,7 +3955,7 @@ const playCore: PlayCore = {
             core.set_button(1, button, ((pad1 >> button) & 1) === 1);
             core.set_button(2, button, ((pad2 >> button) & 1) === 1);
         }
-        playFrame = core.render_frame_rgba();
+        playFrame = ownedFrame(core.render_frame_rgba());
     },
     reset: (soft) => netplayCore()?.reset(soft),
     // The whole game state, less the audio this page has not played yet (nr-ayk5.6 review).
