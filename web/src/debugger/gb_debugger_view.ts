@@ -4,7 +4,7 @@
 // game runs or stops is the page's (`GbDebuggerHooks`).
 
 import type { WasmGb } from "../../pkg/neser";
-import type { CpuPanelView, PanelStorage } from "./cpu_debugger_view";
+import { holdBeforeRunTo, type CpuPanelView, type PanelStorage } from "./cpu_debugger_view";
 import {
     GB_MEMORY_ROWS,
     type GbBreakpointKind,
@@ -239,11 +239,11 @@ export class GbDebuggerView implements CpuPanelView {
         };
         const redraw = () => this.render();
         // Pressed while a step over or run-to is on its way, a run-to takes over from it. Pressed while
-        // the game runs freely, the game is held first, since the core runs to an event only from a
-        // stop (nr-fqll); it then runs on from wherever it was.
+        // the game runs freely, the game is held first (`holdBeforeRunTo`); it then runs on from
+        // wherever it was.
         const runTo = (event: RunToEvent, start: () => void) => () => {
             if (!this.hooks.running()) return;
-            if (!gb.is_debugger_open()) gb.debugger_open();
+            holdBeforeRunTo(gb);
             start();
             if (gb.is_debugger_open()) return;
             this.runToWait?.start(event);
