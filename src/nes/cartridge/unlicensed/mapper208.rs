@@ -78,13 +78,14 @@ pub struct Mapper208 {
 
 impl Mapper208 {
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let mut mapper = Self {
-            inner: MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
+            inner: MMC3Mapper::new_with_irq_mode(
                 ctx.prg_rom,
                 ctx.chr_rom,
                 ctx.mirroring,
                 false,
-                1,
+                prg_ram_banks_8k,
             ),
             ex_regs: [0; 6],
         };

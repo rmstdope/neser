@@ -60,8 +60,15 @@ impl Mapper217 {
     const LUT: [u8; 8] = [0, 6, 3, 7, 5, 2, 4, 1];
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let mut mapper = Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                ctx.prg_rom,
+                ctx.chr_rom,
+                ctx.mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             // Power-on state from Mesen: ex_regs[0]=0, [1]=0xFF, [2]=0x03, [3]=0
             ex_regs: [0x00, 0xFF, 0x03, 0x00],
             staged_reg: 0,

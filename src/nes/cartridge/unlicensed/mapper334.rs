@@ -69,13 +69,14 @@ impl Mapper334 {
     const MAPPER_NUMBER: u16 = 334;
 
     pub fn new(ctx: MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let jumper = ctx.submapper == 1;
-        let mmc3 = MMC3Mapper::new_with_irq_mode_and_prg_ram_banks(
+        let mmc3 = MMC3Mapper::new_with_irq_mode(
             ctx.prg_rom,
             ctx.chr_rom,
             ctx.mirroring,
             false,
-            1, // 8 KiB PRG-RAM for $A001 WRAM register
+            prg_ram_banks_8k,
         );
         Self {
             mmc3,

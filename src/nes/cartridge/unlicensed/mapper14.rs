@@ -29,8 +29,15 @@ impl Mapper14 {
     const CHR_OUTER_HIGH_HALF: u8 = 0x80;
 
     pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
+        let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let mut mapper = Self {
-            mmc3: MMC3Mapper::new_with_irq_mode(ctx.prg_rom, ctx.chr_rom, ctx.mirroring, false),
+            mmc3: MMC3Mapper::new_with_irq_mode(
+                ctx.prg_rom,
+                ctx.chr_rom,
+                ctx.mirroring,
+                false,
+                prg_ram_banks_8k,
+            ),
             mode: 0,
             vrc_prg_regs: [0; 2],
             vrc_chr_regs: [0; 8],
@@ -242,7 +249,7 @@ impl Mapper for Mapper14 {
     }
 
     fn wram_size(&self) -> usize {
-        8 * 1024
+        self.mmc3.wram_size()
     }
 
     fn mapper_number(&self) -> u16 {
