@@ -93,6 +93,7 @@ let liaison: FakeLiaison;
 test.beforeEach(async ({ page }) => {
     liaison = new FakeLiaison();
     await liaison.serve(page);
+    await shortenTimers(page, { [COUNT_STEP_MS]: SHORT_COUNT_STEP_MS });
 });
 
 function panel(page: Page) {
@@ -117,6 +118,7 @@ async function secondBrowser(browser: Browser): Promise<Page> {
     joinerContext = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: WINDOW });
     const page = await joinerContext.newPage();
     await liaison.serve(page);
+    await shortenTimers(page, { [COUNT_STEP_MS]: SHORT_COUNT_STEP_MS });
     return page;
 }
 
@@ -249,15 +251,34 @@ async function tamperWithHostLink(host: Page) {
  */
 const SHORT_RESYNC_LIMIT_MS = 1_000;
 
+/**
+ * The count before the games play (`countdown.ts`) takes a second a step, three steps, every time
+ * it runs, and a test passes through it up to four times with two pages each starved by the
+ * other's software GPU (nr-iy4h). What the tests check is what the count says and that the game
+ * plays after it, not how long a step is, so the page's one-second timer is cut to this. It is
+ * long enough for Playwright's polling (100, 250, 500 ms) to see each number.
+ */
+const SHORT_COUNT_STEP_MS = 250;
+const COUNT_STEP_MS = 1_000;
+
+/**
+ * Cuts the page's timers of exactly the given lengths to the given ones; every other timer runs
+ * as it would. The cuts of one page are kept together, so a later call adds to the earlier ones
+ * instead of wrapping them, which would cut a timer twice.
+ */
+async function shortenTimers(page: Page, cuts: Record<number, number>) {
+    await page.addInitScript((added) => {
+        const w = window as unknown as { __timerCuts?: Record<number, number> };
+        if (w.__timerCuts) return void Object.assign(w.__timerCuts, added);
+        const cuts = (w.__timerCuts = { ...added });
+        const setTimeout = window.setTimeout;
+        window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) =>
+            setTimeout(handler, delay === undefined ? delay : (cuts[delay] ?? delay), ...rest)) as typeof window.setTimeout;
+    }, cuts);
+}
+
 async function shortenResyncLimit(page: Page) {
-    await page.addInitScript(
-        ({ limit, short }) => {
-            const setTimeout = window.setTimeout;
-            window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) =>
-                setTimeout(handler, delay === limit ? short : delay, ...rest)) as typeof window.setTimeout;
-        },
-        { limit: RESYNC_LIMIT_MS, short: SHORT_RESYNC_LIMIT_MS }
-    );
+    await shortenTimers(page, { [RESYNC_LIMIT_MS]: SHORT_RESYNC_LIMIT_MS });
 }
 
 async function tamper(host: Page, change: { corruptHash?: boolean; stateDelayMs?: number; dropState?: boolean }) {
@@ -469,7 +490,7 @@ test.describe("Play together", () => {
         for (const page of [host, joiner]) await expect(resyncScreen(page)).toHaveCount(0);
         // The joiner's window is phone-narrow: its chip keeps the dot and the response time.
         await joiner.setViewportSize({ width: 700, height: 800 });
-        await tamper(host, { stateDelayMs: 3000, corruptHash: true });
+        await tamper(host, { stateDelayMs: 1500, corruptHash: true });
         for (const page of [host, joiner]) {
             await expect(resyncScreen(page)).toContainText("Your two games stopped matching, so the other player's game is being set to the host's.", {
                 timeout: CONNECT_TIMEOUT_MS
