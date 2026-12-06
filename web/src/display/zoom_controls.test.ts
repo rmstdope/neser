@@ -91,7 +91,7 @@ it("findNextVisibleZoomHeight skips no-op zoom-out steps and returns first visib
         [720, 400],
         [600, 400],
         [480, 400],
-        [360, 320],
+        [360, 280],
         [240, 240],
     ]);
 
@@ -130,6 +130,22 @@ it("findNextVisibleZoomHeight refuses a zoom-in that would draw less than one st
     const next = findNextVisibleZoomHeight({
         direction: "in",
         currentHeight: 720,
+        step: 120,
+        measureDisplayHeight: (height: number) => displayByHeight.get(height)!,
+    });
+
+    expect(next).toBe(null);
+});
+
+it("findNextVisibleZoomHeight refuses a zoom-out that would draw less than one step smaller (nr-xyan)", () => {
+    // Docked debugger: 360 is drawn 277px tall, 240 is asked for but the layout draws only 3px less.
+    const displayByHeight = new Map([
+        [360, 277],
+        [240, 274],
+    ]);
+    const next = findNextVisibleZoomHeight({
+        direction: "out",
+        currentHeight: 360,
         step: 120,
         measureDisplayHeight: (height: number) => displayByHeight.get(height)!,
     });
