@@ -327,3 +327,15 @@ fn create_dirty_exclusive_leaves_a_clean_line_that_is_not_written_back() {
     t.cache(D_INDEX_WRITEBACK_INVALIDATE);
     assert_eq!(t.ram.read32(DATA), 5);
 }
+
+#[test]
+fn data_index_invalidate_keeps_the_tag_of_a_line_that_is_already_invalid() {
+    let mut t = Rig::new();
+    t.cache(D_INDEX_WRITEBACK_INVALIDATE);
+    t.cache(D_INDEX_LOAD_TAG);
+    let before = t.tag_lo();
+    t.cpu.set_gpr(1, KSEG0 + DATA as u64 + 0x2000);
+    t.cache(D_INDEX_WRITEBACK_INVALIDATE);
+    t.cache(D_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo(), before);
+}
