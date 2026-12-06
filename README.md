@@ -157,6 +157,14 @@ Note that a ROM may still be showing a blank screen in its first frames — the
 default of 60 is enough for the test ROMs in `roms/`, but a ROM with a longer
 boot or intro sequence needs a larger `--frames`.
 
+### Nintendo 64 (work in progress)
+
+The Nintendo 64 core is being built a hardware block at a time (nr-qwhh) and cannot be played
+yet. What exists is a headless runner: `cargo run --release --bin n64_run -- game.z64 --until "Done"`
+loads a `.z64`, `.n64` or `.v64` image, boots it with no PIF boot file, runs it and prints
+what it wrote through ISViewer and where it stopped (`--steps N` bounds the run). The test ROMs
+under `roms/n64/` run through `cargo test --lib`.
+
 ### Timing traces against Mesen2
 
 When an NES or SNES game drifts from Mesen2, `timing_trace` (`cargo build --release

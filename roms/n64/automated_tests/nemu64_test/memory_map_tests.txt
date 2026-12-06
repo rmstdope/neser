@@ -1,0 +1,53 @@
+cart_memory: cart address (masking)
+cart_memory: DMA CART -> DMEM
+cart_memory: DMA CART -> RDRAM (misaligned, cross page)
+cart_memory: DMA CART -> RDRAM (misaligned, end of page)
+cart_memory: DMA CART -> RDRAM (misaligned)
+cart_memory: DMA CART -> RDRAM (small sizes)
+cart-writing: Temp value  decay
+cart-writing: Write16, Read32
+cart-writing: Write32 (outside of ROM), Read32
+cart-writing: Write32, check PI.STATUS IOBUSY
+cart-writing: Write32, Read16
+cart-writing: Write32, Read32 (beginning of rom)
+cart-writing: Write32, Read32 (different location, nearby)
+cart-writing: Write32, Read32 (end of rom)
+cart-writing: Write32, Read32 (same location)
+cart-writing: Write32, Read8
+cart-writing: Write64, Read32
+cart-writing: Write8 (with offset), Read32
+cart-writing: Write8, Read32
+cart: Read16
+cart: Read32
+cart: Read8
+MI Repeat: SB
+MI Repeat: SD
+MI Repeat: SH
+MI Repeat: SW
+MI Repeat: Wrap2KiB
+pifram: LB
+pifram: LH
+pifram: SB (offset 0)
+pifram: SB (offset 1)
+pifram: SB (offset 2)
+pifram: SB (offset 3)
+pifram: SH (offset 0)
+pifram: SH (offset 2)
+pifram: SW
+rdram-regs: Read 0x00
+rdram-regs: Read more
+rdram: LDL
+rdram: LDR
+rdram: LWL
+rdram: LWR
+rdram: SDL
+rdram: SDR
+rdram: SWL
+rdram: SWR
+spmem: LB
+spmem: LH
+spmem: SB
+spmem: SD
+spmem: SH
+spmem: SW
+spmem: SW (out of bounds)

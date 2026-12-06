@@ -3,7 +3,8 @@
 //! The ROM checks itself and prints `Running <test>...` before each test and `Test '<test>'
 //! failed: ...` for each failure, through ISViewer (0x13FF0020), and ends with `Finished in ...
 //! Base: Failed N of M tests`. Without the RSP, RDP, MI and PI most of its 4637 tests cannot pass yet, so this
-//! asserts only the groups CP0 and CP1 own (`cp0_tests.txt`): each must run, and must pass unless
+//! asserts only the groups CP0 and CP1 own (`cp0_tests.txt`) and the memory map's: cartridge, PI, MI
+//! repeat, RDRAM registers, SP memory accesses, startup (`memory_map_tests.txt`): each must run, and must pass unless
 //! `known_failures.txt` names it and the bead that owns the fix. A known failure that starts
 //! passing fails the test too, so the list can only shrink.
 
@@ -84,7 +85,10 @@ fn cp0_tests_pass_except_the_known_failures() {
         .collect();
     let known_names: BTreeSet<&str> = known.iter().map(|(_, n)| n.as_str()).collect();
     let mut problems = Vec::new();
-    for name in lines("cp0_tests.txt") {
+    for name in lines("cp0_tests.txt")
+        .into_iter()
+        .chain(lines("memory_map_tests.txt"))
+    {
         if !ran.contains(name.as_str()) {
             problems.push(format!("did not run: {name}"));
         } else if failed.contains(name.as_str()) && !known_names.contains(name.as_str()) {

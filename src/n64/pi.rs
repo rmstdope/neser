@@ -40,12 +40,13 @@ pub struct DmaPlan {
     pub cart_end: u32,
 }
 
-/// How the PI moves `length` bytes (n64brew, "DMA Transfers"): blocks of at most 128 bytes through
-/// an internal buffer, none crossing a 2 KiB RDRAM page. The first block is masked to the RDRAM
-/// address's misalignment `m` and fits 128 - `m` bytes; an odd block's last 16-bit PI word brings
-/// one byte more, which is written back too except in the first block, unless that block reaches
-/// the end of the buffer; the RDRAM address is rounded up to 8 bytes after the first block.
-/// Not modelled: the wiki's "hardware counts the first block from buffer index 0" hole.
+/// How the PI moves `length` bytes (n64brew, "DMA Transfers", and the hardware observations of
+/// nemu64-test "cart_memory"): blocks of at most 128 bytes through an internal buffer, none crossing
+/// a 2 KiB RDRAM page. An odd block's last 16-bit PI word brings one byte more. The first block is
+/// fetched into the buffer from the RDRAM address's misalignment `m` on and fits 128 - `m` bytes,
+/// but the hardware counts its end from the buffer's start: it writes back `size - m` bytes, or
+/// 128 - 2`m` when it fills the buffer, leaving a hole of `m` bytes before the block's end. The RDRAM
+/// address is rounded up to 8 bytes after the first block and at the end.
 pub fn plan_dma(dram_addr: u32, cart_addr: u32, length: u32) -> DmaPlan {
     let (mut dram, mut cart, mut left) = (dram_addr, cart_addr, length);
     let mut first = true;
@@ -55,21 +56,25 @@ pub fn plan_dma(dram_addr: u32, cart_addr: u32, length: u32) -> DmaPlan {
         let page_left = 0x800 - (dram & 0x7FF);
         let size = left.min(page_left).min(128 - m);
         let fetched = size + (size & 1);
-        let written = if first && m + fetched != 128 {
-            size
+        let (written, advance) = if !first {
+            (fetched, fetched)
+        } else if m + fetched >= 128 {
+            (128 - 2 * m, size)
         } else {
-            fetched
+            (size - m.min(size), size - m.min(size))
         };
-        chunks.push(Chunk {
-            dram,
-            cart,
-            len: written,
-        });
+        if written > 0 {
+            chunks.push(Chunk {
+                dram,
+                cart,
+                len: written,
+            });
+        }
         cart = cart.wrapping_add(fetched);
         dram = if first {
-            (dram + size + 7) & !7
+            (dram + advance + 7) & !7
         } else {
-            dram + fetched
+            dram + advance
         };
         left -= size;
         first = false;
@@ -303,7 +308,8 @@ mod tests {
             Chunk {
                 dram: 6,
                 cart: 0,
-                len: 122
+                // The block holds 122 bytes but writes back 128 - 2 * 6: a hole at its end.
+                len: 116
             }
         );
         // The RDRAM address is realigned for the next block.
@@ -319,9 +325,11 @@ mod tests {
 
     #[test]
     fn a_misaligned_odd_first_block_reaching_the_buffer_end_writes_one_more() {
-        // n64brew: misalignment 6, 121 bytes become 122; 119 stay.
-        assert_eq!(written(6, 121), 122);
-        assert_eq!(written(6, 119), 119);
+        // nemu64-test: misalignment 6 fills the first block at 122 bytes (121 round up to 122),
+        // writes 116 of them; below that it writes `size - 6`.
+        assert_eq!(plan_dma(6, 0, 121).chunks[0].len, 116);
+        assert_eq!(plan_dma(6, 0, 119).chunks[0].len, 113);
+        assert_eq!(plan_dma(6, 0, 6).chunks, vec![]);
     }
 
     #[test]

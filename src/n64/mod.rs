@@ -1,12 +1,14 @@
 //! Nintendo 64 emulation.
 //!
 //! The N64 is emulated low-level. This module grows one hardware block at a time (nr-qwhh): so far
-//! the VR4300's integer core ([`cpu`]) and the physical bus it runs against ([`bus`]).
+//! the VR4300 ([`cpu`]), the console's physical memory map ([`system`], with [`mi`] and [`pi`]), cartridge
+//! images ([`cartridge`]), the simulated boot ([`boot`]) and a headless runner ([`headless`]).
 
 pub mod boot;
 pub mod bus;
 pub mod cartridge;
 pub mod cpu;
+pub mod headless;
 #[cfg(test)]
 mod integration_tests;
 pub mod mi;

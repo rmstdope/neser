@@ -142,7 +142,7 @@ impl SystemBus {
         // written (nemu64-test "MI Repeat").
         let end = (addr & !7) + self.mi.repeat_count() + 1;
         for a in addr..end {
-            let at = a;
+            let at = (addr & !0x7FF) | (a & 0x7FF);
             self.rdram[at as usize] = bytes[(at & 7) as usize];
         }
         self.mi.end_repeat();
@@ -200,7 +200,8 @@ impl Bus for SystemBus {
 
     fn store8(&mut self, addr: u32, register: u64) {
         if self.mi.repeat() && addr < 0x0080_0000 {
-            self.write32(addr & !3, (register as u32) << ((3 - (addr & 3)) * 8));
+            let word = ((register as u32) << ((3 - (addr & 3)) * 8)) as u64;
+            self.repeat_write(addr, (word << 32) | word);
         } else if size_blind(addr) {
             self.store_narrow(addr, register, (3 - (addr & 3)) * 8);
         } else {
@@ -210,7 +211,8 @@ impl Bus for SystemBus {
 
     fn store16(&mut self, addr: u32, register: u64) {
         if self.mi.repeat() && addr < 0x0080_0000 {
-            self.write32(addr & !3, (register as u32) << ((2 - (addr & 2)) * 8));
+            let word = ((register as u32) << ((2 - (addr & 2)) * 8)) as u64;
+            self.repeat_write(addr, (word << 32) | word);
         } else if size_blind(addr) {
             self.store_narrow(addr, register, (2 - (addr & 2)) * 8);
         } else {

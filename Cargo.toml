@@ -115,6 +115,10 @@ path = "src/main.rs"
 required-features = ["frontend"]
 
 [[bin]]
+name = "n64_run"
+path = "src/bin/n64_run.rs"
+
+[[bin]]
 name = "frame_bench"
 path = "src/bin/frame_bench.rs"
 required-features = ["native"]
