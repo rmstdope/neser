@@ -512,9 +512,11 @@ jobs:
         # Playwright splits shards by test count, so the weights place the cuts, and not in plain
         # file order: it groups tests by worker hash first, so a spec with launch options of its
         # own (dialog-centring-scrollbars) sorts after every other. Weights equal to the shard sizes
-        # place the cuts exactly. 65:48:19:54:41:36:47:23 is what scripts/web_shard_weights.py --shards 8
-        # computed from the 25 shard logs of five main runs (47678939331 .. 47694276231), averaging each
-        # test's duration over all of them; it predicts 273-295 s of tests per shard (nr-hrh7).
+        # place the cuts exactly. 61:44:28:56:39:45:41:19 is what scripts/web_shard_weights.py --shards 8
+        # computed from the 16 shard logs of two main runs after the play-together speed-up (47706695843,
+        # 47707703808), averaging each test's duration over both; it predicts 237-251 s per shard. A
+        # first refit (nr-hrh7) left shard 7 the long pole in three runs, so it was refitted on the
+        # current spec timings, which the speed-up had changed (nr-hrh7).
         # Eight shards, not five: per-test durations vary up to 40% between runs on the shared runners
         # and the slowest shard changes every run, so no refit of five can hold the spread (a
         # five-shard layout ran 275-781 s within one run). Shorter shards carry less absolute noise.
@@ -528,7 +530,7 @@ jobs:
         # to an even split, so check it then.
         # NESER_WEB_PREBUILT makes Playwright's webServer serve the build above.
         env:
-          PWTEST_SHARD_WEIGHTS: "65:48:19:54:41:36:47:23"
+          PWTEST_SHARD_WEIGHTS: "61:44:28:56:39:45:41:19"
           NESER_WEB_PREBUILT: "1"
         run: pnpm run test:integration:web --shard=${{ matrix.shard }}/8 --reporter=list
       # Playwright keeps a trace, the error context and screenshots for every failed test under
