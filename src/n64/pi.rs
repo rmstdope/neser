@@ -4,8 +4,7 @@
 //! starts a cartridge-to-RDRAM transfer of `length + 1` bytes; PI_STATUS says it is busy, and on
 //! completion sets its interrupt flag and MI's PI bit. Implemented: the transfer's blocks, the
 //! misalignment and odd-length behaviour ([`plan_dma`]). Not modelled: PI_RD_LEN (RDRAM to
-//! cartridge), which no cartridge here can receive, and the first block's hole as the wiki words it
-//! beyond what nemu64-test observes (nr-qwhh.15).
+//! cartridge), which no cartridge here can receive.
 
 const DRAM_ADDR: u32 = 0;
 const CART_ADDR: u32 = 1;
@@ -47,22 +46,33 @@ pub struct DmaPlan {
 /// fetched into the buffer from the RDRAM address's misalignment `m` on and fits 128 - `m` bytes,
 /// but the hardware counts its end from the buffer's start: it writes back `size - m` bytes, or
 /// 128 - 2`m` when it fills the buffer, leaving a hole of `m` bytes before the block's end. The RDRAM
-/// address is rounded up to 8 bytes after the first block and at the end.
+/// address is rounded up to 8 bytes after the first block and at the end. A first block cut short
+/// inside its first 8-byte word (a destination within 8 bytes of its page's end) leaves the
+/// misalignment to the next block, which then opens the hole.
 pub fn plan_dma(dram_addr: u32, cart_addr: u32, length: u32) -> DmaPlan {
     let (mut dram, mut cart, mut left) = (dram_addr, cart_addr, length);
+    // The misalignment the buffer still carries: it stays until a block fills the buffer, so a first
+    // block cut short by the end of its page, within 8 bytes of it, leaves the next one to open the
+    // hole (nemu64-test, "end of page"; "cross page" is a longer first block and has none).
+    let mut pending = dram & 7;
     let mut first = true;
     let mut chunks = Vec::new();
     while left > 0 {
-        let m = if first { dram & 7 } else { 0 };
+        let d = if first { dram & 7 } else { 0 };
         let page_left = 0x800 - (dram & 0x7FF);
-        let size = left.min(page_left).min(128 - m);
+        let cap = 128 - pending;
+        let size = left.min(page_left).min(cap);
         let fetched = size + (size & 1);
-        let (written, advance) = if !first {
+        let carried = first || pending > 0;
+        let full = pending + fetched >= 128;
+        let (written, advance) = if !carried {
             (fetched, fetched)
-        } else if m + fetched >= 128 {
-            (128 - 2 * m, size)
+        } else if full {
+            (cap - d, size)
+        } else if first {
+            (size - d.min(size), size - d.min(size))
         } else {
-            (size - m.min(size), size - m.min(size))
+            (fetched, fetched)
         };
         if written > 0 {
             chunks.push(Chunk {
@@ -72,11 +82,16 @@ pub fn plan_dma(dram_addr: u32, cart_addr: u32, length: u32) -> DmaPlan {
             });
         }
         cart = cart.wrapping_add(fetched);
-        dram = if first {
+        dram = if carried {
             (dram + advance + 7) & !7
         } else {
             dram + advance
         };
+        // A first block that leaves its first 8-byte word has used the misalignment up; one cut
+        // short inside that word (a destination within 8 bytes of its page's end) has not.
+        if full || d + size > 8 {
+            pending = 0;
+        }
         left -= size;
         first = false;
     }
@@ -331,6 +346,32 @@ mod tests {
         assert_eq!(plan_dma(6, 0, 121).chunks[0].len, 116);
         assert_eq!(plan_dma(6, 0, 119).chunks[0].len, 113);
         assert_eq!(plan_dma(6, 0, 6).chunks, vec![]);
+    }
+
+    #[test]
+    fn a_first_block_cut_short_by_its_page_leaves_the_hole_to_the_next_full_block() {
+        // nemu64-test "misaligned, end of page", misalignment 2 at 6 bytes before the page's end:
+        // the first block writes 6 - 2 = 4 bytes, the next (page start) fits 126 and writes all of
+        // them, a hole of 2 follows, and the data after lands 2 bytes lower.
+        let plan = plan_dma(0x7FA, 0, 224);
+        let lens: Vec<(u32, u32, u32)> = plan
+            .chunks
+            .iter()
+            .map(|c| (c.dram, c.cart, c.len))
+            .collect();
+        assert_eq!(lens, vec![(0x7FA, 0, 4), (0x800, 6, 126), (0x880, 132, 92)]);
+    }
+
+    #[test]
+    fn a_first_block_lost_whole_to_the_page_end_still_opens_the_hole_after_it() {
+        // Misalignment 6, 2 bytes before the page's end: nothing of the first block is written.
+        let plan = plan_dma(0x7FE, 0, 123);
+        let lens: Vec<(u32, u32, u32)> = plan
+            .chunks
+            .iter()
+            .map(|c| (c.dram, c.cart, c.len))
+            .collect();
+        assert_eq!(lens, vec![(0x800, 2, 122)]);
     }
 
     #[test]

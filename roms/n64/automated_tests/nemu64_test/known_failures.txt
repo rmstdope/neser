@@ -1,5 +1,3 @@
-nr-qwhh.15	cart_memory: DMA CART -> RDRAM (misaligned, end of page)
-nr-qwhh.15	cart-writing: Temp value  decay
 nr-qwhh.6	RDP STATUS: Run from DMEM (xbus)
 nr-qwhh.6	RDP STATUS: Run from DMEM (xbus) (end of dmem)
 nr-qwhh.6	RDP STATUS: Run from DMEM (xbus) (overflowing dmem)
