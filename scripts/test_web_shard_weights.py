@@ -133,7 +133,7 @@ class MainTest(unittest.TestCase):
 
     def test_prints_the_even_cut_and_names_unmeasured_tests(self) -> None:
         log = "\n".join(f"  ✓   {i} {APP}:{i}:5 › t{i} ({s}s)" for i, s in enumerate([30.0, 10.0, 20.0]))
-        # t3 and t4 are counted at the mean, 20 s: 30 + 10 | 20 + 20 + 20 is 40:60, as near half as 60:40; the tie goes to the smaller cut.
+        # t3 and t4 are counted at the mean, 20 s: 40:60 and 60:40 are equally near half; the smaller cut wins.
         self.assertEqual(
             self.run_main(log, "--shards", "2").splitlines(),
             [
