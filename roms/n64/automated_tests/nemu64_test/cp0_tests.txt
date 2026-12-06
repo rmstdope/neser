@@ -612,3 +612,67 @@ XOROpcodeTestIntoR0
 XOROpcodeTestRSIsR0
 XOROpcodeTestRTIsR0
 XOROpcodeTestWithItself
+CFC1 / CTC1 (index 0)
+CFC1 / CTC1 FCSR
+COP1 C.EQ
+COP1 C.F
+COP1 C.LE
+COP1 C.LT
+COP1 C.NGE
+COP1 C.NGL
+COP1 C.NGLE
+COP1 C.NGT
+COP1 C.OLE
+COP1 C.OLT
+COP1 C.SEQ
+COP1 C.SF
+COP1 C.UEQ
+COP1 C.ULE
+COP1 C.ULT
+COP1 C.UN
+COP1: ABS.D
+COP1: ABS.S
+COP1: ADD.D
+COP1: ADD.S
+COP1: CVT.D.fmt
+COP1: CVT.L, ROUND.L, TRUNC.L, FLOOR.L, CEIL.L
+COP1: CVT.S.fmt
+COP1: CVT.W, ROUND.W, TRUNC.W, FLOOR.W, CEIL.W
+COP1: DIV.D
+COP1: DIV.S
+COP1: MOV.D
+COP1: MOV.S
+COP1: MUL.D
+COP1: MUL.S
+COP1: NEG.D
+COP1: Neg.S
+COP1: SQRT.D
+COP1: SQRT.S
+COP1: SUB.D
+COP1: SUB.S
+CVT.S.W (randomized - quick)
+CVT.W.S (randomized - quick)
+Fire exception through CTC1
+Fire exception through CTC1 (delay)
+Fire unimplemented exception through CTC1
+64 bit with odd indices (half mode)
+64 bit with odd indices conversions (half mode)
+Comparisons in half mode with odd register indices
+DMFC1 with odd index in 32 bit mode
+DMTC1 with odd index in 32 bit mode
+LDC1 preserving FCSR
+LDC1 with odd index in 32 bit mode
+LWC1 preserving FCSR
+LWC1 with odd index in 32 bit mode
+MFC1 with odd index in 32 bit mode
+Move To/From in Full Mode
+Move To/From in Half Mode
+Move To/From in Mixed Mode
+MTC1 with odd index in 32 bit mode
+SDC1 preserving FCSR
+SDC1 with odd index in 32 bit mode
+SWC1 preserving FCSR
+SWC1 with odd index in 32 bit mode
+Upper bits of 32 bit conversions (half mode)
+Upper bits of 32 bit operation (full mode)
+Upper bits of 32 bit operation (half mode)

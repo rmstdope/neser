@@ -58,6 +58,7 @@ pub mod code {
     pub const CPU: u32 = 11;
     pub const OV: u32 = 12;
     pub const TR: u32 = 13;
+    pub const FPE: u32 = 15;
 }
 
 #[derive(Debug, Clone)]
@@ -188,6 +189,11 @@ impl Cp0 {
             STATUS_UX
         };
         self.status & bit != 0
+    }
+
+    /// Status.FR: 32 independent 64-bit FPU registers instead of 16 paired ones.
+    pub fn fr(&self) -> bool {
+        self.status & (1 << 26) != 0
     }
 
     /// Whether COP`n` instructions may run: CU`n`, or for CP0 also kernel mode.
