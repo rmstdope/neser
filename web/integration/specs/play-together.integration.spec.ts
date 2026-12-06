@@ -185,19 +185,20 @@ async function warmedJoiner(browser: Browser, prepareJoiner?: (joiner: Page) => 
  * `prepareJoiner` runs on the joiner's page before it opens, as an init script must.
  */
 async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joiner: Page) => Promise<void>): Promise<Page> {
-    let t0 = Date.now();
-    const lap = (n: string) => { console.log(`TIMING ${n} ${Date.now() - t0} ms`); t0 = Date.now(); };
-    const joiner = await warmedJoiner(browser, prepareJoiner); lap("joiner warmed");
+    const joiner = await warmedJoiner(browser, prepareJoiner);
     await openApp(host);
     await loadRomFromFileInput(host);
-    await waitForRunningState(host); lap("host running");
-    await connect(host, joiner); lap("connect");
+    await waitForRunningState(host);
+    await connect(host, joiner);
     await panel(host).getByRole("button", { name: "Start game" }).click();
-    for (const page of [host, joiner]) {
-        await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS }); lap("countdown visible");
-        await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
-        await waitForPlaying(page); lap("playing");
-    }
+    // Both count at the same time, so each page's count is watched while the other's runs.
+    await Promise.all(
+        [host, joiner].map(async (page) => {
+            await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS });
+            await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
+            await waitForPlaying(page);
+        })
+    );
     return joiner;
 }
 
@@ -341,14 +342,15 @@ test.describe("Play together", () => {
         await expect(panel(host).getByRole("button", { name: "Start game" })).toBeFocused();
 
         await panel(host).getByRole("button", { name: "Start game" }).click();
-        for (const [page, player] of [[host, 1], [joiner, 2]] as const) {
-            await expect(page.locator(".netplay-countdown")).toContainText(`You are player ${player}`, { timeout: CONNECT_TIMEOUT_MS });
-            await expect(panel(page)).toBeHidden();
-        }
-        for (const page of [host, joiner]) {
-            await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
-            await waitForPlaying(page);
-        }
+        // Both count at the same time, so each page's count is watched while the other's runs.
+        await Promise.all(
+            ([[host, 1], [joiner, 2]] as const).map(async ([page, player]) => {
+                await expect(page.locator(".netplay-countdown")).toContainText(`You are player ${player}`, { timeout: CONNECT_TIMEOUT_MS });
+                await expect(panel(page)).toBeHidden();
+                await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
+                await waitForPlaying(page);
+            })
+        );
         await expect(joiner.locator("#game-name")).toHaveText(hostName!);
         await expect(joiner.locator("#netplay-open")).toHaveText(/^Connected · \d+ ms$/);
         await expect(joiner.locator("#save-state")).toBeDisabled();
