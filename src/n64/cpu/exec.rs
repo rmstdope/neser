@@ -34,6 +34,17 @@ fn imm_u(i: u32) -> u64 {
     (i & 0xFFFF) as u64
 }
 
+/// LWR: a partial word leaves the upper half of the register alone; only a whole one (`shift` 0)
+/// sign-extends. This departs from ares (which always sign-extends) on the evidence of
+/// nemu64-test, which was checked on hardware: do not "fix" it back.
+fn lwr_result(old: u64, word: u32, shift: u32) -> u64 {
+    if shift == 0 {
+        sext32(word)
+    } else {
+        (old & !0xFFFF_FFFF) | word as u64
+    }
+}
+
 fn trap(condition: bool) -> Result<(), Exception> {
     if condition {
         Err(Exception::Trap)
@@ -117,25 +128,8 @@ impl Vr4300 {
             }
             0x19 => self.set_gpr(rt, a.wrapping_add(imm_s(i))),
             0x10 => return self.cop0(i),
-            // The FPU is nr-qwhh.4: until it lands a usable COP1 instruction does nothing.
-            0x11 => {
-                if !self.cp0.coprocessor_usable(1) {
-                    return Err(Exception::CoprocessorUnusable(1));
-                }
-            }
-            0x31 | 0x35 | 0x39 | 0x3D => {
-                if !self.cp0.coprocessor_usable(1) {
-                    return Err(Exception::CoprocessorUnusable(1));
-                }
-                // Only the address is checked until the FPU has registers to move.
-                let vaddr = a.wrapping_add(imm_s(i));
-                let store = i >> 26 >= 0x38;
-                let size = if i >> 26 & 4 != 0 { 8 } else { 4 };
-                if vaddr & (size - 1) != 0 {
-                    return Err(Exception::AddressError { vaddr, store });
-                }
-                self.translate(vaddr, store)?;
-            }
+            0x11 => return self.cop1(i, pc),
+            0x31 | 0x35 | 0x39 | 0x3D => return self.fpu_memory(i, bus),
             0x12 | 0x32 | 0x36 | 0x3A | 0x3E => return self.cop2(i),
             0x1A | 0x1B | 0x20..=0x2F | 0x30 | 0x34 | 0x37 | 0x38 | 0x3C | 0x3F => {
                 return self.memory(i, bus);
@@ -154,6 +148,85 @@ impl Vr4300 {
             ),
             0x18 | 0x19 | 0x1A | 0x1B | 0x2C | 0x2D | 0x34 | 0x37 | 0x3C | 0x3F => true,
             _ => false,
+        }
+    }
+
+    /// COP1: register moves, the FP branches and the FPU's own operations.
+    fn cop1(&mut self, i: u32, pc: u64) -> Result<(), Exception> {
+        if !self.cp0.coprocessor_usable(1) {
+            return Err(Exception::CoprocessorUnusable(1));
+        }
+        let fr = self.cp0.fr();
+        let (rt, fs) = (rt_of(i), rd_of(i));
+        match rs_of(i) {
+            0x00 => self.set_gpr(rt, sext32(self.fpu.word(fs, fr))),
+            0x01 => self.set_gpr(rt, self.fpu.dword(fs, fr)),
+            0x02 => self.set_gpr(rt, sext32(self.fpu.control(fs))),
+            0x04 => self.fpu.set_word(fs, fr, self.gpr[rt] as u32),
+            0x05 => self.fpu.set_dword(fs, fr, self.gpr[rt]),
+            0x06 => return self.fpu.write_control(fs, self.gpr[rt] as u32),
+            // BC1 with a condition field above 3 is reserved: an unimplemented operation.
+            0x08 if (i >> 16) & 31 >= 4 => return self.fpu.execute(0, fr),
+            0x08 => {
+                self.fpu.begin_branch();
+                let want = i & (1 << 16) != 0;
+                let likely = i & (1 << 17) != 0;
+                self.branch(pc, i, self.fpu.condition() == want, likely, false);
+            }
+            // DCFC1 and DCTC1 do not exist on the VR4300: the FPU reports an unimplemented operation.
+            _ => return self.fpu.execute(i, fr),
+        }
+        Ok(())
+    }
+
+    /// LWC1, LDC1, SWC1 and SDC1.
+    fn fpu_memory(&mut self, i: u32, bus: &mut impl Bus) -> Result<(), Exception> {
+        if !self.cp0.coprocessor_usable(1) {
+            return Err(Exception::CoprocessorUnusable(1));
+        }
+        let fr = self.cp0.fr();
+        let op = i >> 26;
+        let ft = rt_of(i);
+        let vaddr = self.gpr[rs_of(i)].wrapping_add(imm_s(i));
+        let store = op >= 0x38;
+        let size = if op & 4 != 0 { 8 } else { 4 };
+        if vaddr & (size - 1) != 0 {
+            return Err(Exception::AddressError { vaddr, store });
+        }
+        let (paddr, cached) = self.translate(vaddr, store)?;
+        if cached {
+            // As in `memory`: the data cache sits between the FPU transfer and the bus.
+            let mut cache = std::mem::replace(&mut self.dcache, DCache::taken());
+            let mut view = CachedData::new(&mut cache, bus, vaddr);
+            self.fpu_access(op, ft, fr, paddr, size, &mut view);
+            self.dcache = cache;
+        } else {
+            self.fpu_access(op, ft, fr, paddr, size, bus);
+        }
+        Ok(())
+    }
+
+    /// The transfer of LWC1, LDC1, SWC1 or SDC1 at physical address `paddr`, through `bus`.
+    fn fpu_access(
+        &mut self,
+        op: u32,
+        ft: usize,
+        fr: bool,
+        paddr: u32,
+        size: u64,
+        bus: &mut impl Bus,
+    ) {
+        // In user mode with Status.RE the data bus is read as little endian: a word swaps halves.
+        let paddr = if self.cp0.reverse_endian() && size == 4 {
+            paddr ^ 4
+        } else {
+            paddr
+        };
+        match op {
+            0x31 => self.fpu.set_word(ft, fr, bus.read32(paddr)),
+            0x35 => self.fpu.set_dword(ft, fr, bus.read64(paddr)),
+            0x39 => bus.write32(paddr, self.fpu.word(ft, fr)),
+            _ => bus.write64(paddr, self.fpu.dword(ft, fr)),
         }
     }
 
@@ -458,7 +531,7 @@ impl Vr4300 {
                 let shift = (3 - (paddr & 3)) * 8;
                 let word = bus.read32(paddr & !3);
                 let keep = (t as u32) & !(u32::MAX >> shift);
-                self.set_gpr(rt, sext32((word >> shift) | keep));
+                self.set_gpr(rt, lwr_result(t, (word >> shift) | keep, shift));
             }
             0x1A => {
                 let shift = (paddr & 7) * 8;
@@ -575,7 +648,7 @@ impl Vr4300 {
                 let shift = o * 8;
                 let word = bus.read32(word_addr);
                 let keep = (t as u32) & !(u32::MAX >> shift);
-                self.set_gpr(rt, sext32((word >> shift) | keep));
+                self.set_gpr(rt, lwr_result(t, (word >> shift) | keep, shift));
             }
             0x1A => {
                 let shift = (7 - o8) * 8;

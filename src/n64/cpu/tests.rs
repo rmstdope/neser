@@ -557,10 +557,12 @@ fn unaligned_word_loads_and_stores() {
         exec(i(0x22, 1, 2, 1), 0xFFFF_FFFF_AABB_CCDD, &mut ram),
         0x0203_04DD
     );
-    // lwr rt,2(base) fills the low bytes from 01 02 03, keeps rt's high byte.
+    // lwr rt,2(base) fills the low bytes from 01 02 03, keeps rt's high byte and, being a partial
+    // word, its upper half (nemu64-test "Loads from 32 bit address ... LWR result").
+    assert_eq!(exec(i(0x26, 1, 2, 2), 0xAABB_CCDD, &mut ram), 0xAA01_0203);
     assert_eq!(
-        exec(i(0x26, 1, 2, 2), 0xAABB_CCDD, &mut ram),
-        0xFFFF_FFFF_AA01_0203
+        exec(i(0x26, 1, 2, 2), 0xBEEF_0000_AABB_CCDD, &mut ram),
+        0xBEEF_0000_AA01_0203
     );
     // lwr at offset 3 loads the whole word.
     assert_eq!(exec(i(0x26, 1, 2, 3), 0, &mut ram), 0x0102_0304);
@@ -762,4 +764,15 @@ fn every_trap_instruction_fires_on_its_condition_only() {
         let res = one(i(1, 1, rt, imm), &[(1, a)]);
         assert_eq!(res.is_err(), fires, "regimm {rt:#x} {a:#x} {imm:#x}");
     }
+}
+
+#[test]
+fn lwr_of_a_whole_word_sign_extends() {
+    // lwr at offset 3 loads the whole word, and that one sign-extends.
+    let (mut cpu, mut ram) = setup(&[i(0x26, 1, 2, 3)]);
+    ram.write32(0x2000, 0x8000_0001);
+    cpu.set_gpr(1, 0xFFFF_FFFF_8000_2000);
+    cpu.set_gpr(2, 0x1234_5678_0000_0000);
+    cpu.step_raw(&mut ram).unwrap();
+    assert_eq!(cpu.gpr(2), 0xFFFF_FFFF_8000_0001);
 }

@@ -9,17 +9,20 @@
 //! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
 //! results unwritten; [`Vr4300::step`] delivers them through CP0 (vector, EPC, Cause, Status), takes
 //! pending interrupts and ticks Count (nr-qwhh.3). The caches and CACHE are in `cache` (nr-qwhh.13).
-//! COP1 is the FPU's (nr-qwhh.4).
+//! COP1 is the FPU's ([`fpu`], nr-qwhh.4).
 
 mod cache;
 pub mod cp0;
 mod exec;
+pub mod fpu;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_cache;
 #[cfg(test)]
 mod tests_cp0;
+#[cfg(test)]
+mod tests_fpu;
 pub mod tlb;
 
 use crate::n64::bus::Bus;
@@ -55,6 +58,8 @@ pub enum Exception {
     TlbModified {
         vaddr: u64,
     },
+    /// An FPU exception: FCR31 holds the cause. Code 15 in Cause.
+    FloatingPoint,
     /// An opcode that does not exist.
     ReservedInstruction,
     /// A COP2 instruction that does not exist: reserved, with Cause.CE = 2.
@@ -82,6 +87,7 @@ pub struct Vr4300 {
     dcache: DCache,
     /// What the COP2 moves read back: the last value written (the VR4300 has no COP2).
     cop2_latch: u64,
+    fpu: fpu::Fpu,
 }
 
 impl Default for Vr4300 {
@@ -105,6 +111,7 @@ impl Vr4300 {
             icache: ICache::new(),
             dcache: DCache::new(),
             cop2_latch: 0,
+            fpu: fpu::Fpu::new(),
         }
     }
 
@@ -153,6 +160,23 @@ impl Vr4300 {
         self.ll_bit
     }
 
+    pub fn fcr31(&self) -> u32 {
+        self.fpu.fcr31()
+    }
+
+    pub fn set_fcr31(&mut self, value: u32) {
+        self.fpu.set_fcr31(value);
+    }
+
+    /// FPU register `n` as the register file holds it (no FR = 0 pairing).
+    pub fn fpr_raw(&self, n: usize) -> u64 {
+        self.fpu.raw(n)
+    }
+
+    pub fn set_fpr_raw(&mut self, n: usize, value: u64) {
+        self.fpu.set_raw(n, value);
+    }
+
     pub fn cp0(&self) -> &Cp0 {
         &self.cp0
     }
@@ -185,6 +209,7 @@ impl Vr4300 {
             Trap => self.deliver(code::TR, None, None),
             Syscall => self.deliver(code::SYS, None, None),
             Break => self.deliver(code::BP, None, None),
+            FloatingPoint => self.deliver(code::FPE, None, None),
             ReservedInstruction => self.deliver(code::RI, None, None),
             ReservedInstructionCop2 => self.deliver(code::RI, Some(2), None),
             CoprocessorUnusable(n) => self.deliver(code::CPU, Some(n), None),

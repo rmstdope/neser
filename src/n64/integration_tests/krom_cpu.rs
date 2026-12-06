@@ -76,7 +76,12 @@ fn rom_path(name: &str) -> PathBuf {
 /// VI_V_CURRENT_LINE, which this bus holds at 0), then returns (passes, fails): the result rows
 /// whose text is green or red.
 fn run(name: &str) -> (usize, usize) {
-    let rom = std::fs::read(rom_path(name)).expect("Krom ROM");
+    run_path(&rom_path(name))
+}
+
+/// [`run`] for any ROM that draws its results the way Krom's CPUTest ROMs do.
+pub(super) fn run_path(path: &std::path::Path) -> (usize, usize) {
+    let rom = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let (mut cpu, mut bus) = boot_hle(&rom);
     for _ in 0..INSTRUCTION_BUDGET {
         cpu.step(&mut bus);
