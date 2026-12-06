@@ -2614,11 +2614,50 @@ mod tests {
     /// `PrgRam::new` does, and the `PrgRam::new` search cannot see it: the 60 MMC3 wrappers
     /// kept 8 KiB that way, and mappers 103 and 125 and the Super Magic Card still did
     /// (nr-0pw1). Size such a store from `header_prg_ram_banks_8k` after declaring the
-    /// board's fixed size with `set_board_prg_ram`. Fixed `[0; N]` array stores are not
-    /// covered yet (on-chip RAM such as the X1005's and the FDS's is genuinely fixed and
-    /// needs an allowlist).
+    /// board's fixed size with `set_board_prg_ram`. A fixed `[0; N]` array store named like
+    /// PRG-RAM dodges the rule the same way (nr-lw4w); the ones the hardware really fixes are
+    /// in `BOARD_FIXED_RAM`, each with its reason.
     #[test]
     fn no_mapper_holds_a_fixed_size_vec_prg_ram_store() {
+        /// Fixed-size RAM the hardware itself fixes, whatever the header says: (file, the
+        /// line that holds it, why). Anything else sizes from the header rule.
+        const BOARD_FIXED_RAM: &[(&str, &str, &str)] = &[
+            (
+                "taito_x1005.rs",
+                "prg_ram: [0;",
+                "NESdev INES_Mapper_080: \"128 bytes of mapper-internal WRAM\" on the X1-005 chip itself",
+            ),
+            (
+                "taito_x1005_207.rs",
+                "prg_ram: [0;",
+                "NESdev INES_Mapper_080/207: the same X1-005 chip, 128 bytes of mapper-internal WRAM",
+            ),
+            (
+                "fds.rs",
+                "work_ram: Box::new([0u8;",
+                "the Famicom Disk System RAM adapter carries a fixed 32 KiB of work RAM; no cartridge header exists for a disk",
+            ),
+            (
+                "mapper198.rs",
+                "extra_wram: [0;",
+                "NESdev INES_Mapper_198: \"an additional non-backed 4 KiB of WRAM at $5000-$5FFF\"; the header sizes only $6000-$7FFF",
+            ),
+            (
+                "mapper198.rs",
+                "extra_wram = [0;",
+                "reset of the same fixed 4 KiB WRAM at $5000-$5FFF (NESdev INES_Mapper_198)",
+            ),
+            (
+                "mapper329.rs",
+                "wram: [0;",
+                "EDU2000 board has 32 KiB of work RAM in four 8 KiB pages selected by register bits 7:6; the window needs all four whatever the header says (NESdev INES_Mapper_329 was unreachable, Mesen2 Edu2000.h is the source)",
+            ),
+            (
+                "mapper307.rs",
+                "wram: [0;",
+                "Kaiser KS7037 board has 8 KiB of WRAM as two 4 KiB pages at $6000 and $B000; fixed by the board (NESdev INES_Mapper_307 was unreachable, Mesen2 Kaiser7037.h is the source)",
+            ),
+        ];
         fn is_fixed_size(expr: &str) -> bool {
             let expr = expr.trim();
             expr.starts_with(|c: char| c.is_ascii_digit())
@@ -2639,8 +2678,34 @@ mod tests {
                         let names_prg_ram = ["prg_ram", "wram", "work_ram", "sram"]
                             .iter()
                             .any(|name| lower.contains(name));
-                        if !names_prg_ram || line.trim_start().starts_with("//") {
+                        let text_line = line.trim_start();
+                        if !names_prg_ram
+                            || text_line.starts_with("//")
+                            || text_line.starts_with('"')
+                        {
                             continue;
+                        }
+                        if let Some(at) = line.find("[0") {
+                            let rest = &line[at..];
+                            let is_array = !line.contains("vec![0")
+                                && rest
+                                    .trim_start_matches("[0")
+                                    .trim_start_matches("u8")
+                                    .starts_with(';');
+                            if is_array {
+                                let size = rest.split_once(';').map_or("", |(_, s)| s);
+                                let size = size.split(']').next().unwrap_or("");
+                                let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                let allowed = BOARD_FIXED_RAM.iter().any(|(f, needle, reason)| {
+                                    !reason.is_empty() && *f == file && line.contains(needle)
+                                });
+                                if (is_fixed_size(size) || size.trim().starts_with("0x"))
+                                    && !allowed
+                                {
+                                    offenders.push(format!("{}:{}", path.display(), n + 1));
+                                }
+                                continue;
+                            }
                         }
                         let Some(at) = line.find("vec![0") else {
                             continue;
@@ -2663,7 +2728,7 @@ mod tests {
         walk(&dir, &mut offenders);
         assert!(
             offenders.is_empty(),
-            "size PRG-RAM from MapperContext::header_prg_ram_banks_8k after set_board_prg_ram, not a fixed vec!: {offenders:?}"
+            "size PRG-RAM from MapperContext::header_prg_ram_banks_8k after set_board_prg_ram, not a fixed vec! or [0; N] (hardware-fixed RAM goes in BOARD_FIXED_RAM with its reason): {offenders:?}"
         );
     }
 

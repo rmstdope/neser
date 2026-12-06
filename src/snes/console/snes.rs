@@ -78,11 +78,25 @@ impl Snes {
 
     /// Snapshot the visible frame as opaque RGBA8888 in the current screen dimensions.
     /// With no cartridge loaded, returns an opaque black frame.
-    #[cfg(any(feature = "wasm", test))]
+    #[cfg(test)]
     pub(crate) fn screen_snapshot_rgba(&self) -> Vec<u8> {
         match &self.cpu {
             Some(cpu) => cpu.screen_snapshot_rgba(),
             None => [0, 0, 0, 255].repeat((SCREEN_WIDTH * SCREEN_HEIGHT) as usize),
+        }
+    }
+
+    /// [`Self::screen_snapshot_rgba`] written into `out`, reusing its allocation.
+    pub fn write_rgba_into(&self, out: &mut Vec<u8>) {
+        match &self.cpu {
+            Some(cpu) => cpu.bus().ppu_write_rgba_into(out),
+            None => {
+                out.clear();
+                out.resize((SCREEN_WIDTH * SCREEN_HEIGHT * 4) as usize, 0);
+                for pixel in out.as_chunks_mut::<4>().0 {
+                    pixel[3] = 255;
+                }
+            }
         }
     }
 
@@ -674,6 +688,15 @@ mod tests {
     use crate::snes::input::SnesControllerType;
     use crate::snes::test_support::{snes_test_app_context, snes_test_config};
     use std::time::Instant;
+
+    #[test]
+    fn write_rgba_into_without_a_cartridge_matches_the_black_snapshot() {
+        let snes = Snes::new(snes_test_app_context());
+        let mut out = vec![9; 3];
+        snes.write_rgba_into(&mut out);
+        assert_eq!(out, snes.screen_snapshot_rgba());
+        assert_eq!(out.len(), 256 * 224 * 4);
+    }
 
     #[test]
     fn test_f8_action_does_nothing() {
