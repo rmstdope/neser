@@ -650,8 +650,8 @@ mod tests {
             0,
             Some(ControllerState {
                 buttons: crate::n64::si::button::A | crate::n64::si::button::UP,
-                x: -100,
-                y: 90,
+                x: -128,
+                y: 127,
             }),
         );
         write_poll_frame(&mut n.bus, 0x1000);
@@ -659,8 +659,11 @@ mod tests {
         si_read_dma(&mut n.bus, 0x2000);
         assert_eq!(n.bus.read32(0x2000), 0xFF01_0401);
         // buttons at PIF offset 4..6, stick at 6 and 7 (Krom: PIF_HWORD, PIF_XBYTE, PIF_YBYTE).
-        assert_eq!(n.bus.read32(0x2004), 0x8800_9C5A);
-        assert_eq!(n.bus.read32(0x1FC0_07C4), 0x8800_9C5A);
+        assert_eq!(n.bus.read32(0x2004), 0x8800_807F);
+        // The way Krom reads it: `lhu` buttons, `lb` X and Y.
+        assert_eq!(n.bus.read16(0x1FC0_07C4), 0x8800);
+        assert_eq!(n.bus.read8(0x1FC0_07C6) as i8, -128);
+        assert_eq!(n.bus.read8(0x1FC0_07C7) as i8, 127);
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! A game writes a joybus frame into PIF RAM (a 64-byte SI DMA, RDRAM to PIF); the PIF parses it
 //! when the command byte (offset 63) has bit 0x01 set. A 64-byte SI DMA read makes the PIF run the
 //! handshakes, last channel first, and the SI then copies PIF RAM to RDRAM. Only the standard
-//! controller is modelled: no accessories, no cartridge EEPROM.
+//! controller is modelled: no accessories, no cartridge EEPROM. SI_PIF_AD_WR4B and RD4B (the
+//! wiki calls the first broken) are not modelled: writes are ignored and they read as 0.
 
 /// The 16-bit state word of the standard controller, as Controller State returns it (high byte
 /// first on the wire).
@@ -80,7 +81,10 @@ impl Default for Pif {
 impl Pif {
     /// Plugs a controller into `port` (0..4) in the given state, or unplugs it.
     pub fn set_controller(&mut self, port: usize, state: Option<ControllerState>) {
-        self.controllers[port] = state;
+        // A port that does not exist is ignored.
+        if let Some(slot) = self.controllers.get_mut(port) {
+            *slot = state;
+        }
     }
 
     /// If the command byte asks for it, finds each channel's handshake and clears the request.
@@ -136,11 +140,12 @@ impl Pif {
                 (1, 0x01) => Some(state.response().to_vec()),
                 _ => None,
             };
-            match reply {
-                Some(bytes) if bytes.len() >= rx => {
-                    ram[at + 2 + tx..at + 2 + tx + rx].copy_from_slice(&bytes[..rx]);
-                }
-                _ => ram[at + 1] |= TIMEOUT,
+            // The device sends what it has; asking for more than that only sets the timeout flag.
+            let bytes = reply.unwrap_or_default();
+            let n = bytes.len().min(rx);
+            ram[at + 2 + tx..at + 2 + tx + n].copy_from_slice(&bytes[..n]);
+            if n < rx || bytes.is_empty() {
+                ram[at + 1] |= TIMEOUT;
             }
         }
     }
@@ -399,6 +404,27 @@ mod tests {
         pif.parse(&mut ram);
         pif.execute(&mut ram);
         assert_eq!(ram[1], 0x01 | TIMEOUT);
+    }
+
+    #[test]
+    fn a_reply_shorter_than_the_receive_area_fills_what_it_has_and_times_out() {
+        let mut pif = pif_with(ControllerState {
+            buttons: button::A,
+            x: 0,
+            y: 0,
+        });
+        let mut ram = [0u8; 64];
+        ram[0..9].copy_from_slice(&[0x01, 0x06, 0x01, 0, 0, 0, 0, 0xEE, 0xEE]);
+        ram[63] = 0x01;
+        pif.parse(&mut ram);
+        pif.execute(&mut ram);
+        assert_eq!(&ram[3..9], &[0x80, 0, 0, 0, 0xEE, 0xEE]);
+        assert_eq!(ram[1], 0x06 | TIMEOUT);
+    }
+
+    #[test]
+    fn a_port_that_does_not_exist_is_ignored() {
+        Pif::default().set_controller(4, None);
     }
 
     #[test]

@@ -101,7 +101,11 @@ fn letting_go_stops_the_pixel_and_two_directions_move_it_diagonally() {
     run_frames(&mut n64, 5);
     let diagonal = whites(&n64);
     assert!(diagonal.len() >= 4);
-    assert!(diagonal.iter().all(|&(x, y)| x - 160 == y - 120));
+    assert!(
+        diagonal
+            .iter()
+            .all(|&(x, y)| x as i32 - 160 == y as i32 - 120)
+    );
     press(&mut n64, 0);
     run_frames(&mut n64, 2);
     let stopped = whites(&n64);
