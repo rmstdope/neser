@@ -74,7 +74,8 @@ impl Cp0 {
         }
     }
 
-    /// Virtual to physical, and whether the access goes through the caches. Faults are returned with their TLB side effects not yet applied: the
+    /// Virtual to physical, and whether the access goes through the caches. Faults are returned
+    /// with their TLB side effects not yet applied: the
     /// CPU does that when it delivers the exception (it needs `&mut`).
     pub fn translate(&self, vaddr: u64, store: bool) -> Result<(u32, bool), Exception> {
         let address_error = Exception::AddressError { vaddr, store };

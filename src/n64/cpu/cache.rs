@@ -98,6 +98,12 @@ impl DCache {
         }
     }
 
+    /// A cache with no lines at all: what `Vr4300` swaps in while a cached access borrows the real
+    /// one. Never accessed.
+    pub fn taken() -> Self {
+        Self { lines: Vec::new() }
+    }
+
     fn hits(&self, index: usize, paddr: u32) -> bool {
         let line = &self.lines[index];
         line.valid && line.tag == paddr >> 12
@@ -129,13 +135,6 @@ impl DCache {
         line.tag = paddr >> 12;
         line.valid = true;
         line.dirty = false;
-    }
-}
-
-impl Default for DCache {
-    /// No lines at all: what `Vr4300` swaps in while a cached access borrows the real cache.
-    fn default() -> Self {
-        Self { lines: Vec::new() }
     }
 }
 

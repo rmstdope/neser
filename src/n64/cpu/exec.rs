@@ -1,6 +1,6 @@
 //! Instruction decode and execution.
 
-use super::cache::CachedData;
+use super::cache::{CachedData, DCache};
 use super::{Exception, Vr4300, cp0};
 use crate::n64::bus::Bus;
 
@@ -394,6 +394,10 @@ impl Vr4300 {
         let rt = rt_of(i);
         let vaddr = self.gpr[rs_of(i)].wrapping_add(imm_s(i));
         if op == 0x2F {
+            // CACHE is a COP0-class instruction: kernel mode or Status.CU0 only.
+            if !self.cp0.coprocessor_usable(0) {
+                return Err(Exception::CoprocessorUnusable(0));
+            }
             return self.cache_op(rt as u32, vaddr, bus);
         }
         let store = matches!(op, 0x28..=0x2E | 0x38 | 0x3C | 0x3F);
@@ -409,7 +413,7 @@ impl Vr4300 {
         let (paddr, cached) = self.translate(vaddr, store)?;
         if cached {
             // The cache is taken out of `self` so the view can borrow it beside the registers.
-            let mut cache = std::mem::take(&mut self.dcache);
+            let mut cache = std::mem::replace(&mut self.dcache, DCache::taken());
             let mut view = CachedData::new(&mut cache, bus, vaddr);
             let result = self.memory_access(op, rt, paddr, size, &mut view);
             self.dcache = cache;
