@@ -1852,6 +1852,16 @@ async function loadRomFile(file: File) {
     if (!(await mayLeaveRecording(file.name))) return;
     lastPickedName = file.name;
     requestPointerLockFromUserGesture();
+    // A file that is no game never becomes the current one: "Last game" keeps naming what it did
+    // (nr-j3e0). A table that fails to load is left for start() to report.
+    const isGame = await ensureRomExtensionTable().then(
+        () => webRomConsoleKindForName(file.name) !== null,
+        () => true
+    );
+    if (!isGame) {
+        refuseFile(file.name);
+        return;
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
     // Only now, with the new game in hand, is the one under the library left behind.
     romFromFile = true;
@@ -1865,6 +1875,14 @@ async function loadRomFile(file: File) {
         start,
         focusCanvas: () => canvas.focus()
     });
+}
+
+/** Says in the library that `name` is no game NESER knows; a game under way is left, as for any pick. */
+function refuseFile(name: string) {
+    leaveLibraryForNewGame();
+    if (running) stop();
+    setStatus(unsupportedFileMessage(webRomExtensionForName(name), supportedRomExtensions()));
+    updateEmulationButtons();
 }
 
 /** Plays a game from the library's "Continue playing" row again, from the bytes kept for it. */
