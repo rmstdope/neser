@@ -2,7 +2,7 @@
 //!
 //! Specification: n64brew `Memory map`. [`SystemBus`] owns everything the CPU can address:
 //! RDRAM, the RSP's DMEM and IMEM, the RCP register windows, the cartridge, PIF RAM. The
-//! register blocks of hardware not built yet (RSP, RDP, VI, RI) are stubs, each named
+//! register blocks of hardware not built yet (RDP, VI, RI) are stubs, each named
 //! below with the bead that replaces it.
 
 use crate::n64::ai::Ai;
@@ -12,7 +12,9 @@ use crate::n64::cpu::Vr4300;
 use crate::n64::mi::{Mi, Source};
 use crate::n64::pi::{Pi, plan_dma};
 use crate::n64::rdp::Rdp;
+use crate::n64::rsp::{Env, Rsp};
 use crate::n64::si::{Completed, ControllerState, Si};
+use crate::n64::vi::{Frame, Region, Vi};
 
 /// RDRAM as the console boots with it: the 4 MiB on the board plus the Expansion Pak's 4 MiB.
 pub const RDRAM_SIZE: usize = 8 * 1024 * 1024;
@@ -43,6 +45,7 @@ pub struct SystemBus {
     pub rdp: Rdp,
     pub si: Si,
     pub ai: Ai,
+    pub rsp: Rsp,
     /// A word written to the cartridge bus and for how many more cycles it stays visible: until
     /// then (or the first read) every read of the bus returns it (n64brew `Memory map`, PI external
     /// bus). It outlives the PI's busy time.
@@ -57,14 +60,17 @@ pub struct SystemBus {
     /// interval are what nemu64-test reads on the console; nothing models the chip itself.
     rdram_regs: [u32; 16],
     stub_regs: std::collections::BTreeMap<u32, u32>,
-    /// VI registers, 0x04400000..0x04400038; nr-qwhh.9 replaces them with the video interface.
-    pub vi_regs: [u32; 14],
-    pub vi_line_reads: u64,
+    pub vi: Vi,
     isviewer: IsViewer,
 }
 
 impl SystemBus {
     pub fn new(cartridge: Cartridge) -> Self {
+        let region = if cartridge.is_pal() {
+            Region::Pal
+        } else {
+            Region::Ntsc
+        };
         Self {
             rdram: vec![0; RDRAM_SIZE],
             sp_mem: vec![0; DMEM_SIZE],
@@ -74,6 +80,7 @@ impl SystemBus {
             rdp: Rdp::new(),
             si: Si::default(),
             ai: Ai::new(),
+            rsp: Rsp::new(),
             cart_latch: None,
             cart_write_busy: 0,
             pif_ram: [0; 64],
@@ -96,8 +103,7 @@ impl SystemBus {
                 0,
             ],
             stub_regs: Default::default(),
-            vi_regs: [0; 14],
-            vi_line_reads: 0,
+            vi: Vi::new(region),
             isviewer: IsViewer {
                 buffer: vec![0; 0x200],
                 output: String::new(),
@@ -112,14 +118,30 @@ impl SystemBus {
 
     /// The frame buffer the program set up through VI: (RDRAM offset, width in pixels).
     pub fn frame_buffer(&self) -> (usize, usize) {
-        (
-            (self.vi_regs[1] & 0x00FF_FFFF) as usize,
-            self.vi_regs[2] as usize,
-        )
+        (self.vi.origin() as usize, self.vi.width() as usize)
     }
 
-    /// Advances the RCP by `cycles` CPU cycles: the PI transfer, and with it the PI interrupt.
+    /// Advances the RCP by `cycles` CPU cycles: the video interface and its interrupt, and the PI
+    /// transfer with its own.
     pub fn tick(&mut self, cycles: u64) {
+        if self.vi.tick(cycles) {
+            self.mi.raise(Source::Vi);
+        }
+        let synced;
+        {
+            let mut env = Env {
+                sp: &mut self.sp_mem,
+                rdram: &mut self.rdram,
+                dp: &mut self.rdp,
+                dp_synced: false,
+            };
+            self.rsp.tick(cycles, &mut env);
+            synced = env.dp_synced;
+        }
+        if synced {
+            self.mi.raise(Source::Dp);
+        }
+        self.sync_sp_interrupt();
         if let Some(latch) = &mut self.cart_latch {
             if latch.1 <= cycles {
                 self.cart_latch = None;
@@ -164,6 +186,15 @@ impl SystemBus {
             }
             Some(Completed::Direct) => self.mi.raise(Source::Si),
             None => {}
+        }
+    }
+
+    /// MI's SP interrupt follows the RSP's: set by BREAK with INTBREAK or SET_INTR, cleared by CLR_INTR.
+    fn sync_sp_interrupt(&mut self) {
+        if self.rsp.interrupt() {
+            self.mi.raise(Source::Sp);
+        } else {
+            self.mi.clear(Source::Sp);
         }
     }
 
@@ -276,6 +307,8 @@ impl Bus for SystemBus {
         }
     }
 
+    // The RCP register windows are listed before the stub that catches the rest of 0x04xxxxxx.
+    #[allow(clippy::match_overlapping_arm)]
     fn read32(&mut self, addr: u32) -> u32 {
         let a = (addr & !3) as usize;
         match addr {
@@ -285,22 +318,11 @@ impl Bus for SystemBus {
                 let a = a & 0x1FFF;
                 u32::from_be_bytes(self.sp_mem[a..a + 4].try_into().unwrap())
             }
-            // SP_STATUS: no RSP yet (nr-qwhh.6), so it always reads as halted, which is what a
-            // program waiting for the RSP to finish needs to carry on.
-            0x0404_0010 => 1,
+            0x0404_0000..=0x0407_FFFF => self.rsp.read_reg(addr >> 2),
+            0x0408_0000..=0x040F_FFFF if addr & 4 == 0 => self.rsp.pc(),
             0x0410_0000..=0x041F_FFFF => self.rdp.read(addr),
             0x0430_0000..=0x043F_FFFF => self.mi.read(addr),
-            0x0440_0000..=0x044F_FFFF => {
-                let reg = ((addr - 0x0440_0000) / 4) as usize;
-                if reg == 4 {
-                    // VI_V_CURRENT_LINE: with no video interface (nr-qwhh.9) every read sees the
-                    // next half-line, so a ROM polling for a frame gets there after enough reads.
-                    self.vi_line_reads += 1;
-                    (self.vi_line_reads % 525) as u32
-                } else {
-                    self.vi_regs.get(reg).copied().unwrap_or(0)
-                }
-            }
+            0x0440_0000..=0x044F_FFFF => self.vi.read(addr),
             0x0450_0000..=0x045F_FFFF => self.ai.read(addr),
             0x0460_0000..=0x046F_FFFF => self.pi.read(addr),
             0x0480_0000..=0x048F_FFFF => self
@@ -324,6 +346,7 @@ impl Bus for SystemBus {
         }
     }
 
+    #[allow(clippy::match_overlapping_arm)]
     fn write32(&mut self, addr: u32, value: u32) {
         let a = (addr & !3) as usize;
         match addr {
@@ -336,13 +359,32 @@ impl Bus for SystemBus {
                 let a = a & 0x1FFF;
                 self.sp_mem[a..a + 4].copy_from_slice(&value.to_be_bytes());
             }
+            0x0404_0000..=0x0407_FFFF => {
+                let mut env = Env {
+                    sp: &mut self.sp_mem,
+                    rdram: &mut self.rdram,
+                    dp: &mut self.rdp,
+                    dp_synced: false,
+                };
+                self.rsp.write_reg(addr >> 2, value, &mut env);
+                let synced = env.dp_synced;
+                if synced {
+                    self.mi.raise(Source::Dp);
+                }
+                self.sync_sp_interrupt();
+            }
+            0x0408_0000..=0x040F_FFFF if addr & 4 == 0 => self.rsp.set_pc(value),
             0x0410_0000..=0x041F_FFFF => {
                 if self.rdp.write(addr, value, &mut self.rdram, &self.sp_mem) {
                     self.mi.raise(Source::Dp);
                 }
             }
             0x0430_0000..=0x043F_FFFF => self.mi.write(addr, value),
-            0x0440_0000..=0x0440_0037 => self.vi_regs[((addr - 0x0440_0000) / 4) as usize] = value,
+            0x0440_0000..=0x044F_FFFF => {
+                if self.vi.write(addr, value) {
+                    self.mi.clear(Source::Vi);
+                }
+            }
             0x0450_0000..=0x045F_FFFF => {
                 if self.ai.write(addr, value) {
                     self.mi.clear(Source::Ai);
@@ -419,6 +461,11 @@ impl N64 {
         }
     }
 
+    /// The picture the video interface is showing now, if it shows one.
+    pub fn frame(&self) -> Option<Frame> {
+        self.bus.vi.scan_out(&self.bus.rdram)
+    }
+
     /// Plugs a standard controller into `port` (0..4) in the given state, or unplugs it. A game
     /// sees the state at its next controller read.
     pub fn set_controller(&mut self, port: usize, state: Option<ControllerState>) {
@@ -473,6 +520,23 @@ mod tests {
         b.write32(0x0410_0024, 0x1008);
         assert_eq!(b.read32(0x0410_0008), 0x1008);
         assert!(b.mi.line());
+    }
+
+    #[test]
+    fn the_vi_interrupt_reaches_the_cpu_line_and_a_v_current_write_drops_it() {
+        let mut b = bus();
+        b.write32(0x0430_000C, 0b10 << 6); // MI_MASK: VI on
+        b.write32(0x0440_0000, 3);
+        b.write32(0x0440_0018, 525);
+        b.write32(0x0440_001C, 3093);
+        b.write32(0x0440_000C, 2);
+        assert!(!b.mi.line());
+        b.tick(5_960);
+        assert_eq!(b.read32(0x0440_0010), 2);
+        assert!(b.mi.line());
+        assert_eq!(b.read32(0x0430_0008) & 8, 8);
+        b.write32(0x0440_0010, 0);
+        assert!(!b.mi.line());
     }
 
     #[test]
@@ -577,6 +641,29 @@ mod tests {
         b.tick(300);
         assert_eq!(b.read32(0x0460_0010) & 2, 2, "still busy");
         assert_eq!(b.read32(0x1000_0100), 0x1234_5678);
+    }
+
+    #[test]
+    fn the_rsp_interrupt_follows_set_and_clear_intr_through_mi() {
+        let mut b = bus();
+        b.write32(0x0430_000C, 1 << 1); // MI mask: SET_SP
+        b.write32(0x0404_0010, 1 << 4); // SET_INTR
+        assert!(b.mi.line());
+        assert_eq!(b.read32(0x0430_0008), 1);
+        b.write32(0x0404_0010, 1 << 3); // CLR_INTR
+        assert!(!b.mi.line());
+    }
+
+    #[test]
+    fn the_rsp_runs_two_cycles_for_every_three_cpu_cycles() {
+        let mut b = bus();
+        b.write32(0x0400_1000, 0x2401_0001); // addiu r1,r0,1 in IMEM
+        b.write32(0x0404_0010, 1); // CLR_HALT
+        b.tick(1); // 2 RSP cycles' worth of budget: not yet one instruction (needs 3 units)
+        assert_eq!(b.rsp.pc(), 0);
+        b.tick(1);
+        assert_eq!(b.rsp.pc(), 4);
+        assert_eq!(b.read32(0x0408_0000), 4, "SP_PC reads the program counter");
     }
 
     #[test]

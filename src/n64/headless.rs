@@ -1,11 +1,12 @@
 //! Running a cartridge image with no window: load it, boot it, and run it for a while.
 //!
-//! Until the video interface (nr-qwhh.9) there is no picture to capture, so what a headless run
-//! reports is what the program did: where it stopped and what it printed through ISViewer.
+//! A headless run reports what the program did (where it stopped, what it printed through ISViewer)
+//! and the picture the video interface was showing when it stopped.
 
 use crate::n64::boot::simulate_boot;
 use crate::n64::cartridge::{Cartridge, CartridgeError};
 use crate::n64::system::N64;
+use crate::n64::vi::Frame;
 
 /// How long to run, and when to stop early.
 #[derive(Debug, Clone)]
@@ -19,7 +20,7 @@ pub struct RunOptions {
 impl Default for RunOptions {
     fn default() -> Self {
         Self {
-            max_steps: 100_000_000,
+            max_steps: 400_000_000,
             until: None,
         }
     }
@@ -37,6 +38,10 @@ pub struct RunReport {
     pub output: String,
     /// Whether `until` was printed (always false without one).
     pub stopped_on_text: bool,
+    /// The picture on screen when the run stopped; `None` while the video interface is off.
+    pub frame: Option<Frame>,
+    /// Whether the run used up `max_steps` while still waiting for `until`.
+    pub hit_step_budget: bool,
 }
 
 /// Loads `image` (any byte order), boots it and runs it.
@@ -59,6 +64,11 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
             break;
         }
     }
+    // The loop only looks every 1024 steps; look once more so text printed in the last
+    // steps is not reported as missing.
+    if let Some(text) = &options.until {
+        stopped_on_text |= n64.bus.isviewer_output().contains(text.as_str());
+    }
     Ok(RunReport {
         title,
         entry,
@@ -66,54 +76,8 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
         final_pc: n64.cpu.pc(),
         output: n64.bus.isviewer_output().to_string(),
         stopped_on_text,
-    })
-}
-
-/// A picture read out of RDRAM.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Frame {
-    pub width: usize,
-    pub height: usize,
-    /// `width * height` pixels, four bytes each: red, green, blue, alpha.
-    pub rgba: Vec<u8>,
-}
-
-/// The frame buffer the program set up through the VI registers, `height` lines of it, as RGBA.
-///
-/// Interim until the video interface (nr-qwhh.9) presents frames properly: this reads the raw
-/// buffer (VI_ORIGIN, VI_WIDTH, and the pixel size in VI_CONTROL bits 1:0, 2 = 16 bit RGBA5551,
-/// 3 = 32 bit RGBA8888) with no scaling, filtering or dithering. A blank screen gives `None`.
-pub fn capture_frame(n64: &N64, height: usize) -> Option<Frame> {
-    let bytes_per_pixel = match n64.bus.vi_regs[0] & 3 {
-        2 => 2,
-        3 => 4,
-        _ => return None,
-    };
-    let (origin, width) = n64.bus.frame_buffer();
-    if width == 0 || width > 1024 {
-        return None;
-    }
-    let mut rgba = Vec::with_capacity(width * height * 4);
-    for i in 0..width * height {
-        let at = origin + i * bytes_per_pixel;
-        let px = n64.bus.rdram.get(at..at + bytes_per_pixel)?;
-        if bytes_per_pixel == 4 {
-            rgba.extend_from_slice(px);
-        } else {
-            let v = u16::from_be_bytes([px[0], px[1]]);
-            let expand = |c: u16| ((c << 3) | (c >> 2)) as u8;
-            rgba.extend_from_slice(&[
-                expand(v >> 11 & 31),
-                expand(v >> 6 & 31),
-                expand(v >> 1 & 31),
-                if v & 1 == 1 { 255 } else { 0 },
-            ]);
-        }
-    }
-    Some(Frame {
-        width,
-        height,
-        rgba,
+        frame: n64.frame(),
+        hit_step_budget: options.until.is_some() && !stopped_on_text,
     })
 }
 
@@ -153,7 +117,11 @@ mod tests {
 
     #[test]
     fn run_image_reports_the_entry_reached_and_the_text_printed_through_isviewer() {
-        let report = run_image(&printing_rom(), &RunOptions::default()).unwrap();
+        let options = RunOptions {
+            max_steps: 10_000,
+            until: None,
+        };
+        let report = run_image(&printing_rom(), &options).unwrap();
         assert_eq!(report.title, "PRINTS");
         assert_eq!(report.entry, 0xFFFF_FFFF_8000_0400);
         assert_eq!(report.output, "ok\n");
@@ -184,19 +152,26 @@ mod tests {
     }
 
     #[test]
-    fn capture_frame_reads_16_and_32_bit_buffers_and_nothing_when_blank() {
-        let mut n64 = N64::new(Cartridge::from_bytes(&printing_rom()).unwrap());
-        assert_eq!(capture_frame(&n64, 1), None);
-        n64.bus.vi_regs[0] = 2;
-        n64.bus.vi_regs[1] = 0x100;
-        n64.bus.vi_regs[2] = 2;
-        n64.bus.rdram[0x100..0x104].copy_from_slice(&[0xF8, 0x01, 0x07, 0xC0]);
-        let f = capture_frame(&n64, 1).unwrap();
-        assert_eq!(f.rgba, [255, 0, 0, 255, 0, 255, 0, 0]);
-        n64.bus.vi_regs[0] = 3;
-        n64.bus.vi_regs[2] = 1;
-        n64.bus.rdram[0x100..0x104].copy_from_slice(&[1, 2, 3, 4]);
-        assert_eq!(capture_frame(&n64, 1).unwrap().rgba, [1, 2, 3, 4]);
+    fn a_run_that_never_sees_its_text_says_it_hit_the_budget() {
+        let waiting = |until: Option<&str>, max_steps: u64| {
+            let options = RunOptions {
+                max_steps,
+                until: until.map(str::to_string),
+            };
+            run_image(&printing_rom(), &options)
+                .unwrap()
+                .hit_step_budget
+        };
+        assert!(waiting(Some("never"), 5000));
+        assert!(!waiting(Some("ok"), 5000));
+        assert!(!waiting(None, 5000));
+        // Printed before the budget ended, though no 1024-step check followed it.
+        assert!(!waiting(Some("ok"), 1000));
+    }
+
+    #[test]
+    fn the_default_budget_covers_n64_systemtest() {
+        assert!(RunOptions::default().max_steps >= 400_000_000);
     }
 
     #[test]

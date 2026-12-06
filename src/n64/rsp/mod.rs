@@ -1,0 +1,548 @@
+//! The RSP (Reality Signal Processor): a MIPS-subset scalar core with a vector unit (COP2), 4 KiB
+//! of DMEM and 4 KiB of IMEM, its DMA engine and its status and semaphore registers.
+//!
+//! Specification: n64brew `Reality Signal Processor` (`/CPU Core`, `/Interface`). The RSP runs
+//! whatever microcode the game loads into IMEM: nothing here knows any microcode.
+//!
+//! The memories are not owned here: the CPU's bus window and the RSP share `SystemBus::sp_mem`
+//! (DMEM at 0, IMEM at 0x1000), so every call that touches them receives [`Env`].
+
+pub mod dma;
+mod vector;
+mod vmem;
+
+use crate::n64::rdp::Rdp;
+use dma::Dma;
+use vector::Vu;
+
+/// The memories and DP registers the RSP reaches.
+pub struct Env<'a> {
+    /// DMEM then IMEM.
+    pub sp: &'a mut [u8],
+    pub rdram: &'a mut [u8],
+    /// The RDP, whose command registers are RSP COP0 registers 8..15.
+    pub dp: &'a mut Rdp,
+    /// Set when a write to them ran a Sync Full: the bus raises the DP interrupt.
+    pub dp_synced: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Rsp {
+    pub gpr: [u32; 32],
+    pc: u32,
+    next_pc: u32,
+    halted: bool,
+    broke: bool,
+    intbreak: bool,
+    sstep: bool,
+    sig: u8,
+    interrupt: bool,
+    semaphore: bool,
+    dma: Dma,
+    pub vu: Vu,
+    /// RSP clock fraction left over: the RSP runs 2 cycles per 3 CPU cycles.
+    budget: u64,
+}
+
+impl Default for Rsp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Rsp {
+    pub fn new() -> Self {
+        Self {
+            gpr: [0; 32],
+            pc: 0,
+            next_pc: 4,
+            halted: true,
+            broke: false,
+            intbreak: false,
+            sstep: false,
+            sig: 0,
+            interrupt: false,
+            semaphore: false,
+            dma: Dma::default(),
+            vu: Vu::new(),
+            budget: 0,
+        }
+    }
+
+    pub fn pc(&self) -> u32 {
+        self.pc
+    }
+
+    pub fn set_pc(&mut self, v: u32) {
+        self.pc = v & 0xFFC;
+        self.next_pc = (self.pc + 4) & 0xFFF;
+    }
+
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
+    /// The level of the RSP's interrupt to MI (SP_STATUS INTR).
+    pub fn interrupt(&self) -> bool {
+        self.interrupt
+    }
+
+    /// Reads an RSP register (0..7, the CPU's 0x04040000 window; the same numbers are COP0
+    /// registers 0..7 of the RSP). Reading the semaphore sets it.
+    pub fn read_reg(&mut self, reg: u32) -> u32 {
+        match reg & 7 {
+            0 => self.dma.spaddr(),
+            1 => self.dma.ramaddr(),
+            2 | 3 => self.dma.len_reg(),
+            4 => self.status(),
+            5 => self.dma.is_full() as u32,
+            6 => self.dma.is_busy() as u32,
+            _ => std::mem::replace(&mut self.semaphore, true) as u32,
+        }
+    }
+
+    pub fn status(&self) -> u32 {
+        self.halted as u32
+            | (self.broke as u32) << 1
+            | (self.dma.is_busy() as u32) << 2
+            | (self.dma.is_full() as u32) << 3
+            | (self.sstep as u32) << 5
+            | (self.intbreak as u32) << 6
+            | (self.sig as u32) << 7
+    }
+
+    pub fn write_reg(&mut self, reg: u32, v: u32, env: &mut Env) {
+        match reg & 7 {
+            0 => self.dma.pending_spaddr = v & 0x1FF8,
+            1 => self.dma.pending_ramaddr = v & 0x00FF_FFF8,
+            2 => self.dma.program(v, true, env.sp, env.rdram),
+            3 => self.dma.program(v, false, env.sp, env.rdram),
+            4 => self.write_status(v),
+            // Any write releases the semaphore, whatever the value (nemu64-test).
+            7 => self.semaphore = false,
+            _ => {}
+        }
+    }
+
+    fn write_status(&mut self, v: u32) {
+        let pair = |clr: u32, set: u32| match (v & clr != 0, v & set != 0) {
+            (true, false) => Some(false),
+            (false, true) => Some(true),
+            _ => None,
+        };
+        if let Some(h) = pair(1 << 0, 1 << 1) {
+            self.halted = h;
+        }
+        if v & (1 << 2) != 0 {
+            self.broke = false;
+        }
+        match (v & (1 << 3) != 0, v & (1 << 4) != 0) {
+            (true, false) => self.interrupt = false,
+            (false, true) => self.interrupt = true,
+            _ => {}
+        }
+        if let Some(s) = pair(1 << 5, 1 << 6) {
+            self.sstep = s;
+        }
+        if let Some(s) = pair(1 << 7, 1 << 8) {
+            self.intbreak = s;
+        }
+        for n in 0..8 {
+            if let Some(s) = pair(1 << (9 + 2 * n), 1 << (10 + 2 * n)) {
+                self.sig = (self.sig & !(1 << n)) | ((s as u8) << n);
+            }
+        }
+    }
+
+    /// Runs the RSP for `cpu_cycles` of the VR4300's clock, and the DMA engine alongside.
+    pub fn tick(&mut self, cpu_cycles: u64, env: &mut Env) {
+        self.dma.tick(cpu_cycles, env.sp, env.rdram);
+        if self.halted {
+            self.budget = 0;
+            return;
+        }
+        self.budget += cpu_cycles * 2;
+        while self.budget >= 3 && !self.halted {
+            self.budget -= 3;
+            self.step(env);
+        }
+    }
+
+    fn dmem_read(sp: &[u8], addr: u32, n: u32) -> u32 {
+        let mut v = 0;
+        for i in 0..n {
+            v = v << 8 | sp[((addr + i) & 0xFFF) as usize] as u32;
+        }
+        v
+    }
+
+    fn dmem_write(sp: &mut [u8], addr: u32, n: u32, v: u32) {
+        for i in 0..n {
+            sp[((addr + i) & 0xFFF) as usize] = (v >> (8 * (n - 1 - i))) as u8;
+        }
+    }
+
+    /// One instruction.
+    pub fn step(&mut self, env: &mut Env) {
+        let at = self.pc;
+        let instr = Self::imem_word(env.sp, at);
+        self.pc = self.next_pc;
+        self.next_pc = (self.next_pc + 4) & 0xFFF;
+        self.execute(instr, at, env);
+        self.gpr[0] = 0;
+        if self.sstep {
+            self.halted = true;
+        }
+    }
+
+    fn imem_word(sp: &[u8], pc: u32) -> u32 {
+        let a = 0x1000 + (pc & 0xFFC) as usize;
+        u32::from_be_bytes(sp[a..a + 4].try_into().unwrap())
+    }
+
+    fn execute(&mut self, i: u32, at: u32, env: &mut Env) {
+        let rs = (i >> 21 & 31) as usize;
+        let rt = (i >> 16 & 31) as usize;
+        let rd = (i >> 11 & 31) as usize;
+        let sa = i >> 6 & 31;
+        let imm = i as u16 as i16 as i32 as u32;
+        let (a, b) = (self.gpr[rs], self.gpr[rt]);
+        let branch_target = at.wrapping_add(4).wrapping_add(imm << 2) & 0xFFF;
+        match i >> 26 {
+            0 => match i & 0x3F {
+                0x00 => self.gpr[rd] = b << sa,
+                0x02 => self.gpr[rd] = b >> sa,
+                0x03 => self.gpr[rd] = ((b as i32) >> sa) as u32,
+                0x04 => self.gpr[rd] = b << (a & 31),
+                0x06 => self.gpr[rd] = b >> (a & 31),
+                0x07 => self.gpr[rd] = ((b as i32) >> (a & 31)) as u32,
+                0x08 => self.next_pc = a & 0xFFC,
+                0x09 => {
+                    self.next_pc = a & 0xFFC;
+                    self.gpr[rd] = (at + 8) & 0xFFF;
+                }
+                0x0D => {
+                    self.halted = true;
+                    self.broke = true;
+                    if self.intbreak {
+                        self.interrupt = true;
+                    }
+                }
+                0x20 | 0x21 => self.gpr[rd] = a.wrapping_add(b),
+                0x22 | 0x23 => self.gpr[rd] = a.wrapping_sub(b),
+                0x24 => self.gpr[rd] = a & b,
+                0x25 => self.gpr[rd] = a | b,
+                0x26 => self.gpr[rd] = a ^ b,
+                0x27 => self.gpr[rd] = !(a | b),
+                0x2A => self.gpr[rd] = ((a as i32) < (b as i32)) as u32,
+                0x2B => self.gpr[rd] = (a < b) as u32,
+                _ => {}
+            },
+            1 => {
+                let link = matches!(rt, 0x10 | 0x11);
+                let taken = match rt & 1 {
+                    0 => (a as i32) < 0,
+                    _ => (a as i32) >= 0,
+                };
+                if link {
+                    self.gpr[31] = (at + 8) & 0xFFF;
+                }
+                if matches!(rt, 0 | 1 | 0x10 | 0x11) && taken {
+                    self.next_pc = branch_target;
+                }
+            }
+            2 | 3 => {
+                if i >> 26 == 3 {
+                    self.gpr[31] = (at + 8) & 0xFFF;
+                }
+                self.next_pc = (i << 2) & 0xFFC;
+            }
+            4 if a == b => self.next_pc = branch_target,
+            5 if a != b => self.next_pc = branch_target,
+            6 if (a as i32) <= 0 => self.next_pc = branch_target,
+            7 if (a as i32) > 0 => self.next_pc = branch_target,
+            8 | 9 => self.gpr[rt] = a.wrapping_add(imm),
+            0xA => self.gpr[rt] = ((a as i32) < (imm as i32)) as u32,
+            0xB => self.gpr[rt] = (a < imm) as u32,
+            0xC => self.gpr[rt] = a & (i & 0xFFFF),
+            0xD => self.gpr[rt] = a | (i & 0xFFFF),
+            0xE => self.gpr[rt] = a ^ (i & 0xFFFF),
+            0xF => self.gpr[rt] = i << 16,
+            0x10 => {
+                let reg = rd as u32;
+                match rs {
+                    0 => {
+                        self.gpr[rt] = if reg < 8 {
+                            self.read_reg(reg)
+                        } else {
+                            env.dp.read(0x0410_0000 + (reg & 7) * 4)
+                        }
+                    }
+                    4 => {
+                        if reg < 8 {
+                            self.write_reg(reg, b, env);
+                        } else if reg < 16 {
+                            if env
+                                .dp
+                                .write(0x0410_0000 + (reg & 7) * 4, b, env.rdram, env.sp)
+                            {
+                                env.dp_synced = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            0x12 => {
+                if i & (1 << 25) != 0 {
+                    self.vu.execute(i);
+                } else {
+                    let e = (i >> 7 & 15) as usize;
+                    match rs {
+                        0 => {
+                            let r = &self.vu.vpr[rd];
+                            let hi = r[e];
+                            let lo = r[(e + 1) & 15];
+                            self.gpr[rt] = i16::from_be_bytes([hi, lo]) as i32 as u32;
+                        }
+                        2 => self.gpr[rt] = self.vu.control(rd) as i16 as i32 as u32,
+                        4 => {
+                            self.vu.vpr[rd][e] = (b >> 8) as u8;
+                            if e < 15 {
+                                self.vu.vpr[rd][e + 1] = b as u8;
+                            }
+                        }
+                        6 => self.vu.set_control(rd, b as u16),
+                        _ => {}
+                    }
+                }
+            }
+            0x20 => {
+                self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 1) as i8 as i32 as u32
+            }
+            0x21 => {
+                self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 2) as i16 as i32 as u32
+            }
+            0x23 | 0x27 => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 4),
+            0x24 => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 1),
+            0x25 => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 2),
+            0x28 => Self::dmem_write(env.sp, a.wrapping_add(imm), 1, b),
+            0x29 => Self::dmem_write(env.sp, a.wrapping_add(imm), 2, b),
+            0x2B => Self::dmem_write(env.sp, a.wrapping_add(imm), 4, b),
+            0x32 | 0x3A => {
+                let op = i >> 11 & 31;
+                let e = (i >> 7 & 15) as usize;
+                let off = ((i & 0x7F) as i32) << 25 >> 25;
+                if i >> 26 == 0x32 {
+                    vmem::load(&mut self.vu, env.sp, op, rt, e, off, a);
+                } else {
+                    vmem::store(&self.vu, env.sp, op, rt, e, off, a);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Rig {
+        rsp: Rsp,
+        sp: Vec<u8>,
+        rdram: Vec<u8>,
+        dp: Rdp,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            Self {
+                rsp: Rsp::new(),
+                sp: vec![0; 0x2000],
+                rdram: vec![0; 0x1000],
+                dp: Rdp::new(),
+            }
+        }
+
+        fn load(&mut self, program: &[u32]) {
+            for (i, w) in program.iter().enumerate() {
+                self.sp[0x1000 + 4 * i..0x1004 + 4 * i].copy_from_slice(&w.to_be_bytes());
+            }
+        }
+
+        fn write(&mut self, reg: u32, v: u32) {
+            let mut env = Env {
+                sp: &mut self.sp,
+                rdram: &mut self.rdram,
+                dp: &mut self.dp,
+                dp_synced: false,
+            };
+            self.rsp.write_reg(reg, v, &mut env);
+        }
+
+        /// Releases the halt and runs for plenty of cycles.
+        fn run(&mut self) {
+            self.write(4, 1);
+            let mut env = Env {
+                sp: &mut self.sp,
+                rdram: &mut self.rdram,
+                dp: &mut self.dp,
+                dp_synced: false,
+            };
+            self.rsp.tick(1000, &mut env);
+        }
+    }
+
+    const BREAK: u32 = 0x0000_000D;
+    const NOP: u32 = 0;
+    fn addiu(rt: u32, rs: u32, imm: u16) -> u32 {
+        0x2400_0000 | rs << 21 | rt << 16 | imm as u32
+    }
+    fn vop(op: u32, e: u32, vt: u32, vs: u32, vd: u32) -> u32 {
+        0x4A00_0000 | e << 21 | vt << 16 | vs << 11 | vd << 6 | op
+    }
+    fn mtc2(rt: u32, vs: u32, byte: u32) -> u32 {
+        0x4880_0000 | rt << 16 | vs << 11 | byte << 7
+    }
+
+    #[test]
+    fn the_rsp_starts_halted_with_nothing_set() {
+        let mut r = Rsp::new();
+        assert_eq!(r.read_reg(4), 1);
+    }
+
+    #[test]
+    fn writing_both_the_set_and_the_clear_bit_of_a_flag_changes_nothing() {
+        let mut r = Rig::new();
+        r.write(4, 0b11); // CLR_HALT | SET_HALT
+        assert_eq!(r.rsp.status() & 1, 1);
+        r.write(4, 1 << 10); // SET_SIG0
+        assert_eq!(r.rsp.status() >> 7 & 1, 1);
+        r.write(4, 3 << 9); // both: unchanged
+        assert_eq!(r.rsp.status() >> 7 & 1, 1);
+        r.write(4, 1 << 9); // CLR_SIG0
+        assert_eq!(r.rsp.status() >> 7 & 1, 0);
+    }
+
+    #[test]
+    fn the_semaphore_is_taken_by_a_read_and_released_by_any_write() {
+        let mut r = Rsp::new();
+        assert_eq!(r.read_reg(7), 0);
+        assert_eq!(r.read_reg(7), 1);
+        let mut rig = Rig::new();
+        rig.rsp.read_reg(7);
+        rig.write(7, 0xFFFF_FFFF);
+        assert_eq!(rig.rsp.read_reg(7), 0);
+    }
+
+    #[test]
+    fn break_halts_sets_broke_and_interrupts_only_with_intbreak() {
+        let mut r = Rig::new();
+        r.load(&[NOP, BREAK]);
+        r.run();
+        assert_eq!(r.rsp.status() & 3, 3, "halted and broke");
+        assert_eq!(r.rsp.pc(), 8);
+        assert!(!r.rsp.interrupt());
+        r.write(4, 1 << 2 | 1 << 8); // CLR_BROKE | SET_INTBREAK
+        r.rsp.set_pc(0);
+        r.run();
+        assert!(r.rsp.interrupt());
+        r.write(4, 1 << 3); // CLR_INTR
+        assert!(!r.rsp.interrupt());
+    }
+
+    #[test]
+    fn the_instruction_after_a_taken_branch_still_runs() {
+        let mut r = Rig::new();
+        // beq r0,r0,+2 ; addiu r1,r0,5 (delay slot) ; addiu r2,r0,9 (skipped) ; target: break
+        r.load(&[0x1000_0002, addiu(1, 0, 5), addiu(2, 0, 9), BREAK]);
+        r.run();
+        assert_eq!((r.rsp.gpr[1], r.rsp.gpr[2]), (5, 0));
+    }
+
+    #[test]
+    fn loads_and_stores_wrap_inside_dmem_and_need_no_alignment() {
+        let mut r = Rig::new();
+        r.sp[0xFFF] = 0xAA;
+        r.sp[0] = 0xBB;
+        r.sp[1] = 0xCC;
+        r.sp[2] = 0xDD;
+        // addiu r1,r0,0xFFF ; lw r2,0(r1) ; break
+        r.load(&[addiu(1, 0, 0xFFF), 0x8C22_0000, BREAK]);
+        r.run();
+        assert_eq!(r.rsp.gpr[2], 0xAABB_CCDD);
+    }
+
+    #[test]
+    fn the_program_counter_wraps_at_the_end_of_imem() {
+        let mut r = Rig::new();
+        r.sp[0x1FFC..0x2000].copy_from_slice(&addiu(1, 0, 7).to_be_bytes());
+        r.load(&[BREAK]);
+        r.rsp.set_pc(0xFFC);
+        r.run();
+        assert_eq!(r.rsp.gpr[1], 7);
+        assert_eq!(r.rsp.pc(), 4);
+    }
+
+    #[test]
+    fn mtc0_to_the_status_register_halts_the_rsp_itself() {
+        let mut r = Rig::new();
+        // addiu r1,r0,2 (SET_HALT) ; mtc0 r1,c4 ; addiu r2,r0,1 (must not run)
+        r.load(&[addiu(1, 0, 2), 0x4081_2000, addiu(2, 0, 1)]);
+        r.run();
+        assert_eq!(r.rsp.gpr[2], 0);
+        assert!(r.rsp.is_halted());
+    }
+
+    #[test]
+    fn vmulf_rounds_and_clamps_the_product() {
+        let mut r = Rig::new();
+        // v1 lane 0 = 0x4000, v2 lane 0 = 0x4000; vmulf v3,v1,v2 ; break
+        r.load(&[
+            addiu(1, 0, 0x4000),
+            mtc2(1, 1, 0),
+            mtc2(1, 2, 0),
+            addiu(2, 0, 0x8000),
+            mtc2(2, 1, 2),
+            mtc2(2, 2, 2),
+            vop(0x00, 0, 2, 1, 3),
+            BREAK,
+        ]);
+        r.run();
+        assert_eq!(r.rsp.vu.lane(3, 0), 0x2000, "0.5 * 0.5 = 0.25");
+        assert_eq!(r.rsp.vu.lane(3, 1), 0x7FFF, "-1 * -1 clamps");
+    }
+
+    #[test]
+    fn vadd_saturates_and_leaves_the_wrapped_sum_in_the_accumulator() {
+        let mut r = Rig::new();
+        r.load(&[
+            addiu(1, 0, 0x7FFF),
+            mtc2(1, 1, 0),
+            addiu(2, 0, 2),
+            mtc2(2, 2, 0),
+            vop(0x10, 0, 2, 1, 3),
+            BREAK,
+        ]);
+        r.run();
+        assert_eq!(r.rsp.vu.lane(3, 0), 0x7FFF);
+        assert_eq!(r.rsp.vu.acc[0] & 0xFFFF, 0x8001);
+    }
+
+    #[test]
+    fn vrcp_of_one_is_just_below_two_to_the_31st() {
+        let mut r = Rig::new();
+        // vrcp v3[0] = rcp(v1 lane 0); vrcph v4[0] reads the high half
+        r.load(&[
+            addiu(1, 0, 1),
+            mtc2(1, 1, 0),
+            vop(0x30, 8, 1, 0, 3),
+            vop(0x32, 8, 1, 0, 4),
+            BREAK,
+        ]);
+        r.run();
+        assert_eq!(r.rsp.vu.lane(3, 0), 0xC000);
+        assert_eq!(r.rsp.vu.lane(4, 0), 0x7FFF);
+    }
+}

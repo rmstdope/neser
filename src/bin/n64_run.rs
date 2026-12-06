@@ -1,4 +1,4 @@
-//! `n64_run <image> [--steps N] [--until TEXT]`: loads a Nintendo 64 cartridge image (.z64, .n64
+//! `n64_run <image> [--steps N] [--until TEXT] [--screenshot FILE.png]`: loads a Nintendo 64 cartridge image (.z64, .n64
 //! or .v64), boots it without a PIF file, runs it with no window, and prints what it printed
 //! through ISViewer and where it stopped.
 
@@ -8,6 +8,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut path = None;
     let mut options = RunOptions::default();
+    let mut screenshot = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--steps" => match args.next().and_then(|n| n.parse().ok()) {
@@ -18,18 +19,28 @@ fn main() {
                 Some(text) => options.until = Some(text),
                 None => fail("--until needs the text to wait for"),
             },
+            "--screenshot" => match args.next() {
+                Some(file) => screenshot = Some(file),
+                None => fail("--screenshot needs a file name"),
+            },
             flag if flag.starts_with("--") => fail(&format!("unknown option {flag}")),
             _ if path.is_some() => fail("only one image can be run"),
             _ => path = Some(arg),
         }
     }
     let Some(path) = path else {
-        fail("usage: n64_run <image> [--steps N] [--until TEXT]");
+        fail("usage: n64_run <image> [--steps N] [--until TEXT] [--screenshot FILE.png]");
     };
     let image = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     match run_image(&image, &options) {
         Ok(report) => {
             print!("{}", report.output);
+            if let Some(file) = screenshot {
+                match &report.frame {
+                    Some(frame) => write_png(&file, frame),
+                    None => fail("the video interface showed no picture, nothing to capture"),
+                }
+            }
             println!(
                 "{}: started at {:#018x}, ran {} steps, stopped at {:#018x}{}",
                 report.title,
@@ -38,6 +49,8 @@ fn main() {
                 report.final_pc,
                 if report.stopped_on_text {
                     " after the awaited text"
+                } else if report.hit_step_budget {
+                    " (hit the step budget before the awaited text; raise --steps)"
                 } else {
                     ""
                 }
@@ -50,4 +63,19 @@ fn main() {
 fn fail(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(1);
+}
+
+fn write_png(file: &str, frame: &neser::n64::vi::Frame) {
+    let out = std::fs::File::create(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+    let mut encoder = png::Encoder::new(
+        std::io::BufWriter::new(out),
+        frame.width as u32,
+        frame.height as u32,
+    );
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut w| w.write_image_data(&frame.rgba))
+        .unwrap_or_else(|e| fail(&format!("{file}: {e}")));
 }

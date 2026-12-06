@@ -21,4 +21,10 @@ The ROM prints `Running <test>...` and each failure through ISViewer, and ends w
   fix (`<bead><TAB><name>`). `src/n64/integration_tests/nemu64.rs` fails when a listed test passes
   (remove it here) and when an unlisted one fails.
 
-The other groups (RSP, RDP, SP registers and DMA) belong to later beads and are not asserted.
+- `rsp_tests.txt`: the RSP's tests (nr-qwhh.6): every `RSP ...` test (scalar unit, vector unit and its
+  per-opcode and accumulator tests, the reciprocal tables), every `SP ...` register, interrupt and
+  semaphore test, and the `spmem: DMA ...` tests. `RSP STATUS: start-valid` is not in it: it only tests
+  the RDP's freeze flag, which is nr-qwhh.7's.
+
+The other groups (the RDP's tests, and the `rsp_timing`, `timing` and `cycle` feature sets, which this build
+leaves out) are not asserted.

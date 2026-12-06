@@ -14,34 +14,60 @@
 //! `NESER_UPDATE_GOLDEN=1 cargo test krom_rdp` rewrites the goldens; review the diff before
 //! committing them.
 
-use crate::n64::headless::capture_frame;
 use crate::n64::test_system::boot_rom;
 use std::path::PathBuf;
 
 const INSTRUCTION_BUDGET: u64 = 40_000_000;
-const SPIN_READS: u64 = 2000;
+const IDLE_STEPS: u32 = 1000;
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roms/n64/automated_tests/krom_rdp")
 }
 
-/// Runs `name` until it waits for the next scanline and returns its frame as RGB.
+/// The raw frame buffer the ROM pointed the video interface at, as RGB: `height` rows of the
+/// buffer's width. The picture the VI presents (scaling, filters) is not what these goldens pin.
+fn raw_frame(n64: &crate::n64::system::N64, height: usize) -> Option<(usize, usize, Vec<u8>)> {
+    let bytes_per_pixel = match n64.bus.vi.read(0x0440_0000) & 3 {
+        2 => 2,
+        3 => 4,
+        _ => return None,
+    };
+    let (origin, width) = n64.bus.frame_buffer();
+    let mut rgb = Vec::with_capacity(width * height * 3);
+    for i in 0..width * height {
+        let at = origin + i * bytes_per_pixel;
+        let px = n64.bus.rdram.get(at..at + bytes_per_pixel)?;
+        if bytes_per_pixel == 4 {
+            rgb.extend_from_slice(&px[..3]);
+        } else {
+            let v = u16::from_be_bytes([px[0], px[1]]);
+            let expand = |c: u16| ((c << 3) | (c >> 2)) as u8;
+            rgb.extend_from_slice(&[
+                expand(v >> 11 & 31),
+                expand(v >> 6 & 31),
+                expand(v >> 1 & 31),
+            ]);
+        }
+    }
+    Some((width, height, rgb))
+}
+
+/// Runs `name` until it idles and returns its frame buffer as RGB.
 fn frame_of(name: &str) -> (usize, usize, Vec<u8>) {
     let rom = std::fs::read(dir().join(format!("{name}.N64"))).unwrap();
     let mut n64 = boot_rom(&rom);
+    let (mut prev, mut prev2, mut same) = (0, 0, 0);
     for _ in 0..INSTRUCTION_BUDGET {
         n64.step();
-        if n64.bus.vi_line_reads >= SPIN_READS {
+        let pc = n64.cpu.pc();
+        same = if pc == prev2 { same + 1 } else { 0 };
+        if same >= IDLE_STEPS {
             break;
         }
+        prev2 = prev;
+        prev = pc;
     }
-    let frame = capture_frame(&n64, 240).expect("the ROM turned the screen on");
-    let rgb = frame
-        .rgba
-        .chunks(4)
-        .flat_map(|p| [p[0], p[1], p[2]])
-        .collect();
-    (frame.width, frame.height, rgb)
+    raw_frame(&n64, 240).expect("the ROM turned the screen on")
 }
 
 fn read_png(path: &std::path::Path) -> (usize, usize, Vec<u8>) {

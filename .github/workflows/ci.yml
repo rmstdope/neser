@@ -430,15 +430,15 @@ jobs:
       - name: Test web frontend
         run: pnpm install --frozen-lockfile && pnpm test
 
-  # Five shards on separate runners, each with the same setup and build (nr-ks6). fail-fast is off
+  # Eight shards on separate runners, each with the same setup and build (nr-ks6). fail-fast is off
   # so a red shard does not cancel the other and hide its failures. Not a protected check, so the
   # per-shard names need no fan-in job.
   web-integration:
-    name: web-integration (${{ matrix.shard }}/5)
+    name: web-integration (${{ matrix.shard }}/8)
     # Pinned, not ubuntu-latest: Playwright 1.60 refuses ubuntu26.04 (nr-7sn1). Move it together
     # with a Playwright that supports the new image.
     runs-on: ubuntu-24.04
-    # The tests take about ten minutes on a shard (nr-mlko, one worker). The limit was raised to 30 when installing
+    # The tests take about five minutes on a shard (nr-hrh7, eight shards, one worker). The limit was raised to 30 when installing
     # Playwright's system packages from a slow apt mirror took up to eleven; that step no longer
     # touches apt unless a library is missing (nr-2e2l).
     timeout-minutes: 30
@@ -447,7 +447,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - uses: actions/checkout@v6
@@ -512,23 +512,25 @@ jobs:
         # Playwright splits shards by test count, so the weights place the cuts, and not in plain
         # file order: it groups tests by worker hash first, so a spec with launch options of its
         # own (dialog-centring-scrollbars) sorts after every other. Weights equal to the shard sizes
-        # place the cuts exactly. 105:83:58:62:25 is what scripts/web_shard_weights.py computed from
-        # the five shards of two runs together, PR 3601's last (47659689099) and main's (47661118592),
-        # averaging each test's duration over both; it predicts 491-495 s of tests per shard (nr-mlko).
-        # Weights from one run alone were not enough: play-together and top-bar-narrow, which sit in the
-        # last shard, took 277 s on one run and 467 s on the other. Pool several runs when recomputing.
+        # place the cuts exactly. 65:48:19:54:41:36:47:23 is what scripts/web_shard_weights.py --shards 8
+        # computed from the 25 shard logs of five main runs (47678939331 .. 47694276231), averaging each
+        # test's duration over all of them; it predicts 273-295 s of tests per shard (nr-hrh7).
+        # Eight shards, not five: per-test durations vary up to 40% between runs on the shared runners
+        # and the slowest shard changes every run, so no refit of five can hold the spread (a
+        # five-shard layout ran 275-781 s within one run). Shorter shards carry less absolute noise.
+        # Pool several runs when recomputing.
         # Every new spec moves the cuts. To recompute, save the test step's log of every shard of
         # one or more recent runs
         # (gh run view --job <id> --log > shardN.log; the list reporter prints each test's duration)
-        # and run: python scripts/web_shard_weights.py shard*.log (--shards N changes the count; then
+        # and run: python scripts/web_shard_weights.py --shards 8 shard*.log (--shards N changes the count, 5 by default; then
         # change the matrix, the --shard=n/N below and the job name to match). PWTEST_SHARD_WEIGHTS
         # is read by the Playwright 1.60 CLI; a Playwright upgrade that drops it silently falls back
         # to an even split, so check it then.
         # NESER_WEB_PREBUILT makes Playwright's webServer serve the build above.
         env:
-          PWTEST_SHARD_WEIGHTS: "105:83:58:62:25"
+          PWTEST_SHARD_WEIGHTS: "65:48:19:54:41:36:47:23"
           NESER_WEB_PREBUILT: "1"
-        run: pnpm run test:integration:web --shard=${{ matrix.shard }}/5 --reporter=list
+        run: pnpm run test:integration:web --shard=${{ matrix.shard }}/8 --reporter=list
       # Playwright keeps a trace, the error context and screenshots for every failed test under
       # test-results/; without this upload a red run leaves only the call log (nr-dv5). Each shard
       # uploads under its own name: a second upload to the same name fails.

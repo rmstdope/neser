@@ -1,3 +1,0 @@
-nr-qwhh.6	RDP STATUS: Run from DMEM (xbus)
-nr-qwhh.6	RDP STATUS: Run from DMEM (xbus) (end of dmem)
-nr-qwhh.6	RDP STATUS: Run from DMEM (xbus) (overflowing dmem)
