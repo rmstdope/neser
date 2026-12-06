@@ -2,12 +2,13 @@
 //!
 //! The ROM checks itself and prints `Running <test>...` before each test and `Test '<test>'
 //! failed: ...` for each failure, through ISViewer (0x13FF0020), and ends with `Finished in ...
-//! Base: Failed N of M tests`. Without the RSP, RDP, MI and PI most of its 4637 tests cannot pass yet, so this
-//! asserts only the groups CP0 and CP1 own (`cp0_tests.txt`): each must run, and must pass unless
+//! Base: Failed N of M tests`. Without the RSP and RDP most of its 4637 tests cannot pass yet, so this
+//! asserts only the groups CP0 and CP1 own (`cp0_tests.txt`) and the memory map's: cartridge, PI, MI
+//! repeat, RDRAM registers, SP memory accesses, startup (`memory_map_tests.txt`): each must run, and must pass unless
 //! `known_failures.txt` names it and the bead that owns the fix. A known failure that starts
 //! passing fails the test too, so the list can only shrink.
 
-use crate::n64::test_system::boot_libdragon;
+use crate::n64::test_system::boot_rom;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -15,22 +16,20 @@ fn rom_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roms/n64/automated_tests/nemu64_test")
 }
 
-/// `loaded_rom_end` of the vendored ROM's ELF: where its .bss starts.
-const LOADED_IMAGE_END: usize = 0x2143C0;
 const INSTRUCTION_BUDGET: u64 = 400_000_000;
 
 fn run() -> String {
     let rom = std::fs::read(rom_dir().join("n64-systemtest.z64")).expect("nemu64-test ROM");
-    let (mut cpu, mut bus) = boot_libdragon(&rom, LOADED_IMAGE_END);
+    let mut n64 = boot_rom(&rom);
     for n in 0..INSTRUCTION_BUDGET {
-        cpu.step(&mut bus);
-        if n % 4096 == 0 && bus.isviewer_output.contains("Finished in ") {
-            return bus.isviewer_output;
+        n64.step();
+        if n % 4096 == 0 && n64.bus.isviewer_output().contains("Finished in ") {
+            return n64.bus.isviewer_output().to_string();
         }
     }
     panic!(
         "nemu64-test did not finish; it printed:\n{}",
-        bus.isviewer_output
+        n64.bus.isviewer_output()
     );
 }
 
@@ -86,7 +85,10 @@ fn cp0_tests_pass_except_the_known_failures() {
         .collect();
     let known_names: BTreeSet<&str> = known.iter().map(|(_, n)| n.as_str()).collect();
     let mut problems = Vec::new();
-    for name in lines("cp0_tests.txt") {
+    for name in lines("cp0_tests.txt")
+        .into_iter()
+        .chain(lines("memory_map_tests.txt"))
+    {
         if !ran.contains(name.as_str()) {
             problems.push(format!("did not run: {name}"));
         } else if failed.contains(name.as_str()) && !known_names.contains(name.as_str()) {

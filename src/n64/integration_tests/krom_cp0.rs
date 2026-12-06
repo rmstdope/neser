@@ -8,7 +8,6 @@
 //! (`j Loop; nop`), and counts the PASS and FAIL rows. The pass counts are those of the reference
 //! screenshots Krom took on a console.
 
-use crate::n64::test_system::boot_hle;
 use std::path::PathBuf;
 
 const GREEN: u32 = 0x0080_00FF;
@@ -28,7 +27,7 @@ fn run(name: &str, expected_pass: usize) {
         .join("roms/n64/automated_tests/krom_cputest_cp0")
         .join(name);
     let rom = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let (mut cpu, mut bus) = boot_hle(&rom);
+    let mut n64 = crate::n64::test_system::boot_rom(&rom);
     let redraws = name.starts_with("COP0Register");
     let budget = if redraws {
         REDRAW_STEPS
@@ -37,8 +36,8 @@ fn run(name: &str, expected_pass: usize) {
     };
     let (mut prev, mut prev2, mut same) = (0, 0, 0);
     for _ in 0..budget {
-        cpu.step(&mut bus);
-        let pc = cpu.pc();
+        n64.step();
+        let pc = n64.cpu.pc();
         same = if pc == prev2 { same + 1 } else { 0 };
         if same >= IDLE_STEPS {
             break;
@@ -50,14 +49,14 @@ fn run(name: &str, expected_pass: usize) {
         redraws || same >= IDLE_STEPS,
         "{name} never reached its idle loop"
     );
-    let (origin, width) = bus.frame_buffer();
+    let (origin, width) = n64.bus.frame_buffer();
     let (mut pass, mut fail) = (0, 0);
     let (mut in_pass, mut in_fail) = (false, false);
     for y in 0..HEIGHT {
         let (mut green, mut red) = (0, 0);
         for x in width * 4 / 5..width {
             let a = origin + (y * width + x) * 4;
-            match u32::from_be_bytes(bus.rdram[a..a + 4].try_into().unwrap()) {
+            match u32::from_be_bytes(n64.bus.rdram[a..a + 4].try_into().unwrap()) {
                 GREEN => green += 1,
                 RED => red += 1,
                 _ => {}
