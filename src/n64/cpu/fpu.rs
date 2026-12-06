@@ -144,7 +144,7 @@ pub(super) fn mul_error_sign(a: f64, b: f64, p: f64) -> f64 {
             o => o == std::cmp::Ordering::Greater,
         }
     };
-    let negative = (a.is_sign_negative()) != b.is_sign_negative();
+    let negative = a.is_sign_negative() != b.is_sign_negative();
     // e = exact - p: it has the product's sign when |exact| > |p|, else the opposite.
     let positive = exact_larger != negative;
     f64::from_bits(1).copysign(if positive { 1.0 } else { -1.0 })

@@ -672,6 +672,11 @@ fn multiply_remainder_sign_is_exact_where_it_underflows() {
         mul_error_sign(2f64.powi(-600), -(2f64.powi(-600)), -0.0),
         -min
     );
+    // A normal product can have an underflowing remainder too: 2^-1000 * (1 + 2^-51 + 2^-104).
+    let x = 2f64.powi(-500) * (1.0 + 2f64.powi(-52));
+    assert!((x * x).is_normal());
+    assert_eq!(mul_error_sign(x, x, x * x), min);
+    assert_eq!(mul_error_sign(-x, x, -x * x), -min);
     // An exactly representable subnormal product has no remainder.
     assert_eq!(
         mul_error_sign(
