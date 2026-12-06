@@ -257,7 +257,10 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
     }
 
     async function scrollRowsRight(panel: Locator) {
-        await panel.locator(ROWS).evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+        await panel.evaluate((root, selector) => {
+            const el = root.querySelector(selector)!;
+            el.scrollLeft = el.scrollWidth;
+        }, ROWS);
         return (await rows(panel)).left;
     }
 
@@ -339,7 +342,7 @@ test.describe("The NES debugger's PRG-ROM hexdump rows scroll sideways on their 
         // Part of the way: the column's width follows the code beside it, so a redraw can leave less
         // to scroll, and the browser then pulls a place at the far end back.
         const place = 60;
-        await panel.locator(ROWS).evaluate((el, left) => { el.scrollLeft = left; }, place);
+        await panel.evaluate((root, args) => { root.querySelector(args.selector)!.scrollLeft = args.left; }, { selector: ROWS, left: place });
         expect((await rows(panel)).left).toBe(place);
 
         for (const id of ["#dbg-step-into", "#dbg-step-over", "#dbg-hexdump-next", "#dbg-hexdump-prev", "#dbg-hexdump-go", "#dbg-run-next-frame", "#dbg-run-next-scanline", "#dbg-run-to-nmi", "#dbg-run-to-irq"]) {
