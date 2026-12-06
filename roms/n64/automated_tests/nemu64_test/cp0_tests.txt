@@ -676,3 +676,15 @@ SWC1 with odd index in 32 bit mode
 Upper bits of 32 bit conversions (half mode)
 Upper bits of 32 bit operation (full mode)
 Upper bits of 32 bit operation (half mode)
+cache: Hit Invalidate keeps dirty flag
+cache: Hit Write Back Invalidate keeps dirty flag
+cache: Index Write Back Invalidate keeps dirty flag
+cache: Move cache line
+cache: Read cached vs uncached
+cache: Write cache line manually (clean)
+cache: Write cache line manually (dirty)
+data cache: Cache Hit Invalidate)
+data cache: Cache Hit Write Back)
+data cache: Create Dirty Exclusive)
+data cache: Index Write Back Invalidate)
+icache: Cache(IndexInvalidate)
