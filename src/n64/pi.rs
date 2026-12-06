@@ -2,9 +2,10 @@
 //!
 //! Specification: n64brew `Parallel Interface`, registers at 0x04600000. A write to PI_WR_LEN
 //! starts a cartridge-to-RDRAM transfer of `length + 1` bytes; PI_STATUS says it is busy, and on
-//! completion sets its interrupt flag and MI's PI bit. Implemented: the aligned case (RDRAM address
-//! on 8 bytes, even PI address) and the odd-length extra byte. Not modelled: the misaligned-RDRAM
-//! block bug and PI_RD_LEN (RDRAM to cartridge), which no cartridge here can receive.
+//! completion sets its interrupt flag and MI's PI bit. Implemented: the transfer's blocks, the
+//! misalignment and odd-length behaviour ([`plan_dma`]). Not modelled: PI_RD_LEN (RDRAM to
+//! cartridge), which no cartridge here can receive, and the first block's hole as the wiki words it
+//! beyond what nemu64-test observes (nr-qwhh.15).
 
 const DRAM_ADDR: u32 = 0;
 const CART_ADDR: u32 = 1;

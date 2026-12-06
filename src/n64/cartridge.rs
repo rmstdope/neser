@@ -52,6 +52,16 @@ impl Cic {
             Cic::Nus6106 => 0x85,
         }
     }
+
+    /// What the CIC's IPL3 subtracts from the header's entry point before copying the game there
+    /// and jumping (n64brew `ROM Header`).
+    pub fn entry_offset(self) -> u32 {
+        match self {
+            Cic::Nus6103 => 0x10_0000,
+            Cic::Nus6106 => 0x20_0000,
+            _ => 0,
+        }
+    }
 }
 
 /// The fields of the header (n64brew `ROM Header`).
@@ -79,6 +89,8 @@ pub struct Cartridge {
     rom: Vec<u8>,
     header: Header,
     cic: Cic,
+    /// Whether the boot code is one of Nintendo's (else homebrew's, taken as a 6102).
+    cic_known: bool,
 }
 
 impl Cartridge {
@@ -108,8 +120,16 @@ impl Cartridge {
             rom.push(0);
         }
         let header = Header::parse(&rom);
-        let cic = detect_cic(&rom[0x40..0x1000]);
-        Ok(Self { rom, header, cic })
+        let (cic, cic_known) = match detect_cic(&rom[0x40..0x1000]) {
+            Some(cic) => (cic, true),
+            None => (Cic::Nus6102, false),
+        };
+        Ok(Self {
+            rom,
+            header,
+            cic,
+            cic_known,
+        })
     }
 
     /// The image in the cartridge's own (big-endian) order.
@@ -123,6 +143,18 @@ impl Cartridge {
 
     pub fn cic(&self) -> Cic {
         self.cic
+    }
+
+    /// Whether the boot code is one of Nintendo's IPL3s; a homebrew boot code (libdragon's) is not.
+    pub fn has_nintendo_ipl3(&self) -> bool {
+        self.cic_known
+    }
+
+    /// The same cartridge as if its boot code belonged to `cic` (for tests of the boot).
+    pub fn with_cic(mut self, cic: Cic) -> Self {
+        self.cic = cic;
+        self.cic_known = true;
+        self
     }
 
     /// Whether the region code names a PAL console (the header's destination byte).
@@ -153,18 +185,17 @@ impl Header {
     }
 }
 
-/// Finds the CIC from the IPL3 boot code by its CRC-32; an unrecognised one (homebrew with its own
-/// boot code, such as libdragon's, which is made to pass as a 6102) is taken as the 6102, the
-/// commonest by far.
-fn detect_cic(boot_code: &[u8]) -> Cic {
-    match crc32(boot_code) {
+/// Finds the CIC from the IPL3 boot code by its CRC-32. An unrecognised boot code (homebrew with its
+/// own, such as libdragon's, which is made to pass as a 6102) is taken as the 6102, the commonest.
+fn detect_cic(boot_code: &[u8]) -> Option<Cic> {
+    Some(match crc32(boot_code) {
         0x6170_A4A1 => Cic::Nus6101,
         0x90BB_6CB5 => Cic::Nus6102,
         0x0B05_0EE0 => Cic::Nus6103,
         0x98BC_2C86 => Cic::Nus6105,
         0xACC8_580A => Cic::Nus6106,
-        _ => Cic::Nus6102,
-    }
+        _ => return None,
+    })
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -260,6 +291,18 @@ mod tests {
         let cart = Cartridge::from_bytes(&z64()).unwrap();
         assert_eq!(cart.cic(), Cic::Nus6102);
         assert_eq!(cart.cic().seed(), 0x3F);
+    }
+
+    #[test]
+    fn only_the_6103_and_6106_move_the_entry_point() {
+        assert_eq!(Cic::Nus6102.entry_offset(), 0);
+        assert_eq!(Cic::Nus6103.entry_offset(), 0x10_0000);
+        assert_eq!(Cic::Nus6106.entry_offset(), 0x20_0000);
+    }
+
+    #[test]
+    fn a_homebrew_boot_code_is_not_a_nintendo_ipl3() {
+        assert!(!Cartridge::from_bytes(&z64()).unwrap().has_nintendo_ipl3());
     }
 
     #[test]

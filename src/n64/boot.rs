@@ -24,10 +24,13 @@ pub const CAUSE_AFTER_BOOT: u32 = 0x3000_0000;
 
 /// Boots `n64`: sets RDRAM, DMEM, the registers and CP0, and starts the CPU at the entry point.
 ///
-/// A cartridge with an ELF file appended after its boot code (every libdragon ROM) carries
-/// libdragon's open IPL3, not Nintendo's, so it is booted the way that one does: [`boot_elf`].
+/// A cartridge whose boot code is not one of Nintendo's and which has an ELF file appended after
+/// it (every libdragon ROM) carries libdragon's open IPL3, so it is booted the way that one does:
+/// [`boot_elf`].
 pub fn simulate_boot(n64: &mut N64) {
-    if let Some(elf) = find_elf(n64.bus.cartridge.rom()) {
+    if !n64.bus.cartridge.has_nintendo_ipl3()
+        && let Some(elf) = find_elf(n64.bus.cartridge.rom())
+    {
         boot_elf(n64, elf);
         return;
     }
@@ -35,14 +38,18 @@ pub fn simulate_boot(n64: &mut N64) {
     let header = cart.header();
     let rom = cart.rom();
 
-    // IPL3 copies the first mebibyte after the header to the entry point (physical address).
-    let phys = (header.entry & 0x1FFF_FFFF) as usize;
+    // IPL3 copies the first mebibyte after the header to the entry point (physical address), which
+    // the 6103's and 6106's IPL3 first move down by a fixed amount.
+    let entry = header.entry.wrapping_sub(cart.cic().entry_offset());
+    let phys = (entry & 0x1FFF_FFFF) as usize;
     let len = rom
         .len()
         .saturating_sub(BOOT_COPY_FROM)
         .min(BOOT_COPY_LEN)
         .min(RDRAM_SIZE.saturating_sub(phys));
-    n64.bus.rdram[phys..phys + len].copy_from_slice(&rom[BOOT_COPY_FROM..BOOT_COPY_FROM + len]);
+    if len > 0 {
+        n64.bus.rdram[phys..phys + len].copy_from_slice(&rom[BOOT_COPY_FROM..BOOT_COPY_FROM + len]);
+    }
 
     // The boot information the console leaves at the bottom of RDRAM.
     let pal = cart.is_pal();
@@ -103,7 +110,12 @@ pub fn simulate_boot(n64: &mut N64) {
     cpu.cp0_mut()
         .write(crate::n64::cpu::cp0::STATUS, STATUS_AFTER_BOOT as u64);
     cpu.cp0_mut().set_cause_raw(CAUSE_AFTER_BOOT);
-    cpu.reset_to(sign(header.entry));
+    cpu.reset_to(sign(entry));
+}
+
+/// Where IPL3 stores the RDRAM size: 0x80000318, or 0x800003F0 for the 6105 (n64brew `RDRAM`).
+fn mem_size_address(cic: Cic) -> u32 {
+    if cic == Cic::Nus6105 { 0x3F0 } else { 0x318 }
 }
 
 const ELF_MAGIC: &[u8] = &[0x7F, b'E', b'L', b'F'];
@@ -123,9 +135,16 @@ fn find_elf(rom: &[u8]) -> Option<usize> {
 /// ELF's entry. Compressed segments (libdragon's `n64elfcompress`) are not supported.
 fn boot_elf(n64: &mut N64, elf: usize) {
     let rom = n64.bus.cartridge.rom().to_vec();
-    let be32 = |at: usize| u32::from_be_bytes(rom[at..at + 4].try_into().unwrap());
-    let be16 = |at: usize| u16::from_be_bytes(rom[at..at + 2].try_into().unwrap());
-    let elf64 = rom[elf + 4] == 2;
+    // A damaged ELF reads as zeros past the end of the ROM rather than stopping the run.
+    let be32 = |at: usize| {
+        rom.get(at..at + 4)
+            .map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap()))
+    };
+    let be16 = |at: usize| {
+        rom.get(at..at + 2)
+            .map_or(0, |b| u16::from_be_bytes(b.try_into().unwrap()))
+    };
+    let elf64 = rom.get(elf + 4) == Some(&2);
     let (phentsize, phoff, phnum, entry) = if elf64 {
         (
             0x38,
@@ -159,7 +178,9 @@ fn boot_elf(n64: &mut N64, elf: usize) {
         let len = (size as usize)
             .min(rom.len().saturating_sub(from))
             .min(RDRAM_SIZE.saturating_sub(to));
-        n64.bus.rdram[to..to + len].copy_from_slice(&rom[from..from + len]);
+        if len > 0 {
+            n64.bus.rdram[to..to + len].copy_from_slice(&rom[from..from + len]);
+        }
     }
 
     let tv = if n64.bus.cartridge.is_pal() { 0 } else { 1 };
@@ -320,5 +341,63 @@ mod tests {
     fn a_rom_without_an_elf_is_booted_the_nintendo_way() {
         let n64 = booted(&image(0x8000_0400, 0x4000, b'E'));
         assert_eq!(n64.cpu.gpr(22), 0x3F);
+    }
+
+    fn booted_as(rom: &[u8], cic: Cic) -> N64 {
+        let cart = Cartridge::from_bytes(rom).unwrap().with_cic(cic);
+        let mut n64 = N64::new(cart);
+        simulate_boot(&mut n64);
+        n64
+    }
+
+    #[test]
+    fn the_6103_and_6106_start_the_game_below_the_headers_entry_point() {
+        // n64brew `ROM Header`: Paper Mario (6103) has 0x80125C00 in the header and starts at
+        // 0x80025C00; the 6106 subtracts 0x200000.
+        let rom = image(0x8012_5C00, 0x2000, b'E');
+        let n64 = booted_as(&rom, Cic::Nus6103);
+        assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8002_5C00);
+        assert_eq!(&n64.bus.rdram[0x2_5C00..0x2_5C10], &rom[0x1000..0x1010]);
+        assert_eq!(n64.cpu.gpr(22), 0x78, "the 6103's seed");
+        let n64 = booted_as(&image(0x8022_5C00, 0x2000, b'E'), Cic::Nus6106);
+        assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8002_5C00);
+    }
+
+    #[test]
+    fn the_6105_keeps_the_memory_size_at_0x800003f0() {
+        let mut n64 = booted_as(&image(0x8000_0400, 0x2000, b'E'), Cic::Nus6105);
+        assert_eq!(n64.bus.read32(0x3F0), 0x80_0000);
+        assert_eq!(n64.bus.read32(0x318), 0);
+    }
+
+    #[test]
+    fn an_entry_point_outside_rdram_boots_without_copying_or_panicking() {
+        let n64 = booted(&image(0xA400_0040, 0x2000, b'E'));
+        assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_A400_0040);
+        let n64 = booted(&image(0x8090_0000, 0x2000, b'E'));
+        assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8090_0000);
+    }
+
+    #[test]
+    fn a_damaged_elf_boots_without_panicking() {
+        // Segment offset past the end of the ROM, vaddr outside RDRAM, magic at the very end.
+        let mut rom = elf_image(0x8000_0400, &[1, 2, 3, 4]);
+        let ph = 0x2000 + 0x34;
+        rom[ph + 4..ph + 8].copy_from_slice(&0x00FF_FFFFu32.to_be_bytes());
+        booted(&rom);
+        let mut rom = elf_image(0xA400_0000, &[1, 2, 3, 4]);
+        rom[0x2000 + 0x34 + 8..0x2000 + 0x34 + 12].copy_from_slice(&0xA400_0000u32.to_be_bytes());
+        booted(&rom);
+        let mut rom = vec![0u8; 0x2000];
+        rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        rom[0x1F00..0x1F04].copy_from_slice(&[0x7F, b'E', b'L', b'F']);
+        booted(&rom);
+    }
+
+    #[test]
+    fn a_rom_with_a_nintendo_boot_code_is_never_booted_as_an_elf() {
+        let rom = elf_image(0x8000_0400, &[1, 2, 3, 4]);
+        let n64 = booted_as(&rom, Cic::Nus6102);
+        assert_eq!(n64.cpu.gpr(22), 0x3F, "booted the Nintendo way");
     }
 }

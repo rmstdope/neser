@@ -18,6 +18,8 @@ fn main() {
                 Some(text) => options.until = Some(text),
                 None => fail("--until needs the text to wait for"),
             },
+            flag if flag.starts_with("--") => fail(&format!("unknown option {flag}")),
+            _ if path.is_some() => fail("only one image can be run"),
             _ => path = Some(arg),
         }
     }
