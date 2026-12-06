@@ -122,7 +122,7 @@ pub struct TraceArgs {
 pub const DEFAULT_NMIS: u64 = 3600;
 
 /// The usage line `timing_trace` prints with every argument error.
-pub const USAGE: &str = "usage: timing_trace nmi <rom> --out <path> [--nmis N]\n       timing_trace exec <rom> --out <path> --from-nmi A [--to-nmi B]\n       timing_trace io <rom> --out <path> --from-nmi A [--to-nmi B]   (NES)\n       timing_trace ram <rom> --out <path> [--nmis N]                  (NES)\n       any also takes also takes neser's NES flags (--nes-...), see neser --help";
+pub const USAGE: &str = "usage: timing_trace nmi <rom> --out <path> [--nmis N]\n       timing_trace exec <rom> --out <path> --from-nmi A [--to-nmi B]\n       timing_trace io <rom> --out <path> --from-nmi A [--to-nmi B]   (NES)\n       timing_trace ram <rom> --out <path> [--nmis N]                  (NES)\n       any also takes neser's NES flags (--nes-...), see neser --help";
 
 /// Whether `neser`'s flag `name` is one of the NES configuration's, which leaves out the
 /// `--trace-*` switches that share its table.
@@ -261,7 +261,9 @@ pub fn run_trace(
 
 /// Whether an access belongs in the I/O log: the PPU, APU and controller registers (reads and
 /// writes), and the writes that reach a mapper's registers. PRG RAM at $6000-$7FFF is left
-/// out, since a game writes it constantly.
+/// out, since a game writes it constantly. The cycles a DMA halts the CPU for re-read the
+/// halted address without being logged (they are dummy reads: a register read twice by a halt
+/// shows once); the DMA's own transfers are logged.
 pub fn is_io_access(access: &BusAccess) -> bool {
     match access.addr {
         0x2000..=0x401F => true,
@@ -904,6 +906,27 @@ mod tests {
         assert!(
             log.starts_with("W 2003 00 clk=682606\nW 4014 82 clk=682612\nW 2004 76 clk=682616\n")
         );
+    }
+
+    #[test]
+    fn io_and_ram_traces_are_refused_for_the_snes() {
+        let mut console = load_for_trace(
+            "roms/snes/automated_tests/snes_test_roms/undisbeliever-ppu-window/window-precalculated-single.sfc",
+            &[],
+        )
+        .unwrap();
+        for mode in [
+            TraceMode::Io {
+                from_nmi: 0,
+                to_nmi: 1,
+            },
+            TraceMode::Ram { nmis: 1 },
+        ] {
+            assert_eq!(
+                run_trace(&mut console, &mode, &mut Vec::new()).unwrap_err(),
+                "the io and ram traces support the NES only"
+            );
+        }
     }
 
     #[test]

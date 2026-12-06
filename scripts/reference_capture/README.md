@@ -234,7 +234,10 @@ same format and compared by `scripts/diff_timing_traces.py` (nr-ggx):
   address that differs, which is often frames before a picture shows it (nr-046).
 - **I/O log** (NES): `R|W <addr> <value> clk=<clock>` for every register and mapper access
   between two NMI entries: reads of $2000-$401F, writes to $2000-$5FFF and $8000-$FFFF
-  (PRG RAM at $6000-$7FFF is left out), OAM DMA's $2004 writes included. It is the step after
+  (PRG RAM at $6000-$7FFF is left out), OAM DMA's transfers (its $2004 writes) included. The dummy re-reads of the address a DMA
+  halted the CPU on are not logged, so a register read repeatedly during a halt shows once; and
+  a dummy access the CPU makes (a page-cross read, the double write of a read-modify-write)
+  is logged, so if Mesen2's callbacks leave one out, that line is a false divergence. It is the step after
   the exec trace: once the exec trace has named the instruction where the two part, this
   names the register write, or the value a read returned, that differed. Its clock is the
   CPU cycle count *at* the access, which is what Mesen2's memory callback reports, so the two

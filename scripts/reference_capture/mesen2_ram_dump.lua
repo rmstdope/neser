@@ -16,8 +16,8 @@ end
 
 local wanted = tonumber(os.getenv("TRACE_NMIS") or "3600")
 local out = io.open(os.getenv("TRACE_OUT") or "", "w")
-if out == nil then
-  print("ERROR: set TRACE_OUT to a writable absolute path")
+if out == nil or wanted == nil then
+  print("ERROR: set TRACE_OUT to a writable absolute path, and TRACE_NMIS to a number")
   emu.stop(1)
   return
 end

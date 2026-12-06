@@ -178,6 +178,7 @@ impl Cpu {
                         } else {
                             self.bus.borrow_mut().read(addr, false)
                         };
+                        self.log_access(false, addr, value, self.total_cycles);
                         self.after_cpu_cycle(false);
                         self.apu.borrow_mut().dmc_mut().complete_dma_read(value);
                     }
