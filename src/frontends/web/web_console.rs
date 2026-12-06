@@ -8,7 +8,7 @@
 //!
 //! This module does not depend on `wasm_bindgen`, so its tests run in the host build.
 
-use crate::platform::autorun::{pack_state, unpack_state};
+use crate::platform::autorun::{checkpoint_state_for, unpack_state};
 use crate::platform::emulator::Emulator;
 use crate::platform::frontend_toasts::cartridge_load_toast_message;
 use crate::wasm_autorun::WasmAutorunState;
@@ -36,19 +36,9 @@ pub struct WebConsole<E: Emulator> {
     /// The player's changes held back while the debugger holds the game, by button
     /// ([`Self::defer_button`]).
     deferred_buttons: BTreeMap<u8, bool>,
-    /// Whether a run's checkpoint states are stored deflated ([`pack_state`]): set by a console
-    /// whose save state is megabytes (the GBA, nr-gghl.2), so its run files stay small.
-    pack_states: bool,
 }
 
 impl<E: Emulator> WebConsole<E> {
-    /// Stores every checkpoint state of the runs this console records deflated, behind
-    /// [`crate::platform::autorun::PACKED_STATE_MAGIC`] (nr-gghl.2).
-    pub fn pack_checkpoint_states(mut self) -> Self {
-        self.pack_states = true;
-        self
-    }
-
     pub fn new(core: E) -> Self {
         Self {
             core,
@@ -56,7 +46,6 @@ impl<E: Emulator> WebConsole<E> {
             rom_loaded: false,
             pending_toasts: Vec::new(),
             autorun: None,
-            pack_states: false,
             player_pads: None,
             deferred_buttons: BTreeMap::new(),
         }
@@ -245,15 +234,14 @@ impl<E: Emulator> WebConsole<E> {
         }
     }
 
-    /// A run's checkpoint state as it is stored: the core's save state, deflated when this
-    /// console packs its states. An empty state (no game) stays empty, so it names no console.
+    /// A run's checkpoint state as it is stored: the core's save state, deflated when the
+    /// console is one that [`crate::platform::autorun::packs_checkpoint_states`] names, the rule
+    /// the desktop reads too. An empty state (no game) stays empty, so it names no console.
     fn checkpoint_state(&self) -> Vec<u8> {
-        let state = self.core.save_state_bytes().unwrap_or_default();
-        if self.pack_states && !state.is_empty() {
-            pack_state(&state)
-        } else {
-            state
-        }
+        checkpoint_state_for(
+            self.core.system_type(),
+            self.core.save_state_bytes().unwrap_or_default(),
+        )
     }
 
     /// Applies the player's input (a key pressed or let go) to the core. While a replay holds
@@ -1564,7 +1552,7 @@ mod tests {
         let app_context = Rc::new(RefCell::new(
             AppContext::new_with_config(Default::default()),
         ));
-        let mut web = WebConsole::new(crate::gba::Gba::new(app_context)).pack_checkpoint_states();
+        let mut web = WebConsole::new(crate::gba::Gba::new(app_context));
         web.load_rom(&gba_rom(), "armwrestler.gba")
             .expect("ROM loads");
         web
@@ -1591,8 +1579,7 @@ mod tests {
             let app_context = Rc::new(RefCell::new(
                 AppContext::new_with_config(Default::default()),
             ));
-            let mut web =
-                WebConsole::new(crate::gba::Gba::new(app_context)).pack_checkpoint_states();
+            let mut web = WebConsole::new(crate::gba::Gba::new(app_context));
             web.start_autorun_recording();
             web.load_rom(&gba_rom(), "armwrestler.gba")
                 .expect("ROM loads");
@@ -1680,7 +1667,8 @@ mod tests {
     /// the final one's `last` (a damaged packed state, say).
     fn run_with_packed_first_checkpoint(last: &[u8]) -> Vec<u8> {
         edited_run(&record(CHECKPOINT_INTERVAL_FRAMES as usize + 7), |file| {
-            file.checkpoints[0].state_bytes = pack_state(&file.checkpoints[0].state_bytes);
+            file.checkpoints[0].state_bytes =
+                crate::platform::autorun::pack_state(&file.checkpoints[0].state_bytes);
             file.checkpoints[1].state_bytes = last.to_vec();
         })
     }
@@ -1712,9 +1700,9 @@ mod tests {
         std::fs::read("roms/snes/automated_tests/blargg_apu/spc_smp.sfc").expect("test ROM")
     }
 
-    /// An SNES web console as `WasmSnes` builds it: checkpoint states packed.
+    /// An SNES web console; it packs its checkpoint states by `packs_checkpoint_states`.
     fn packing_web_snes() -> WebConsole<crate::snes::console::Snes> {
-        web_snes().pack_checkpoint_states()
+        web_snes()
     }
 
     fn web_snes_with_test_rom() -> WebConsole<crate::snes::console::Snes> {
@@ -1802,5 +1790,88 @@ mod tests {
             "names the ROM identity"
         );
         assert!(state["bus"].get("bus_type").is_none() && state["bus"].get("ewram").is_none());
+    }
+
+    // ── nr-y42r: a run recorded on either side restores on the other, for every console ──
+
+    #[cfg(feature = "native")]
+    /// What a console's save state stands in for: JSON, as every core's is.
+    fn stand_in_state(system: crate::platform::emulator::SystemType) -> Vec<u8> {
+        format!("{{\"system\":\"{system:?}\",\"ram\":[0,0,0,0,0,0,0,0]}}").into_bytes()
+    }
+
+    #[cfg(feature = "native")]
+    const EVERY_SYSTEM: [crate::platform::emulator::SystemType; 4] = {
+        use crate::platform::emulator::SystemType::*;
+        [Nes, GameBoy, Gba, Snes]
+    };
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_run_the_web_recorded_restores_on_the_desktop_for_every_console() {
+        use crate::platform::autorun::state::AutorunState;
+        use crate::platform::autorun::{AutorunMode, autorun_path_for_rom};
+        for system in EVERY_SYSTEM {
+            let state = stand_in_state(system);
+            let mut web = WasmAutorunState::new_recording();
+            for _ in 0..CHECKPOINT_INTERVAL_FRAMES {
+                web.record_frame(0, 0);
+            }
+            web.record_checkpoint(0xAB, checkpoint_state_for(system, state.clone()));
+            let bytes = web.finalize_recording(0xCD, checkpoint_state_for(system, state.clone()));
+
+            let dir = tempfile::tempdir().expect("tempdir");
+            let rom = dir.path().join("game.rom");
+            std::fs::write(autorun_path_for_rom(&rom), &bytes).expect("write run");
+            let (desktop, pending) = AutorunState::new(
+                AutorunMode::Playback,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                Some(0),
+                AutorunFormat::Binary,
+            )
+            .unwrap_or_else(|e| panic!("{system:?}: the desktop reads the web's run: {e}"));
+            assert_eq!(desktop.total_checkpoints(), 2, "{system:?}");
+            assert_eq!(pending.expect("restores").state_bytes, state, "{system:?}");
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_run_the_desktop_recorded_restores_on_the_web_for_every_console() {
+        use crate::platform::autorun::state::AutorunState;
+        use crate::platform::autorun::{AutorunMode, autorun_path_for_rom};
+        for system in EVERY_SYSTEM {
+            let state = stand_in_state(system);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let rom = dir.path().join("game.rom");
+            let (mut desktop, _) = AutorunState::new(
+                AutorunMode::Record,
+                rom.to_str().unwrap(),
+                false,
+                false,
+                None,
+                AutorunFormat::Binary,
+            )
+            .expect("records");
+            for _ in 0..CHECKPOINT_INTERVAL_FRAMES {
+                desktop.record_frame(0, 0);
+            }
+            desktop.record_checkpoint(0xAB, checkpoint_state_for(system, state.clone()));
+            desktop
+                .save_with_final_checkpoint(0xCD, checkpoint_state_for(system, state.clone()))
+                .expect("saves");
+
+            let bytes = std::fs::read(autorun_path_for_rom(&rom)).expect("read run");
+            let (web, pending) = WasmAutorunState::new_playback(&bytes, Some(0), false)
+                .unwrap_or_else(|e| panic!("{system:?}: the web reads the desktop's run: {e}"));
+            assert_eq!(web.total_frames(), CHECKPOINT_INTERVAL_FRAMES as usize);
+            assert_eq!(
+                unpack_state(&pending.expect("restores")).expect("unpacks"),
+                state,
+                "{system:?}"
+            );
+        }
     }
 }

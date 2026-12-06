@@ -20,7 +20,7 @@ use crate::nes::debugging::control::DebuggerController;
 use crate::platform::app_context::SharedAppContext;
 use crate::platform::audio::EmulatorAudio;
 use crate::platform::autorun::state::AutorunState;
-use crate::platform::autorun::{AutorunMode, pack_state};
+use crate::platform::autorun::{AutorunMode, checkpoint_state_for};
 use crate::platform::debugging::Tracing;
 use crate::platform::debugging::run_to_wait::{RunToWait, next_wait};
 use crate::platform::emulator::{Console, SystemType};
@@ -585,16 +585,13 @@ impl NativeEventLoop {
         false
     }
 
-    /// The console's state as a checkpoint stores it: a GBA state is deflated with
-    /// [`pack_state`], as the web stores it (nr-gghl.2), since unpacked it is megabytes per
-    /// checkpoint; every other console's state stays plain.
+    /// The console's state as a checkpoint stores it: deflated for the consoles
+    /// [`crate::platform::autorun::packs_checkpoint_states`] names, the rule the web reads too.
     fn checkpoint_state_bytes(&self) -> Vec<u8> {
-        let state = self.console.save_state_bytes().unwrap_or_default();
-        if self.console.system_type() == SystemType::Gba && !state.is_empty() {
-            pack_state(&state)
-        } else {
-            state
-        }
+        checkpoint_state_for(
+            self.console.system_type(),
+            self.console.save_state_bytes().unwrap_or_default(),
+        )
     }
 
     /// Handle autorun actions after a frame has been fully rendered.
@@ -2012,17 +2009,15 @@ mod tests {
             lp.run_headless()
         }
 
-        fn snes_recording_stores_plain_checkpoint_states(recording: &[u8]) {
+        fn snes_recording_stores_packed_checkpoint_states(recording: &[u8]) {
             let (_dir, rom) = recorded_rom_in_tempdir(recording);
             let file = load_autorun_file(&autorun_path_for_rom(&rom), None).expect("load");
             assert!(!file.checkpoints.is_empty());
             for (i, cp) in file.checkpoints.iter().enumerate() {
                 assert!(
-                    !cp.state_bytes.is_empty()
-                        && !cp
-                            .state_bytes
-                            .starts_with(crate::platform::autorun::PACKED_STATE_MAGIC),
-                    "SNES checkpoint {i} stays plain"
+                    cp.state_bytes
+                        .starts_with(crate::platform::autorun::PACKED_STATE_MAGIC),
+                    "SNES checkpoint {i} is stored packed"
                 );
             }
         }
@@ -2170,8 +2165,8 @@ mod tests {
                 &scripted_recording(),
                 &[
                     (
-                        "snes_recording_stores_plain_checkpoint_states",
-                        snes_recording_stores_plain_checkpoint_states,
+                        "snes_recording_stores_packed_checkpoint_states",
+                        snes_recording_stores_packed_checkpoint_states,
                     ),
                     (
                         "snes_recording_keeps_player1s_twelve_buttons",
