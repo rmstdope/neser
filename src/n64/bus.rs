@@ -1,0 +1,51 @@
+//! The physical bus the VR4300 runs against.
+//!
+//! Addresses are 32-bit physical addresses, data is big-endian. The CPU translates virtual to
+//! physical itself; the bus only knows the memory map. nr-qwhh.5 provides the console's real map;
+//! until then the tests use [`crate::n64::test_system::RdramBus`].
+
+/// A big-endian physical memory bus. Implementors provide the 32-bit accesses; the narrower and
+/// wider ones default to compositions of them.
+pub trait Bus {
+    fn read32(&mut self, addr: u32) -> u32;
+    fn write32(&mut self, addr: u32, value: u32);
+
+    fn read8(&mut self, addr: u32) -> u8 {
+        let word = self.read32(addr & !3);
+        (word >> ((3 - (addr & 3)) * 8)) as u8
+    }
+
+    fn read16(&mut self, addr: u32) -> u16 {
+        let word = self.read32(addr & !3);
+        (word >> ((2 - (addr & 2)) * 8)) as u16
+    }
+
+    fn read64(&mut self, addr: u32) -> u64 {
+        let hi = self.read32(addr & !7) as u64;
+        let lo = self.read32((addr & !7) + 4) as u64;
+        (hi << 32) | lo
+    }
+
+    fn write8(&mut self, addr: u32, value: u8) {
+        let shift = (3 - (addr & 3)) * 8;
+        let word = self.read32(addr & !3);
+        self.write32(
+            addr & !3,
+            (word & !(0xFF << shift)) | ((value as u32) << shift),
+        );
+    }
+
+    fn write16(&mut self, addr: u32, value: u16) {
+        let shift = (2 - (addr & 2)) * 8;
+        let word = self.read32(addr & !3);
+        self.write32(
+            addr & !3,
+            (word & !(0xFFFF << shift)) | ((value as u32) << shift),
+        );
+    }
+
+    fn write64(&mut self, addr: u32, value: u64) {
+        self.write32(addr & !7, (value >> 32) as u32);
+        self.write32((addr & !7) + 4, value as u32);
+    }
+}

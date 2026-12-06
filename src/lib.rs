@@ -3,6 +3,7 @@
 
 pub mod gb;
 pub mod gba;
+pub mod n64;
 pub mod nes;
 pub mod platform;
 pub mod snes;
