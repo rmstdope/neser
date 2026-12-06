@@ -267,6 +267,17 @@ async function shortenResyncLimit(page: Page) {
     );
 }
 
+/**
+ * The host has sent the hash of a frame it really ran. The first hash a game sends is a start-up one
+ * that no desync can come of, so a hash that would be corrupted is the second (`hashesSent` counts
+ * every new one); with two games that match, no resync has come by then.
+ */
+async function waitForComparedHash(host: Page) {
+    await expect
+        .poll(() => host.evaluate(() => (window as unknown as { __tamper: { hashesSent: number } }).__tamper.hashesSent), { timeout: CONNECT_TIMEOUT_MS })
+        .toBeGreaterThanOrEqual(2);
+}
+
 async function tamper(host: Page, change: { corruptHash?: boolean; stateDelayMs?: number; dropState?: boolean }) {
     await host.evaluate((c) => Object.assign((window as unknown as { __tamper: object }).__tamper, c), change);
 }
@@ -468,11 +479,8 @@ test.describe("Play together", () => {
         test.slow();
         await tamperWithHostLink(host);
         const joiner = await startPlaying(host, browser);
-        // Two real games, compared once a second, play on unseen while they match: after the host
-        // has sent a new hash to compare to compare, no resync has come.
-        await expect
-            .poll(() => host.evaluate(() => (window as unknown as { __tamper: { hashesSent: number } }).__tamper.hashesSent), { timeout: CONNECT_TIMEOUT_MS })
-            .toBeGreaterThanOrEqual(1);
+        // Two real games play on unseen while they match.
+        await waitForComparedHash(host);
         for (const page of [host, joiner]) await expect(resyncScreen(page)).toHaveCount(0);
         // The joiner's window is phone-narrow: its chip keeps the dot and the response time.
         await joiner.setViewportSize({ width: 700, height: 800 });
@@ -509,6 +517,7 @@ test.describe("Play together", () => {
         await tamperWithHostLink(host);
         await shortenResyncLimit(host);
         const joiner = await startPlaying(host, browser, shortenResyncLimit);
+        await waitForComparedHash(host);
         await tamper(host, { dropState: true, corruptHash: true });
         // The resync screen stands only as long as the shortened limit, no longer than the 1 s that
         // toBeVisible ends up polling at, so it is looked for every 100 ms.
