@@ -282,12 +282,8 @@ impl Rsp {
                         if reg < 8 {
                             self.write_reg(reg, b, env);
                         } else if reg < 16 {
-                            if env
-                                .dp
-                                .write(0x0410_0000 + (reg & 7) * 4, b, env.rdram, env.sp)
-                            {
-                                env.dp_synced = true;
-                            }
+                            let addr = 0x0410_0000 + (reg & 7) * 4;
+                            env.dp_synced |= env.dp.write(addr, b, env.rdram, env.sp);
                         }
                     }
                     _ => {}
