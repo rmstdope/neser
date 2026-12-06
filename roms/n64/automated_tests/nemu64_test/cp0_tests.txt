@@ -650,6 +650,7 @@ COP1: SQRT.D
 COP1: SQRT.S
 COP1: SUB.D
 COP1: SUB.S
+MUL.D (randomized - quick)
 CVT.S.W (randomized - quick)
 CVT.W.S (randomized - quick)
 Fire exception through CTC1

@@ -102,6 +102,54 @@ enum Arith {
     Div,
 }
 
+/// `x` as `m * 2^e` with an integer `m` (finite `x`, sign ignored).
+fn decompose(x: f64) -> (u64, i32) {
+    let bits = x.to_bits();
+    let exp = ((bits >> 52) & 0x7FF) as i32;
+    let frac = bits & ((1 << 52) - 1);
+    if exp == 0 {
+        (frac, -1074)
+    } else {
+        (frac | (1 << 52), exp - 1075)
+    }
+}
+
+/// The remainder `a * b - p` of a finite product `p = fl(a * b)` when the fused multiply-add
+/// could not give it because it underflowed (it came out 0): the smallest subnormal carrying
+/// the remainder's sign, or 0 when the product is exact. Only the sign and whether it is zero
+/// matter to the rounding. The comparison is done on the integer significands, so it is exact.
+pub(super) fn mul_error_sign(a: f64, b: f64, p: f64) -> f64 {
+    let (ma, ea) = decompose(a);
+    let (mb, eb) = decompose(b);
+    let (mp, ep) = decompose(p);
+    let prod = ma as u128 * mb as u128; // |exact| = prod * 2^(ea + eb)
+    let shift = ea + eb - ep; // |exact| = prod * 2^shift, in units of 2^ep; |p| = mp of them
+    let exact_larger = if shift >= 0 {
+        // prod << shift cannot overflow: the two are within one lsb of each other.
+        let lhs = prod << shift.min(127);
+        match lhs.cmp(&(mp as u128)) {
+            std::cmp::Ordering::Equal => return 0.0,
+            o => o == std::cmp::Ordering::Greater,
+        }
+    } else {
+        let k = (-shift) as u32;
+        let (q, rem) = if k >= 128 {
+            (0, prod)
+        } else {
+            (prod >> k, prod & ((1u128 << k) - 1))
+        };
+        match q.cmp(&(mp as u128)) {
+            std::cmp::Ordering::Equal if rem == 0 => return 0.0,
+            std::cmp::Ordering::Equal => true,
+            o => o == std::cmp::Ordering::Greater,
+        }
+    };
+    let negative = (a.is_sign_negative()) != b.is_sign_negative();
+    // e = exact - p: it has the product's sign when |exact| > |p|, else the opposite.
+    let positive = exact_larger != negative;
+    f64::from_bits(1).copysign(if positive { 1.0 } else { -1.0 })
+}
+
 fn next_up_d(x: f64) -> f64 {
     let b = x.to_bits();
     if x == 0.0 {
@@ -572,9 +620,9 @@ impl Fpu {
                 } else {
                     let p = a * b;
                     let mut e = if p.is_finite() { a.mul_add(b, -p) } else { 0.0 };
-                    if e == 0.0 && p.abs() < f64::MIN_POSITIVE && a != 0.0 && b != 0.0 {
-                        // The error itself underflowed: the product is not exact.
-                        e = f64::from_bits(1).copysign(a * b);
+                    if e == 0.0 && p.is_finite() && a != 0.0 && b != 0.0 {
+                        // The error may have underflowed: decide its sign exactly.
+                        e = mul_error_sign(a, b, p);
                     }
                     round_to(double, p, e, mode, finite)
                 }
