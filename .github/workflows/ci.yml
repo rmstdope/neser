@@ -7,6 +7,15 @@ on:
     branches: ["main"]
   workflow_call:
 
+# A newer push to a pull request cancels that pull request's still-running run, so superseded
+# runs stop holding the 20 runner slots the repository shares (nr-grrb). Every other run (a merge
+# to main, a tag via release.yml's workflow_call) gets a group of its own, the run id, so it is
+# never cancelled by a later one: cancelling main midway could stop publish-web or web-container
+# halfway through publishing.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
