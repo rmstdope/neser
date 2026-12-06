@@ -449,3 +449,69 @@ fn sixty_four_bit_instructions_in_user_mode_with_32_bit_addressing_are_reserved(
     cpu.step(&mut ram);
     assert_eq!((cpu.cp0().cause() >> 2) & 31, code::RI);
 }
+
+#[test]
+fn cfc0_ctc0_and_bc0_are_recognised_and_do_nothing() {
+    for word in [0x4040_0000u32, 0x40C0_0000, 0x4100_0000] {
+        let (mut cpu, mut ram) = setup(&[word]);
+        cpu.step(&mut ram);
+        assert_eq!(cpu.pc(), BASE + 4, "{word:#x}");
+    }
+}
+
+#[test]
+fn co_function_0x10_is_reserved_whatever_the_other_bits_say() {
+    for word in [0x4200_0010u32, 0x43FF_FFD0 & !0x2F | 0x10] {
+        let (mut cpu, mut ram) = setup(&[word]);
+        cpu.step(&mut ram);
+        assert_eq!((cpu.cp0().cause() >> 2) & 31, code::RI, "{word:#x}");
+    }
+}
+
+#[test]
+fn mtc0_does_not_sign_extend_the_low_word_before_writing() {
+    // nemu64-test "ExceptPC (no masking)": the full 64-bit register reaches EPC.
+    let (mut cpu, mut ram) = setup(&[mtc0(8, EPC as u32)]);
+    cpu.set_gpr(8, 0x1_8000_0000);
+    cpu.step(&mut ram);
+    assert_eq!(cpu.cp0().read(EPC), 0x1_8000_0000);
+}
+
+#[test]
+fn cop2_is_a_latch_mtc2_then_mfc2_reads_back_what_was_written() {
+    let cop2 = |rs: u32, rt: u32| (0x12 << 26) | (rs << 21) | (rt << 16);
+    let (mut cpu, mut ram) = setup(&[cop2(4, 8), cop2(0, 9)]);
+    cp0_write(&mut cpu, STATUS, 0x4000_0000);
+    cpu.set_gpr(8, 0x1234);
+    cpu.step(&mut ram);
+    cpu.step(&mut ram);
+    assert_eq!(cpu.gpr(9), 0x1234);
+}
+
+#[test]
+fn tlbwr_writes_the_entry_the_random_register_selects() {
+    let tlbwr = (0x10 << 26) | (1 << 25) | 0x06;
+    let (mut cpu, mut ram) = setup(&[tlbwr, TLBP]);
+    cp0_write(&mut cpu, ENTRY_HI, 0x0040_0000);
+    cp0_write(&mut cpu, ENTRY_LO0, VALID | 1);
+    cp0_write(&mut cpu, ENTRY_LO1, VALID | 1);
+    let random = cpu.cp0().read(RANDOM);
+    cpu.step(&mut ram);
+    cpu.step(&mut ram);
+    assert_eq!(cpu.cp0().read(INDEX), random);
+}
+
+#[test]
+fn xkphys_is_unmapped_and_kernel_only_in_64_bit_mode() {
+    let mut cpu = Vr4300::new();
+    cp0_write(&mut cpu, STATUS, STATUS_KX as u64);
+    assert_eq!(
+        cpu.cp0().translate(0x9000_0000_0000_1234, false),
+        Ok(0x1234)
+    );
+    cp0_write(&mut cpu, STATUS, (STATUS_UX | 0x10) as u64);
+    assert!(matches!(
+        cpu.cp0().translate(0x9000_0000_0000_1234, false),
+        Err(Exception::AddressError { .. })
+    ));
+}

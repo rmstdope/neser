@@ -143,7 +143,7 @@ fn boot(
     // What libdragon's IPL3 leaves for nemu64-test in DMEM: the RDRAM size, and how far the ELF
     // image is offset between RAM and ROM (in 256-byte units, upper half of word 3).
     bus.sp_mem[0..4].copy_from_slice(&(RDRAM_SIZE as u32).to_be_bytes());
-    let elf_offset = (from - phys) as u32;
+    let elf_offset = from.saturating_sub(phys) as u32;
     bus.sp_mem[12..16].copy_from_slice(&((elf_offset >> 8) << 16).to_be_bytes());
     let mut cpu = Vr4300::new();
     cpu.cp0_mut()

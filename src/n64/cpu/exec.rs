@@ -185,7 +185,11 @@ impl Vr4300 {
         match rs_of(i) {
             0x00 => self.set_gpr(rt, sext32(self.cp0.read(rd) as u32)),
             0x01 => self.set_gpr(rt, self.cp0.read(rd)),
+            // MTC0 hands the whole register on: nemu64-test's Context, EntryHi, EPC and XContext
+            // tests show the console does not sign-extend the low word first.
             0x04 => self.cp0.write(rd, self.gpr[rt]),
+            // CFC0, CTC0 and BC0 are recognised and do nothing.
+            0x02 | 0x06 | 0x08 => {}
             0x05 => self.cp0.write(rd, self.gpr[rt]),
             0x10..=0x1F => match i & 0x3F {
                 0x01 => self.cp0.tlb_read(),
@@ -204,6 +208,7 @@ impl Vr4300 {
                     self.next_pc = target.wrapping_add(4);
                     self.ll_bit = false;
                 }
+                0x10 => return Err(Exception::ReservedInstruction),
                 // The other CO functions are reserved and do nothing.
                 _ => {}
             },

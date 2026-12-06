@@ -39,6 +39,23 @@ fn base(name: &str) -> &str {
     name.split(" with '").next().unwrap()
 }
 
+/// The test named by a failure line, `Test 'X' failed: ...` or `Test 'X' with 'args' failed: ...`.
+fn failed_test(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("Test '")?;
+    let end = rest.find("' with '").or_else(|| rest.find("' failed"))?;
+    Some(&rest[..end])
+}
+
+#[test]
+fn failure_lines_name_the_test_with_or_without_arguments() {
+    assert_eq!(failed_test("Test 'MULT' failed: a == b"), Some("MULT"));
+    assert_eq!(
+        failed_test("Test 'MULT' with '(ff, 12)' failed: a == b"),
+        Some("MULT")
+    );
+    assert_eq!(failed_test("Running MULT..."), None);
+}
+
 fn lines(file: &str) -> Vec<String> {
     std::fs::read_to_string(rom_dir().join(file))
         .unwrap()
@@ -50,16 +67,16 @@ fn lines(file: &str) -> Vec<String> {
 #[test]
 fn cp0_tests_pass_except_the_known_failures() {
     let output = run();
+    // NEMU64_DUMP=<file> keeps the ROM's whole output, for finding out why a test fails.
+    if let Ok(path) = std::env::var("NEMU64_DUMP") {
+        std::fs::write(path, &output).unwrap();
+    }
     let ran: BTreeSet<&str> = output
         .lines()
         .filter_map(|l| l.strip_prefix("Running ")?.strip_suffix("..."))
         .map(base)
         .collect();
-    let failed: BTreeSet<&str> = output
-        .lines()
-        .filter_map(|l| l.strip_prefix("Test '")?.split("' failed").next())
-        .map(base)
-        .collect();
+    let failed: BTreeSet<&str> = output.lines().filter_map(failed_test).map(base).collect();
     let known: Vec<(String, String)> = lines("known_failures.txt")
         .iter()
         .map(|l| {

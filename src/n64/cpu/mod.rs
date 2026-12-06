@@ -5,11 +5,10 @@
 //! instruction and counts one cycle; the pipeline's observable hazards and the real timing are not
 //! modelled.
 //!
-//! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors and
-//! addresses that need the TLB come back from `step` as an [`Exception`] with the instruction's
-//! results unwritten. Delivering them (vector, EPC, Cause, Status) is CP0's (nr-qwhh.3), and so are
-//! the COP0 instructions; COP1/COP2 are the FPU's (nr-qwhh.4). Until then those opcodes come back as
-//! [`Exception::Coprocessor`].
+//! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors, TLB faults
+//! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
+//! results unwritten; [`Vr4300::step`] delivers them through CP0 (vector, EPC, Cause, Status), takes
+//! pending interrupts and ticks Count (nr-qwhh.3). COP1 is the FPU's (nr-qwhh.4).
 
 pub mod cp0;
 mod exec;
