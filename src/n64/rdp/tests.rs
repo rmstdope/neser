@@ -479,7 +479,6 @@ fn a_flat_triangle_covers_the_pixels_between_its_edges_and_not_those_outside() {
     // covered when its left edge is on or inside both edges.
     let (mut rdp, mut rdram) = setup();
     let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) /* PRIM */, 0);
-    list[2] = 0x2F << 56 | 0xC << 12; // 1 cycle
     list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
     run(&mut rdp, &mut rdram, &list);
     // Row 2 spans x 2..5, row 5 only x 2.
@@ -547,4 +546,100 @@ fn force_blend_mixes_the_pixel_with_memory_by_alpha() {
     let px = pixel32(&rdram, 2, 2);
     assert!((px[0] as i32 - 126).abs() <= 8, "{px:?}");
     assert!((px[2] as i32 - 100).abs() <= 8, "{px:?}");
+}
+
+#[test]
+fn a_fill_mode_triangle_fills_both_major_directions() {
+    for (flip, xl, xm) in [(0u64, 2i64, 2i64), (1, 6, 6)] {
+        let (mut rdp, mut rdram) = setup();
+        let mut list = vec![
+            scissor(0, 0, 16 << 2, 16 << 2),
+            modes(3, 0),
+            set_image(0x3F, 3, 16, FB as u64),
+            0x37 << 56 | 0x1122_3344,
+        ];
+        // A flat-sided triangle: the right edge slants in, the left edge x = 2 (or the reverse).
+        let (xh, dxh) = if flip == 0 { (6, -1) } else { (2, 1) };
+        list.extend(triangle(0x08, flip, 24, 24, 8, xl, 0, xh, dxh, xm, 0));
+        run(&mut rdp, &mut rdram, &list);
+        let covered = |x: usize, y: usize| pixel32(&rdram, x, y) != [0; 4];
+        if flip == 0 {
+            assert!(
+                covered(2, 2) && covered(5, 2) && !covered(6, 2) && covered(2, 5) && !covered(3, 5)
+            );
+        } else {
+            assert!(
+                covered(5, 2) && covered(2, 2) && !covered(1, 2) && covered(5, 5) && !covered(4, 5)
+            );
+        }
+    }
+}
+
+#[test]
+fn shade_interpolates_across_a_scanline() {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0, combine1(15, 15, 0, 4), 0);
+    let mut words = triangle(0x0C, 0, 24, 8, 8, 2, 0, 6, 0, 6, 0);
+    // r = 96 at the major edge x = 6, +16 per pixel across; alpha unused.
+    words.extend([96 << 48, 16 << 48, 0, 0, 0, 0, 0, 0]);
+    list.extend(words);
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 2, 2)[0], 32);
+    assert_eq!(pixel32(&rdram, 5, 2)[0], 80);
+}
+
+#[test]
+fn two_cycle_mode_feeds_the_first_combiner_and_blender_cycle_into_the_second() {
+    let (mut rdp, mut rdram) = setup();
+    // Cycle 0 gives PRIM (rgb) and PRIM alpha (D = 3), cycle 1 passes COMBINED (D = 0); the
+    // blender (M = memory, 0) scales by alpha 255 -> 31/32 once per cycle: 200 -> 193 -> 186.
+    let mut list = colors(0xC8C8_C8FF, 3 << 15 | 3 << 9, 1 << 52 | 1 << 22 | 1 << 20);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 2, 2)[0], 186);
+}
+
+#[test]
+fn a_one_cycle_texture_rectangle_samples_the_tile() {
+    let (mut rdp, mut rdram) = setup();
+    put16(&mut rdram, TEX, &[0xF801, 0x07C1, 0x003F, 0xFFFF]);
+    let mut list = colors(0, combine1(6, 15, 1, 15), 0);
+    // 1 cycle, TEX0 as colour (A = 1.0, C = TEX0): the colour image is 16x16 32 bit.
+    list.extend([
+        set_image(0x3D, 2, 4, TEX as u64),
+        set_tile(0, 2, 1, 0, 0, 0),
+        load(0x34, 0, 0, 0, 3 << 2, 0),
+        rect_word(0x24, 4 << 2, 1 << 2, 0, 0, 0),
+        (1 << 10) << 16, // s = t = 0, dsdx = 1 texel per pixel, dtdy 0
+    ]);
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 0, 0)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 1, 0)[..3], [0, 255, 0]);
+}
+
+#[test]
+fn an_rgba32_load_block_reads_back_with_the_odd_row_swap() {
+    let mut tmem = tmem::Tmem::new();
+    let mut rdram = vec![0u8; 0x100];
+    for (i, b) in rdram.iter_mut().enumerate().take(64) {
+        *b = i as u8;
+    }
+    let image = Image {
+        size: 3,
+        width: 1,
+        addr: 0,
+    };
+    let tile = Tile {
+        format: 0,
+        size: 3,
+        line: 1,
+        ..Tile::default()
+    };
+    // Rows of 4 texels (2 source words); dxt 0x400 swaps from the second row on.
+    tmem.load_block(&image, &rdram, tile, (0, 0, 7), 0x400);
+    assert_eq!(tmem.texel(&tile, false, false, 0, 0), [0, 1, 2, 3]);
+    assert_eq!(tmem.texel(&tile, false, false, 3, 0), [12, 13, 14, 15]);
+    // Row 1 holds source texels 4..7, read back unscrambled.
+    assert_eq!(tmem.texel(&tile, false, false, 0, 1), [16, 17, 18, 19]);
+    assert_eq!(tmem.texel(&tile, false, false, 3, 1), [28, 29, 30, 31]);
 }

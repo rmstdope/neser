@@ -90,18 +90,20 @@ impl Tmem {
             if let Some(chunk) = rdram.get(src + word * 8..src + word * 8 + 8) {
                 w.copy_from_slice(chunk);
             }
-            if (counter >> 11) & 1 == 1 {
-                w.rotate_left(4);
-            }
+            let odd = (counter >> 11) & 1 == 1;
             counter += dxt;
             if bpp == 4 {
-                // Two RGBA32 texels per word: red and green low, blue and alpha 0x800 above.
-                let at = tile.tmem as usize * 8 + word * 4;
+                // Two RGBA32 texels per word: red and green low, blue and alpha 0x800 above. The
+                // odd-row swap exchanges the 32-bit halves of the TMEM word, as `address` does.
+                let at = (tile.tmem as usize * 8 + word * 4) ^ if odd { 4 } else { 0 };
                 for (i, src) in [0, 1, 4, 5].into_iter().enumerate() {
                     self.bytes[(at + i) & (SIZE - 1)] = w[src];
                     self.bytes[(at + i + 0x800) & (SIZE - 1)] = w[src + 2];
                 }
                 continue;
+            }
+            if odd {
+                w.rotate_left(4);
             }
             let at = (tile.tmem as usize * 8 + word * 8) & (SIZE - 1);
             for (i, &b) in w.iter().enumerate() {

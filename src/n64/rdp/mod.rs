@@ -398,7 +398,7 @@ impl Rdp {
                 },
                 rdram,
             ),
-            _ if self.cycle_type < 2 => {
+            _ if self.cycle_type < 2 && (w0 >> 56) & 0x3F == 0x24 => {
                 let target = self.target();
                 let delta = [(w1 >> 16) as i16 as i32, w1 as i16 as i32];
                 pipeline::draw_rect(
