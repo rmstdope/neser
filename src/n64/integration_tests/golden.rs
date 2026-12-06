@@ -3,7 +3,9 @@
 //! Each ROM is run to its idle loop and the picture the VI presents is compared, pixel for pixel,
 //! with a PNG in `roms/n64/automated_tests/golden/`. The pictures are NESER's own captures: the
 //! ROMs' PASS rows (checked by the Krom suites beside this one) vouch for their content, and no ares
-//! capture recipe exists yet in `scripts/reference_capture/` to compare them with. Set
+//! capture recipe exists yet in `scripts/reference_capture/` to compare them with (nr-qwhh.16). The
+//! FrameBuffer ROMs' 32 bpp picture is four copies of one image because the ROM's own `Image.bin`
+//! is tiled so. Set
 //! `NESER_UPDATE_GOLDENS=1` to write them anew after a deliberate change, and look at the result.
 
 use crate::n64::vi::Frame;
@@ -95,4 +97,49 @@ fn a_cp0_exception_rom_matches_its_golden_frame() {
 #[test]
 fn a_cp1_rom_matches_its_golden_frame() {
     check("krom_cputest_cp1/CP1ADD.N64", "CP1ADD.png");
+}
+
+// Krom's SetScreen and FrameBuffer ROMs, the suites the research skill names for the VI
+// (`roms/n64/automated_tests/krom_video/README.md`).
+
+#[test]
+fn set_screen_ntsc_matches_its_golden_frame() {
+    check("krom_video/SetScreenNTSC.N64", "SetScreenNTSC.png");
+}
+
+#[test]
+fn set_screen_pal_matches_its_golden_frame() {
+    check("krom_video/SetScreenPAL.N64", "SetScreenPAL.png");
+}
+
+#[test]
+fn frame_buffer_cpu_16bpp_matches_its_golden_frame() {
+    check(
+        "krom_video/FrameBufferCPU16BPP320X240.N64",
+        "FrameBufferCPU16BPP320X240.png",
+    );
+}
+
+#[test]
+fn frame_buffer_dma_16bpp_matches_its_golden_frame() {
+    check(
+        "krom_video/FrameBufferDMA16BPP320X240.N64",
+        "FrameBufferDMA16BPP320X240.png",
+    );
+}
+
+#[test]
+fn frame_buffer_cpu_32bpp_matches_its_golden_frame() {
+    check(
+        "krom_video/FrameBufferCPU32BPP640X480.N64",
+        "FrameBufferCPU32BPP640X480.png",
+    );
+}
+
+#[test]
+fn frame_buffer_dma_32bpp_matches_its_golden_frame() {
+    check(
+        "krom_video/FrameBufferDMA32BPP640X480.N64",
+        "FrameBufferDMA32BPP640X480.png",
+    );
 }
