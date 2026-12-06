@@ -478,38 +478,21 @@ impl NativeEventLoop {
             }
         };
 
-        let cartridge = {
-            let Some(nes) = self.console.as_nes() else {
-                unreachable!("console type checked above");
-            };
-            match crate::nes::cartridge::Cartridge::load_from_file(
-                &rom_bytes,
-                rom_path,
-                Some(nes.rom_db()),
-            ) {
-                Ok(c) => c,
-                Err(err) => {
-                    crate::platform::debugging::log_info(format!(
-                        "Failed to load ROM cartridge: {err}"
-                    ));
-                    return;
-                }
+        let app_context = self.console.app_context().clone();
+        let Some(nes) = self.console.as_nes_mut() else {
+            unreachable!("console type checked above");
+        };
+        match crate::platform::rom_loader::load_nes_cartridge(
+            &app_context,
+            nes,
+            &rom_bytes,
+            rom_path,
+        ) {
+            Ok(applied) => crate::nes::console::log_hardware_selection(&app_context, applied),
+            Err(err) => {
+                crate::platform::debugging::log_info(format!("Failed to load ROM cartridge: {err}"))
             }
-        };
-
-        let applied = {
-            let rom_timing = cartridge.rom_timing_mode();
-            let app_context = self.console.app_context().clone();
-            app_context
-                .borrow_mut()
-                .config_mut()
-                .apply_rom_timing_mode(rom_timing)
-        };
-
-        if let Some(nes) = self.console.as_nes_mut() {
-            nes.load_cartridge(cartridge);
         }
-        crate::nes::console::log_hardware_selection(self.console.app_context(), applied);
     }
 
     // ── Autorun ──────────────────────────────────────────────────────────────

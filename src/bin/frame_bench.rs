@@ -1,6 +1,6 @@
-use neser::nes::cartridge::Cartridge;
 use neser::nes::console::{Config, Nes};
 use neser::platform::app_context::AppContext;
+use neser::platform::rom_loader::load_nes_cartridge;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -13,15 +13,7 @@ fn main() {
     let rom_data = std::fs::read(&rom_path).expect("Failed to read ROM file");
     let app_context = Rc::new(RefCell::new(AppContext::new_with_config(Config::default())));
     let mut nes = Nes::new(app_context.clone());
-    let cart = Cartridge::load_from_file(&rom_data, &rom_path, Some(nes.rom_db()))
-        .expect("Failed to load ROM");
-    let rom_timing = cart.rom_timing_mode();
-    app_context
-        .borrow_mut()
-        .config_mut()
-        .apply_rom_timing_mode(rom_timing);
-    nes = Nes::new(app_context.clone());
-    nes.load_cartridge(cart);
+    load_nes_cartridge(&app_context, &mut nes, &rom_data, &rom_path).expect("Failed to load ROM");
 
     for _ in 0..60 {
         nes.run_one_frame_discarding_audio();

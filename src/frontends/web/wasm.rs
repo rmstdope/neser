@@ -1,4 +1,3 @@
-use crate::nes::cartridge::Cartridge;
 use crate::nes::console::{Config, Nes, SaveState, log_hardware_selection};
 use crate::nes::debugging::DebuggerViewState;
 use crate::nes::debugging::ppu_viewer::{
@@ -11,6 +10,7 @@ use crate::nes::input::{Button, ControllerType, SnesButton};
 use crate::platform::app_context::{AppContext, SharedAppContext};
 use crate::platform::frontend_toasts::gamepad_init_toast_message as shared_gamepad_init_toast_message;
 use crate::platform::rom_extensions::{ROM_EXTENSIONS, console_key};
+use crate::platform::rom_loader::load_nes_cartridge;
 use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -80,21 +80,15 @@ impl WasmNes {
         {
             *app_context.borrow_mut().config_mut() = Config::default();
         }
-        let cart = match Cartridge::load_from_file(rom, rom_name, Some(self.web.core().rom_db())) {
-            Ok(cart) => cart,
+        let mut nes = Nes::new(app_context.clone());
+        let applied = match load_nes_cartridge(&app_context, &mut nes, rom, rom_name) {
+            Ok(applied) => applied,
             Err(err) => {
-                let _ = self.web.record_load(rom_name, Err(err.to_string()));
-                return Err(JsValue::from_str(&err.to_string()));
+                let _ = self.web.record_load(rom_name, Err(err.clone()));
+                return Err(JsValue::from_str(&err));
             }
         };
-
-        let rom_timing_mode = cart.rom_timing_mode();
-        let applied = app_context
-            .borrow_mut()
-            .config_mut()
-            .apply_rom_timing_mode(rom_timing_mode);
-        *self.web.core_mut() = Nes::new(app_context.clone());
-        self.web.core_mut().load_cartridge(cart);
+        *self.web.core_mut() = nes;
         log_hardware_selection(&app_context, applied);
         self.debugger_just_stopped = false;
         self.debugger_view_state = DebuggerViewState::default();
@@ -969,6 +963,7 @@ fn step_over_instruction(nes: &mut Nes) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nes::cartridge::Cartridge;
     use crate::nes::debugging::snapshot;
     use crate::platform::app_context::AppContext;
 
