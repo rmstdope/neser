@@ -193,7 +193,29 @@ impl Vr4300 {
         if vaddr & (size - 1) != 0 {
             return Err(Exception::AddressError { vaddr, store });
         }
-        let paddr = self.translate(vaddr, store)?;
+        let (paddr, cached) = self.translate(vaddr, store)?;
+        if cached {
+            // As in `memory`: the data cache sits between the FPU transfer and the bus.
+            let mut cache = std::mem::replace(&mut self.dcache, DCache::taken());
+            let mut view = CachedData::new(&mut cache, bus, vaddr);
+            self.fpu_access(op, ft, fr, paddr, size, &mut view);
+            self.dcache = cache;
+        } else {
+            self.fpu_access(op, ft, fr, paddr, size, bus);
+        }
+        Ok(())
+    }
+
+    /// The transfer of LWC1, LDC1, SWC1 or SDC1 at physical address `paddr`, through `bus`.
+    fn fpu_access(
+        &mut self,
+        op: u32,
+        ft: usize,
+        fr: bool,
+        paddr: u32,
+        size: u64,
+        bus: &mut impl Bus,
+    ) {
         // In user mode with Status.RE the data bus is read as little endian: a word swaps halves.
         let paddr = if self.cp0.reverse_endian() && size == 4 {
             paddr ^ 4
@@ -206,7 +228,6 @@ impl Vr4300 {
             0x39 => bus.write32(paddr, self.fpu.word(ft, fr)),
             _ => bus.write64(paddr, self.fpu.dword(ft, fr)),
         }
-        Ok(())
     }
 
     /// COP2: the VR4300 has none, but MFC2, DMFC2, CFC2, MTC2, DMTC2 and CTC2 exist and move the

@@ -588,9 +588,10 @@ fn a_misaligned_ldc1_is_an_address_error() {
 #[test]
 fn swc1_in_kernel_mode_stores_without_the_reverse_endian_swap() {
     let (mut cpu, mut ram) = setup(&[swc1(0, 4, 0)], true);
+    // Through uncached kseg1, since kseg0 stores sit in the write-back data cache.
     // The reverse-endian swap is nemu64-test's `RE user mode ... + COP1` groups' to prove.
     cpu.cp0_mut().write(STATUS, (CU1 | FR) as u64);
-    cpu.set_gpr(4, 0xFFFF_FFFF_8000_2000);
+    cpu.set_gpr(4, 0xFFFF_FFFF_A000_2000);
     cpu.set_fpr_raw(0, 0x1234_5678);
     cpu.step_raw(&mut ram).unwrap();
     assert_eq!(ram.read32(0x2000), 0x1234_5678, "kernel mode: no swap");
