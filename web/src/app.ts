@@ -789,14 +789,23 @@ const gbaPipeline = createGbaPipeline(gl, {
     positionBuffer: () => positionBuffer,
 });
 
+/** The console's own lines (224 for a SNES), whatever size its current frame has. */
+function nominalLines(): number {
+    return emulator?.kind === "snes" ? emulator.inst.screen_height() : height;
+}
+
 function renderFrameWithCurrentPipeline(frame: Uint8Array, sourceFormat: number = gl.RGBA): boolean {
-    // A SNES frame is 512 wide in hi-res and 448 high interlaced: the texture follows it, unaveraged.
+    // A SNES frame is 512x448 in hi-res and interlace: the texture follows it, unaveraged.
     const resized = emulator?.kind === "snes" ? frameSizeChange({ width, height }, emulator.inst) : null;
     if (resized) {
         ({ width, height } = resized);
         if (nesTexture) {
             gl.bindTexture(gl.TEXTURE_2D, nesTexture);
             allocateFrameTextureStorage();
+        }
+        // The NTSC first pass is sized from the frame: a stale one would sample half the rows.
+        if (filterPipelineNeedsRebuild(currentFilter, currentFilter, filters, { width: ntscPass1Width, height: ntscPass1Height }, { width, height })) {
+            initWebGL();
         }
     }
     lastFrame = { frame, format: sourceFormat };
@@ -4894,7 +4903,7 @@ function fitDockedPicture() {
         return;
     }
     // 1x is the console's own lines, and never under the smallest picture a window shows.
-    const oneTimesHeight = Math.max(MIN_CANVAS_HEIGHT, height);
+    const oneTimesHeight = Math.max(MIN_CANVAS_HEIGHT, nominalLines());
     // A second pass: at its new width the control bar under the picture may wrap, moving the debugger.
     for (let pass = 0; pass < 2; pass++) {
         const picture = canvas.getBoundingClientRect();
@@ -4966,7 +4975,7 @@ function isInFullscreen(): boolean {
  */
 function updateZoomLevel() {
     const zoomLevelEl = document.getElementById("zoom-level");
-    if (zoomLevelEl) zoomLevelEl.textContent = running ? zoomLevelLabel(canvas.clientHeight, height) : "";
+    if (zoomLevelEl) zoomLevelEl.textContent = running ? zoomLevelLabel(canvas.clientHeight, nominalLines()) : "";
 }
 window.addEventListener("resize", () => updateZoomLevel());
 

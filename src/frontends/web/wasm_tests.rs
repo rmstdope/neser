@@ -2479,6 +2479,19 @@ fn wasm_snes_render_frame_rgba_returns_expected_size_with_rom() {
 }
 
 #[wasm_bindgen_test]
+fn wasm_snes_interlaced_frame_reaches_the_browser_whole_and_unaveraged() {
+    let mut snes = WasmSnes::new();
+    let mut rom = minimal_snes_rom();
+    // LDA #$01; STA $2133 (SETINI: interlace); BRA *
+    rom[..7].copy_from_slice(&[0xA9, 0x01, 0x8D, 0x33, 0x21, 0x80, 0xFE]);
+    snes.load_rom(&rom, "interlace.sfc").expect("valid rom");
+    let _ = snes.render_frame_rgba();
+    let frame = snes.render_frame_rgba().to_vec();
+    assert_eq!((snes.frame_width(), snes.frame_height()), (512, 448));
+    assert_eq!(frame.len(), 512 * 448 * 4);
+}
+
+#[wasm_bindgen_test]
 fn wasm_snes_render_frame_rgba_is_opaque_with_rom() {
     let mut snes = WasmSnes::new();
     let rom = minimal_snes_rom();

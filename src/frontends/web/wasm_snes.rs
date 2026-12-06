@@ -176,7 +176,7 @@ impl WasmSnes {
     /// Step the emulator until a full frame is ready and return the pixel buffer (RGBA8888).
     ///
     /// Returns a `Uint8Array` of `frame_width() × frame_height() × 4` bytes: 256 × 224 normally,
-    /// 512 wide when the picture is high-resolution and 448 high when it is interlaced.
+    /// 512 × 448 when the picture is high-resolution or interlaced.
     /// When no ROM is loaded, returns an opaque black frame.
     ///
     /// # Safety
@@ -197,13 +197,12 @@ impl WasmSnes {
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
         self.run_until_frame_ready();
-        // The core's own frame, whatever its size: 512 wide when high-resolution, 448 high when
-        // interlaced. Nothing is averaged; `frame_width`/`frame_height` say how to read it.
+        // The core's own frame, whatever its size: 512 × 448 when high-resolution or interlaced. Nothing is averaged; `frame_width`/`frame_height` say how to read it.
         self.web.core().write_rgba_into(&mut self.frame_rgba_buffer);
         unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) }
     }
 
-    /// Width in pixels of the frame `render_frame_rgba` last returned (256, or 512 in hi-res).
+    /// Width in pixels of the frame `render_frame_rgba` last returned (256, or 512 in hi-res or interlace).
     #[wasm_bindgen]
     pub fn frame_width(&self) -> u32 {
         if self.web.rom_loaded() {
@@ -213,7 +212,7 @@ impl WasmSnes {
         }
     }
 
-    /// Height in pixels of the frame `render_frame_rgba` last returned (224, or 448 interlaced).
+    /// Height in pixels of the frame `render_frame_rgba` last returned (224, or 448 in hi-res or interlace).
     #[wasm_bindgen]
     pub fn frame_height(&self) -> u32 {
         if self.web.rom_loaded() {
