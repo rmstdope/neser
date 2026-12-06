@@ -2,7 +2,8 @@
 //!
 //! Each ROM is run to its idle loop and the picture the VI presents is compared, pixel for pixel,
 //! with a PNG in `roms/n64/automated_tests/golden/`. The pictures are NESER's own captures: the
-//! ROMs' PASS rows (checked by the Krom suites beside this one) vouch for their content, and no ares
+//! CPUTest ROMs' PASS rows (checked by the Krom suites beside this one) vouch for their content;
+//! the `krom_video` ROMs have none, so for them the picture is the only evidence, and no ares
 //! capture recipe exists yet in `scripts/reference_capture/` to compare them with (nr-qwhh.16). The
 //! FrameBuffer ROMs' 32 bpp picture is four copies of one image because the ROM's own `Image.bin`
 //! is tiled so. Set
@@ -13,6 +14,8 @@ use std::path::PathBuf;
 
 const INSTRUCTION_BUDGET: u64 = 100_000_000;
 const IDLE_STEPS: u32 = 1000;
+/// Vertical retraces run after the idle loop, so a DMA started just before it has landed.
+const SETTLE_FRAMES: u64 = 4;
 
 fn roms() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roms/n64/automated_tests")
@@ -32,6 +35,11 @@ fn capture(rom: &str) -> Frame {
         }
         prev2 = prev;
         prev = pc;
+    }
+    // A ROM can go idle with a PI DMA of its picture still in flight: run on a few retraces.
+    let target = n64.bus.vi.frames() + SETTLE_FRAMES;
+    while n64.bus.vi.frames() < target {
+        n64.step();
     }
     n64.frame().expect("the ROM turned the video interface on")
 }
@@ -141,5 +149,28 @@ fn frame_buffer_dma_32bpp_matches_its_golden_frame() {
     check(
         "krom_video/FrameBufferDMA32BPP640X480.N64",
         "FrameBufferDMA32BPP640X480.png",
+    );
+}
+
+/// The CPU- and DMA-drawn frame buffers hold the same picture, so the two must show the same frame.
+fn assert_same_picture(a: &str, b: &str) {
+    let (a, b) = (capture(a), capture(b));
+    assert_eq!((a.width, a.height), (b.width, b.height), "picture size");
+    assert!(a.rgba == b.rgba, "CPU and DMA pictures differ");
+}
+
+#[test]
+fn the_cpu_and_dma_16bpp_pictures_are_the_same() {
+    assert_same_picture(
+        "krom_video/FrameBufferCPU16BPP320X240.N64",
+        "krom_video/FrameBufferDMA16BPP320X240.N64",
+    );
+}
+
+#[test]
+fn the_cpu_and_dma_32bpp_pictures_are_the_same() {
+    assert_same_picture(
+        "krom_video/FrameBufferCPU32BPP640X480.N64",
+        "krom_video/FrameBufferDMA32BPP640X480.N64",
     );
 }
