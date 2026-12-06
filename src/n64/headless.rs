@@ -1,11 +1,12 @@
 //! Running a cartridge image with no window: load it, boot it, and run it for a while.
 //!
-//! Until the video interface (nr-qwhh.9) there is no picture to capture, so what a headless run
-//! reports is what the program did: where it stopped and what it printed through ISViewer.
+//! A headless run reports what the program did (where it stopped, what it printed through ISViewer)
+//! and the picture the video interface was showing when it stopped.
 
 use crate::n64::boot::simulate_boot;
 use crate::n64::cartridge::{Cartridge, CartridgeError};
 use crate::n64::system::N64;
+use crate::n64::vi::Frame;
 
 /// How long to run, and when to stop early.
 #[derive(Debug, Clone)]
@@ -37,6 +38,8 @@ pub struct RunReport {
     pub output: String,
     /// Whether `until` was printed (always false without one).
     pub stopped_on_text: bool,
+    /// The picture on screen when the run stopped; `None` while the video interface is off.
+    pub frame: Option<Frame>,
 }
 
 /// Loads `image` (any byte order), boots it and runs it.
@@ -66,6 +69,7 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
         final_pc: n64.cpu.pc(),
         output: n64.bus.isviewer_output().to_string(),
         stopped_on_text,
+        frame: n64.frame(),
     })
 }
 
