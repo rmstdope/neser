@@ -394,6 +394,13 @@ impl WasmGb {
         self.debugger.restore(breakpoints, watches);
     }
 
+    /// Replace the breakpoints and watches with those in `text` (a `.debug` file's lines); empty
+    /// text clears both.
+    #[wasm_bindgen]
+    pub fn debugger_restore_text(&mut self, text: &str) {
+        self.debugger.restore_text(text);
+    }
+
     /// Restore emulator state from previously serialized bytes, on the
     /// console it was saved on.
     #[wasm_bindgen]

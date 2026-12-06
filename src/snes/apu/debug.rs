@@ -100,12 +100,52 @@ impl SpcDebug {
             self.pending_write = Some(addr);
         }
     }
+
+    /// Judge the instruction boundary before `pc`, and say whether the SPC700
+    /// is held there. This is the one rule for every stop, whichever path
+    /// brought the SPC700 to the boundary.
+    ///
+    /// A write the finished instruction made is judged even when it halted the
+    /// SPC700; a halted SPC700 reaches no boundary, so nothing else is. The
+    /// release's skip is used up by the first boundary judged. A breakpoint is
+    /// named ahead of a step over or a step ending on the same boundary.
+    fn stop_here(&mut self, pc: u16, halted: bool, cycles: u64) -> bool {
+        if self.held.is_some() {
+            return true;
+        }
+        if let Some(addr) = self.pending_write.take() {
+            self.held = Some(SpcStop::Write(addr));
+            return true;
+        }
+        if halted {
+            return false;
+        }
+        let skip_pc = self.skip_pc_once.take() == Some(pc);
+        let last = std::mem::replace(&mut self.last_boundary_cycles, cycles);
+        let hooks = &self.hooks;
+        let crossed = hooks
+            .cycle_breakpoints
+            .iter()
+            .find(|&&target| last < target && target <= cycles);
+        self.held = if !skip_pc && hooks.pc_breakpoints.contains(&pc) {
+            Some(SpcStop::Pc(pc))
+        } else if let Some(&target) = crossed {
+            Some(SpcStop::Cycle(target))
+        } else if hooks.step_over_target == Some(pc) && self.started {
+            Some(SpcStop::StepOver)
+        } else if hooks.step && self.started {
+            Some(SpcStop::Step)
+        } else {
+            None
+        };
+        self.held.is_some()
+    }
 }
 
 impl SnesApu {
     /// Whether the armed hooks hold the SPC700 before its next cycle. At an
-    /// instruction boundary this judges every hook and, when none applies,
-    /// counts and traces the instruction about to start.
+    /// instruction boundary this judges it and, when no stop applies, counts
+    /// and traces the instruction about to start.
     pub(super) fn debug_holds_here(&mut self) -> bool {
         let in_flight = self.spc700.has_in_progress_op();
         let halted = self.spc700.is_halted();
@@ -126,34 +166,11 @@ impl SnesApu {
         if in_flight {
             return false;
         }
-        // A write is judged once its instruction has finished, even one that halted.
-        if let Some(addr) = debug.pending_write.take() {
-            debug.held = Some(SpcStop::Write(addr));
+        if debug.stop_here(pc, halted, cycles) {
             return true;
         }
         if halted {
             return false;
-        }
-        let skip_pc = debug.skip_pc_once.take() == Some(pc);
-        let hooks = &debug.hooks;
-        let last = debug.last_boundary_cycles;
-        let stop = if !skip_pc && hooks.pc_breakpoints.contains(&pc) {
-            Some(SpcStop::Pc(pc))
-        } else if hooks.step_over_target == Some(pc) && debug.started {
-            Some(SpcStop::StepOver)
-        } else if hooks.step && debug.started {
-            Some(SpcStop::Step)
-        } else {
-            hooks
-                .cycle_breakpoints
-                .iter()
-                .find(|&&target| last < target && target <= cycles)
-                .map(|&target| SpcStop::Cycle(target))
-        };
-        debug.last_boundary_cycles = cycles;
-        if stop.is_some() {
-            debug.held = stop;
-            return true;
         }
         debug.started = true;
         if debug.hooks.trace {
@@ -214,44 +231,23 @@ impl SnesApu {
     /// SPC700 then waits for the clock to catch up. A pause for the 65816's
     /// reasons does this, so the SPC700 is always shown at a boundary.
     ///
-    /// The boundary it reaches is judged for the stops that belong to it: a
-    /// write the finished instruction made to a Write breakpoint, a PC
-    /// breakpoint at the next instruction, or a Cycle breakpoint the settle
-    /// ran past holds the SPC700 there, so the pause reports it and a release
-    /// leaves it once.
+    /// The boundary it reaches is judged as the tick loop judges one, so the
+    /// pause reports a stop that applies there and a release leaves it once.
+    /// No instruction is started, so the boundary is judged again by the tick
+    /// loop: a release (which re-arms the skip) must come before the SPC700
+    /// runs on, as the controller always does.
     pub fn debug_settle(&mut self) {
         while !self.spc_frozen && self.spc700.has_in_progress_op() {
             self.run_spc_cycle();
         }
-        let pc = self.spc700.pc();
-        let halted = self.spc700.is_halted();
-        let in_flight = self.spc700.has_in_progress_op();
-        let cycles = self.spc_cycles_executed;
-        let Some(debug) = self.debug.as_deref_mut() else {
-            return;
-        };
-        if debug.held.is_some() || in_flight {
+        if self.spc700.has_in_progress_op() {
             return;
         }
-        let last = debug.last_boundary_cycles;
-        // A halted SPC700 reaches no boundary, so what it sleeps past is not
-        // judged here either, as in the tick loop.
-        let crossed = debug
-            .hooks
-            .cycle_breakpoints
-            .iter()
-            .find(|&&target| !halted && last < target && target <= cycles)
-            .copied();
-        debug.last_boundary_cycles = cycles;
-        if let Some(addr) = debug.pending_write.take() {
-            debug.held = Some(SpcStop::Write(addr));
-        } else if !halted
-            && debug.skip_pc_once != Some(pc)
-            && debug.hooks.pc_breakpoints.contains(&pc)
-        {
-            debug.held = Some(SpcStop::Pc(pc));
-        } else if let Some(target) = crossed {
-            debug.held = Some(SpcStop::Cycle(target));
+        let pc = self.spc700.pc();
+        let halted = self.spc700.is_halted();
+        let cycles = self.spc_cycles_executed;
+        if let Some(debug) = self.debug.as_deref_mut() {
+            debug.stop_here(pc, halted, cycles);
         }
     }
 
@@ -550,6 +546,62 @@ mod tests {
         assert_eq!(apu.debug_stop(), None, "asleep, it never stops");
         apu.debug_settle();
         assert_eq!(apu.debug_stop(), None, "nor at a later pause");
+    }
+
+    #[test]
+    fn a_settle_holds_a_step_after_its_one_instruction() {
+        let mut apu = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                step: true,
+                ..Default::default()
+            },
+        );
+        while !apu.spc700.has_in_progress_op() {
+            apu.tick();
+        }
+        apu.debug_settle();
+        assert_eq!(apu.debug_stop(), Some(SpcStop::Step));
+        assert_eq!(apu.debug_view().pc, 0x0202);
+    }
+
+    #[test]
+    fn a_settle_holds_on_the_step_over_target_it_reaches() {
+        let mut apu = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                step_over_target: Some(0x0202),
+                ..Default::default()
+            },
+        );
+        while !apu.spc700.has_in_progress_op() {
+            apu.tick();
+        }
+        apu.debug_settle();
+        assert_eq!(apu.debug_stop(), Some(SpcStop::StepOver));
+    }
+
+    #[test]
+    fn a_settle_uses_up_the_skip_so_a_run_on_needs_a_release_first() {
+        let mut apu = running(0x0200, &LOADS);
+        armed(
+            &mut apu,
+            SpcDebugHooks {
+                pc_breakpoints: vec![0x0200],
+                ..Default::default()
+            },
+        );
+        apu.debug_settle();
+        assert_eq!(apu.debug_stop(), None, "the release skips it");
+        tick_until(&mut apu, 2_000, held);
+        assert_eq!(
+            apu.debug_stop(),
+            Some(SpcStop::Pc(0x0200)),
+            "the settle used the skip up; a release must precede a run"
+        );
+        assert_eq!(apu.debug_view().cycles, 0);
     }
 
     #[test]
