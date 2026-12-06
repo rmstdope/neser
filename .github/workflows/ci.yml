@@ -508,8 +508,8 @@ jobs:
         # averaging each test's duration over both; it predicts 491-495 s of tests per shard (nr-mlko).
         # Weights from one run alone were not enough: play-together and top-bar-narrow, which sit in the
         # last shard, took 277 s on one run and 467 s on the other. Pool several runs when recomputing.
-        # Every new spec
-        # moves the cuts. To recompute, save the test step's log of every shard of a recent run
+        # Every new spec moves the cuts. To recompute, save the test step's log of every shard of
+        # one or more recent runs
         # (gh run view --job <id> --log > shardN.log; the list reporter prints each test's duration)
         # and run: python scripts/web_shard_weights.py shard*.log (--shards N changes the count; then
         # change the matrix, the --shard=n/N below and the job name to match). PWTEST_SHARD_WEIGHTS
