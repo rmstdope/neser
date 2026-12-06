@@ -30,6 +30,7 @@ fn play(name: &str, frames_wanted: usize) -> Played {
     let mut n64 = crate::n64::test_system::boot_rom(&rom);
     let mut frames = Vec::new();
     let mut buffer = Vec::new();
+    let mut sample_at = 0;
     // Runs until the frames expected are in, or the DAC has been silent for a while (a ROM that
     // plays less than expected must fail the count, not hang).
     let mut last_frame_at = 0;
@@ -40,6 +41,7 @@ fn play(name: &str, frames_wanted: usize) -> Played {
         n64.step();
         if buffer.is_empty() && n64.bus.ai.read(0x0C) >> 30 & 1 == 1 {
             let at = n64.bus.ai.current_address() as usize;
+            sample_at = at;
             buffer = (0..FRAMES)
                 .map(|i| {
                     let b = &n64.bus.rdram[at + i * 4..at + i * 4 + 4];
@@ -57,6 +59,19 @@ fn play(name: &str, frames_wanted: usize) -> Played {
         }
         frames.extend(taken.into_iter().map(|f| (f, rate)));
     }
+    // The boot copies the ROM to RDRAM from 0x1000 on at the same offsets, so the buffer is the
+    // ROM's bytes at the address the ROM programmed, and is not all silence.
+    assert!(buffer.iter().any(|&f| f != (0, 0)), "the buffer is silent");
+    let rom_frames: Vec<_> = rom[sample_at..sample_at + FRAMES * 4]
+        .chunks(4)
+        .map(|b| {
+            (
+                i16::from_be_bytes([b[0], b[1]]),
+                i16::from_be_bytes([b[2], b[3]]),
+            )
+        })
+        .collect();
+    assert_eq!(buffer, rom_frames, "RDRAM holds the ROM's sample");
     Played {
         frames,
         buffer,

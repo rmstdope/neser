@@ -50,6 +50,7 @@ impl Ai {
     /// Reads the register at `addr` (mirrored every 0x20). The write-only ones read as AI_LENGTH.
     pub fn read(&self, addr: u32) -> u32 {
         match (addr >> 2) & 7 {
+            // Bits 24 and 20 read as 1 in n64brew's register table (bit 25 mirrors AI_CONTROL).
             STATUS => {
                 let full = self.next.is_some() as u32;
                 let busy = self.current.is_some() as u32;
