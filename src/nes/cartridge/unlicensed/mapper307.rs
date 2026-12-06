@@ -1,7 +1,7 @@
 //! Mapper 307 – Kaiser KS7037
 //!
 //! Specifications:
-//! - Primary: NesDev wiki (no dedicated page found; behavior from board name)
+//! - Primary: NESdev wiki "NES 2.0 Mapper 307" (banks and registers)
 //! - Fallback: Mesen2 `Kaiser7037.h`
 //!
 //! Known Limitations:
