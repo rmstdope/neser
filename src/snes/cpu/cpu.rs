@@ -10315,6 +10315,11 @@ impl Cpu<SnesSystemBus> {
         self.bus.ppu_screen_snapshot()
     }
 
+    /// Snapshot the PPU's visible framebuffer as opaque RGBA8888.
+    pub fn screen_snapshot_rgba(&self) -> Vec<u8> {
+        self.bus.ppu_screen_snapshot_rgba()
+    }
+
     /// Active screen dimensions for the current frame.
     pub fn screen_dimensions(&self) -> (u32, u32) {
         self.bus.screen_dimensions()

@@ -78,9 +78,10 @@ impl Snes {
 
     /// Snapshot the visible frame as opaque RGBA8888 in the current screen dimensions.
     /// With no cartridge loaded, returns an opaque black frame.
-    pub fn screen_snapshot_rgba(&self) -> Vec<u8> {
+    #[cfg(any(feature = "wasm", test))]
+    pub(crate) fn screen_snapshot_rgba(&self) -> Vec<u8> {
         match &self.cpu {
-            Some(cpu) => cpu.bus().ppu_screen_snapshot_rgba(),
+            Some(cpu) => cpu.screen_snapshot_rgba(),
             None => [0, 0, 0, 255].repeat((SCREEN_WIDTH * SCREEN_HEIGHT) as usize),
         }
     }
@@ -743,6 +744,14 @@ mod tests {
     #[test]
     fn new_snes_constructs_successfully() {
         let _snes = make_snes();
+    }
+
+    #[test]
+    fn no_cartridge_rgba_snapshot_is_opaque_black_256x224() {
+        let snes = make_snes();
+        let rgba = snes.screen_snapshot_rgba();
+        assert_eq!(rgba.len(), 256 * 224 * 4);
+        assert!(rgba.as_chunks::<4>().0.iter().all(|p| *p == [0, 0, 0, 255]));
     }
 
     #[test]
