@@ -177,13 +177,31 @@ async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joine
     await prepareJoiner?.(joiner);
     await openApp(joiner); lap("openApp joiner");
     await connect(host, joiner); lap("connect");
+    const probe = () => {
+        const w = window as unknown as { __log: string[] };
+        w.__log = [];
+        const t0 = Date.now();
+        new MutationObserver(() => {
+            const up = !!document.querySelector(".netplay-countdown");
+            const state = document.querySelector("#netplay-open")?.textContent;
+            const last = w.__log[w.__log.length - 1] ?? "";
+            const line = `countdown=${up} chip=${state}`;
+            if (!last.endsWith(line)) w.__log.push(`${Date.now() - t0}ms ${line}`);
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    };
+    await host.evaluate(probe);
+    await joiner.evaluate(probe);
     await panel(host).getByRole("button", { name: "Start game" }).click();
+    lap("start clicked");
+    const dump = async (name: string, page: Page) => console.log(`TIMING ${name}: ${JSON.stringify(await page.evaluate(() => (window as unknown as { __log: string[] }).__log))}`);
+    void dump;
     for (const page of [host, joiner]) {
         await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS }); lap("countdown visible");
         await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 }); lap("countdown hidden");
         await waitForPlaying(page); lap("playing");
     }
-    lap("count and play");
+    await dump("host", host);
+    await dump("joiner", joiner);
     return joiner;
 }
 
