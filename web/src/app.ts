@@ -3374,10 +3374,12 @@ function step(timestamp: number) {
         const wasmElapsedMs = performance.now() - wasmT0;
 
         // Stop when a pure replay has played every recorded frame
-        if (recorder()?.autorun_playback_finished()) {
+        const finished = recorder();
+        if (finished?.autorun_playback_finished()) {
+            // Read before stop(): stopping ends the run, and its counts with it.
+            const note = replayFinishedNote(finished.autorun_crc_mismatches(), finished.autorun_checkpoints_verified());
             stop();
-            const core = recorder()!;
-            toastOverlay.show(replayFinishedNote(core.autorun_crc_mismatches(), core.autorun_checkpoints_verified()));
+            toastOverlay.show(note);
             return;
         }
 
