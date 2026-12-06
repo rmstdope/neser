@@ -80,6 +80,24 @@ NESER:  Hardware: NES (NTSC) | Port 1: Joypad | Port 2: Joypad
 frame 120: 0 differing pixels
 ```
 
+### Validating a timing change against the whole library: `sweep_old_new`
+
+A CPU/APU/PPU timing change is checked against every ROM with one command, not a scratch loop
+(nr-6gs, nr-9pn, nr-kyu, nr-h7w3). Build the binary before the change and the one after, then:
+
+```bash
+python -m scripts.reference_capture.sweep_old_new --old /path/to/neser-old --new target/release/neser \
+    --roms roms/ --frames 300 600 1200 3600 --out-dir out/
+```
+
+It captures every `.nes`, `.sfc` and `.smc` under `--roms` at each frame with both binaries, prints
+`changed: <rom> frames <N>...` for the ROMs whose frames differ, then runs `compare_mesen2` with
+the new binary on only those: a NES ROM under both NMI rules (the default, and
+`--nes-debug-nmi-rule=mesen2`), a SNES ROM once. Its NESER flags are `compare_mesen2`'s own
+(`NESER_FLAGS`, the empty config, a fresh ROM copy per run), so none is copied. `--no-mesen2`
+stops after the list; `--jobs` sets how many ROMs are captured at once. Exit status: 0 nothing
+changed, 1 something changed, 2 a capture failed.
+
 The command owns the flags and removes the confounds earlier comparisons paid for:
 
 - **Battery saves** (nr-kds, nr-nuf, nr-7v3). Both emulators load a save by ROM file name, and
