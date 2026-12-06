@@ -395,12 +395,54 @@ impl Ppu {
         self.sprites.reset(soft_reset, ram_init_mode);
         self.prev_a12 = false;
         self.recent_pixels = [None, None];
-        self.vram_increment_pending = false;
-        self.update_vram_addr_delay = 0;
-        self.bus_address = 0;
-        self.skipped_last_prerender_dot = false;
-        self.ignore_vram_read = 0;
-        self.ppudata_write_delay = 0;
+        self.drop_transient_state(0);
+    }
+
+    /// Drop every field the save state does not carry: the latches and countdowns of a session
+    /// that `reset`, `restore_state_inner` and `set_debug_state` replace (nr-dili). `bus_address`
+    /// is the one parameter: what the address bus carries afterwards (a reset clears it; a
+    /// replaced v is what the bus carries outside rendering, and the next fetch sets it again).
+    ///
+    /// Every field is named, so a new one fails to build until it is dropped here or marked as
+    /// saved or configuration.
+    fn drop_transient_state(&mut self, bus_address: u16) {
+        let Self {
+            // Transient: dropped below.
+            update_vram_addr_delay,
+            pending_vram_addr,
+            bus_address: bus,
+            skipped_last_prerender_dot,
+            ignore_vram_read,
+            ppudata_write_delay,
+            ppudata_write_latch,
+            vram_increment_pending,
+            // Saved in PpuState (or the debug state).
+            timing: _,
+            status: _,
+            vblank_suppressed_for_frame: _,
+            vblank_for_nmi: _,
+            registers: _,
+            memory: _,
+            background: _,
+            sprites: _,
+            rendering: _,
+            prev_a12: _,
+            // Not machine state: the cartridge link and the configured palettes.
+            cartridge: _,
+            vs_ppu_type: _,
+            vs_palette: _,
+            system_palette: _,
+            // Not saved, and only `reset` clears it.
+            recent_pixels: _,
+        } = self;
+        *update_vram_addr_delay = 0;
+        *pending_vram_addr = 0;
+        *bus = bus_address & 0x3FFF;
+        *skipped_last_prerender_dot = false;
+        *ignore_vram_read = 0;
+        *ppudata_write_delay = 0;
+        *ppudata_write_latch = 0;
+        *vram_increment_pending = false;
     }
 
     pub fn io_bus(&self) -> u8 {
@@ -1213,16 +1255,9 @@ impl Ppu {
 
     /// Restore PPU state from a save-state.
     fn restore_state_inner(&mut self, state: &PpuState) {
-        // A restored v replaces whatever a pending $2007 increment or $2006 copy was meant for.
-        self.vram_increment_pending = false;
-        self.update_vram_addr_delay = 0;
-        // Neither is in the save state: the bus carries v until the next rendering fetch, and
-        // no $2007 read of the replaced session can make the next one ignored (nr-6wgi).
-        self.bus_address = state.registers.v & 0x3FFF;
-        self.skipped_last_prerender_dot = false;
-        self.ignore_vram_read = 0;
-        // A $2007 write still pending belongs to the replaced session.
-        self.ppudata_write_delay = 0;
+        // A restored v replaces whatever a pending $2007 increment, $2006 copy or $2007 write
+        // was meant for; the bus carries v until the next rendering fetch (nr-6wgi).
+        self.drop_transient_state(state.registers.v);
         // Restore timing
         self.timing.restore_state(
             state.timing.scanline,
@@ -1397,9 +1432,9 @@ impl Ppu {
         self.vblank_suppressed_for_frame = state.vblank_suppressed_for_frame;
         self.vblank_for_nmi = state.vblank_for_nmi;
         self.prev_a12 = state.prev_a12;
-        // A replaced v replaces whatever a pending $2007 increment or $2006 copy was meant for.
-        self.vram_increment_pending = false;
-        self.update_vram_addr_delay = 0;
+        // A replaced v replaces whatever a pending $2007 increment, $2006 copy or $2007 write
+        // was meant for.
+        self.drop_transient_state(self.registers.v());
     }
 }
 
@@ -1825,6 +1860,46 @@ mod tests {
         ppu.run_ppu_cycles(3);
 
         assert_eq!(ppu.registers.v(), 0x2100);
+    }
+
+    /// Every field a save state or a debug-state replace does not carry is dropped by reset,
+    /// restore and set_debug_state alike (nr-dili): a latch of the replaced session cannot
+    /// act on the new one. The bus carries v again, except after a reset, which clears it.
+    #[test]
+    fn test_every_path_that_replaces_the_ppu_drops_the_unsaved_state() {
+        fn dirty() -> Ppu {
+            let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
+            ppu.update_vram_addr_delay = 2;
+            ppu.pending_vram_addr = 0x2345;
+            ppu.bus_address = 0x1234;
+            ppu.skipped_last_prerender_dot = true;
+            ppu.ignore_vram_read = 4;
+            ppu.ppudata_write_delay = 3;
+            ppu.ppudata_write_latch = 0x55;
+            ppu.vram_increment_pending = true;
+            ppu
+        }
+        fn assert_dropped(ppu: &Ppu, bus: u16, path: &str) {
+            assert_eq!(ppu.update_vram_addr_delay, 0, "{path}: $2006 copy");
+            assert_eq!(ppu.bus_address, bus, "{path}: bus address");
+            assert!(!ppu.skipped_last_prerender_dot, "{path}: skipped dot");
+            assert_eq!(ppu.ignore_vram_read, 0, "{path}: ignored $2007 read");
+            assert_eq!(ppu.ppudata_write_delay, 0, "{path}: $2007 write");
+            assert!(!ppu.vram_increment_pending, "{path}: $2007 increment");
+        }
+        let mut ppu = dirty();
+        ppu.reset(true, crate::nes::console::RamInitMode::Zero);
+        assert_dropped(&ppu, 0, "reset");
+
+        let state = Ppu::new_for_testing(TimingMode::Ntsc).capture_state();
+        let mut ppu = dirty();
+        ppu.restore_state(&state);
+        assert_dropped(&ppu, 0, "restore");
+
+        let debug = Ppu::new_for_testing(TimingMode::Ntsc).debug_state();
+        let mut ppu = dirty();
+        ppu.set_debug_state(debug);
+        assert_dropped(&ppu, 0, "set_debug_state");
     }
 
     /// OAM decay is the `nes_oam_dram_decay` setting (off by default), not machine state: a
@@ -2888,17 +2963,13 @@ mod tests {
         assert_eq!(*calls.borrow(), vec![0x3F20]);
 
         calls.borrow_mut().clear();
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x2000;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x2000);
         ppu.read_data(); // a nametable read, which this spy's hook does not hear
         ppu.flush_pending_vram_addr(); // the increment lands one PPU cycle later
         assert_eq!(*calls.borrow(), vec![0x2001]);
 
         calls.borrow_mut().clear();
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x2000;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x2000);
         ppu.write_data(0x12);
         ppu.flush_pending_vram_addr(); // the increment lands one PPU cycle later
         assert_eq!(*calls.borrow(), vec![0x2001]);
@@ -2950,9 +3021,7 @@ mod tests {
     fn test_ppudata_access_during_rendering_does_not_drive_v_onto_the_bus() {
         for write in [false, true] {
             let (mut ppu, calls) = rendering_ppu_with_bus_spy();
-            let mut state = ppu.debug_state();
-            state.registers.v = 0x1330;
-            ppu.set_debug_state(state);
+            ppu.registers.set_v(0x1330);
 
             if write {
                 ppu.write_data(0x55);
@@ -3128,9 +3197,7 @@ mod tests {
         ppu.run_ppu_cycles(10 * 341 + 40);
         assert!(ppu.is_actively_rendering());
 
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x1330;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x1330);
         ppu.read_data();
 
         assert_eq!(
@@ -3157,9 +3224,7 @@ mod tests {
         ppu.write_mask(0x18);
         ppu.run_ppu_cycles(dots);
         assert!(ppu.is_actively_rendering());
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x1330;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x1330);
         ppu
     }
 
@@ -3282,9 +3347,7 @@ mod tests {
         ppu.write_mask(0x18);
         ppu.run_ppu_cycles(261 * 341 + 88); // pre-render line, dot 88
         assert!(ppu.is_actively_rendering());
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x3B0A;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x3B0A);
 
         ppu.write_data(0x04);
         ppu.run_ppu_cycles(4);
@@ -3322,9 +3385,7 @@ mod tests {
         ppu.run_ppu_cycles(10 * 341 + 41);
         assert!(ppu.is_actively_rendering());
 
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x1330;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x1330);
         ppu.write_data(0x55);
         ppu.run_ppu_cycles(5);
         let bus = ppu.bus_address();
@@ -3346,9 +3407,7 @@ mod tests {
         assert!(ppu.is_actively_rendering());
         let before = ppu.memory.read_palette(0x3F01);
 
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x3F01;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x3F01);
         ppu.write_data(0x21);
         ppu.run_ppu_cycles(5); // the write lands at the fetch address on the bus (nr-p4zo)
 
@@ -3365,9 +3424,7 @@ mod tests {
         assert!(ppu.is_actively_rendering());
         ppu.write_data(value);
         ppu.run_ppu_cycles(1); // the v increment lands
-        let mut state = ppu.debug_state();
-        state.registers.v = v;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(v);
         ppu.write_mask(0x00);
         assert_eq!(ppu.bus_address(), v);
         ppu
@@ -3406,9 +3463,7 @@ mod tests {
         let mut ppu = Ppu::new_for_testing(TimingMode::Ntsc);
         ppu.memory.write_nametable(0x2000, 0x11);
         ppu.memory.write_nametable(0x2001, 0x22);
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x2000;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x2000);
 
         let first = ppu.read_data(); // stale buffer out, $11 in
         ppu.run_ppu_cycles(3); // one CPU cycle later
@@ -3434,9 +3489,7 @@ mod tests {
         ppu.run_ppu_cycles(245 * 341 + 117);
         assert!(!ppu.is_actively_rendering());
 
-        let mut state = ppu.debug_state();
-        state.registers.v = 0x3F01;
-        ppu.set_debug_state(state);
+        ppu.registers.set_v(0x3F01);
         ppu.write_data(0x21);
 
         assert_eq!(ppu.memory.read_palette(0x3F01), 0x21);
