@@ -23,7 +23,6 @@ const CHR_BANK_SIZE_8K: usize = 0x2000;
 const CHR_BANK_SIZE_4K: usize = 0x1000;
 const CHR_BANK_SIZE_1K: usize = 0x0400;
 const WRAM_BANK_SIZE_8K: usize = 0x2000;
-const WRAM_SIZE_32K: usize = 0x8000;
 const CHR_RAM_SIZE_256K: usize = 0x40000;
 
 /// 16 KiB bank index for the lower half of 32 KiB PRG bank #3 (= 8 KiB banks 12–15).
@@ -2099,7 +2098,7 @@ mod tests {
     #[test]
     fn battery_save_holds_only_the_32k_wram() {
         let mapper = create_m17(vec![0u8; 256 * 1024], 0, NametableLayout::Vertical);
-        assert_eq!(mapper.wram_snapshot().len(), WRAM_SIZE_32K);
+        assert_eq!(mapper.wram_snapshot().len(), 32 * 1024);
     }
 
     #[test]
