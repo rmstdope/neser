@@ -2469,8 +2469,26 @@ fn wasm_snes_render_frame_rgba_returns_expected_size_with_rom() {
     snes.load_rom(&rom, "test.sfc")
         .expect("valid rom should load");
     let frame = snes.render_frame_rgba().to_vec();
-    // SNES native: 256 × 224 pixels in RGBA (4 bytes per pixel)
+    // SNES native: 256 × 224 pixels in RGBA (4 bytes per pixel), and the frame says its own size
     assert_eq!(frame.len(), 256 * 224 * 4);
+    assert_eq!((snes.frame_width(), snes.frame_height()), (256, 224));
+    assert_eq!(
+        frame.len() as u32,
+        snes.frame_width() * snes.frame_height() * 4
+    );
+}
+
+#[wasm_bindgen_test]
+fn wasm_snes_interlaced_frame_reaches_the_browser_whole_and_unaveraged() {
+    let mut snes = WasmSnes::new();
+    let mut rom = minimal_snes_rom();
+    // LDA #$01; STA $2133 (SETINI: interlace); BRA *
+    rom[..7].copy_from_slice(&[0xA9, 0x01, 0x8D, 0x33, 0x21, 0x80, 0xFE]);
+    snes.load_rom(&rom, "interlace.sfc").expect("valid rom");
+    let _ = snes.render_frame_rgba();
+    let frame = snes.render_frame_rgba().to_vec();
+    assert_eq!((snes.frame_width(), snes.frame_height()), (512, 448));
+    assert_eq!(frame.len(), 512 * 448 * 4);
 }
 
 #[wasm_bindgen_test]

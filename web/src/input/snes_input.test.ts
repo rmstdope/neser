@@ -244,3 +244,12 @@ it("shouldSuppressSnesJoypadInput does not suppress multitap ports (joypad use t
     expect(shouldSuppressSnesJoypadInput(snes, 3)).toBe(false);
     expect(shouldSuppressSnesJoypadInput(snes, 4)).toBe(false);
 });
+
+describe("Super Scope aim on a hi-res canvas", () => {
+    it("lands on the same SNES pixel whatever the frame resolution, since it follows the canvas", () => {
+        // The canvas is the same picture whether the core drew 256x224 or 512x448.
+        expect(mapSnesScreenX(639, 640)).toBe(255);
+        expect(mapSnesScreenY(447, 448)).toBe(223);
+        expect(mapSnesScreenX(0, 640)).toBe(0);
+    });
+});

@@ -94,54 +94,6 @@ impl WasmSnes {
         }
     }
 
-    /// Convert an RGB888 snapshot into a fixed-size RGBA8888 frame for the WASM API.
-    ///
-    /// A source that is a whole multiple of the destination along an axis (the PPU's
-    /// 512-wide high-resolution and 448-high interlaced frames against 256x224) is shown
-    /// whole: each destination pixel is the average of its block of source pixels. Any
-    /// other excess is cropped, and destination area beyond the source is opaque black.
-    fn rgba_frame_from_snapshot(
-        rgb: &[u8],
-        src_width: u32,
-        src_height: u32,
-        dst_width: u32,
-        dst_height: u32,
-    ) -> Vec<u8> {
-        let mut rgba = vec![0u8; (dst_width * dst_height * 4) as usize];
-        for alpha in rgba.iter_mut().skip(3).step_by(4) {
-            *alpha = 0xFF;
-        }
-
-        let block_width = (src_width / dst_width).max(1) as usize;
-        let block_height = (src_height / dst_height).max(1) as usize;
-        let copy_width = (src_width as usize / block_width).min(dst_width as usize);
-        let copy_height = (src_height as usize / block_height).min(dst_height as usize);
-        let src_width = src_width as usize;
-        let dst_width = dst_width as usize;
-        let samples = (block_width * block_height) as u32;
-
-        for y in 0..copy_height {
-            for x in 0..copy_width {
-                let mut sum = [0u32; 3];
-                for by in 0..block_height {
-                    for bx in 0..block_width {
-                        let src_index =
-                            ((y * block_height + by) * src_width + x * block_width + bx) * 3;
-                        for (total, value) in sum.iter_mut().zip(&rgb[src_index..src_index + 3]) {
-                            *total += u32::from(*value);
-                        }
-                    }
-                }
-                let dst_index = (y * dst_width + x) * 4;
-                for (out, total) in rgba[dst_index..dst_index + 3].iter_mut().zip(sum) {
-                    *out = (total / samples) as u8;
-                }
-            }
-        }
-
-        rgba
-    }
-
     #[cfg(all(test, target_arch = "wasm32"))]
     pub(crate) fn joypad_button_states_for_test(&self) -> u8 {
         self.web.core().get_joypad_button_states(0)
@@ -223,7 +175,8 @@ impl WasmSnes {
 
     /// Step the emulator until a full frame is ready and return the pixel buffer (RGBA8888).
     ///
-    /// Returns a `Uint8Array` of `256 × 224 × 4` bytes.
+    /// Returns a `Uint8Array` of `frame_width() × frame_height() × 4` bytes: 256 × 224 normally,
+    /// 512 × 448 when the picture is high-resolution or interlaced.
     /// When no ROM is loaded, returns an opaque black frame.
     ///
     /// # Safety
@@ -244,21 +197,29 @@ impl WasmSnes {
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
         self.run_until_frame_ready();
-        let screen_width = self.web.core().screen_width();
-        let screen_height = self.web.core().screen_height();
-        if (screen_width, screen_height) == (Snes::SCREEN_WIDTH, Snes::SCREEN_HEIGHT) {
-            self.web.core().write_rgba_into(&mut self.frame_rgba_buffer);
-        } else {
-            let rgb = self.web.core().screen_snapshot();
-            self.frame_rgba_buffer = Self::rgba_frame_from_snapshot(
-                &rgb,
-                screen_width,
-                screen_height,
-                Snes::SCREEN_WIDTH,
-                Snes::SCREEN_HEIGHT,
-            );
-        }
+        // The core's own frame, whatever its size: 512 × 448 when high-resolution or interlaced. Nothing is averaged; `frame_width`/`frame_height` say how to read it.
+        self.web.core().write_rgba_into(&mut self.frame_rgba_buffer);
         unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) }
+    }
+
+    /// Width in pixels of the frame `render_frame_rgba` last returned (256, or 512 in hi-res or interlace).
+    #[wasm_bindgen]
+    pub fn frame_width(&self) -> u32 {
+        if self.web.rom_loaded() {
+            self.web.core().screen_width()
+        } else {
+            Snes::SCREEN_WIDTH
+        }
+    }
+
+    /// Height in pixels of the frame `render_frame_rgba` last returned (224, or 448 in hi-res or interlace).
+    #[wasm_bindgen]
+    pub fn frame_height(&self) -> u32 {
+        if self.web.rom_loaded() {
+            self.web.core().screen_height()
+        } else {
+            Snes::SCREEN_HEIGHT
+        }
     }
 
     /// Returns the display width in pixels (always 256 for SNES).
@@ -661,56 +622,9 @@ mod tests {
     }
 
     #[test]
-    fn rgba_frame_from_snapshot_crops_and_pads_to_target_size() {
-        let rgb = vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, //
-            10, 11, 12, 13, 14, 15, 16, 17, 18,
-        ];
-
-        let rgba = WasmSnes::rgba_frame_from_snapshot(&rgb, 3, 2, 2, 3);
-
-        assert_eq!(
-            rgba,
-            vec![
-                1, 2, 3, 0xFF, 4, 5, 6, 0xFF, //
-                10, 11, 12, 0xFF, 13, 14, 15, 0xFF, //
-                0, 0, 0, 0xFF, 0, 0, 0, 0xFF,
-            ]
-        );
-    }
-
-    #[test]
-    fn rgba_frame_from_snapshot_shows_whole_high_res_frame_downscaled() {
-        // A 4x4 frame (twice the 2x2 target in both directions, like 512x448 -> 256x224):
-        // each target pixel is the average of its 2x2 block, not the top-left source pixel.
-        let mut rgb = Vec::new();
-        for y in 0..4u8 {
-            for x in 0..4u8 {
-                let v = if (x / 2 + y / 2) % 2 == 0 { 100 } else { 200 };
-                let v = v + (x % 2) * 2 + (y % 2) * 4; // 0, 2, 4, 6 within a block: mean 3
-                rgb.extend_from_slice(&[v, v, v]);
-            }
-        }
-
-        let rgba = WasmSnes::rgba_frame_from_snapshot(&rgb, 4, 4, 2, 2);
-
-        assert_eq!(
-            rgba,
-            vec![
-                103, 103, 103, 0xFF, 203, 203, 203, 0xFF, //
-                203, 203, 203, 0xFF, 103, 103, 103, 0xFF,
-            ]
-        );
-    }
-
-    #[test]
-    fn rgba_frame_from_snapshot_downscales_only_the_doubled_axis() {
-        // Hi-res without interlace is 512x224: twice as wide, as tall as the target.
-        let rgb = vec![10, 20, 30, 30, 40, 50, 1, 1, 1, 3, 3, 3];
-
-        let rgba = WasmSnes::rgba_frame_from_snapshot(&rgb, 2, 2, 1, 2);
-
-        assert_eq!(rgba, vec![20, 30, 40, 0xFF, 2, 2, 2, 0xFF]);
+    fn frame_size_is_the_nominal_256x224_without_a_rom() {
+        let snes = WasmSnes::new();
+        assert_eq!((snes.frame_width(), snes.frame_height()), (256, 224));
     }
 
     #[test]
