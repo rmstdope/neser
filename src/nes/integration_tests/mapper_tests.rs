@@ -2170,6 +2170,15 @@ mod tests {
         test_mv_m045_0_combined,
         "roms/nes/automated_tests/mapper_verification/bin/m045.0.nes"
     );
+    // The console tests above read tile indices, so they cannot see a font
+    // that is mapped wrongly. This pins the rendered frame (readable results
+    // and PASSED) so the CHR outer registers the ROM programs keep the whole
+    // 2 KB font window intact (nr-7vag).
+    setup_rom_crc_test!(
+        test_mv_m045_0_combined_renders_readable_text,
+        "roms/nes/automated_tests/mapper_verification/bin/m045.0.nes",
+        [(900, 3864031118)]
+    );
 
     // ================================================================
     // Mapper 46 (Rumble Station), Submapper 0
