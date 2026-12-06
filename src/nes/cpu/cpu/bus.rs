@@ -38,10 +38,23 @@ impl Cpu {
                 }
             }
 
+            let clk = self.total_cycles;
             let value = self.bus.borrow_mut().read(addr, is_dummy_read);
+            self.log_access(false, addr, value, clk);
 
             self.after_cpu_cycle(false);
             return value;
+        }
+    }
+
+    pub(super) fn log_access(&mut self, write: bool, addr: u16, value: u8, clk: u64) {
+        if let Some(log) = self.access_trace.as_mut() {
+            log.push(crate::platform::timing_trace::BusAccess {
+                write,
+                addr,
+                value,
+                clk,
+            });
         }
     }
 
@@ -74,7 +87,9 @@ impl Cpu {
             );
         }
         self.before_cpu_cycle(true);
+        let clk = self.total_cycles;
         self.bus.borrow_mut().write(addr, value, dummy);
+        self.log_access(true, addr, value, clk);
         if !dummy {
             self.last_cpu_write_addr = Some(addr);
         }

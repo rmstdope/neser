@@ -229,8 +229,18 @@ same format and compared by `scripts/diff_timing_traces.py` (nr-ggx):
   seconds. The same answer took over an hour with a per-instruction trace (nr-4lq).
 - **Exec trace**: one line per instruction, `pc=<address> clk=<clock>`, between two NMI
   entries: the frame the NMI log pointed at.
+- **RAM dump** (NES): `nmi=<n> clk=<clock> ram=<2 KiB as hex>` at each NMI entry. Run it
+  when the NMI clocks all agree but the game state differs: the diff names the first RAM
+  address that differs, which is often frames before a picture shows it (nr-046).
+- **I/O log** (NES): `R|W <addr> <value> clk=<clock>` for every register and mapper access
+  between two NMI entries: reads of $2000-$401F, writes to $2000-$5FFF and $8000-$FFFF
+  (PRG RAM at $6000-$7FFF is left out), OAM DMA's $2004 writes included. It is the step after
+  the exec trace: once the exec trace has named the instruction where the two part, this
+  names the register write, or the value a read returned, that differed. Its clock is the
+  CPU cycle count *at* the access, which is what Mesen2's memory callback reports, so the two
+  agree at offset 0 (checked on `nmi_sync/demo_ntsc.nes`, 263 accesses in one frame).
 
-The clock on each line is the clock *before the instruction's opcode fetch*: CPU cycles
+The clock on each exec or NMI line is the clock *before the instruction's opcode fetch*: CPU cycles
 on the NES, master clocks on the SNES, Mesen2's `masterClock` on both. NESER needs no
 patching. `timing_trace` reads the PC, the clock and two trace counters the cores keep
 (NMIs taken, instructions executed).
@@ -257,6 +267,22 @@ TRACE_FROM_NMI=<K-1> TRACE_TO_NMI=<K> TRACE_OUT="$T/mesen_exec.txt" \
   $MESEN --testRunner --enableStdout --timeout=300 $FLAGS "$ROM" \
   scripts/reference_capture/mesen2_exec_trace.lua
 python -m scripts.diff_timing_traces "$T/neser_exec.txt" "$T/mesen_exec.txt"
+
+# 3. NES only: the register accesses of that frame, and the RAM at each entry. The first
+#    line that differs names the access or the RAM address; no patched build is needed.
+target/release/timing_trace io "$ROM" --from-nmi <K-1> --to-nmi <K> --out "$T/neser_io.txt"
+TRACE_FROM_NMI=<K-1> TRACE_TO_NMI=<K> TRACE_OUT="$T/mesen_io.txt" \
+  $MESEN --testRunner --enableStdout --timeout=300 $FLAGS "$ROM" \
+  scripts/reference_capture/mesen2_io_trace.lua
+python -m scripts.diff_timing_traces "$T/neser_io.txt" "$T/mesen_io.txt"
+# -> first divergence at line N: W $2001 value 1E vs 0E
+
+target/release/timing_trace ram "$ROM" --nmis 3600 --out "$T/neser_ram.txt"
+TRACE_NMIS=3600 TRACE_OUT="$T/mesen_ram.txt" \
+  $MESEN --testRunner --enableStdout --timeout=300 $FLAGS "$ROM" \
+  scripts/reference_capture/mesen2_ram_dump.lua
+python -m scripts.diff_timing_traces "$T/neser_ram.txt" "$T/mesen_ram.txt"
+# -> first divergence at line K: ram $0314: 3F vs 40 (2 bytes differ)
 ```
 
 `--from-nmi 0` traces from power-on. `TRACE_OUT` must be absolute, and the scripts need

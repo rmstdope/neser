@@ -1242,6 +1242,18 @@ impl crate::platform::timing_trace::TimingProbe for Nes {
     fn instructions_executed(&self) -> u64 {
         self.cpu.instructions_executed()
     }
+
+    fn set_access_trace(&mut self, on: bool) {
+        self.cpu.set_access_trace(on);
+    }
+
+    fn take_accesses(&mut self) -> Vec<crate::platform::timing_trace::BusAccess> {
+        self.cpu.take_accesses()
+    }
+
+    fn trace_ram(&self) -> Option<Vec<u8>> {
+        Some(self.bus.borrow().ram_snapshot())
+    }
 }
 
 impl Emulator for Nes {

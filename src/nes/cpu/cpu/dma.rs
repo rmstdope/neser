@@ -312,6 +312,7 @@ impl Cpu {
 
                 if let Some(addr) = dma_addr {
                     let value = self.bus.borrow_mut().read(addr, false);
+                    self.log_access(false, addr, value, self.total_cycles + 1);
                     self.apu.borrow_mut().dmc_mut().complete_dma_read(value);
                 }
                 self.tick_single_dma_cycle();
@@ -323,6 +324,7 @@ impl Cpu {
                 }
                 let addr = source_base.wrapping_add(sprite_offset);
                 let value = self.bus.borrow_mut().read(addr, false);
+                self.log_access(false, addr, value, self.total_cycles + 1);
                 sprite_dma_value = Some(value);
                 self.tick_single_dma_cycle();
             } else if oam_ready_to_write {
@@ -330,9 +332,9 @@ impl Cpu {
                 if dmc_pending && dmc_progress == DMC_HALT_DONE {
                     dmc_progress = DMC_READY_TO_READ; // alignment done
                 }
-                self.ppu
-                    .borrow_mut()
-                    .write_oam_data_dma(sprite_dma_value.take().unwrap());
+                let value = sprite_dma_value.take().unwrap();
+                self.log_access(true, 0x2004, value, self.total_cycles + 1);
+                self.ppu.borrow_mut().write_oam_data_dma(value);
                 self.tick_single_dma_cycle();
                 sprite_offset += 1;
                 if sprite_offset >= OAM_SIZE {
