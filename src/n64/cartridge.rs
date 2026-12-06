@@ -89,10 +89,18 @@ impl Cartridge {
         }
         let first = u32::from_be_bytes(bytes[0..4].try_into().unwrap());
         let mut rom = bytes.to_vec();
-        match first & 0xFFFF_FFFF {
+        match first {
             0x8037_1240 => {}
-            0x3780_4012 => rom.chunks_exact_mut(2).for_each(|p| p.swap(0, 1)),
-            0x4012_3780 => rom.chunks_exact_mut(4).for_each(|w| w.reverse()),
+            0x3780_4012 => rom
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .for_each(|p| p.swap(0, 1)),
+            0x4012_3780 => rom
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .for_each(|w| w.reverse()),
             other => return Err(CartridgeError::UnknownByteOrder(other)),
         }
         // A dump whose length is not a multiple of the word size is padded, so word reads stay whole.

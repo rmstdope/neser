@@ -258,7 +258,7 @@ impl Bus for SystemBus {
             0x0460_0000..=0x046F_FFFF => self.pi.read(addr),
             // The RDRAM registers repeat every 64 bytes (nemu64-test, "rdram-regs").
             0x03F0_0000..=0x03F7_FFFF => self.rdram_regs[((addr >> 2) & 15) as usize],
-            0x0400_2000..=0x04FF_FFFF => self.stub_regs.get(&(addr & !3)).copied().unwrap_or(0),
+            0x0404_0000..=0x04FF_FFFF => self.stub_regs.get(&(addr & !3)).copied().unwrap_or(0),
             0x13FF_0020..=0x13FF_021F => {
                 let a = (addr - 0x13FF_0020) as usize & !3;
                 u32::from_be_bytes(self.isviewer.buffer[a..a + 4].try_into().unwrap())
@@ -294,7 +294,7 @@ impl Bus for SystemBus {
                 }
             }
             0x03F0_0000..=0x03F7_FFFF => self.rdram_regs[((addr >> 2) & 15) as usize] = value,
-            0x0400_2000..=0x04FF_FFFF => {
+            0x0404_0000..=0x04FF_FFFF => {
                 self.stub_regs.insert(addr & !3, value);
             }
             0x13FF_0014 => {
@@ -312,13 +312,11 @@ impl Bus for SystemBus {
             }
             // The PI latches a write to the cartridge bus and is busy with it a while; the ROM
             // itself ignores it. A write while busy is ignored.
-            0x0500_0000..=0x1FBF_FFFF | 0x1FD0_0000..=0x7FFF_FFFF => {
-                if self.cart_latch.is_none() {
-                    let d = self.pi.dom1;
-                    let rcp = 2 * (d.lat + 1 + d.pwd + 1 + d.rls + 1) as u64;
-                    self.cart_latch = Some((value, rcp * 3 / 2));
-                    self.pi.set_io_busy(true);
-                }
+            0x0500_0000..=0x1FBF_FFFF | 0x1FD0_0000..=0x7FFF_FFFF if self.cart_latch.is_none() => {
+                let d = self.pi.dom1;
+                let rcp = 2 * (d.lat + 1 + d.pwd + 1 + d.rls + 1) as u64;
+                self.cart_latch = Some((value, rcp * 3 / 2));
+                self.pi.set_io_busy(true);
             }
             _ => {}
         }
