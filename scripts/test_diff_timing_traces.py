@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from scripts.diff_timing_traces import Line, diff_traces, main, parse_lines
+from scripts.diff_timing_traces import Line, diff_traces, format_report, main, parse_lines
 
 
 def trace(*points: tuple[int, int]) -> list[Line]:
@@ -98,6 +98,57 @@ class DiffTracesTest(unittest.TestCase):
         )
         self.assertEqual(result.divergence, 1)
         self.assertEqual(result.reason, "nmi 2 vs 3")
+
+
+def io_line(kind: str, addr: int, value: int, clk: int) -> Line:
+    return Line(addr, clk, None, kind=kind, value=value)
+
+
+def ram_line(nmi: int, clk: int, ram: bytes) -> Line:
+    return Line(0, clk, nmi, kind="ram", ram=ram)
+
+
+class IoAndRamLinesTest(unittest.TestCase):
+    def test_io_and_ram_lines_parse(self):
+        self.assertEqual(
+            parse_lines(["W 2001 1E clk=123", "R 4016 41 clk=130\n", "nmi=3 clk=99 ram=00ff10"]),
+            [io_line("W", 0x2001, 0x1E, 123), io_line("R", 0x4016, 0x41, 130), ram_line(3, 99, bytes([0, 255, 16]))],
+        )
+
+    def test_a_different_written_value_is_named_with_its_address(self):
+        result = diff_traces(
+            [io_line("W", 0x2000, 0x80, 10), io_line("W", 0x2001, 0x1E, 20)],
+            [io_line("W", 0x2000, 0x80, 4), io_line("W", 0x2001, 0x0E, 14)],
+        )
+        self.assertEqual(result.divergence, 1)
+        self.assertEqual(result.reason, "W $2001 value 1E vs 0E")
+
+    def test_a_different_address_or_direction_is_a_divergence(self):
+        result = diff_traces([io_line("R", 0x2002, 0x80, 10)], [io_line("W", 0x2002, 0x80, 4)])
+        self.assertEqual(result.reason, "R $2002 vs W $2002")
+        result = diff_traces([io_line("W", 0x2005, 0, 10)], [io_line("W", 0x2006, 0, 4)])
+        self.assertEqual(result.reason, "W $2005 vs W $2006")
+
+    def test_equal_io_lines_at_a_constant_offset_match(self):
+        result = diff_traces(
+            [io_line("W", 0x2000, 1, 10), io_line("R", 0x2002, 2, 20)],
+            [io_line("W", 0x2000, 1, 4), io_line("R", 0x2002, 2, 14)],
+        )
+        self.assertIsNone(result.divergence)
+
+    def test_the_first_differing_ram_address_is_named(self):
+        result = diff_traces(
+            [ram_line(1, 10, bytes([1, 2, 3])), ram_line(2, 20, bytes([1, 9, 3]))],
+            [ram_line(1, 4, bytes([1, 2, 3])), ram_line(2, 14, bytes([1, 2, 4]))],
+        )
+        self.assertEqual(result.divergence, 1)
+        self.assertEqual(result.reason, "ram $0001: 09 vs 02 (2 bytes differ)")
+
+    def test_report_shows_io_and_ram_lines(self):
+        a = [io_line("W", 0x2000, 0x80, 10), io_line("W", 0x2001, 0x1E, 20)]
+        b = [io_line("W", 0x2000, 0x80, 4), io_line("W", 0x2001, 0x0E, 14)]
+        report = format_report(a, b, diff_traces(a, b), 1)
+        self.assertIn("> W 2001 1E clk=20 | W 2001 0E clk=14 | offset 6", report)
 
 
 class MainTest(unittest.TestCase):
