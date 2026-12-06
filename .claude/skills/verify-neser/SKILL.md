@@ -28,6 +28,7 @@ criterion; add a second only for a criterion the first cannot reach.
 |---|---|---|
 | `web/` UI, layout, dialogs, settings, library, recording, netplay | the web frontend in Chrome | — |
 | An emulation core (`src/nes`, `src/gb`, `src/gba`, `src/snes`, mappers, `src/platform`) | the web frontend running the ROM the bead names | a desktop headless capture of the same ROM |
+| An N64 core (`src/n64`), until N64 has a frontend | the headless runners: `cargo test --all-features --lib n64::integration_tests` (`nemu64.rs`, `krom_cpu`, `krom_cp0`, `krom_cp1`), judged on their results | the ROM's own ISViewer output: `NEMU64_DUMP=<file>` keeps the whole text the ROM printed, for reading which tests it ran and failed |
 | `shaders/`, filters, palettes, colour correction | the web frontend (it ships the same filters where it has them) | headless capture for a desktop-only filter, the navigator for the window |
 | The desktop frontend only (window, overlays, debugger windows, TUI, gamepad mapping, `neser.conf`) | headless capture for anything it renders | **the navigator** with the window prepared |
 | `scripts/` developer tooling (mappertool, reference capture, diff tools) | run the tool from the verification tree as a developer would; its output is the evidence | — |
