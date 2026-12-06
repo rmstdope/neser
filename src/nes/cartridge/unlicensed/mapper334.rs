@@ -68,10 +68,7 @@ pub struct Mapper334 {
 impl Mapper334 {
     const MAPPER_NUMBER: u16 = 334;
 
-    pub fn new(mut ctx: MapperContext) -> Self {
-        // This board has a fixed 8 KiB of PRG-RAM at $6000-$7FFF, whatever the header says
-        // (NESdev INES_Mapper_334).
-        ctx.set_board_prg_ram(1);
+    pub fn new(ctx: MapperContext) -> Self {
         let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let jumper = ctx.submapper == 1;
         let mmc3 = MMC3Mapper::new_with_irq_mode(
@@ -79,7 +76,7 @@ impl Mapper334 {
             ctx.chr_rom,
             ctx.mirroring,
             false,
-            prg_ram_banks_8k, // 8 KiB PRG-RAM for $A001 WRAM register
+            prg_ram_banks_8k,
         );
         Self {
             mmc3,

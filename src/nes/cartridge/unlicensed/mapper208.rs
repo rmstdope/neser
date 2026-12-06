@@ -77,10 +77,7 @@ pub struct Mapper208 {
 }
 
 impl Mapper208 {
-    pub fn new(mut ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
-        // This board has a fixed 8 KiB of PRG-RAM at $6000-$7FFF, whatever the header says
-        // (NESdev INES_Mapper_208).
-        ctx.set_board_prg_ram(1);
+    pub fn new(ctx: crate::nes::cartridge::mapper::MapperContext) -> Self {
         let prg_ram_banks_8k = ctx.header_prg_ram_banks_8k();
         let mut mapper = Self {
             inner: MMC3Mapper::new_with_irq_mode(
