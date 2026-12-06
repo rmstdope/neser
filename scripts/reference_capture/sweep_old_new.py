@@ -18,7 +18,7 @@ import argparse
 import os
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from scripts.diff_screenshots import load_screenshot
@@ -75,7 +75,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def mesen2_comparisons(rom: Path, args: argparse.Namespace, out_root: Path) -> int:
+def mesen2_comparisons(rom: Path, name: Path, args: argparse.Namespace, out_root: Path) -> int:
     """compare_mesen2 on ``rom`` with the new binary, under each NMI rule that applies."""
     rules = [[], [NMI_RULE_MESEN2]] if system_for(rom) == "nes" else [[]]
     worst = 0
@@ -84,9 +84,9 @@ def mesen2_comparisons(rom: Path, args: argparse.Namespace, out_root: Path) -> i
         argv += [f"--neser-arg={flag}" for flag in rule] + [f"--mesen2-arg={flag}" for flag in args.mesen2_arg]
         argv += ["--no-game-database"] if args.no_game_database else []
         namespace = compare_mesen2.parse_args(argv)
-        out_dir = out_root / rom.stem / ("mesen2-nmi" if rule else "default-nmi")
+        out_dir = out_root / name / ("mesen2-nmi" if rule else "default-nmi")
         out_dir.mkdir(parents=True, exist_ok=True)
-        print(f"== {rom.name} ({'--nes-debug-nmi-rule=mesen2' if rule else 'default NMI rule'})")
+        print(f"== {name} ({'--nes-debug-nmi-rule=mesen2' if rule else 'default NMI rule'})")
         worst = max(worst, compare(rom, args.frames, out_dir, namespace))
     return worst
 
@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="sweep-old-new-") as tmp:
 
         def one(rom: Path) -> tuple[Path, list[int] | str]:
-            work = Path(tmp) / f"{rom.stem}-{abs(hash(rom))}"
+            work = Path(tmp) / str(abs(hash(rom)))
             work.mkdir()
             try:
                 return rom, changed_frames(rom, args.frames, args.old, args.new, work)
@@ -109,14 +109,19 @@ def main(argv: list[str] | None = None) -> int:
                 return rom, f"{type(failure).__name__}: {failure}"
 
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            results = list(pool.map(one, roms))
+            futures = [pool.submit(one, rom) for rom in roms]
+            for done, _ in enumerate(as_completed(futures), 1):
+                print(f"[{done}/{len(roms)}] captured", end="\r", file=sys.stderr, flush=True)
+            results = [future.result() for future in futures]
+    print(file=sys.stderr)
 
     for rom, result in results:
+        name = rom.relative_to(args.roms)
         if isinstance(result, str):
-            print(f"{rom.name}: capture failed: {result}")
+            print(f"{name}: capture failed: {result}")
             worst = 2
         elif result:
-            print(f"changed: {rom.name} frames {' '.join(map(str, result))}")
+            print(f"changed: {name} frames {' '.join(map(str, result))}")
             changed.append((rom, result))
             worst = max(worst, 1)
     print(f"{len(changed)} of {len(roms)} ROMs changed")
@@ -124,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     if changed and not args.no_mesen2:
         out_root = args.out_dir or Path(tempfile.mkdtemp(prefix="sweep-mesen2-"))
         for rom, _ in changed:
-            worst = max(worst, mesen2_comparisons(rom, args, out_root))
+            worst = max(worst, mesen2_comparisons(rom, rom.relative_to(args.roms), args, out_root))
     return worst
 
 

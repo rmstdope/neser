@@ -17,14 +17,16 @@ from scripts.reference_capture.compare_mesen2 import NESER_FLAGS
 from scripts.reference_capture.sweep_old_new import find_roms, main
 
 
-def fake_neser(path: Path, colour: int, log: Path | None = None) -> Path:
+def fake_neser(path: Path, colour: int, log: Path | None = None, odd_frame: int | None = None) -> Path:
     """An executable that records its argv and writes a 2x2 PNG of one grey level to --output."""
     script = f"""#!{__import__("sys").executable}
 import sys, zlib, struct
 args = sys.argv[1:]
 {f"open({str(log)!r}, 'a').write(' '.join(args) + chr(10))" if log else ""}
 out = args[args.index('--output') + 1]
-raw = b''.join(b'\\x00' + bytes([{colour}]) * 6 for _ in range(2))
+frames = int(args[args.index('--frames') + 1])
+grey = {colour} + (100 if frames == {odd_frame} else 0)
+raw = b''.join(b'\\x00' + bytes([grey]) * 6 for _ in range(2))
 def chunk(t, d):
     c = struct.pack('>I', len(d)) + t + d
     return c + struct.pack('>I', zlib.crc32(t + d))
@@ -93,6 +95,32 @@ class SweepTest(unittest.TestCase):
                 ("a.sfc", [], new),
             ],
         )
+
+    def test_only_the_differing_frames_are_reported(self) -> None:
+        old = fake_neser(self.dir / "old", 10)
+        new = fake_neser(self.dir / "new", 10, odd_frame=2)
+        code, out = self.run_main(
+            "--old", str(old), "--new", str(new), "--roms", str(self.roms), "--frames", "1", "2", "3", "--no-mesen2"
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("changed: b.nes frames 2\n", out)
+
+    def test_same_named_roms_get_distinct_names_and_output_directories(self) -> None:
+        (self.roms / "x").mkdir()
+        (self.roms / "y").mkdir()
+        (self.roms / "x" / "same.nes").write_bytes(b"x")
+        (self.roms / "y" / "same.nes").write_bytes(b"x")
+        old = fake_neser(self.dir / "old", 10)
+        new = fake_neser(self.dir / "new", 200)
+        with mock.patch.object(sweep_old_new, "compare", return_value=0) as compare:
+            _, out = self.run_main(
+                "--old", str(old), "--new", str(new), "--roms", str(self.roms), "--frames", "1",
+                "--out-dir", str(self.dir / "o"),
+            )  # fmt: skip
+        self.assertIn("changed: x/same.nes frames 1", out)
+        self.assertIn("changed: y/same.nes frames 1", out)
+        out_dirs = {c.args[2] for c in compare.call_args_list}
+        self.assertEqual(len(out_dirs), len(compare.call_args_list))
 
     def test_no_mesen2_stops_after_the_list(self) -> None:
         old = fake_neser(self.dir / "old", 10)
