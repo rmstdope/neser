@@ -174,19 +174,30 @@ impl Ppu {
     /// adjustment left is the 239-line overscan clip to the 224-line Mesen2 window
     /// starting at internal row 7 (#3001).
     pub fn screen_snapshot_rgb(&self) -> Vec<u8> {
-        self.snapshot_pixels::<3>()
+        let mut out = Vec::new();
+        self.write_pixels_into::<3>(&mut out);
+        out
     }
 
     /// Snapshot the same visible window as RGB888, with an opaque alpha channel.
     pub(crate) fn screen_snapshot_rgba(&self) -> Vec<u8> {
-        self.snapshot_pixels::<4>()
+        let mut out = Vec::new();
+        self.write_pixels_into::<4>(&mut out);
+        out
     }
 
-    fn snapshot_pixels<const CHANNELS: usize>(&self) -> Vec<u8> {
+    /// Write the same RGBA snapshot into `out`, reusing its allocation. Every byte is
+    /// overwritten, so `out` may hold an earlier frame.
+    pub(crate) fn write_rgba_into(&self, out: &mut Vec<u8>) {
+        self.write_pixels_into::<4>(out);
+    }
+
+    fn write_pixels_into<const CHANNELS: usize>(&self, out: &mut Vec<u8>) {
         let (width, height) = self.frame_dimensions();
         let width = width as usize;
         let height = height as usize;
-        let mut out = vec![0u8; width * height * CHANNELS];
+        out.clear();
+        out.resize(width * height * CHANNELS, 0);
 
         let stride = self.framebuffer_stride();
 
@@ -220,7 +231,6 @@ impl Ppu {
                 out[idx + 2] = b;
             }
         }
-        out
     }
 }
 
@@ -285,6 +295,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn write_rgba_into_matches_the_snapshot_over_a_dirty_reused_buffer() {
+        let mut ppu = Ppu::new();
+        set_backdrop(&mut ppu, 0x7FFF);
+        ppu.write_register(0x2100, 0x0F);
+        render_full_frame(&mut ppu);
+        let mut buffer = vec![0x55; 7];
+        ppu.write_rgba_into(&mut buffer);
+        assert_eq!(buffer, ppu.screen_snapshot_rgba());
+
+        // Forced blank turns every pixel black even over the earlier white frame.
+        ppu.write_register(0x2100, 0x8F);
+        render_full_frame(&mut ppu);
+        ppu.write_rgba_into(&mut buffer);
+        assert_eq!(buffer, ppu.screen_snapshot_rgba());
+        assert!(
+            buffer
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::snes::dsp::{self, DspChip, ImageProblem};
 use crate::snes::input::InputPorts;
 use crate::wasm_snes_debugger::{RunToButton, SnesWebDebugger};
 use crate::wasm_snes_ppu_viewer::{PpuChoices, SnesWebPpuViewer};
-use crate::web_console::{WebConsole, opaque_black_rgba, web_console_bindings};
+use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -54,6 +54,8 @@ pub struct WasmSnes {
     debugger: SnesWebDebugger,
     /// The PPU Viewer's copy of the video state it was last drawn from.
     ppu_viewer: SnesWebPpuViewer,
+    /// The one RGBA frame buffer `render_frame_rgba` writes into and returns a view of.
+    frame_rgba_buffer: Vec<u8>,
 }
 
 web_console_bindings!(WasmSnes);
@@ -156,6 +158,7 @@ impl WasmSnes {
             mouse_motion: crate::snes::input::mouse_motion::MouseMotionScale::default(),
             debugger: SnesWebDebugger::default(),
             ppu_viewer: SnesWebPpuViewer::default(),
+            frame_rgba_buffer: Vec::new(),
         }
     }
 
@@ -222,25 +225,34 @@ impl WasmSnes {
     ///
     /// Returns a `Uint8Array` of `256 × 224 × 4` bytes.
     /// When no ROM is loaded, returns an opaque black frame.
+    ///
+    /// # Safety
+    ///
+    /// The returned `Uint8Array` is a zero-copy view into `self.frame_rgba_buffer` in WASM
+    /// linear memory. The caller must consume it before invoking another WASM function that could
+    /// grow linear memory.
     #[wasm_bindgen]
-    pub fn render_frame_rgba(&mut self) -> Vec<u8> {
+    pub fn render_frame_rgba(&mut self) -> js_sys::Uint8Array {
         if !self.web.rom_loaded() {
-            return opaque_black_rgba(Snes::SCREEN_WIDTH, Snes::SCREEN_HEIGHT);
+            self.web.core().write_rgba_into(&mut self.frame_rgba_buffer);
+            return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
         self.run_until_frame_ready();
         let screen_width = self.web.core().screen_width();
         let screen_height = self.web.core().screen_height();
         if (screen_width, screen_height) == (Snes::SCREEN_WIDTH, Snes::SCREEN_HEIGHT) {
-            return self.web.core().screen_snapshot_rgba();
+            self.web.core().write_rgba_into(&mut self.frame_rgba_buffer);
+        } else {
+            let rgb = self.web.core().screen_snapshot();
+            self.frame_rgba_buffer = Self::rgba_frame_from_snapshot(
+                &rgb,
+                screen_width,
+                screen_height,
+                Snes::SCREEN_WIDTH,
+                Snes::SCREEN_HEIGHT,
+            );
         }
-        let rgb = self.web.core().screen_snapshot();
-        Self::rgba_frame_from_snapshot(
-            &rgb,
-            screen_width,
-            screen_height,
-            Snes::SCREEN_WIDTH,
-            Snes::SCREEN_HEIGHT,
-        )
+        unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) }
     }
 
     /// Returns the display width in pixels (always 256 for SNES).

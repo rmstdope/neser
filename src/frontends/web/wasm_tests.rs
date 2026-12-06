@@ -1983,6 +1983,21 @@ fn dsp4_firmware_is_checked_against_the_dsp4_dump_only() {
 }
 
 #[wasm_bindgen_test]
+fn snes_render_frame_rgba_without_rom_is_an_opaque_black_frame_in_a_reused_buffer() {
+    let mut snes = WasmSnes::new();
+    let first = snes.render_frame_rgba().to_vec();
+    assert_eq!(first.len(), 256 * 224 * 4);
+    assert!(
+        first
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0, 0, 0, 255])
+    );
+    assert_eq!(snes.render_frame_rgba().to_vec(), first);
+}
+
+#[wasm_bindgen_test]
 fn dsp3_rom_loads_after_dsp3_firmware_supplied() {
     let mut snes = WasmSnes::new();
     snes.set_firmware_table_for_test(synthetic_firmware_table());

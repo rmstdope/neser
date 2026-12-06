@@ -86,6 +86,17 @@ impl Snes {
         }
     }
 
+    /// [`Self::screen_snapshot_rgba`] written into `out`, reusing its allocation.
+    pub fn write_rgba_into(&self, out: &mut Vec<u8>) {
+        match &self.cpu {
+            Some(cpu) => cpu.bus().ppu_write_rgba_into(out),
+            None => {
+                out.clear();
+                out.extend([0, 0, 0, 255].repeat((SCREEN_WIDTH * SCREEN_HEIGHT) as usize));
+            }
+        }
+    }
+
     /// Create a new SNES emulator instance.
     pub fn new(app_context: impl IntoSharedAppContext) -> Self {
         Self {
@@ -674,6 +685,15 @@ mod tests {
     use crate::snes::input::SnesControllerType;
     use crate::snes::test_support::{snes_test_app_context, snes_test_config};
     use std::time::Instant;
+
+    #[test]
+    fn write_rgba_into_without_a_cartridge_matches_the_black_snapshot() {
+        let snes = Snes::new(snes_test_app_context());
+        let mut out = vec![9; 3];
+        snes.write_rgba_into(&mut out);
+        assert_eq!(out, snes.screen_snapshot_rgba());
+        assert_eq!(out.len(), 256 * 224 * 4);
+    }
 
     #[test]
     fn test_f8_action_does_nothing() {
