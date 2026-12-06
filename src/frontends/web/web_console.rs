@@ -376,9 +376,15 @@ impl<E: Emulator> WebConsole<E> {
     }
 
     /// Checkpoints of the armed run whose screen did not match the recording (0 with no run).
-    #[cfg(all(test, target_arch = "wasm32"))]
-    pub(crate) fn autorun_crc_mismatches(&self) -> usize {
+    pub fn autorun_crc_mismatches(&self) -> usize {
         self.autorun.as_ref().map_or(0, |s| s.crc_mismatches())
+    }
+
+    /// Checkpoints of the armed run compared with the recording so far (0 with no run).
+    pub fn autorun_checkpoints_verified(&self) -> usize {
+        self.autorun
+            .as_ref()
+            .map_or(0, |s| s.total_checkpoints_verified())
     }
 
     /// Whether a run is armed: recording or replaying.
@@ -546,6 +552,16 @@ macro_rules! web_console_bindings {
             /// Returns `true` while the run is a pure replay.
             pub fn autorun_is_playback(&self) -> bool {
                 self.web.autorun_is_playback()
+            }
+
+            /// Checkpoints whose screen did not match the recording (0 with no run).
+            pub fn autorun_crc_mismatches(&self) -> usize {
+                self.web.autorun_crc_mismatches()
+            }
+
+            /// Checkpoints compared with the recording so far (0 with no run).
+            pub fn autorun_checkpoints_verified(&self) -> usize {
+                self.web.autorun_checkpoints_verified()
             }
 
             /// Returns `true` once a pure replay has played every recorded frame: the page
