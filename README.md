@@ -163,7 +163,8 @@ The Nintendo 64 core is being built a hardware block at a time (nr-qwhh) and can
 yet. What exists is a headless runner: `cargo run --release --bin n64_run -- game.z64 --until "Done"`
 loads a `.z64`, `.n64` or `.v64` image, boots it with no PIF boot file, runs it and prints
 what it wrote through ISViewer and where it stopped (`--steps N` bounds the run). The test ROMs
-under `roms/n64/` run through `cargo test --lib`.
+under `roms/n64/` run through `cargo test --lib`. The RDP draws fill and copy rectangles into the
+frame buffer (Krom's RDP demos, pinned frame by frame); nothing is shown in a window yet.
 
 ### Timing traces against Mesen2
 

@@ -10,6 +10,7 @@ use crate::n64::cartridge::Cartridge;
 use crate::n64::cpu::Vr4300;
 use crate::n64::mi::{Mi, Source};
 use crate::n64::pi::{Pi, plan_dma};
+use crate::n64::rdp::Rdp;
 
 /// RDRAM as the console boots with it: the 4 MiB on the board plus the Expansion Pak's 4 MiB.
 pub const RDRAM_SIZE: usize = 8 * 1024 * 1024;
@@ -31,6 +32,8 @@ pub struct SystemBus {
     pub cartridge: Cartridge,
     pub mi: Mi,
     pub pi: Pi,
+    /// The RDP and its DPC registers (0x04100000).
+    pub rdp: Rdp,
     /// A word written to the cartridge bus and for how many more cycles the PI is busy with it: until
     /// then every read of the bus returns it (n64brew `Memory map`, PI external bus).
     cart_latch: Option<(u32, u64)>,
@@ -56,6 +59,7 @@ impl SystemBus {
             cartridge,
             mi: Mi::new(),
             pi: Pi::new(),
+            rdp: Rdp::new(),
             cart_latch: None,
             pif_ram: [0; 64],
             rdram_regs: [
@@ -243,6 +247,7 @@ impl Bus for SystemBus {
             // SP_STATUS: no RSP yet (nr-qwhh.6), so it always reads as halted, which is what a
             // program waiting for the RSP to finish needs to carry on.
             0x0404_0010 => 1,
+            0x0410_0000..=0x041F_FFFF => self.rdp.read(addr),
             0x0430_0000..=0x043F_FFFF => self.mi.read(addr),
             0x0440_0000..=0x044F_FFFF => {
                 let reg = ((addr - 0x0440_0000) / 4) as usize;
@@ -285,6 +290,11 @@ impl Bus for SystemBus {
             0x0400_0000..=0x0403_FFFF => {
                 let a = a & 0x1FFF;
                 self.sp_mem[a..a + 4].copy_from_slice(&value.to_be_bytes());
+            }
+            0x0410_0000..=0x041F_FFFF => {
+                if self.rdp.write(addr, value, &mut self.rdram, &self.sp_mem) {
+                    self.mi.raise(Source::Dp);
+                }
             }
             0x0430_0000..=0x043F_FFFF => self.mi.write(addr, value),
             0x0440_0000..=0x0440_0037 => self.vi_regs[((addr - 0x0440_0000) / 4) as usize] = value,

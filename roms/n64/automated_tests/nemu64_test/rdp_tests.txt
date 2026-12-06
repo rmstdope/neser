@@ -1,0 +1,6 @@
+RDP START & END REG (masking)
+RSP STATUS: start-valid
+RDP STATUS: Flags during a run
+RDP STATUS: Run from DMEM (xbus)
+RDP STATUS: Run from DMEM (xbus) (end of dmem)
+RDP STATUS: Run from DMEM (xbus) (overflowing dmem)

@@ -1,0 +1,374 @@
+use super::*;
+
+const LIST: u32 = 0x1000;
+const FB: u32 = 0x4000;
+
+fn rect_word(op: u64, xl: u64, yl: u64, tile: u64, xh: u64, yh: u64) -> u64 {
+    op << 56 | xl << 44 | yl << 32 | tile << 24 | xh << 12 | yh
+}
+
+fn set_image(op: u64, size: u64, width: u64, addr: u64) -> u64 {
+    op << 56 | size << 51 | (width - 1) << 32 | addr
+}
+
+fn scissor(xh: u64, yh: u64, xl: u64, yl: u64) -> u64 {
+    0x2D << 56 | xh << 44 | yh << 32 | xl << 12 | yl
+}
+
+fn modes(cycle: u64, extra: u64) -> u64 {
+    0x2F << 56 | cycle << 52 | extra
+}
+
+fn load(op: u64, tile: u64, sl: u64, tl: u64, sh: u64, th: u64) -> u64 {
+    op << 56 | sl << 44 | tl << 32 | tile << 24 | sh << 12 | th
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_tile(format: u64, size: u64, line: u64, tmem: u64, tile: u64, palette: u64) -> u64 {
+    0x35 << 56 | format << 53 | size << 51 | line << 41 | tmem << 32 | tile << 24 | palette << 20
+}
+
+/// RDRAM holding `commands` at LIST, with the program having written DPC_START and DPC_END.
+fn run(rdp: &mut Rdp, rdram: &mut [u8], commands: &[u64]) -> bool {
+    for (i, c) in commands.iter().enumerate() {
+        let at = LIST as usize + i * 8;
+        rdram[at..at + 8].copy_from_slice(&c.to_be_bytes());
+    }
+    rdp.write(0x0410_0000, LIST, rdram, &[]);
+    rdp.write(0x0410_0004, LIST + commands.len() as u32 * 8, rdram, &[])
+}
+
+fn pixel16(rdram: &[u8], x: usize, y: usize, width: usize) -> u16 {
+    let at = FB as usize + (y * width + x) * 2;
+    u16::from_be_bytes([rdram[at], rdram[at + 1]])
+}
+
+fn setup() -> (Rdp, Vec<u8>) {
+    (Rdp::new(), vec![0; 0x10000])
+}
+
+#[test]
+fn dpc_registers_read_back_what_was_written_and_current_follows_the_commands() {
+    let (mut rdp, mut rdram) = setup();
+    run(&mut rdp, &mut rdram, &[0x27 << 56, 0x27 << 56]);
+    assert_eq!(rdp.read(0x0410_0000), LIST);
+    assert_eq!(rdp.read(0x0410_0004), LIST + 16);
+    assert_eq!(rdp.read(0x0410_0008), LIST + 16);
+    // The window mirrors every 0x20 bytes.
+    assert_eq!(rdp.read(0x0410_0028), LIST + 16);
+    assert_eq!(rdp.read(0x0410_000C) & STATUS_START_PENDING, 0);
+}
+
+#[test]
+fn writing_start_alone_leaves_a_transfer_pending() {
+    let (mut rdp, mut rdram) = setup();
+    rdp.write(0x0410_0000, LIST, &mut rdram, &[]);
+    assert_ne!(rdp.read(0x0410_000C) & STATUS_START_PENDING, 0);
+}
+
+#[test]
+fn a_second_start_write_is_ignored_until_end_is_written() {
+    // nemu64-test "RSP STATUS: start-valid", on the console.
+    let (mut rdp, mut rdram) = setup();
+    rdp.write(0x0410_000C, 8, &mut rdram, &[]);
+    rdp.write(0x0410_0000, 0x1238, &mut rdram, &[]);
+    rdp.write(0x0410_0000, 0x12_3450, &mut rdram, &[]);
+    assert_eq!(rdp.read(0x0410_0000), 0x1238);
+    assert_eq!(rdp.read(0x0410_0008), 0);
+    rdp.write(0x0410_0004, 0x1238, &mut rdram, &[]);
+    assert_eq!(rdp.read(0x0410_0008), 0x1238);
+    assert_eq!(rdp.read(0x0410_000C) & STATUS_START_PENDING, 0);
+}
+
+#[test]
+fn status_flags_follow_a_run_the_way_the_console_shows_them() {
+    // nemu64-test "RDP STATUS: Flags during a run": the status is exactly command buffer ready +
+    // pipe busy + gclk from the first END write until a Sync Full has run, command buffer ready after.
+    let (mut rdp, mut rdram) = setup();
+    for (i, c) in [0x27u64 << 56, 0x29 << 56, 0x29 << 56].iter().enumerate() {
+        rdram[LIST as usize + i * 8..][..8].copy_from_slice(&c.to_be_bytes());
+    }
+    rdp.write(0x0410_0000, LIST, &mut rdram, &[]);
+    rdp.write(0x0410_0004, LIST, &mut rdram, &[]);
+    assert_eq!(rdp.read(0x0410_000C), 0xA8);
+    rdp.write(0x0410_0004, LIST + 8, &mut rdram, &[]);
+    assert_eq!(rdp.read(0x0410_000C), 0xA8);
+    assert!(rdp.write(0x0410_0004, LIST + 16, &mut rdram, &[]));
+    assert_eq!(rdp.read(0x0410_000C), 0x80);
+    assert!(rdp.write(0x0410_0004, LIST + 24, &mut rdram, &[]));
+    assert_eq!(rdp.read(0x0410_000C), 0x80);
+    assert_eq!(rdp.read(0x0410_0000), LIST);
+}
+
+#[test]
+fn status_bits_set_and_clear_in_pairs() {
+    let (mut rdp, mut rdram) = setup();
+    rdp.write(0x0410_000C, 0b10_10_10, &mut rdram, &[]);
+    assert_eq!(rdp.read(0x0410_000C) & 7, 7);
+    // Both a set and a clear for one bit change nothing.
+    rdp.write(0x0410_000C, 0b11_00_00, &mut rdram, &[]);
+    assert_eq!(rdp.read(0x0410_000C) & 7, 7);
+    rdp.write(0x0410_000C, 0b01_01_01, &mut rdram, &[]);
+    assert_eq!(rdp.read(0x0410_000C) & 7, 0);
+}
+
+#[test]
+fn every_command_form_is_skipped_by_its_length() {
+    let (mut rdp, mut rdram) = setup();
+    for (op, words) in [
+        (0x08, 4),
+        (0x09, 6),
+        (0x0A, 12),
+        (0x0B, 14),
+        (0x0C, 12),
+        (0x0F, 22),
+    ] {
+        let mut list = vec![0u64; words + 1];
+        list[0] = op << 56;
+        list[words] = 0x29 << 56;
+        assert!(run(&mut rdp, &mut rdram, &list), "triangle {op:#x}");
+        assert_eq!(rdp.read(8), LIST + (words as u32 + 1) * 8);
+    }
+    assert!(run(&mut rdp, &mut rdram, &[0x24 << 56, 0, 0x29 << 56]));
+    assert_eq!(rdp.read(8), LIST + 24);
+}
+
+#[test]
+fn sync_full_reports_the_interrupt_and_clears_pipe_busy() {
+    let (mut rdp, mut rdram) = setup();
+    assert!(!run(&mut rdp, &mut rdram, &[0x27 << 56]));
+    assert_ne!(rdp.read(0x0410_000C) & STATUS_PIPE_BUSY, 0);
+    assert!(run(&mut rdp, &mut rdram, &[0x29 << 56]));
+    assert_eq!(rdp.read(0x0410_000C) & STATUS_PIPE_BUSY, 0);
+}
+
+#[test]
+fn a_command_cut_off_by_dpc_end_waits_for_the_rest() {
+    let (mut rdp, mut rdram) = setup();
+    let list = [0x24u64 << 56, 0];
+    for (i, c) in list.iter().enumerate() {
+        rdram[LIST as usize + i * 8..][..8].copy_from_slice(&c.to_be_bytes());
+    }
+    rdp.write(0x0410_0000, LIST, &mut rdram, &[]);
+    rdp.write(0x0410_0004, LIST + 8, &mut rdram, &[]);
+    assert_eq!(rdp.read(8), LIST);
+    rdp.write(0x0410_0004, LIST + 16, &mut rdram, &[]);
+    assert_eq!(rdp.read(8), LIST + 16);
+}
+
+#[test]
+fn commands_come_from_dmem_with_xbus() {
+    let (mut rdp, mut rdram) = setup();
+    let mut dmem = vec![0u8; 0x1000];
+    dmem[..8].copy_from_slice(&(0x29u64 << 56).to_be_bytes());
+    rdp.write(0x0410_000C, 2, &mut rdram, &dmem);
+    rdp.write(0x0410_0000, 0, &mut rdram, &dmem);
+    assert!(rdp.write(0x0410_0004, 8, &mut rdram, &dmem));
+}
+
+#[test]
+fn freeze_holds_the_commands_until_it_is_cleared() {
+    let (mut rdp, mut rdram) = setup();
+    rdp.write(0x0410_000C, 8, &mut rdram, &[]);
+    assert!(!run(&mut rdp, &mut rdram, &[0x29 << 56]));
+    assert!(rdp.write(0x0410_000C, 4, &mut rdram, &[]));
+}
+
+#[test]
+fn fill_16_bit_alternates_the_two_halves_of_the_fill_colour() {
+    let (mut rdp, mut rdram) = setup();
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            scissor(0, 0, 8 << 2, 4 << 2),
+            modes(3, 0),
+            set_image(0x3F, 2, 8, FB as u64),
+            0x37 << 56 | 0x1234_5678,
+            rect_word(0x36, 3 << 2, 1 << 2, 0, 1 << 2, 1 << 2),
+        ],
+    );
+    // x = 1..=3, y = 1..=1: inclusive on the right.
+    let row: Vec<u16> = (0..5).map(|x| pixel16(&rdram, x, 1, 8)).collect();
+    assert_eq!(row, [0, 0x5678, 0x1234, 0x5678, 0]);
+    assert_eq!(pixel16(&rdram, 1, 2, 8), 0);
+    assert_eq!(pixel16(&rdram, 1, 0, 8), 0);
+}
+
+#[test]
+fn fill_32_bit_writes_the_whole_colour() {
+    let (mut rdp, mut rdram) = setup();
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            scissor(0, 0, 8 << 2, 4 << 2),
+            modes(3, 0),
+            set_image(0x3F, 3, 8, FB as u64),
+            0x37 << 56 | 0xAABB_CCDD,
+            rect_word(0x36, 1 << 2, 0, 0, 0, 0),
+        ],
+    );
+    assert_eq!(
+        rdram[FB as usize..FB as usize + 12],
+        [0xAA, 0xBB, 0xCC, 0xDD, 0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 0]
+    );
+}
+
+#[test]
+fn fill_stops_at_the_scissor_and_ignores_other_cycle_types() {
+    let (mut rdp, mut rdram) = setup();
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            scissor(2 << 2, 1 << 2, 4 << 2, 3 << 2),
+            modes(3, 0),
+            set_image(0x3F, 3, 8, FB as u64),
+            0x37 << 56 | 1,
+            rect_word(0x36, 7 << 2, 7 << 2, 0, 0, 0),
+        ],
+    );
+    let px = |x: usize, y: usize| rdram[FB as usize + (y * 8 + x) * 4 + 3];
+    assert_eq!((px(1, 1), px(2, 1), px(4, 1), px(5, 1)), (0, 1, 1, 0));
+    assert_eq!((px(2, 0), px(2, 2), px(2, 3)), (0, 1, 0));
+    // 1-cycle mode is nr-qwhh.8's: the same rectangle draws nothing.
+    let (mut rdp, mut rdram) = setup();
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            scissor(0, 0, 32, 32),
+            modes(0, 0),
+            set_image(0x3F, 3, 8, FB as u64),
+            0x37 << 56 | 1,
+            rect_word(0x36, 28, 28, 0, 0, 0),
+        ],
+    );
+    assert!(rdram[FB as usize..FB as usize + 64].iter().all(|&b| b == 0));
+}
+
+fn put16(rdram: &mut [u8], at: usize, texels: &[u16]) {
+    for (i, t) in texels.iter().enumerate() {
+        rdram[at + i * 2..at + i * 2 + 2].copy_from_slice(&t.to_be_bytes());
+    }
+}
+
+const TEX: usize = 0x6000;
+
+#[test]
+fn load_tile_and_copy_a_texture_rectangle_with_alpha_compare() {
+    let (mut rdp, mut rdram) = setup();
+    // 4x2 texels, the second texel's alpha bit clear.
+    put16(
+        &mut rdram,
+        TEX,
+        &[
+            0x0001, 0xFFFE, 0xF001, 0x0003, 0x1111, 0x2221, 0x3331, 0x4441,
+        ],
+    );
+    let tex_rect = [
+        // lrx 3, lry 1, ulx 0, uly 0, tile 0
+        rect_word(0x24, 3 << 2, 1 << 2, 0, 0, 0),
+        (4 << 10) << 16 | (1 << 10),
+    ];
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            scissor(0, 0, 8 << 2, 4 << 2),
+            modes(3, 0),
+            set_image(0x3F, 2, 8, FB as u64),
+            0x37 << 56 | 0x00AA_00AA,
+            rect_word(0x36, 7 << 2, 3 << 2, 0, 0, 0),
+            modes(2, 1),
+            set_image(0x3D, 2, 4, TEX as u64),
+            set_tile(0, 2, 1, 0, 0, 0),
+            load(0x34, 0, 0, 0, 3 << 2, 1 << 2),
+            tex_rect[0],
+            tex_rect[1],
+            0x29 << 56,
+        ],
+    );
+    let row0: Vec<u16> = (0..5).map(|x| pixel16(&rdram, x, 0, 8)).collect();
+    // Texel 1 has alpha 0 and leaves the fill colour; texel 3 (0x0003) has it set.
+    assert_eq!(row0, [0x0001, 0x00AA, 0xF001, 0x0003, 0x00AA]);
+    let row1: Vec<u16> = (0..4).map(|x| pixel16(&rdram, x, 1, 8)).collect();
+    assert_eq!(row1, [0x1111, 0x2221, 0x3331, 0x4441]);
+}
+
+#[test]
+fn load_tile_swaps_the_halves_of_odd_rows() {
+    let (mut rdp, mut rdram) = setup();
+    put16(
+        &mut rdram,
+        TEX,
+        &[
+            0x0101, 0x0202, 0x0303, 0x0404, 0x0505, 0x0606, 0x0707, 0x0808,
+        ],
+    );
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            set_image(0x3D, 2, 4, TEX as u64),
+            set_tile(0, 2, 1, 0, 0, 0),
+            load(0x34, 0, 0, 0, 3 << 2, 1 << 2),
+        ],
+    );
+    assert_eq!(rdp.tmem.bytes[0..4], [1, 1, 2, 2]);
+    assert_eq!(rdp.tmem.bytes[8..16], [7, 7, 8, 8, 5, 5, 6, 6]);
+}
+
+#[test]
+fn load_block_swaps_odd_lines_by_the_dxt_counter() {
+    let (mut rdp, mut rdram) = setup();
+    rdram[TEX..TEX + 32].copy_from_slice(&(0..32).collect::<Vec<u8>>());
+    // 16 texels of 16 bits = 4 words, two words a line: dxt = 1.0 / 2 words = 0x400.
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            set_image(0x3D, 2, 16, TEX as u64),
+            set_tile(0, 2, 2, 0, 0, 0),
+            0x33 << 56 | 15 << 12 | 0x400,
+        ],
+    );
+    assert_eq!(rdp.tmem.bytes[0..16], (0..16).collect::<Vec<u8>>()[..]);
+    assert_eq!(rdp.tmem.bytes[16..24], [20, 21, 22, 23, 16, 17, 18, 19]);
+}
+
+#[test]
+fn copy_through_a_palette_looks_the_index_up_in_upper_tmem() {
+    let (mut rdp, mut rdram) = setup();
+    // 16 entries at the start of upper TMEM: entry n is 0x1001 + 2n.
+    let palette: Vec<u16> = (0..16).map(|n| 0x1001 + n * 2).collect();
+    put16(&mut rdram, TEX, &palette);
+    // One row of 8 CI4 texels, indexes 0 to 7, loaded as 16-bit texels the way Krom does.
+    rdram[0x7000..0x7008].copy_from_slice(&[0x01, 0x23, 0x45, 0x67, 0, 0, 0, 0]);
+    run(
+        &mut rdp,
+        &mut rdram,
+        &[
+            scissor(0, 0, 8 << 2, 4 << 2),
+            set_image(0x3F, 2, 8, FB as u64),
+            modes(2, 1 << 47),
+            set_image(0x3D, 2, 16, TEX as u64),
+            set_tile(0, 0, 0, 0x100, 0, 0),
+            load(0x30, 0, 0, 0, 15 << 2, 0),
+            set_image(0x3D, 2, 4, 0x7000),
+            set_tile(0, 2, 1, 0, 0, 0),
+            load(0x34, 0, 0, 0, 3 << 2, 0),
+            set_tile(2, 0, 1, 0, 0, 0),
+            rect_word(0x24, 7 << 2, 0, 0, 0, 0),
+            (4 << 10) << 16,
+        ],
+    );
+    let row: Vec<u16> = (0..8).map(|x| pixel16(&rdram, x, 0, 8)).collect();
+    assert_eq!(
+        row,
+        [
+            0x1001, 0x1003, 0x1005, 0x1007, 0x1009, 0x100B, 0x100D, 0x100F
+        ]
+    );
+}

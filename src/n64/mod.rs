@@ -13,6 +13,7 @@ pub mod headless;
 mod integration_tests;
 pub mod mi;
 pub mod pi;
+pub mod rdp;
 pub mod system;
 #[cfg(test)]
 mod test_system;

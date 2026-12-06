@@ -69,6 +69,51 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
     })
 }
 
+/// A picture read out of RDRAM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub width: usize,
+    pub height: usize,
+    /// `width * height` pixels, four bytes each: red, green, blue, alpha.
+    pub rgba: Vec<u8>,
+}
+
+/// The frame buffer the program set up through the VI registers, `height` lines of it, as RGBA.
+///
+/// Interim until the video interface (nr-qwhh.9) presents frames properly: this reads the raw
+/// buffer (VI_ORIGIN, VI_WIDTH, and the pixel size in VI_CONTROL bits 1:0, 2 = 16 bit RGBA5551,
+/// 3 = 32 bit RGBA8888) with no scaling, filtering or dithering. A blank screen gives `None`.
+pub fn capture_frame(n64: &N64, height: usize) -> Option<Frame> {
+    let bytes_per_pixel = match n64.bus.vi_regs[0] & 3 {
+        2 => 2,
+        3 => 4,
+        _ => return None,
+    };
+    let (origin, width) = n64.bus.frame_buffer();
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for i in 0..width * height {
+        let at = origin + i * bytes_per_pixel;
+        let px = n64.bus.rdram.get(at..at + bytes_per_pixel)?;
+        if bytes_per_pixel == 4 {
+            rgba.extend_from_slice(px);
+        } else {
+            let v = u16::from_be_bytes([px[0], px[1]]);
+            let expand = |c: u16| ((c << 3) | (c >> 2)) as u8;
+            rgba.extend_from_slice(&[
+                expand(v >> 11 & 31),
+                expand(v >> 6 & 31),
+                expand(v >> 1 & 31),
+                if v & 1 == 1 { 255 } else { 0 },
+            ]);
+        }
+    }
+    Some(Frame {
+        width,
+        height,
+        rgba,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +178,22 @@ mod tests {
         let report = run_image(&printing_rom(), &options).unwrap();
         assert!(report.stopped_on_text);
         assert!(report.steps < 10_000);
+    }
+
+    #[test]
+    fn capture_frame_reads_16_and_32_bit_buffers_and_nothing_when_blank() {
+        let mut n64 = N64::new(Cartridge::from_bytes(&printing_rom()).unwrap());
+        assert_eq!(capture_frame(&n64, 1), None);
+        n64.bus.vi_regs[0] = 2;
+        n64.bus.vi_regs[1] = 0x100;
+        n64.bus.vi_regs[2] = 2;
+        n64.bus.rdram[0x100..0x104].copy_from_slice(&[0xF8, 0x01, 0x07, 0xC0]);
+        let f = capture_frame(&n64, 1).unwrap();
+        assert_eq!(f.rgba, [255, 0, 0, 255, 0, 255, 0, 0]);
+        n64.bus.vi_regs[0] = 3;
+        n64.bus.vi_regs[2] = 1;
+        n64.bus.rdram[0x100..0x104].copy_from_slice(&[1, 2, 3, 4]);
+        assert_eq!(capture_frame(&n64, 1).unwrap().rgba, [1, 2, 3, 4]);
     }
 
     #[test]
