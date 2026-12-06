@@ -23,6 +23,8 @@ pub struct WasmNes {
     app_context: SharedAppContext,
     /// True while the debugger is open and the emulator is paused.
     debugger_paused: bool,
+    /// A step over or run-to ended since the page last asked.
+    debugger_just_stopped: bool,
     /// Stateful debugger view state for disassembly window persistence.
     debugger_view_state: DebuggerViewState,
     /// Pre-allocated RGBA frame buffer; reused every frame to avoid per-frame heap allocation.
@@ -65,6 +67,7 @@ impl WasmNes {
             web: WebConsole::new(Nes::new(app_context.clone())),
             app_context,
             debugger_paused: false,
+            debugger_just_stopped: false,
             debugger_view_state: DebuggerViewState::default(),
             frame_rgba_buffer: Vec::new(),
         }
@@ -93,6 +96,7 @@ impl WasmNes {
         *self.web.core_mut() = Nes::new(app_context.clone());
         self.web.core_mut().load_cartridge(cart);
         log_hardware_selection(&app_context, applied);
+        self.debugger_just_stopped = false;
         self.debugger_view_state = DebuggerViewState::default();
         let _ = self.web.record_load(rom_name, Ok(()));
         let config = app_context.borrow().config().clone();
@@ -503,6 +507,7 @@ impl WasmNes {
     pub fn debugger_continue(&mut self) {
         self.web.core_mut().set_cpu_trace_enabled(false);
         self.debugger_paused = false;
+        self.debugger_just_stopped = false;
     }
 
     /// Step into: execute one CPU instruction and keep the debugger open.
@@ -516,7 +521,9 @@ impl WasmNes {
     #[wasm_bindgen]
     pub fn debugger_step_over(&mut self) {
         self.debugger_paused = true;
-        step_over_instruction(self.web.core_mut());
+        if step_over_instruction(self.web.core_mut()) {
+            self.debugger_just_stopped = true;
+        }
     }
 
     /// Run until the next frame boundary is crossed and keep the debugger open.
@@ -524,6 +531,7 @@ impl WasmNes {
     pub fn debugger_run_to_next_frame(&mut self) {
         self.debugger_paused = true;
         self.web.core_mut().run_to_next_frame();
+        self.debugger_just_stopped = true;
     }
 
     /// Run until the scanline changes and keep the debugger open.
@@ -531,6 +539,7 @@ impl WasmNes {
     pub fn debugger_run_to_next_scanline(&mut self) {
         self.debugger_paused = true;
         self.web.core_mut().run_to_next_scanline();
+        self.debugger_just_stopped = true;
     }
 
     /// Run until the next NMI handler entry and keep the debugger open.
@@ -540,6 +549,7 @@ impl WasmNes {
         self.web
             .core_mut()
             .run_to_interrupt_entry(0xFFFA, crate::nes::cpu::InterruptKind::Nmi);
+        self.debugger_just_stopped = true;
     }
 
     /// Run until the next IRQ handler entry and keep the debugger open.
@@ -549,6 +559,15 @@ impl WasmNes {
         self.web
             .core_mut()
             .run_to_interrupt_entry(0xFFFE, crate::nes::cpu::InterruptKind::Irq);
+        self.debugger_just_stopped = true;
+    }
+
+    /// Whether the game stopped since the last call, as the GBA and SNES cores report it: the
+    /// end of a step over a JSR or of a run-to. The NES core here has no breakpoints, and these
+    /// finish within their own call; pausing and single instruction steps are not reported.
+    #[wasm_bindgen]
+    pub fn debugger_take_stop(&mut self) -> bool {
+        std::mem::take(&mut self.debugger_just_stopped)
     }
 
     /// Returns the current CPU program counter value (useful for testing step behaviour).
@@ -924,7 +943,8 @@ pub fn gamepad_init_toast_message(gamepads_enabled: bool, detected_controllers: 
 ///
 /// If the current instruction is a JSR ($20), runs until the instruction at
 /// the return address (PC + 3) is reached; otherwise executes one CPU tick.
-fn step_over_instruction(nes: &mut Nes) {
+/// Returns whether it stepped over a JSR, also when it gave up before the return.
+fn step_over_instruction(nes: &mut Nes) -> bool {
     const JSR_OPCODE: u8 = 0x20;
     const MAX_STEPS: usize = 1_000_000;
 
@@ -943,6 +963,7 @@ fn step_over_instruction(nes: &mut Nes) {
     } else {
         nes.run_cpu_tick();
     }
+    opcode == JSR_OPCODE
 }
 
 #[cfg(test)]
@@ -950,6 +971,74 @@ mod tests {
     use super::*;
     use crate::nes::debugging::snapshot;
     use crate::platform::app_context::AppContext;
+
+    // ── The debugger's stop signal (nr-m2ea.1) ───────────────────────────────
+
+    /// 8000: JSR $8006; JMP $8000
+    /// 8006: RTS
+    /// Every vector points to $8000. `load_rom` reports to the page and cannot run on the host,
+    /// so the cartridge is inserted directly.
+    fn jsr_loop_game() -> WasmNes {
+        let mut rom = vec![0u8; 16 + 16384 + 8192];
+        rom[0..4].copy_from_slice(b"NES\x1A");
+        rom[4] = 1; // 1 * 16KB PRG
+        rom[5] = 1; // 1 * 8KB CHR
+        rom[16..23].copy_from_slice(&[0x20, 0x06, 0x80, 0x4C, 0x00, 0x80, 0x60]);
+        for vector in [0x3FFA, 0x3FFC, 0x3FFE] {
+            rom[16 + vector..16 + vector + 2].copy_from_slice(&[0x00, 0x80]);
+        }
+        let mut wasm = WasmNes::new();
+        let cart = Cartridge::load_from_file(&rom, "jsr.nes", None).expect("the ROM loads");
+        wasm.web.core_mut().insert_cartridge(cart);
+        wasm.web.core_mut().reset(false);
+        wasm
+    }
+
+    #[test]
+    fn each_run_to_is_a_stop_taken_once() {
+        let run_tos: [fn(&mut WasmNes); 4] = [
+            WasmNes::debugger_run_to_next_frame,
+            WasmNes::debugger_run_to_next_scanline,
+            WasmNes::debugger_run_to_nmi,
+            WasmNes::debugger_run_to_irq,
+        ];
+        let mut wasm = jsr_loop_game();
+        assert!(!wasm.debugger_take_stop(), "nothing has stopped yet");
+        wasm.debugger_open();
+        for run_to in run_tos {
+            run_to(&mut wasm);
+            assert!(wasm.debugger_take_stop());
+            assert!(!wasm.debugger_take_stop());
+        }
+    }
+
+    #[test]
+    fn a_step_over_a_jsr_is_a_stop_and_a_single_instruction_step_is_not() {
+        let mut wasm = jsr_loop_game();
+        wasm.debugger_open();
+        assert!(
+            !wasm.debugger_take_stop(),
+            "pausing is the page's own doing"
+        );
+        assert_eq!(wasm.debugger_cpu_pc(), 0x8000);
+        wasm.debugger_step_over();
+        assert_eq!(wasm.debugger_cpu_pc(), 0x8003);
+        assert!(wasm.debugger_take_stop());
+        assert!(!wasm.debugger_take_stop());
+        wasm.debugger_step_over(); // over the JMP: one instruction
+        assert!(!wasm.debugger_take_stop());
+        wasm.debugger_step_into();
+        assert!(!wasm.debugger_take_stop());
+    }
+
+    #[test]
+    fn continue_drops_a_stop_nobody_took() {
+        let mut wasm = jsr_loop_game();
+        wasm.debugger_open();
+        wasm.debugger_run_to_next_frame();
+        wasm.debugger_continue();
+        assert!(!wasm.debugger_take_stop());
+    }
 
     // ── The shared key table (nr-tlf) ─────────────────────────────────────────
 

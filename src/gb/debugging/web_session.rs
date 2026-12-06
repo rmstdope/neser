@@ -16,6 +16,8 @@ use serde_json::json;
 /// The debugger state of one web Game Boy core.
 pub struct GbWebDebugger {
     controller: GbDebuggerController,
+    /// A running game stopped since the page last asked.
+    just_stopped: bool,
 }
 
 impl Default for GbWebDebugger {
@@ -35,6 +37,7 @@ impl GbWebDebugger {
     pub fn new() -> Self {
         Self {
             controller: GbDebuggerController::new(&[], false),
+            just_stopped: false,
         }
     }
 
@@ -96,11 +99,18 @@ impl GbWebDebugger {
             while !gb.is_frame_ready() {
                 gb.run_frame_with_controller(&mut self.controller);
                 if self.controller.is_paused() {
+                    self.just_stopped = true;
                     return;
                 }
             }
         }
         gb.clear_frame_ready();
+    }
+
+    /// Whether a running game stopped since the last call: a breakpoint, or the end of a step
+    /// over or run-to.
+    pub fn take_stop(&mut self) -> bool {
+        std::mem::take(&mut self.just_stopped)
     }
 
     /// Add the breakpoint the page's kind picker (`"pc"`, `"cycle"`, `"write"`, `"frame"`) and
@@ -322,6 +332,35 @@ mod tests {
         let before = cycles(&gb);
         debugger.run_frame(&mut gb);
         assert_eq!(cycles(&gb), before, "a stopped game does not run");
+    }
+
+    #[test]
+    fn a_breakpoint_stop_is_taken_once() {
+        let mut gb = loop_game();
+        let mut debugger = GbWebDebugger::new();
+        assert!(!debugger.take_stop(), "nothing has stopped yet");
+        assert!(debugger.add_breakpoint("pc", "0200"));
+        run_until_stopped(&mut debugger, &mut gb);
+        assert!(debugger.take_stop());
+        assert!(!debugger.take_stop());
+        debugger.run_frame(&mut gb);
+        assert!(!debugger.take_stop(), "a held game does not stop again");
+    }
+
+    #[test]
+    fn only_a_stop_the_running_game_reaches_is_reported() {
+        let mut gb = loop_game();
+        let mut debugger = GbWebDebugger::new();
+        debugger.open(&mut gb);
+        assert!(!debugger.take_stop(), "pausing is the page's own doing");
+        debugger.continue_run(&mut gb);
+        stop_at(&mut debugger, &mut gb, CALL_AT);
+        assert!(debugger.take_stop());
+        debugger.step_over(&mut gb);
+        debugger.run_frame(&mut gb);
+        assert!(debugger.take_stop(), "a step over landing is a stop");
+        debugger.step_into(&mut gb);
+        assert!(!debugger.take_stop(), "a single step is not");
     }
 
     #[test]

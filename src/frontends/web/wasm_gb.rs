@@ -295,6 +295,13 @@ impl WasmGb {
         }
     }
 
+    /// Whether the game stopped since the last call (a breakpoint, or the end
+    /// of a step over or run-to), as the GBA and SNES cores report it.
+    #[wasm_bindgen]
+    pub fn debugger_take_stop(&mut self) -> bool {
+        self.debugger.take_stop()
+    }
+
     /// Add a breakpoint of `kind` ("pc", "cycle", "write", "frame") at the typed `value`;
     /// false, and nothing added, when the value does not fit the kind.
     #[wasm_bindgen]
