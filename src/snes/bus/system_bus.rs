@@ -1327,6 +1327,10 @@ impl SnesSystemBus {
         self.ppu.borrow().screen_snapshot_rgb()
     }
 
+    pub(crate) fn ppu_screen_snapshot_rgba(&self) -> Vec<u8> {
+        self.ppu.borrow().screen_snapshot_rgba()
+    }
+
     /// The PPU's video region: fixed at power-on, replaced by a save-state restore.
     pub fn ppu_video_region(&self) -> SnesVideoRegion {
         self.ppu.borrow().video_region()

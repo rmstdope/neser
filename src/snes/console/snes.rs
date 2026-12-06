@@ -76,6 +76,15 @@ impl Snes {
         None
     }
 
+    /// Snapshot the visible frame as opaque RGBA8888 in the current screen dimensions.
+    /// With no cartridge loaded, returns an opaque black frame.
+    pub fn screen_snapshot_rgba(&self) -> Vec<u8> {
+        match &self.cpu {
+            Some(cpu) => cpu.bus().ppu_screen_snapshot_rgba(),
+            None => [0, 0, 0, 255].repeat((SCREEN_WIDTH * SCREEN_HEIGHT) as usize),
+        }
+    }
+
     /// Create a new SNES emulator instance.
     pub fn new(app_context: impl IntoSharedAppContext) -> Self {
         Self {
