@@ -1,6 +1,6 @@
 //! Instruction decode and execution.
 
-use super::{Exception, Vr4300};
+use super::{Exception, Vr4300, cp0};
 use crate::n64::bus::Bus;
 
 fn sext32(value: u32) -> u64 {
@@ -52,7 +52,9 @@ impl Vr4300 {
     /// taken annuls its delay slot; any other one runs it.
     fn branch(&mut self, pc: u64, i: u32, condition: bool, likely: bool, link: bool) {
         if link {
-            self.set_gpr(31, pc.wrapping_add(8));
+            // The address after the delay slot, which is not pc + 8 when this branch itself sits in
+            // a delay slot: self.pc is where execution goes next.
+            self.set_gpr(31, self.pc.wrapping_add(4));
         }
         if condition {
             let target = pc.wrapping_add(4).wrapping_add(imm_s(i) << 2);
@@ -67,14 +69,19 @@ impl Vr4300 {
 
     /// Runs the instruction `i`, which sits at `pc`. `pc`/`next_pc` already point past it.
     pub(super) fn execute(&mut self, i: u32, pc: u64, bus: &mut impl Bus) -> Result<(), Exception> {
+        if self.is_wide_instruction(i) && !self.cp0.kernel_mode() && !self.cp0.addressing_64() {
+            // The 64-bit instructions are reserved outside kernel mode until 64-bit addressing is
+            // switched on for that mode.
+            return Err(Exception::ReservedInstruction);
+        }
         let (rs, rt) = (rs_of(i), rt_of(i));
         let (a, b) = (self.gpr[rs], self.gpr[rt]);
         match i >> 26 {
-            0x00 => return self.special(i, pc),
+            0x00 => return self.special(i),
             0x01 => return self.regimm(i, pc),
             0x02 | 0x03 => {
                 if i >> 26 == 3 {
-                    self.set_gpr(31, pc.wrapping_add(8));
+                    self.set_gpr(31, self.pc.wrapping_add(4));
                 }
                 let target =
                     (pc.wrapping_add(4) & !0x0FFF_FFFF) | (((i & 0x03FF_FFFF) as u64) << 2);
@@ -108,9 +115,27 @@ impl Vr4300 {
                 self.set_gpr(rt, r as u64);
             }
             0x19 => self.set_gpr(rt, a.wrapping_add(imm_s(i))),
-            0x10 => return Err(Exception::Coprocessor(0)),
-            0x11 | 0x31 | 0x35 | 0x39 | 0x3D => return Err(Exception::Coprocessor(1)),
-            0x12 => return Err(Exception::Coprocessor(2)),
+            0x10 => return self.cop0(i),
+            // The FPU is nr-qwhh.4: until it lands a usable COP1 instruction does nothing.
+            0x11 => {
+                if !self.cp0.coprocessor_usable(1) {
+                    return Err(Exception::CoprocessorUnusable(1));
+                }
+            }
+            0x31 | 0x35 | 0x39 | 0x3D => {
+                if !self.cp0.coprocessor_usable(1) {
+                    return Err(Exception::CoprocessorUnusable(1));
+                }
+                // Only the address is checked until the FPU has registers to move.
+                let vaddr = a.wrapping_add(imm_s(i));
+                let store = i >> 26 >= 0x38;
+                let size = if i >> 26 & 4 != 0 { 8 } else { 4 };
+                if vaddr & (size - 1) != 0 {
+                    return Err(Exception::AddressError { vaddr, store });
+                }
+                self.translate(vaddr, store)?;
+            }
+            0x12 | 0x32 | 0x36 | 0x3A | 0x3E => return self.cop2(i),
             0x1A | 0x1B | 0x20..=0x2F | 0x30 | 0x34 | 0x37 | 0x38 | 0x3C | 0x3F => {
                 return self.memory(i, bus);
             }
@@ -119,20 +144,93 @@ impl Vr4300 {
         Ok(())
     }
 
-    fn special(&mut self, i: u32, pc: u64) -> Result<(), Exception> {
+    /// The MIPS III additions: doubleword arithmetic, shifts, loads and linked stores.
+    fn is_wide_instruction(&self, i: u32) -> bool {
+        match i >> 26 {
+            0x00 => matches!(
+                i & 0x3F,
+                0x14 | 0x16 | 0x17 | 0x1C..=0x1F | 0x2C..=0x2F | 0x38 | 0x3A..=0x3C | 0x3E | 0x3F
+            ),
+            0x18 | 0x19 | 0x1A | 0x1B | 0x2C | 0x2D | 0x34 | 0x37 | 0x3C | 0x3F => true,
+            _ => false,
+        }
+    }
+
+    /// COP2: the VR4300 has none, but MFC2, DMFC2, CFC2, MTC2, DMTC2 and CTC2 exist and move the
+    /// value through a single latch; the loads and stores do nothing here, and anything else is a
+    /// reserved instruction that still reports the coprocessor number.
+    fn cop2(&mut self, i: u32) -> Result<(), Exception> {
+        if !self.cp0.coprocessor_usable(2) {
+            return Err(Exception::CoprocessorUnusable(2));
+        }
+        if i >> 26 != 0x12 {
+            return Ok(());
+        }
+        let rt = rt_of(i);
+        match rs_of(i) {
+            0x00 | 0x02 => self.set_gpr(rt, sext32(self.cop2_latch as u32)),
+            0x01 => self.set_gpr(rt, self.cop2_latch),
+            0x04..=0x06 => self.cop2_latch = self.gpr[rt],
+            _ => return Err(Exception::ReservedInstructionCop2),
+        }
+        Ok(())
+    }
+
+    /// COP0: register moves, the TLB instructions and ERET.
+    fn cop0(&mut self, i: u32) -> Result<(), Exception> {
+        if !self.cp0.coprocessor_usable(0) {
+            return Err(Exception::CoprocessorUnusable(0));
+        }
+        let (rt, rd) = (rt_of(i), rd_of(i));
+        match rs_of(i) {
+            0x00 => self.set_gpr(rt, sext32(self.cp0.read(rd) as u32)),
+            0x01 => self.set_gpr(rt, self.cp0.read(rd)),
+            // MTC0 hands the whole register on: nemu64-test's Context, EntryHi, EPC and XContext
+            // tests show the console does not sign-extend the low word first.
+            0x04 => self.cp0.write(rd, self.gpr[rt]),
+            // CFC0, CTC0 and BC0 are recognised and do nothing.
+            0x02 | 0x06 | 0x08 => {}
+            0x05 => self.cp0.write(rd, self.gpr[rt]),
+            0x10..=0x1F => match i & 0x3F {
+                0x01 => self.cp0.tlb_read(),
+                0x02 => self.cp0.tlb_write(self.cp0.index as usize),
+                0x06 => self.cp0.tlb_write(self.cp0.random as usize),
+                0x08 => self.cp0.tlb_probe(),
+                0x18 => {
+                    let target = if self.cp0.status & cp0::STATUS_ERL != 0 {
+                        self.cp0.status &= !cp0::STATUS_ERL;
+                        self.cp0.error_epc
+                    } else {
+                        self.cp0.status &= !cp0::STATUS_EXL;
+                        self.cp0.epc
+                    };
+                    self.pc = target;
+                    self.next_pc = target.wrapping_add(4);
+                    self.ll_bit = false;
+                }
+                0x10 => return Err(Exception::ReservedInstruction),
+                // The other CO functions are reserved and do nothing.
+                _ => {}
+            },
+            _ => return Err(Exception::ReservedInstruction),
+        }
+        Ok(())
+    }
+
+    fn special(&mut self, i: u32) -> Result<(), Exception> {
         let (rs, rt, rd) = (rs_of(i), rt_of(i), rd_of(i));
         let (a, b) = (self.gpr[rs], self.gpr[rt]);
         let sa = sa_of(i);
         match i & 0x3F {
             0x00 => self.set_gpr(rd, sext32((b as u32) << sa)),
             0x02 => self.set_gpr(rd, sext32((b as u32) >> sa)),
-            0x03 => self.set_gpr(rd, ((b as u32 as i32) >> sa) as i64 as u64),
+            0x03 => self.set_gpr(rd, sext32(((b as i64) >> sa) as u32)),
             0x04 => self.set_gpr(rd, sext32((b as u32) << (a & 31))),
             0x06 => self.set_gpr(rd, sext32((b as u32) >> (a & 31))),
-            0x07 => self.set_gpr(rd, ((b as u32 as i32) >> (a & 31)) as i64 as u64),
+            0x07 => self.set_gpr(rd, sext32(((b as i64) >> (a & 31)) as u32)),
             0x08 => self.take_branch(a),
             0x09 => {
-                self.set_gpr(rd, pc.wrapping_add(8));
+                self.set_gpr(rd, self.pc.wrapping_add(4));
                 self.take_branch(a);
             }
             0x0C => return Err(Exception::Syscall),
@@ -293,11 +391,17 @@ impl Vr4300 {
     fn memory(&mut self, i: u32, bus: &mut impl Bus) -> Result<(), Exception> {
         let op = i >> 26;
         let rt = rt_of(i);
+        let vaddr = self.gpr[rs_of(i)].wrapping_add(imm_s(i));
         if op == 0x2F {
-            // CACHE: no cache is modelled.
+            // CACHE: no cache is modelled, but its address must be word aligned.
+            if vaddr & 3 != 0 {
+                return Err(Exception::AddressError {
+                    vaddr,
+                    store: false,
+                });
+            }
             return Ok(());
         }
-        let vaddr = self.gpr[rs_of(i)].wrapping_add(imm_s(i));
         let store = matches!(op, 0x28..=0x2E | 0x38 | 0x3C | 0x3F);
         let size = match op {
             0x21 | 0x25 | 0x29 => 2,
@@ -308,8 +412,12 @@ impl Vr4300 {
         if vaddr & (size - 1) != 0 {
             return Err(Exception::AddressError { vaddr, store });
         }
-        let paddr = Self::translate(vaddr, store)?;
+        let paddr = self.translate(vaddr, store)?;
         let t = self.gpr[rt];
+        if self.cp0.reverse_endian() {
+            // User mode with Status.RE: the data bus is read as little endian.
+            return self.memory_reversed(op, rt, paddr, size, bus);
+        }
         match op {
             0x20 => self.set_gpr(rt, bus.read8(paddr) as i8 as i64 as u64),
             0x21 => self.set_gpr(rt, bus.read16(paddr) as i16 as i64 as u64),
@@ -373,10 +481,12 @@ impl Vr4300 {
             0x30 => {
                 self.set_gpr(rt, sext32(bus.read32(paddr)));
                 self.ll_bit = true;
+                self.cp0.set_ll_addr(paddr);
             }
             0x34 => {
                 self.set_gpr(rt, bus.read64(paddr));
                 self.ll_bit = true;
+                self.cp0.set_ll_addr(paddr);
             }
             0x38 => {
                 if self.ll_bit {
@@ -388,6 +498,113 @@ impl Vr4300 {
             0x3C => {
                 if self.ll_bit {
                     bus.write64(paddr, t);
+                }
+                self.set_gpr(rt, self.ll_bit as u64);
+                self.ll_bit = false;
+            }
+            _ => return Err(Exception::ReservedInstruction),
+        }
+        Ok(())
+    }
+
+    /// A load or store with the user-mode reverse-endian bit set. The doubleword on the bus is
+    /// read as a little-endian integer: aligned accesses address the mirrored bytes (address
+    /// XOR 7, 6 or 4 for bytes, halfwords and words), and the partial accesses work on the
+    /// little-endian view of their word or doubleword.
+    fn memory_reversed(
+        &mut self,
+        op: u32,
+        rt: usize,
+        paddr: u32,
+        size: u64,
+        bus: &mut impl Bus,
+    ) -> Result<(), Exception> {
+        let t = self.gpr[rt];
+        let plain = paddr
+            ^ match size {
+                1 => 7,
+                2 => 6,
+                4 => 4,
+                _ => 0,
+            };
+        let o = paddr & 3;
+        let word_addr = (paddr & !3) ^ 4;
+        let o8 = (paddr & 7) as u64;
+        let dword_addr = paddr & !7;
+        match op {
+            0x20 => self.set_gpr(rt, bus.read8(plain) as i8 as i64 as u64),
+            0x21 => self.set_gpr(rt, bus.read16(plain) as i16 as i64 as u64),
+            0x23 => self.set_gpr(rt, sext32(bus.read32(plain))),
+            0x24 => self.set_gpr(rt, bus.read8(plain) as u64),
+            0x25 => self.set_gpr(rt, bus.read16(plain) as u64),
+            0x27 => self.set_gpr(rt, bus.read32(plain) as u64),
+            0x37 => self.set_gpr(rt, bus.read64(plain)),
+            0x28 => bus.write8(plain, t as u8),
+            0x29 => bus.write16(plain, t as u16),
+            0x2B => bus.write32(plain, t as u32),
+            0x3F => bus.write64(plain, t),
+            0x22 => {
+                let shift = (3 - o) * 8;
+                let word = bus.read32(word_addr);
+                let keep = (t as u32) & ((1u32 << shift) - 1);
+                self.set_gpr(rt, sext32((word << shift) | keep));
+            }
+            0x26 => {
+                let shift = o * 8;
+                let word = bus.read32(word_addr);
+                let keep = (t as u32) & !(u32::MAX >> shift);
+                self.set_gpr(rt, sext32((word >> shift) | keep));
+            }
+            0x1A => {
+                let shift = (7 - o8) * 8;
+                let keep = t & ((1u64 << shift) - 1);
+                self.set_gpr(rt, (bus.read64(dword_addr) << shift) | keep);
+            }
+            0x1B => {
+                let shift = o8 * 8;
+                let keep = t & !(u64::MAX >> shift);
+                self.set_gpr(rt, (bus.read64(dword_addr) >> shift) | keep);
+            }
+            0x2A => {
+                let word = bus.read32(word_addr);
+                let kept = word & u32::MAX.checked_shl((o + 1) * 8).unwrap_or(0);
+                bus.write32(word_addr, kept | ((t as u32) >> ((3 - o) * 8)));
+            }
+            0x2E => {
+                let word = bus.read32(word_addr);
+                let kept = word & !(u32::MAX << (o * 8));
+                bus.write32(word_addr, kept | ((t as u32) << (o * 8)));
+            }
+            0x2C => {
+                let d = bus.read64(dword_addr);
+                let kept = d & u64::MAX.checked_shl(((o8 + 1) * 8) as u32).unwrap_or(0);
+                bus.write64(dword_addr, kept | (t >> ((7 - o8) * 8)));
+            }
+            0x2D => {
+                let d = bus.read64(dword_addr);
+                let kept = d & !(u64::MAX << (o8 * 8));
+                bus.write64(dword_addr, kept | (t << (o8 * 8)));
+            }
+            0x30 => {
+                self.set_gpr(rt, sext32(bus.read32(plain)));
+                self.ll_bit = true;
+                self.cp0.set_ll_addr(paddr);
+            }
+            0x34 => {
+                self.set_gpr(rt, bus.read64(plain));
+                self.ll_bit = true;
+                self.cp0.set_ll_addr(paddr);
+            }
+            0x38 => {
+                if self.ll_bit {
+                    bus.write32(plain, t as u32);
+                }
+                self.set_gpr(rt, self.ll_bit as u64);
+                self.ll_bit = false;
+            }
+            0x3C => {
+                if self.ll_bit {
+                    bus.write64(plain, t);
                 }
                 self.set_gpr(rt, self.ll_bit as u64);
                 self.ll_bit = false;

@@ -813,9 +813,11 @@ IRQ timing and S-DSP refinements remain incremental; HDMA scanline scheduling is
 | Path | Description |
 | ---- | ----------- |
 | `src/n64/bus.rs` | `Bus` trait: the big-endian 32-bit physical bus the VR4300 runs against; the console's real memory map (nr-qwhh.5) implements it. |
-| `src/n64/cpu/` | `Vr4300`, the MIPS III integer core: 64-bit registers, HI/LO, delay slots, branch-likely, the load/store family incl. LL/SC. One `step` is one instruction and one cycle. Overflow, traps, address errors and TLB-needing addresses come back as `Exception` for CP0 (nr-qwhh.3) to deliver; COP0/1/2 opcodes come back as `Exception::Coprocessor`. |
-| `src/n64/test_system.rs` | Test-only flat bus and an HLE stand-in for IPL3 (copy 1 MiB from ROM 0x1000 to the entry point); replaced by nr-qwhh.5. |
+| `src/n64/cpu/` | `Vr4300`, the MIPS III integer core: 64-bit registers, HI/LO, delay slots, branch-likely, the load/store family incl. LL/SC. One `step` is one instruction and one cycle: it takes a pending interrupt, runs the instruction (`step_raw`), delivers any `Exception` it returns (EPC, Cause, Status.EXL, the vector) and ticks Count/Random. `cp0.rs` holds the CP0 registers with their write masks, exception entry and interrupts; `tlb.rs` the 32-entry TLB and 32/64-bit address translation (`Cp0::translate`); `exec.rs` the instruction set incl. MTC0/MFC0/TLBx/ERET, the COP2 latch, user-mode 64-bit-instruction restriction and reverse-endian mode. The FPU (COP1) is a stub until nr-qwhh.4; no cache is modelled (nr-qwhh.13). |
+| `src/n64/test_system.rs` | Test-only flat bus (RDRAM, cartridge ROM, SP memory, an ISViewer text port, the VI registers' last writes) and HLE stand-ins for IPL3 (`boot_hle`: copy 1 MiB from ROM 0x1000 to the entry point; `boot_libdragon` for nemu64-test); replaced by nr-qwhh.5. |
 | `src/n64/integration_tests/krom_cpu.rs` | Runs Krom's CPUTest ROMs and counts PASS/FAIL rows in the frame buffer. |
+| `src/n64/integration_tests/krom_cp0.rs` | The same for Krom's CP0 and exception ROMs (frame buffer found through the VI registers the ROM wrote). |
+| `src/n64/integration_tests/nemu64.rs` | Runs nemu64-test and asserts the groups CP0 owns pass except a ratcheted `known_failures.txt`. |
 
 ### `web/` — Browser Frontend
 
@@ -917,7 +919,9 @@ Shader presets using the Slang shading language, loaded via librashader:
 | `roms/snes/automated_tests/manifest.json` | Canonical SNES automated-test asset provenance manifest. Tracks source URL/ref, license status, oracle type, and CI-subset vs optional-local corpus variants for each SNES suite. Validated by `python -m scripts.validate_snes_test_assets`. |
 | `roms/snes/automated_tests/snes_test_roms/gilyon/` | gilyon/snes-tests vendored as a git-subtree mirror (`snes-tests/`) plus prebuilt `cputest.sfc` (full 1610-test 65816 build) and `spctest.sfc` (1320-test SPC-700 build). Used by `src/snes/integration_tests/gilyon_cpu_tests.rs` and `gilyon_spc_tests.rs`. |
 | `roms/snes/automated_tests/snes_test_roms/undisbeliever-inidisp/` | undisbeliever/snes-test-roms (20210217 release), vendored via the `snes_test_roms` submodule: 29 hardware-glitch/timing-hammer ROMs (HDMA-to-$2100 glitches, HDMAEN latch, INIDISP brightness/force-blank hammering, S-CPU-A DMA bug). Used by `src/snes/integration_tests/undisbeliever_tests.rs` (all 29 automated, each a 0-pixel match against a Mesen2 capture of the same frame). |
-| `roms/n64/automated_tests/krom_cputest/` | 43 prebuilt Krom CPUTest integer-core ROMs (Unlicense, source commit in its README), run headless by `src/n64/integration_tests/krom_cpu.rs`: pass/fail is read from the green/red PASS/FAIL text each ROM draws into the RDRAM frame buffer. |
+| `roms/n64/automated_tests/krom_cputest_cp0/` | 18 prebuilt Krom CP0 and exception ROMs (Unlicense), run by `krom_cp0.rs`. |
+| `roms/n64/automated_tests/nemu64_test/` | nemu64-test (MIT) with `cp0_tests.txt` and `known_failures.txt` (README there), run by `nemu64.rs`. |
+| `roms/n64/automated_tests/krom_cputest/` | 44 prebuilt Krom CPUTest integer-core ROMs (Unlicense, source commit in its README), run headless by `src/n64/integration_tests/krom_cpu.rs`: pass/fail is read from the green/red PASS/FAIL text each ROM draws into the RDRAM frame buffer. |
 | `roms/nes/automated_tests/mapper_verification/` | Custom mapper verification ROMs built from assembly source with per-mapper test definitions. |
 | `roms/games/` | Game ROMs: git-ignored, local to each checkout. Subdirectories organized by mapper number for autorun regression tests. |
 
