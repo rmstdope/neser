@@ -26,6 +26,11 @@ struct IsViewer {
     output: String,
 }
 
+/// How long a word written to the cartridge bus stays visible to reads: nemu64-test sees it after
+/// 10 loop iterations of 3 instructions and gone after 110, the cut-off "around 70 iterations". The 3 is
+/// 3 instructions at one cycle each, an assumption.
+const CART_LATCH_CYCLES: u64 = 70 * 3;
+
 pub struct SystemBus {
     pub rdram: Vec<u8>,
     /// DMEM then IMEM (0x04000000..0x04002000).
@@ -35,9 +40,12 @@ pub struct SystemBus {
     pub pi: Pi,
     pub si: Si,
     pub ai: Ai,
-    /// A word written to the cartridge bus and for how many more cycles the PI is busy with it: until
-    /// then every read of the bus returns it (n64brew `Memory map`, PI external bus).
+    /// A word written to the cartridge bus and for how many more cycles it stays visible: until
+    /// then (or the first read) every read of the bus returns it (n64brew `Memory map`, PI external
+    /// bus). It outlives the PI's busy time.
     cart_latch: Option<(u32, u64)>,
+    /// For how many more cycles the PI is busy with a write to the cartridge bus.
+    cart_write_busy: u64,
     /// PIF RAM, 0x1FC007C0..0x1FC00800.
     pub pif_ram: [u8; 64],
     /// RI, AI, RDP and the RSP's registers: reads return what was last written until the hardware
@@ -63,6 +71,7 @@ impl SystemBus {
             si: Si::default(),
             ai: Ai::new(),
             cart_latch: None,
+            cart_write_busy: 0,
             pif_ram: [0; 64],
             rdram_regs: [
                 0xB419_0010,
@@ -110,10 +119,13 @@ impl SystemBus {
         if let Some(latch) = &mut self.cart_latch {
             if latch.1 <= cycles {
                 self.cart_latch = None;
-                self.pi.set_io_busy(false);
             } else {
                 latch.1 -= cycles;
             }
+        }
+        if self.cart_write_busy > 0 {
+            self.cart_write_busy = self.cart_write_busy.saturating_sub(cycles);
+            self.pi.set_io_busy(self.cart_write_busy > 0);
         }
         if self.ai.tick(cycles, &self.rdram) {
             self.mi.raise(Source::Ai);
@@ -180,6 +192,7 @@ impl SystemBus {
     fn read32_at(&mut self, addr: u32) -> u32 {
         match self.cart_latch.take() {
             Some((value, _)) => {
+                self.cart_write_busy = 0;
                 self.pi.set_io_busy(false);
                 value
             }
@@ -355,10 +368,11 @@ impl Bus for SystemBus {
             }
             // The PI latches a write to the cartridge bus and is busy with it a while; the ROM
             // itself ignores it. A write while busy is ignored.
-            0x0500_0000..=0x1FBF_FFFF | 0x1FD0_0000..=0x7FFF_FFFF if self.cart_latch.is_none() => {
+            0x0500_0000..=0x1FBF_FFFF | 0x1FD0_0000..=0x7FFF_FFFF if self.cart_write_busy == 0 => {
                 let d = self.pi.dom1;
                 let rcp = 2 * (d.lat + 1 + d.pwd + 1 + d.rls + 1) as u64;
-                self.cart_latch = Some((value, rcp * 3 / 2));
+                self.cart_write_busy = rcp * 3 / 2;
+                self.cart_latch = Some((value, CART_LATCH_CYCLES.max(self.cart_write_busy)));
                 self.pi.set_io_busy(true);
             }
             _ => {}
@@ -514,6 +528,30 @@ mod tests {
             0,
             "the second read finds the ROM again"
         );
+    }
+
+    #[test]
+    fn a_cartridge_bus_write_stays_visible_after_the_pi_is_done_with_it_and_then_decays() {
+        let mut b = bus();
+        b.write32(0x1000_0100, 0x1234_5678);
+        b.tick(60);
+        assert_eq!(b.read32(0x0460_0010) & 2, 0, "the PI is done");
+        assert_eq!(b.read32(0x1000_0100), 0x1234_5678, "still visible");
+        let mut b = bus();
+        b.write32(0x1000_0100, 0x1234_5678);
+        b.tick(330);
+        assert_eq!(b.read32(0x1000_0100), 0, "decayed");
+    }
+
+    #[test]
+    fn a_slow_cartridge_write_keeps_its_latch_for_as_long_as_the_pi_is_busy() {
+        let mut b = bus();
+        b.write32(0x0460_0014, 0x40); // PI_BSD_DOM1_LAT
+        b.write32(0x0460_0018, 0x40); // PI_BSD_DOM1_PWD
+        b.write32(0x1000_0100, 0x1234_5678);
+        b.tick(300);
+        assert_eq!(b.read32(0x0460_0010) & 2, 2, "still busy");
+        assert_eq!(b.read32(0x1000_0100), 0x1234_5678);
     }
 
     #[test]
