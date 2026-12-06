@@ -11,6 +11,7 @@ use crate::n64::cpu::Vr4300;
 use crate::n64::mi::{Mi, Source};
 use crate::n64::pi::{Pi, plan_dma};
 use crate::n64::rdp::Rdp;
+use crate::n64::si::{Completed, ControllerState, Si};
 
 /// RDRAM as the console boots with it: the 4 MiB on the board plus the Expansion Pak's 4 MiB.
 pub const RDRAM_SIZE: usize = 8 * 1024 * 1024;
@@ -34,13 +35,14 @@ pub struct SystemBus {
     pub pi: Pi,
     /// The RDP and its DPC registers (0x04100000).
     pub rdp: Rdp,
+    pub si: Si,
     /// A word written to the cartridge bus and for how many more cycles the PI is busy with it: until
     /// then every read of the bus returns it (n64brew `Memory map`, PI external bus).
     cart_latch: Option<(u32, u64)>,
     /// PIF RAM, 0x1FC007C0..0x1FC00800.
     pub pif_ram: [u8; 64],
-    /// RI, AI, SI, RDP and the RSP's registers: reads return what was last written until the hardware
-    /// behind them is built (nr-qwhh.6, .7, .9, .10, .11).
+    /// RI, AI, RDP and the RSP's registers: reads return what was last written until the hardware
+    /// behind them is built (nr-qwhh.6, .7, .9, .10).
     /// The RDRAM chip's registers as the console leaves them after boot: device type, delay and RAS
     /// interval are what nemu64-test reads on the console; nothing models the chip itself.
     rdram_regs: [u32; 16],
@@ -60,6 +62,7 @@ impl SystemBus {
             mi: Mi::new(),
             pi: Pi::new(),
             rdp: Rdp::new(),
+            si: Si::default(),
             cart_latch: None,
             pif_ram: [0; 64],
             rdram_regs: [
@@ -124,6 +127,25 @@ impl SystemBus {
                 }
             }
             self.mi.raise(Source::Pi);
+        }
+        match self.si.tick(cycles) {
+            Some(Completed::ToRdram { dram_addr }) => {
+                let at = dram_addr as usize;
+                if let Some(dest) = self.rdram.get_mut(at..at + 64) {
+                    dest.copy_from_slice(&self.pif_ram);
+                }
+                self.mi.raise(Source::Si);
+            }
+            Some(Completed::ToPif { dram_addr }) => {
+                let at = dram_addr as usize;
+                if let Some(src) = self.rdram.get(at..at + 64) {
+                    self.pif_ram.copy_from_slice(src);
+                }
+                self.si.pif.parse(&mut self.pif_ram);
+                self.mi.raise(Source::Si);
+            }
+            Some(Completed::Direct) => self.mi.raise(Source::Si),
+            None => {}
         }
     }
 
@@ -261,6 +283,9 @@ impl Bus for SystemBus {
                 }
             }
             0x0460_0000..=0x046F_FFFF => self.pi.read(addr),
+            0x0480_0000..=0x048F_FFFF => self
+                .si
+                .read(addr, self.mi.interrupt() & Source::Si as u32 != 0),
             // The RDRAM registers repeat every 64 bytes (nemu64-test, "rdram-regs").
             0x03F0_0000..=0x03F7_FFFF => self.rdram_regs[((addr >> 2) & 15) as usize],
             0x0404_0000..=0x04FF_FFFF => self.stub_regs.get(&(addr & !3)).copied().unwrap_or(0),
@@ -303,6 +328,11 @@ impl Bus for SystemBus {
                     self.mi.clear(Source::Pi);
                 }
             }
+            0x0480_0000..=0x048F_FFFF => {
+                if self.si.write(addr, value, &mut self.pif_ram) {
+                    self.mi.clear(Source::Si);
+                }
+            }
             0x03F0_0000..=0x03F7_FFFF => self.rdram_regs[((addr >> 2) & 15) as usize] = value,
             0x0404_0000..=0x04FF_FFFF => {
                 self.stub_regs.insert(addr & !3, value);
@@ -319,6 +349,7 @@ impl Bus for SystemBus {
             0x1FC0_07C0..=0x1FC0_07FF => {
                 let a = (addr - 0x1FC0_07C0) as usize & !3;
                 self.pif_ram[a..a + 4].copy_from_slice(&value.to_be_bytes());
+                self.si.direct_write(&mut self.pif_ram);
             }
             // The PI latches a write to the cartridge bus and is busy with it a while; the ROM
             // itself ignores it. A write while busy is ignored.
@@ -360,6 +391,12 @@ impl N64 {
             cpu: Vr4300::new(),
             bus: SystemBus::new(cartridge),
         }
+    }
+
+    /// Plugs a standard controller into `port` (0..4) in the given state, or unplugs it. A game
+    /// sees the state at its next controller read.
+    pub fn set_controller(&mut self, port: usize, state: Option<ControllerState>) {
+        self.bus.si.pif.set_controller(port, state);
     }
 
     /// One CPU step, then the RCP catches up and MI drives the CPU's interrupt line.
@@ -530,9 +567,10 @@ mod tests {
     #[test]
     fn pif_ram_is_the_last_64_bytes_of_the_pif_window() {
         let mut b = bus();
-        b.write32(0x1FC0_07FC, 0xAABB_CCDD);
-        assert_eq!(b.pif_ram[60..], [0xAA, 0xBB, 0xCC, 0xDD]);
-        assert_eq!(b.read32(0x1FC0_07FC), 0xAABB_CCDD);
+        // The last byte is the PIF command byte; bit 0 would ask for a joybus parse and be cleared.
+        b.write32(0x1FC0_07FC, 0xAABB_CCDC);
+        assert_eq!(b.pif_ram[60..], [0xAA, 0xBB, 0xCC, 0xDC]);
+        assert_eq!(b.read32(0x1FC0_07FC), 0xAABB_CCDC);
     }
 
     #[test]
@@ -589,6 +627,110 @@ mod tests {
         b.write32(0x13FF_0020, u32::from_be_bytes(*b"Hi!\n"));
         b.write32(0x13FF_0014, 4);
         assert_eq!(b.isviewer_output(), "Hi!\n");
+    }
+
+    /// The frame Krom's InputCPU sends: one controller poll on channel 0.
+    fn write_poll_frame(b: &mut SystemBus, at: u32) {
+        for (i, w) in [
+            0xFF01_0401u32,
+            0,
+            0,
+            0,
+            0xFE00_0000,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+        ]
+        .iter()
+        .enumerate()
+        {
+            b.write32(at + 4 * i as u32, *w);
+        }
+    }
+
+    fn si_write_dma(b: &mut SystemBus, dram: u32) {
+        b.write32(0x0480_0000, dram);
+        b.write32(0x0480_0010, 0x1FC0_07C0);
+        b.tick(1_000_000);
+    }
+
+    fn si_read_dma(b: &mut SystemBus, dram: u32) {
+        b.write32(0x0480_0000, dram);
+        b.write32(0x0480_0004, 0x1FC0_07C0);
+        b.tick(1_000_000);
+    }
+
+    #[test]
+    fn a_game_reads_the_controller_through_the_si_dma_round_trip() {
+        let mut n = N64::new(cart(|_| {}));
+        n.set_controller(
+            0,
+            Some(ControllerState {
+                buttons: crate::n64::si::button::A | crate::n64::si::button::UP,
+                x: -128,
+                y: 127,
+            }),
+        );
+        write_poll_frame(&mut n.bus, 0x1000);
+        si_write_dma(&mut n.bus, 0x1000);
+        si_read_dma(&mut n.bus, 0x2000);
+        assert_eq!(n.bus.read32(0x2000), 0xFF01_0401);
+        // buttons at PIF offset 4..6, stick at 6 and 7 (Krom: PIF_HWORD, PIF_XBYTE, PIF_YBYTE).
+        assert_eq!(n.bus.read32(0x2004), 0x8800_807F);
+        // The way Krom reads it: `lhu` buttons, `lb` X and Y.
+        assert_eq!(n.bus.read16(0x1FC0_07C4), 0x8800);
+        assert_eq!(n.bus.read8(0x1FC0_07C6) as i8, -128);
+        assert_eq!(n.bus.read8(0x1FC0_07C7) as i8, 127);
+    }
+
+    #[test]
+    fn an_si_dma_is_busy_then_raises_the_si_interrupt_until_status_is_written() {
+        let mut b = bus();
+        b.write32(0x0430_000C, 1 << 3); // SI interrupt on
+        b.write32(0x0480_0004, 0x1FC0_07C0);
+        assert_eq!(b.read32(0x0480_0018), 1, "DMA_BUSY");
+        assert!(!b.mi.line());
+        b.tick(1_000_000);
+        assert_eq!(b.read32(0x0480_0018), 1 << 12, "interrupt, no longer busy");
+        assert!(b.mi.line());
+        b.write32(0x0480_0018, 0);
+        assert_eq!(b.read32(0x0480_0018), 0);
+        assert!(!b.mi.line());
+    }
+
+    #[test]
+    fn a_second_si_dma_while_busy_sets_dma_error_and_is_dropped() {
+        let mut b = bus();
+        b.write32(0x0480_0004, 0x1FC0_07C0);
+        b.write32(0x0480_0010, 0x1FC0_07C0);
+        assert_eq!(b.read32(0x0480_0018) & 8, 8);
+    }
+
+    #[test]
+    fn a_direct_write_to_pif_ram_parses_a_frame_and_interrupts_like_a_dma() {
+        let mut b = bus();
+        b.write32(0x1FC0_07C0, 0xFF01_0401);
+        b.write32(0x1FC0_07C4, 0);
+        b.write32(0x1FC0_07FC, 1);
+        assert_eq!(b.read32(0x0480_0018), 3, "DMA_BUSY and IO_BUSY");
+        assert_eq!(b.read32(0x1FC0_07FC), 0, "the request bit is gone");
+        b.tick(1_000_000);
+        assert_eq!(b.read32(0x0480_0018), 1 << 12);
+    }
+
+    #[test]
+    fn si_dram_address_is_24_bits_and_8_byte_aligned() {
+        let mut b = bus();
+        b.write32(0x0480_0000, 0xFFFF_FFFF);
+        assert_eq!(b.read32(0x0480_0000), 0x00FF_FFF8);
     }
 
     #[test]

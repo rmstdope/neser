@@ -94,9 +94,10 @@ impl WasmSnes {
 
     /// Convert an RGB888 snapshot into a fixed-size RGBA8888 frame for the WASM API.
     ///
-    /// Source pixels are copied into the top-left of the destination. Extra source
-    /// pixels are cropped, and any destination area beyond the source dimensions is
-    /// left opaque black.
+    /// A source that is a whole multiple of the destination along an axis (the PPU's
+    /// 512-wide high-resolution and 448-high interlaced frames against 256x224) is shown
+    /// whole: each destination pixel is the average of its block of source pixels. Any
+    /// other excess is cropped, and destination area beyond the source is opaque black.
     fn rgba_frame_from_snapshot(
         rgb: &[u8],
         src_width: u32,
@@ -109,16 +110,30 @@ impl WasmSnes {
             *alpha = 0xFF;
         }
 
-        let copy_width = src_width.min(dst_width) as usize;
-        let copy_height = src_height.min(dst_height) as usize;
+        let block_width = (src_width / dst_width).max(1) as usize;
+        let block_height = (src_height / dst_height).max(1) as usize;
+        let copy_width = (src_width as usize / block_width).min(dst_width as usize);
+        let copy_height = (src_height as usize / block_height).min(dst_height as usize);
         let src_width = src_width as usize;
         let dst_width = dst_width as usize;
+        let samples = (block_width * block_height) as u32;
 
         for y in 0..copy_height {
             for x in 0..copy_width {
-                let src_index = (y * src_width + x) * 3;
+                let mut sum = [0u32; 3];
+                for by in 0..block_height {
+                    for bx in 0..block_width {
+                        let src_index =
+                            ((y * block_height + by) * src_width + x * block_width + bx) * 3;
+                        for (total, value) in sum.iter_mut().zip(&rgb[src_index..src_index + 3]) {
+                            *total += u32::from(*value);
+                        }
+                    }
+                }
                 let dst_index = (y * dst_width + x) * 4;
-                rgba[dst_index..dst_index + 3].copy_from_slice(&rgb[src_index..src_index + 3]);
+                for (out, total) in rgba[dst_index..dst_index + 3].iter_mut().zip(sum) {
+                    *out = (total / samples) as u8;
+                }
             }
         }
 
@@ -644,6 +659,40 @@ mod tests {
                 0, 0, 0, 0xFF, 0, 0, 0, 0xFF,
             ]
         );
+    }
+
+    #[test]
+    fn rgba_frame_from_snapshot_shows_whole_high_res_frame_downscaled() {
+        // A 4x4 frame (twice the 2x2 target in both directions, like 512x448 -> 256x224):
+        // each target pixel is the average of its 2x2 block, not the top-left source pixel.
+        let mut rgb = Vec::new();
+        for y in 0..4u8 {
+            for x in 0..4u8 {
+                let v = if (x / 2 + y / 2) % 2 == 0 { 100 } else { 200 };
+                let v = v + (x % 2) * 2 + (y % 2) * 4; // 0, 2, 4, 6 within a block: mean 3
+                rgb.extend_from_slice(&[v, v, v]);
+            }
+        }
+
+        let rgba = WasmSnes::rgba_frame_from_snapshot(&rgb, 4, 4, 2, 2);
+
+        assert_eq!(
+            rgba,
+            vec![
+                103, 103, 103, 0xFF, 203, 203, 203, 0xFF, //
+                203, 203, 203, 0xFF, 103, 103, 103, 0xFF,
+            ]
+        );
+    }
+
+    #[test]
+    fn rgba_frame_from_snapshot_downscales_only_the_doubled_axis() {
+        // Hi-res without interlace is 512x224: twice as wide, as tall as the target.
+        let rgb = vec![10, 20, 30, 30, 40, 50, 1, 1, 1, 3, 3, 3];
+
+        let rgba = WasmSnes::rgba_frame_from_snapshot(&rgb, 2, 2, 1, 2);
+
+        assert_eq!(rgba, vec![20, 30, 40, 0xFF, 2, 2, 2, 0xFF]);
     }
 
     #[test]
