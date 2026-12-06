@@ -151,7 +151,7 @@ impl Vr4300 {
                 i & 0x3F,
                 0x14 | 0x16 | 0x17 | 0x1C..=0x1F | 0x2C..=0x2F | 0x38 | 0x3A..=0x3C | 0x3E | 0x3F
             ),
-            0x18 | 0x19 | 0x1A | 0x1B | 0x34 | 0x37 | 0x3C => true,
+            0x18 | 0x19 | 0x1A | 0x1B | 0x2C | 0x2D | 0x34 | 0x37 | 0x3C | 0x3F => true,
             _ => false,
         }
     }
@@ -204,7 +204,8 @@ impl Vr4300 {
                     self.next_pc = target.wrapping_add(4);
                     self.ll_bit = false;
                 }
-                _ => return Err(Exception::ReservedInstruction),
+                // The other CO functions are reserved and do nothing.
+                _ => {}
             },
             _ => return Err(Exception::ReservedInstruction),
         }

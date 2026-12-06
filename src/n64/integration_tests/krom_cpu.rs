@@ -16,7 +16,7 @@ const GREEN: u32 = 0x0080_00FF;
 const RED: u32 = 0xFF00_00FF;
 const RESULT_X: usize = 528;
 const INSTRUCTION_BUDGET: u64 = 40_000_000;
-const SPIN_READS: u64 = 100;
+const SPIN_READS: u64 = 2000;
 
 /// (ROM name, number of result rows the ROM draws, counted from its source).
 const ROMS: &[(&str, usize)] = &[

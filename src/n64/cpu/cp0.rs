@@ -98,39 +98,45 @@ impl Default for Cp0 {
 }
 
 impl Cp0 {
-    /// The state after a cold reset: ERL and BEV set, Random at 31.
+    /// The state after power-on: ERL and BEV set, Random at 31, and the registers the hardware leaves
+    /// all ones (EPC, ErrorEPC, BadVAddr, the BadVPN2 fields of Context and XContext).
     pub fn new() -> Self {
         Self {
             index: 0,
             random: 31,
             entry_lo0: 0,
             entry_lo1: 0,
-            context: 0,
+            context: 0x007F_FFF0,
             page_mask: 0,
             wired: 0,
-            bad_vaddr: 0,
+            bad_vaddr: u64::MAX,
             count: 0,
             entry_hi: 0,
             compare: 0,
             status: STATUS_ERL | STATUS_BEV,
             cause: 0,
-            epc: 0,
+            epc: u64::MAX,
             config: 0x7006_E463,
             ll_addr: 0,
             watch_lo: 0,
             watch_hi: 0,
-            xcontext: 0,
+            xcontext: 0x0000_0001_FFFF_FFF0,
             perr: 0,
             tag_lo: 0,
-            error_epc: 0,
+            error_epc: u64::MAX,
             latch: 0,
             odd_cycle: false,
-            tlb: [TlbEntry::default(); 32],
+            tlb: [TlbEntry::unmapped(); 32],
         }
     }
 
     pub fn status(&self) -> u32 {
         self.status
+    }
+
+    /// Sets Cause whole, as only an exception can: the boot code's leftovers (CE) in a test setup.
+    pub fn set_cause_raw(&mut self, value: u32) {
+        self.cause = value;
     }
 
     pub fn cause(&self) -> u32 {
@@ -268,8 +274,7 @@ impl Cp0 {
             CONTEXT => self.context = (self.context & 0x007F_FFF0) | (value & !0x007F_FFFF),
             PAGE_MASK => {
                 // Only the upper bit of each pair of mask bits counts, and sets both.
-                let high = low & 0x0155_4000;
-                self.page_mask = high | (high >> 1);
+                self.page_mask = low & 0x01FF_E000;
             }
             WIRED => {
                 self.wired = low & 0x3F;

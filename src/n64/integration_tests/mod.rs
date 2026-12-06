@@ -1,2 +1,3 @@
+mod krom_cp0;
 mod krom_cpu;
 mod nemu64;

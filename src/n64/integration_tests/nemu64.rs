@@ -24,7 +24,17 @@ fn run_with(budget: u64) -> String {
     let rom = std::fs::read(rom_path()).expect("nemu64-test ROM");
     let (mut cpu, mut bus) = boot_libdragon(&rom, LOADED_IMAGE_END);
     for n in 0..budget {
+        let before = cpu.cp0().cause();
         cpu.step(&mut bus);
+        if std::env::var("NEMU64_TRACE_RI").is_ok()
+            && cpu.cp0().cause() != before
+            && (cpu.cp0().cause() >> 2) & 31 == 10
+        {
+            use crate::n64::bus::Bus;
+            let epc = cpu.cp0().epc();
+            let w = bus.read32(epc as u32 & 0x1FFF_FFFF);
+            eprintln!("RI at {epc:#x} word {w:08x} n={n}");
+        }
         if n % 4096 == 0 && bus.isviewer_output.contains("Done! Tests:") {
             break;
         }

@@ -18,6 +18,15 @@ pub struct TlbEntry {
 const REGION_VPN_MASK: u64 = 0xC000_00FF_FFFF_E000;
 
 impl TlbEntry {
+    /// What the boot code leaves: entries whose page (in kseg0, which is never translated) no
+    /// access can match, so every mapped access misses.
+    pub fn unmapped() -> Self {
+        Self {
+            hi: 0xFFFF_FFFF_8000_0000,
+            ..Self::default()
+        }
+    }
+
     fn vpn2(&self) -> u64 {
         self.hi & REGION_VPN_MASK & !((self.mask as u64) | 0x1FFF)
     }
@@ -36,8 +45,10 @@ impl Cp0 {
     /// TLBWI/TLBWR: writes EntryHi, EntryLo0/1 and PageMask into entry `index`.
     pub fn tlb_write(&mut self, index: usize) {
         let g = (self.entry_lo0 & self.entry_lo1 & 1) != 0;
+        // Only the upper bit of each pair of mask bits counts, and stands for both.
+        let high = self.page_mask & 0x0155_4000;
         self.tlb[index & 31] = TlbEntry {
-            mask: self.page_mask,
+            mask: high | (high >> 1),
             hi: self.entry_hi,
             lo0: self.entry_lo0 as u32,
             lo1: self.entry_lo1 as u32,
