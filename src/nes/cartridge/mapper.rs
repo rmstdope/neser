@@ -2650,7 +2650,7 @@ mod tests {
             (
                 "mapper329.rs",
                 "wram: [0;",
-                "NESdev wiki \"UNIF to NES 2.0 Mapping\": `*-EDU2000` is mapper 329.0 with PRG-RAM 32K, so the board carries 32 KiB whatever the header says (the \"NES 2.0 Mapper 329\" page itself describes the Keyboard Transformer and gives no size; the four 8 KiB pages are behind register bits 7:6)",
+                "NESdev wiki \"UNIF to NES 2.0 Mapping\": `*-EDU2000` is mapper 329.0 with PRG-RAM 32K, so the board carries 32 KiB whatever the header says (the \"NES 2.0 Mapper 329\" page assigns 329 to the Keyboard Transformer and notes EDU2000 was its original use with more than 8 KiB PRG-RAM, giving no exact size; the four 8 KiB pages are behind register bits 7:6)",
             ),
             (
                 "mapper307.rs",
