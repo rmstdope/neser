@@ -16,7 +16,10 @@ class CiConcurrencyTest(unittest.TestCase):
         self.block = match.group(1)
 
     def test_pull_requests_share_a_group_per_ref(self) -> None:
-        self.assertRegex(self.block, r"group: .*pull_request.*github\.ref")
+        self.assertIn(
+            "group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+            self.block,
+        )
 
     def test_other_events_get_a_unique_group(self) -> None:
         self.assertRegex(self.block, r"group: .*github\.run_id")
