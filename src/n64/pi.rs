@@ -46,7 +46,9 @@ pub struct DmaPlan {
 /// fetched into the buffer from the RDRAM address's misalignment `m` on and fits 128 - `m` bytes,
 /// but the hardware counts its end from the buffer's start: it writes back `size - m` bytes, or
 /// 128 - 2`m` when it fills the buffer, leaving a hole of `m` bytes before the block's end. The RDRAM
-/// address is rounded up to 8 bytes after the first block and at the end.
+/// address is rounded up to 8 bytes after the first block and at the end. A first block cut short
+/// inside its first 8-byte word (a destination within 8 bytes of its page's end) leaves the
+/// misalignment to the next block, which then opens the hole.
 pub fn plan_dma(dram_addr: u32, cart_addr: u32, length: u32) -> DmaPlan {
     let (mut dram, mut cart, mut left) = (dram_addr, cart_addr, length);
     // The misalignment the buffer still carries: it stays until a block fills the buffer, so a first

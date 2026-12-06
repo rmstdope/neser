@@ -26,7 +26,8 @@ struct IsViewer {
 }
 
 /// How long a word written to the cartridge bus stays visible to reads: nemu64-test sees it after
-/// 10 loop iterations of 3 instructions and gone after 110, the cut-off "around 70 iterations".
+/// 10 loop iterations of 3 instructions and gone after 110, the cut-off "around 70 iterations". The 3 is
+/// 3 instructions at one cycle each, an assumption.
 const CART_LATCH_CYCLES: u64 = 70 * 3;
 
 pub struct SystemBus {
@@ -359,7 +360,7 @@ impl Bus for SystemBus {
                 let d = self.pi.dom1;
                 let rcp = 2 * (d.lat + 1 + d.pwd + 1 + d.rls + 1) as u64;
                 self.cart_write_busy = rcp * 3 / 2;
-                self.cart_latch = Some((value, CART_LATCH_CYCLES));
+                self.cart_latch = Some((value, CART_LATCH_CYCLES.max(self.cart_write_busy)));
                 self.pi.set_io_busy(true);
             }
             _ => {}
@@ -517,6 +518,17 @@ mod tests {
         b.write32(0x1000_0100, 0x1234_5678);
         b.tick(330);
         assert_eq!(b.read32(0x1000_0100), 0, "decayed");
+    }
+
+    #[test]
+    fn a_slow_cartridge_write_keeps_its_latch_for_as_long_as_the_pi_is_busy() {
+        let mut b = bus();
+        b.write32(0x0460_0014, 0x40); // PI_BSD_DOM1_LAT
+        b.write32(0x0460_0018, 0x40); // PI_BSD_DOM1_PWD
+        b.write32(0x1000_0100, 0x1234_5678);
+        b.tick(300);
+        assert_eq!(b.read32(0x0460_0010) & 2, 2, "still busy");
+        assert_eq!(b.read32(0x1000_0100), 0x1234_5678);
     }
 
     #[test]
