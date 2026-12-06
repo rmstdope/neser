@@ -533,6 +533,11 @@ mod tests {
         assert!(applied);
         let model = app_context.borrow().config().nes.hardware_model;
         assert_eq!(model.timing_mode(), crate::nes::cartridge::TimingMode::Pal);
+        // ...and the console that was built beforehand itself runs PAL, not just the config.
+        assert!(std::ptr::eq(
+            nes.ppu().borrow().timing().region(),
+            crate::nes::cartridge::TimingMode::Pal.region()
+        ));
     }
 
     #[test]
