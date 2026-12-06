@@ -175,6 +175,7 @@ async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joine
     await waitForRunningState(host); lap("host running");
     const joiner = await secondBrowser(browser); lap("second browser");
     await prepareJoiner?.(joiner);
+    joiner.on("console", (m) => { if (m.text().startsWith("PROBE")) console.log(`TIMING joiner-console ${Date.now() % 1000000} ${m.text()}`); });
     await openApp(joiner); lap("openApp joiner");
     await connect(host, joiner); lap("connect");
     const probe = () => {
