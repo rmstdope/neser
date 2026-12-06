@@ -2050,16 +2050,13 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
 
     clearStatus();
     try {
-        console.log(`PROBE start() begin ${Math.round(performance.now())}`); // TEMP nr-2ecl
         if (!emulator) {
             await ensureWasmInitialized();
-            console.log(`PROBE wasm ready ${Math.round(performance.now())}`);
 
             // Initialize WebGL shaders before creating the emulator instance
             if (!initWebGL()) {
                 throw new Error("Failed to initialize WebGL");
             }
-            console.log(`PROBE webgl ready ${Math.round(performance.now())}`);
         }
 
         if (shouldCreateFreshEmulatorForRomStart(emulator?.kind ?? null, consoleKind)) {
@@ -2090,9 +2087,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         }
 
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
-        console.log(`PROBE before load_rom ${Math.round(performance.now())}`);
         emulator!.inst.load_rom(romBytes, romName);
-        console.log(`PROBE after load_rom ${Math.round(performance.now())}`);
         attachCpuDebugger(romName);
         gbaPipeline.restartHistory();
         filterUntouched = false;
@@ -2128,13 +2123,10 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
 
         frameLimiter.setTargetFps(emulator!.inst.frame_rate_hz());
         // Initialize audio context on user interaction (browser requirement)
-        console.log(`PROBE before audio ${Math.round(performance.now())}`);
         await initAudioContext();
-        console.log(`PROBE after audio ${Math.round(performance.now())}`);
         configureActiveEmulatorAudioSampleRate();
         emulator!.inst.set_audio_muted(audioMuted);
         await refreshSaveStateController();
-        console.log(`PROBE after savestate ${Math.round(performance.now())}`);
 
         // Update pointer visibility and Zapper overlay after ROM is loaded
         updateMouseCursorState();
@@ -3880,8 +3872,6 @@ function showFirstFrame() {
  * up (the host waits about as long), the host's moment shows dimmed under the count, then it runs.
  */
 async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
-    const probe = (n: string) => console.log(`PROBE ${role} ${n} ${Math.round(performance.now())}`); // TEMP nr-2ecl
-    probe("begin");
     // Begun before anything else, so a packet from a game that starts sooner is not lost.
     beginPlaying(role, inputDelay);
     // The game the window paused is replaced (joiner) or held for the count (host): closing must not resume it.
@@ -3897,11 +3887,8 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
         leaveLibraryForNewGame();
         joinStarting = true;
         try {
-            probe("before applyRomBytes");
             await applyRomBytes(game.rom, game.name, game);
-            probe("after applyRomBytes");
             await start();
-            probe("after start");
         } finally {
             joinStarting = false;
         }
@@ -3925,12 +3912,9 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
     if (!core) return leavePlay();
     paused = true;
     netplayCounting = true;
-    probe("before load_state");
     try {
         core.load_state_bytes(game.state);
-        probe("after load_state");
         showFirstFrame();
-        probe("after showFirstFrame");
     } catch (error) {
         console.error("Could not start from the host's moment", error);
     }

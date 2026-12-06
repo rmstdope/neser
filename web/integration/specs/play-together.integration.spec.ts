@@ -164,45 +164,40 @@ async function confirmEnd(page: Page) {
 }
 
 /**
+ * A joiner that has set a NES game up and let it go: back in the library, as a joiner starts, but
+ * with its display and emulator ready. Without that, the joiner builds both when the host's game
+ * arrives, while the host's page has the runner's software GPU to itself, and the count waits
+ * about 25 s for it (nr-2ecl).
+ */
+async function warmedJoiner(browser: Browser, prepareJoiner?: (joiner: Page) => Promise<void>): Promise<Page> {
+    const joiner = await secondBrowser(browser);
+    await prepareJoiner?.(joiner);
+    await openApp(joiner);
+    await loadRomFromFileInput(joiner);
+    await waitForRunningState(joiner);
+    await joiner.locator("#stop").click();
+    await waitForIdleState(joiner);
+    return joiner;
+}
+
+/**
  * The host runs a NES game, the two connect, the host starts it, and both are playing after the count.
  * `prepareJoiner` runs on the joiner's page before it opens, as an init script must.
  */
 async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joiner: Page) => Promise<void>): Promise<Page> {
     let t0 = Date.now();
     const lap = (n: string) => { console.log(`TIMING ${n} ${Date.now() - t0} ms`); t0 = Date.now(); };
-    await openApp(host); lap("openApp host");
+    const joiner = await warmedJoiner(browser, prepareJoiner); lap("joiner warmed");
+    await openApp(host);
     await loadRomFromFileInput(host);
     await waitForRunningState(host); lap("host running");
-    const joiner = await secondBrowser(browser); lap("second browser");
-    await prepareJoiner?.(joiner);
-    joiner.on("console", (m) => { if (m.text().startsWith("PROBE")) console.log(`TIMING joiner-console ${Date.now() % 1000000} ${m.text()}`); });
-    await openApp(joiner); lap("openApp joiner");
     await connect(host, joiner); lap("connect");
-    const probe = () => {
-        const w = window as unknown as { __log: string[] };
-        w.__log = [];
-        const t0 = Date.now();
-        new MutationObserver(() => {
-            const up = !!document.querySelector(".netplay-countdown");
-            const state = document.querySelector("#netplay-open")?.textContent;
-            const last = w.__log[w.__log.length - 1] ?? "";
-            const line = `countdown=${up} chip=${state}`;
-            if (!last.endsWith(line)) w.__log.push(`${Date.now() - t0}ms ${line}`);
-        }).observe(document.body, { subtree: true, childList: true, characterData: true });
-    };
-    await host.evaluate(probe);
-    await joiner.evaluate(probe);
     await panel(host).getByRole("button", { name: "Start game" }).click();
-    lap("start clicked");
-    const dump = async (name: string, page: Page) => console.log(`TIMING ${name}: ${JSON.stringify(await page.evaluate(() => (window as unknown as { __log: string[] }).__log))}`);
-    void dump;
     for (const page of [host, joiner]) {
         await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS }); lap("countdown visible");
-        await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 }); lap("countdown hidden");
+        await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
         await waitForPlaying(page); lap("playing");
     }
-    await dump("host", host);
-    await dump("joiner", joiner);
     return joiner;
 }
 
