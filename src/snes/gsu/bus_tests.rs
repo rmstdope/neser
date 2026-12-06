@@ -365,7 +365,7 @@ fn reset_stops_the_gsu() {
     for _ in 0..1_000 {
         bus.tick();
     }
-    bus.reset_gsu();
+    bus.reset(crate::snes::bus::ResetKind::Soft);
     assert_eq!(bus.read(0x00_3030) & 0x20, 0, "GO cleared");
     assert_eq!(read_r1(&bus), 0, "registers back to power-on");
 }

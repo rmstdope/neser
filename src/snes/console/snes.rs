@@ -12,7 +12,7 @@ use crate::platform::debugging::log_info;
 use crate::platform::emulator::{Emulator, SystemType};
 #[cfg(test)]
 use crate::snes::bus::SnesBus;
-use crate::snes::bus::{SnesBusOptions, SnesSystemBus};
+use crate::snes::bus::{ResetKind, SnesBusOptions, SnesSystemBus};
 use crate::snes::cartridge::{Cartridge, EnhancementChip};
 use crate::snes::console::config::SnesHardware;
 use crate::snes::console::save_state::SnesSaveState;
@@ -620,35 +620,16 @@ impl Emulator for Snes {
     }
 
     fn reset(&mut self, soft_reset: bool) {
-        // A hard reset re-applies the configured power-on RAM pattern; a soft
-        // reset is the /RES button and RAM survives it. Same split as the NES
-        // core (`nes/bus/bus.rs::reset`). Note this is a RAM-level distinction
-        // only: neither path re-initialises the PPU or DMA registers (WRIO, the one I/O
-        // port, is driven back to $FF below), so a hard reset here is not yet a full power
-        // cycle.
-        let ram_init_mode = (!soft_reset).then(|| self.ram_init_mode());
+        // A hard reset re-applies the configured power-on RAM pattern; a soft reset is the /RES
+        // button and RAM survives it. Which components /RES reaches, and the decision about the
+        // PPU and DMA registers, is `SnesSystemBus::reset`; the 65816 follows it.
+        let kind = if soft_reset {
+            ResetKind::Soft
+        } else {
+            ResetKind::Hard(self.ram_init_mode())
+        };
         if let Some(cpu) = self.cpu.as_mut() {
-            // The GSU stops first, on either kind of reset, so it is not running while RAM is
-            // refilled below.
-            cpu.bus_mut().reset_gsu();
-            if let Some(mode) = ram_init_mode {
-                // Order matters: the SA-1 must be back under CCNT.5 reset-hold
-                // before I-RAM is refilled, or it keeps executing from its old
-                // PC through the new contents.
-                cpu.bus_mut().reset_sa1_to_power_on();
-                cpu.bus_mut().initialize_power_on_ram(mode);
-            }
-            // /RES resets the S-SMP alongside the 65816 (ports, timers, SPC
-            // clock anchor, reset vector fetch); ARAM survives a soft reset.
-            cpu.bus_mut().reset_apu();
-            // It also reaches the cartridge: the CX4 stops and its registers clear, while its
-            // data RAM, like ARAM, keeps its contents (Mesen2 `BaseCartridge::Reset`).
-            cpu.bus_mut().reset_cx4();
-            // And the S-DD1: banks back to 0-3, nothing armed (Mesen2 `Sdd1::Reset`).
-            cpu.bus_mut().reset_sdd1();
-            cpu.bus_mut().reset_spc7110();
-            cpu.bus_mut().reset_wrio();
-            cpu.bus_mut().reset_dsp();
+            cpu.bus_mut().reset(kind);
             cpu.do_reset();
         }
         self.pending_render_frames = 0;
