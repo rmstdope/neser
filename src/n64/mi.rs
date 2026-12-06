@@ -46,6 +46,21 @@ impl Mi {
         self.interrupt & self.mask != 0
     }
 
+    /// Repeat mode is on: the next write to RDRAM repeats its pattern `repeat_count() + 1` bytes
+    /// long, and the mode switches itself off.
+    pub fn repeat(&self) -> bool {
+        self.mode & (1 << 7) != 0
+    }
+
+    pub fn repeat_count(&self) -> u32 {
+        self.mode & 0x7F
+    }
+
+    /// Repeat mode ends after a single write.
+    pub fn end_repeat(&mut self) {
+        self.mode &= !(1 << 7);
+    }
+
     pub fn interrupt(&self) -> u32 {
         self.interrupt
     }

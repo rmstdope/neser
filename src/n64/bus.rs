@@ -44,6 +44,18 @@ pub trait Bus {
         );
     }
 
+    /// SB: `register` is the whole source register. Memory takes the low byte; the RCP's register
+    /// windows take the whole shifted word instead, so the register's upper bits reach them
+    /// (n64brew `Memory map`, "Physical Memory Map accesses").
+    fn store8(&mut self, addr: u32, register: u64) {
+        self.write8(addr, register as u8);
+    }
+
+    /// SH, as [`Bus::store8`].
+    fn store16(&mut self, addr: u32, register: u64) {
+        self.write16(addr, register as u16);
+    }
+
     fn write64(&mut self, addr: u32, value: u64) {
         self.write32(addr & !7, (value >> 32) as u32);
         self.write32((addr & !7) + 4, value as u32);

@@ -24,6 +24,65 @@ pub struct Transfer {
     remaining_cycles: u64,
 }
 
+/// One write-back to RDRAM: `len` bytes from PI address `cart` to RDRAM offset `dram`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chunk {
+    pub dram: u32,
+    pub cart: u32,
+    pub len: u32,
+}
+
+/// Where a finished DMA's bytes go and where the address registers end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmaPlan {
+    pub chunks: Vec<Chunk>,
+    pub dram_end: u32,
+    pub cart_end: u32,
+}
+
+/// How the PI moves `length` bytes (n64brew, "DMA Transfers"): blocks of at most 128 bytes through
+/// an internal buffer, none crossing a 2 KiB RDRAM page. The first block is masked to the RDRAM
+/// address's misalignment `m` and fits 128 - `m` bytes; an odd block's last 16-bit PI word brings
+/// one byte more, which is written back too except in the first block, unless that block reaches
+/// the end of the buffer; the RDRAM address is rounded up to 8 bytes after the first block.
+/// Not modelled: the wiki's "hardware counts the first block from buffer index 0" hole.
+pub fn plan_dma(dram_addr: u32, cart_addr: u32, length: u32) -> DmaPlan {
+    let (mut dram, mut cart, mut left) = (dram_addr, cart_addr, length);
+    let mut first = true;
+    let mut chunks = Vec::new();
+    while left > 0 {
+        let m = if first { dram & 7 } else { 0 };
+        let page_left = 0x800 - (dram & 0x7FF);
+        let size = left.min(page_left).min(128 - m);
+        let fetched = size + (size & 1);
+        let written = if first && m + fetched != 128 {
+            size
+        } else {
+            fetched
+        };
+        chunks.push(Chunk {
+            dram,
+            cart,
+            len: written,
+        });
+        cart = cart.wrapping_add(fetched);
+        dram = if first {
+            (dram + size + 7) & !7
+        } else {
+            dram + fetched
+        };
+        left -= size;
+        first = false;
+    }
+    DmaPlan {
+        chunks,
+        // Whatever the last block was, the RDRAM address register ends rounded up to 8 bytes
+        // (nemu64-test "small sizes").
+        dram_end: (dram + 7) & !7,
+        cart_end: cart,
+    }
+}
+
 /// One bus domain's timing registers.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Domain {
@@ -38,6 +97,7 @@ pub struct Pi {
     dram_addr: u32,
     cart_addr: u32,
     status_interrupt: bool,
+    io_busy: bool,
     pub dom1: Domain,
     pub dom2: Domain,
     transfer: Option<Transfer>,
@@ -57,7 +117,7 @@ impl Pi {
             CART_ADDR => self.cart_addr,
             RD_LEN | WR_LEN => 0x7F,
             STATUS => {
-                let busy = self.transfer.is_some() as u32;
+                let busy = self.transfer.is_some() as u32 | (self.io_busy as u32) << 1;
                 busy | if self.status_interrupt {
                     STATUS_INTERRUPT
                 } else {
@@ -105,16 +165,12 @@ impl Pi {
         std::mem::take(&mut self.pending_clear)
     }
 
-    /// Starts a cartridge-to-RDRAM transfer of `len_minus_one + 1` bytes. An odd length of 127 or of
-    /// 129 and more moves one byte more (n64brew, "Internal process"). Ignored while one runs.
+    /// Starts a cartridge-to-RDRAM transfer of `len_minus_one + 1` bytes. Ignored while one runs.
     fn start(&mut self, len_minus_one: u32) {
         if self.transfer.is_some() {
             return;
         }
-        let mut length = len_minus_one + 1;
-        if length % 2 == 1 && (length == 127 || length >= 129) {
-            length += 1;
-        }
+        let length = len_minus_one + 1;
         // The cost: the latch, then one pulse-and-release per 16-bit word, in RCP clocks (62.5 MHz),
         // scaled to CPU cycles (93.75 MHz).
         let d = self.dom1;
@@ -127,8 +183,9 @@ impl Pi {
         });
     }
 
-    /// Advances an running transfer by `cycles`; returns it when it finishes, after the registers
-    /// have moved past it and the interrupt flag is set. The caller performs the copy.
+    /// Advances a running transfer by `cycles`; returns it when it finishes, with the interrupt
+    /// flag set and the address registers moved past it. The caller performs the copy [`plan_dma`]
+    /// describes.
     pub fn tick(&mut self, cycles: u64) -> Option<Transfer> {
         let t = self.transfer.as_mut()?;
         if cycles < t.remaining_cycles {
@@ -136,10 +193,16 @@ impl Pi {
             return None;
         }
         let done = self.transfer.take()?;
-        self.cart_addr = done.cart_addr.wrapping_add(done.length).wrapping_add(1) & !1;
-        self.dram_addr = (done.dram_addr + done.length + 7) & !7 & 0x00FF_FFFF;
+        let plan = plan_dma(done.dram_addr, done.cart_addr, done.length);
+        self.cart_addr = plan.cart_end;
+        self.dram_addr = plan.dram_end & 0x00FF_FFFE;
         self.status_interrupt = true;
         Some(done)
+    }
+
+    /// Whether the PI is busy with a write to the cartridge bus (PI_STATUS bit 1).
+    pub fn set_io_busy(&mut self, busy: bool) {
+        self.io_busy = busy;
     }
 
     pub fn busy(&self) -> bool {
@@ -220,13 +283,61 @@ mod tests {
         assert_eq!(pi.read(BASE + 4), 0x1000_1040);
     }
 
+    fn written(dram: u32, len: u32) -> u32 {
+        plan_dma(dram, 0, len).chunks.iter().map(|c| c.len).sum()
+    }
+
     #[test]
-    fn an_odd_length_moves_one_byte_more_from_127_and_from_129() {
+    fn an_odd_length_writes_one_byte_more_from_127_and_from_129() {
+        // Aligned RDRAM: n64brew's examples.
         for (len, moved) in [(125, 125), (126, 126), (127, 128), (129, 130), (131, 132)] {
-            let mut pi = Pi::new();
-            pi.write(BASE + 12, len - 1);
-            assert_eq!(run_to_end(&mut pi).length, moved, "length {len}");
+            assert_eq!(written(0, len), moved, "length {len}");
         }
+    }
+
+    #[test]
+    fn a_misaligned_first_block_fits_128_minus_the_misalignment() {
+        let plan = plan_dma(6, 0, 1024);
+        assert_eq!(
+            plan.chunks[0],
+            Chunk {
+                dram: 6,
+                cart: 0,
+                len: 122
+            }
+        );
+        // The RDRAM address is realigned for the next block.
+        assert_eq!(
+            plan.chunks[1],
+            Chunk {
+                dram: 128,
+                cart: 122,
+                len: 128
+            }
+        );
+    }
+
+    #[test]
+    fn a_misaligned_odd_first_block_reaching_the_buffer_end_writes_one_more() {
+        // n64brew: misalignment 6, 121 bytes become 122; 119 stay.
+        assert_eq!(written(6, 121), 122);
+        assert_eq!(written(6, 119), 119);
+    }
+
+    #[test]
+    fn blocks_stop_at_the_end_of_a_2_kib_rdram_page() {
+        let plan = plan_dma(0x7E0, 0, 64);
+        assert_eq!(plan.chunks.len(), 2);
+        assert_eq!(plan.chunks[0].len, 0x20);
+        assert_eq!(plan.chunks[1].dram, 0x800);
+    }
+
+    #[test]
+    fn the_registers_end_past_the_transfer_rounded_up() {
+        let plan = plan_dma(0x100, 0x1000_1000, 64);
+        assert_eq!((plan.dram_end, plan.cart_end), (0x140, 0x1000_1040));
+        assert_eq!(plan_dma(0x100, 0x1000_1000, 5).cart_end, 0x1000_1006);
+        assert_eq!(plan_dma(0, 0, 0x81).dram_end, 0x88);
     }
 
     #[test]
