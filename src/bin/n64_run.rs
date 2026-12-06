@@ -49,6 +49,8 @@ fn main() {
                 report.final_pc,
                 if report.stopped_on_text {
                     " after the awaited text"
+                } else if report.hit_step_budget {
+                    " (hit the step budget before the awaited text; raise --steps)"
                 } else {
                     ""
                 }

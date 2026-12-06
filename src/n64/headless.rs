@@ -20,7 +20,7 @@ pub struct RunOptions {
 impl Default for RunOptions {
     fn default() -> Self {
         Self {
-            max_steps: 100_000_000,
+            max_steps: 400_000_000,
             until: None,
         }
     }
@@ -40,6 +40,8 @@ pub struct RunReport {
     pub stopped_on_text: bool,
     /// The picture on screen when the run stopped; `None` while the video interface is off.
     pub frame: Option<Frame>,
+    /// Whether the run used up `max_steps` while still waiting for `until`.
+    pub hit_step_budget: bool,
 }
 
 /// Loads `image` (any byte order), boots it and runs it.
@@ -70,6 +72,7 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
         output: n64.bus.isviewer_output().to_string(),
         stopped_on_text,
         frame: n64.frame(),
+        hit_step_budget: options.until.is_some() && !stopped_on_text,
     })
 }
 
@@ -137,6 +140,27 @@ mod tests {
         let report = run_image(&printing_rom(), &options).unwrap();
         assert!(report.stopped_on_text);
         assert!(report.steps < 10_000);
+    }
+
+    #[test]
+    fn a_run_that_never_sees_its_text_says_it_hit_the_budget() {
+        let waiting = |until: Option<&str>, text: &str| {
+            let options = RunOptions {
+                max_steps: 5000,
+                until: until.map(|_| text.to_string()),
+            };
+            run_image(&printing_rom(), &options)
+                .unwrap()
+                .hit_step_budget
+        };
+        assert!(waiting(Some("never"), "never"));
+        assert!(!waiting(Some("ok"), "ok"));
+        assert!(!waiting(None, ""));
+    }
+
+    #[test]
+    fn the_default_budget_covers_n64_systemtest() {
+        assert!(RunOptions::default().max_steps >= 400_000_000);
     }
 
     #[test]
