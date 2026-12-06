@@ -12,7 +12,7 @@ const sources = readdirSync(__dirname, { recursive: true, encoding: "utf8" })
 // nr-39zx: the status line shows errors only. Words handed to the call that clears it would read
 // as shown text, and agreements and browser tests get written against a line that stays blank.
 it("no call that clears the status line carries text", () => {
-    const calls = [...sources.matchAll(/\bclearStatus\(([^)]*)\)/g)];
+    const calls = [...sources.matchAll(/(?<!function )\bclearStatus\(([^)]*)\)/g)];
 
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.map((call) => call[1]).filter((argument) => argument !== "")).toEqual([]);
