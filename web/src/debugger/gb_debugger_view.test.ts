@@ -24,6 +24,9 @@ function fakeCore() {
         debugger_memory: vi.fn(() => new Uint8Array(0x80)),
         debugger_ppu_info_json: vi.fn(() => "not json"),
         debugger_restore: vi.fn(),
+        debugger_saved_breakpoints: vi.fn(() => "frame 61"),
+        debugger_saved_watches: vi.fn(() => "watch 0xFF40"),
+        debugger_breakpoint_remove: vi.fn(),
         release: () => { held = false; },
     };
 }
@@ -72,6 +75,16 @@ describe("the Game Boy debugger view", () => {
         expect(hooks.continueRun).toHaveBeenCalledOnce();
         expect(hooks.stepOver).toHaveBeenCalledOnce();
         expect(hooks.stepInto).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the game's breakpoints and watches in the browser when one is removed", () => {
+        const kept = storage();
+        const { view, panel, core } = setUp(kept);
+        core.debugger_snapshot_json.mockReturnValue(JSON.stringify({ ...SNAPSHOT, breakpoints: [{ text: "FRM=61", enabled: true }] }));
+        view.render();
+        panel.querySelector<HTMLElement>("#dbg-gb-bp-rm-0")!.click();
+        expect(core.debugger_breakpoint_remove).toHaveBeenCalledWith(0);
+        expect(JSON.parse(kept.getItem("neser.gbDebugger.game.game.gb")!)).toEqual({ breakpoints: "frame 61", watches: "watch 0xFF40" });
     });
 
     it("closes the PPU viewer with the panel", () => {
