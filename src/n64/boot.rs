@@ -63,12 +63,7 @@ pub fn simulate_boot(n64: &mut N64) {
     info(0x310, 0); // osCicId (libultra fills it in)
     info(0x314, 0); // osVersion
     // The amount of RDRAM, where IPL3 writes it (n64brew `RDRAM`): 0x800003F0 for the 6105.
-    let mem_size_at = if cart.cic() == Cic::Nus6105 {
-        0x3F0
-    } else {
-        0x318
-    };
-    info(mem_size_at, RDRAM_SIZE as u32);
+    info(mem_size_address(cart.cic()), RDRAM_SIZE as u32);
 
     // PI domain 1 timing, from the header's first word as IPL2 programs it.
     let timing = header.pi_timing;
