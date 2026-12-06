@@ -646,3 +646,44 @@ fn long_to_single_rounds_once_not_twice() {
         "tie broken by the lost bit"
     );
 }
+
+// --- the multiply's rounding remainder where it underflows ------------------------------------
+
+/// nemu64-test's "MUL.D (randomized - quick)": the remainder of a product near the subnormal range
+/// is below the smallest double, so the fused multiply-add reports 0. Its sign still decides the
+/// rounding modes and the tininess, and is the opposite of the product's when `p` was rounded up.
+#[test]
+fn multiply_remainder_sign_is_exact_where_it_underflows() {
+    use super::fpu::mul_error_sign;
+    let min = f64::from_bits(1);
+    let a = 2f64.powi(-1000);
+    // exact = 2^-1074 + 2^-1126: nearest is 2^-1074, the exact product lies above it.
+    let b = 2f64.powi(-74) * (1.0 + 2f64.powi(-52));
+    assert_eq!(a * b, min);
+    assert_eq!(mul_error_sign(a, b, a * b), min);
+    // exact = 2^-1073 - 2^-1126: nearest is 2^-1073, the exact product lies below it.
+    let b = 2f64.powi(-74) * (2.0 - 2f64.powi(-52));
+    assert_eq!(a * b, 2.0 * min);
+    assert_eq!(mul_error_sign(a, b, a * b), -min);
+    // The same product negated flips the remainder with it.
+    assert_eq!(mul_error_sign(-a, b, -a * b), min);
+    // Below half the smallest subnormal the product rounds to zero and the remainder keeps its sign.
+    assert_eq!(
+        mul_error_sign(2f64.powi(-600), -(2f64.powi(-600)), -0.0),
+        -min
+    );
+    // A normal product can have an underflowing remainder too: 2^-1000 * (1 + 2^-51 + 2^-104).
+    let x = 2f64.powi(-500) * (1.0 + 2f64.powi(-52));
+    assert!((x * x).is_normal());
+    assert_eq!(mul_error_sign(x, x, x * x), min);
+    assert_eq!(mul_error_sign(-x, x, -x * x), -min);
+    // An exactly representable subnormal product has no remainder.
+    assert_eq!(
+        mul_error_sign(
+            1.5 * 2f64.powi(-600),
+            2f64.powi(-440),
+            1.5 * 2f64.powi(-1040)
+        ),
+        0.0
+    );
+}
