@@ -1716,6 +1716,207 @@ mod tests {
         assert!(spc(&snes).pc != at);
     }
 
+    // Every SPC700 stop kind, through every path that advances the SPC700:
+    // the 65816's step, the SPC700's own step, Continue and the pause.
+
+    /// `mul ya`: one byte and nine cycles, long enough to be caught in flight.
+    const MUL: u8 = 0xCF;
+
+    /// `mul ya` ×4 ; bra *
+    const MULS: [u8; 6] = [MUL, MUL, MUL, MUL, 0x2F, 0xFE];
+
+    /// `mov $f5,#$bb ; mul ya ; bra *`
+    const WRITES: [u8; 6] = [0x8F, 0xBB, 0xF5, MUL, 0x2F, 0xFE];
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Path {
+        HostStep,
+        OwnStep,
+        Continue,
+        Pause,
+    }
+
+    const PATHS: [Path; 4] = [Path::HostStep, Path::OwnStep, Path::Continue, Path::Pause];
+
+    /// A paused debugger over an SPC700 about to run `code` from `$0200`.
+    fn paused_on(code: &[u8]) -> (SnesDebuggerController, Snes) {
+        let mut snes = spc_running(code);
+        let mut dbg = SnesDebuggerController::new(false);
+        dbg.enter_debugger(&mut snes);
+        assert_eq!(spc(&snes).pc, 0x0200);
+        (dbg, snes)
+    }
+
+    /// Run freely until the instruction that leaves the PC at `pc` is in flight.
+    fn run_into_flight(snes: &mut Snes, pc: u16) {
+        for _ in 0..10_000 {
+            if snes.spc_in_flight_for_test() && spc(snes).pc == pc {
+                return;
+            }
+            snes.run_tick();
+        }
+        panic!("no instruction in flight at {pc:04X}");
+    }
+
+    /// Advance along `path` until an SPC700 breakpoint is reported. For the
+    /// pause, `flight` is the PC of the instruction in flight when F5 arrives.
+    fn advance_to_hit(path: Path, dbg: &mut SnesDebuggerController, snes: &mut Snes, flight: u16) {
+        match path {
+            Path::HostStep | Path::OwnStep => {
+                for _ in 0..200 {
+                    if path == Path::HostStep {
+                        dbg.step_into(snes);
+                    } else {
+                        dbg.spc_step_into(snes);
+                    }
+                    if dbg.spc_hit_breakpoint().is_some() {
+                        return;
+                    }
+                }
+            }
+            Path::Continue => {
+                dbg.continue_from_debugger(snes);
+                run_until_paused(dbg, snes, 2);
+            }
+            Path::Pause => {
+                dbg.continue_from_debugger(snes);
+                run_into_flight(snes, flight);
+                dbg.enter_debugger(snes);
+            }
+        }
+    }
+
+    #[test]
+    fn every_path_stops_at_each_spc_breakpoint_kind() {
+        // (code, breakpoint, PC in flight just before, PC held at)
+        let cases = [
+            (MULS, BreakpointKind::Pc(0x0202), 0x0202, 0x0202),
+            (WRITES, BreakpointKind::WriteAddress(0x00F5), 0x0203, 0x0203),
+            // Two `mul ya` are 18 cycles.
+            (MULS, BreakpointKind::Cycle(18), 0x0202, 0x0202),
+        ];
+        for (code, kind, flight, at) in cases {
+            for path in PATHS {
+                let (mut dbg, mut snes) = paused_on(&code);
+                dbg.spc_breakpoints_mut().add(kind);
+                advance_to_hit(path, &mut dbg, &mut snes, flight);
+                assert_eq!(dbg.spc_hit_breakpoint(), Some(kind), "{path:?}");
+                assert_eq!(spc(&snes).pc, at, "{kind:?} by {path:?}");
+                assert!(dbg.is_paused(), "{kind:?} by {path:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_path_leaves_the_spc_breakpoint_it_was_released_on_once() {
+        // bra * : the breakpoint is under the PC, and comes round again at once.
+        for path in PATHS {
+            let (mut dbg, mut snes) = paused_on(&[0x2F, 0xFE]);
+            dbg.spc_breakpoints_mut().add(BreakpointKind::Pc(0x0200));
+            let cycles = spc(&snes).cycles;
+            match path {
+                Path::HostStep => dbg.step_into(&mut snes),
+                Path::OwnStep => dbg.spc_step_into(&mut snes),
+                Path::Continue => dbg.continue_from_debugger(&mut snes),
+                Path::Pause => {
+                    // F5 before the SPC700 has run at all names nothing.
+                    dbg.continue_from_debugger(&mut snes);
+                    dbg.enter_debugger(&mut snes);
+                    assert_eq!(dbg.spc_hit_breakpoint(), None);
+                    assert_eq!(spc(&snes).cycles, cycles);
+                    dbg.continue_from_debugger(&mut snes);
+                }
+            }
+            if !dbg.is_paused() {
+                run_until_paused(&mut dbg, &mut snes, 2);
+            }
+            for _ in 0..200 {
+                if dbg.spc_hit_breakpoint().is_some() {
+                    break;
+                }
+                dbg.step_into(&mut snes);
+            }
+            assert_eq!(
+                dbg.spc_hit_breakpoint(),
+                Some(BreakpointKind::Pc(0x0200)),
+                "{path:?}"
+            );
+            // One `bra` is four cycles: it ran once, and only once.
+            assert_eq!(spc(&snes).cycles, cycles + 4, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn an_spc_step_stops_no_path_after_it() {
+        for path in PATHS {
+            let (mut dbg, mut snes) = paused_on(&MULS);
+            dbg.spc_step_into(&mut snes);
+            assert_eq!(spc(&snes).pc, 0x0201, "one instruction");
+            assert_eq!(snes.spc_stop(), Some(SpcStop::Step));
+            match path {
+                Path::HostStep => {
+                    for _ in 0..40 {
+                        dbg.step_into(&mut snes);
+                    }
+                }
+                Path::OwnStep => {
+                    dbg.spc_step_into(&mut snes);
+                    assert_eq!(spc(&snes).pc, 0x0202, "one more");
+                    continue;
+                }
+                Path::Continue => {
+                    dbg.continue_from_debugger(&mut snes);
+                    dbg.run_frame(&mut snes, &mut |_| {});
+                    assert!(!dbg.is_paused());
+                }
+                Path::Pause => {
+                    dbg.continue_from_debugger(&mut snes);
+                    run_into_flight(&mut snes, 0x0202);
+                    dbg.enter_debugger(&mut snes);
+                }
+            }
+            assert_eq!(snes.spc_stop(), None, "{path:?}");
+            assert!(spc(&snes).pc > 0x0201, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn every_path_treats_an_spc_step_over_in_flight() {
+        // 0200: call $0300 ; mul ya ; bra *     0300: ret
+        let mut code = vec![0x3F, 0x00, 0x03, MUL, 0x2F, 0xFE];
+        code.resize(0x100, 0x00);
+        code.push(0x6F);
+        for path in PATHS {
+            let (mut dbg, mut snes) = paused_on(&code);
+            dbg.spc_step_over(&mut snes);
+            // `ret` is in flight: the next boundary is where the call returns.
+            run_into_flight(&mut snes, 0x0301);
+            match path {
+                Path::Continue => run_until_paused(&mut dbg, &mut snes, 2),
+                Path::Pause => dbg.enter_debugger(&mut snes),
+                // A step gives up the step over, pausing first, and then steps.
+                Path::HostStep => dbg.step_into(&mut snes),
+                Path::OwnStep => dbg.spc_step_into(&mut snes),
+            }
+            assert!(dbg.is_paused(), "{path:?}");
+            assert_eq!(dbg.spc_hit_breakpoint(), None, "{path:?}");
+            match path {
+                Path::Continue | Path::Pause => {
+                    assert_eq!(snes.spc_stop(), Some(SpcStop::StepOver), "{path:?}");
+                    assert_eq!(spc(&snes).pc, 0x0203, "{path:?}");
+                }
+                Path::HostStep => {
+                    assert_eq!(snes.spc_stop(), None);
+                    assert!((0x0203..=0x0204).contains(&spc(&snes).pc));
+                }
+                Path::OwnStep => {
+                    assert_eq!(snes.spc_stop(), Some(SpcStop::Step));
+                    assert_eq!(spc(&snes).pc, 0x0204, "the mul after the return");
+                }
+            }
+        }
+    }
+
     #[test]
     fn spc_step_into_runs_one_spc_instruction_and_the_console_alongside() {
         let mut snes = snes_running(&LOOP);
