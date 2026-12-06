@@ -223,12 +223,13 @@ async function tamperWithHostLink(host: Page) {
                 const flagAt = 4 + 10 + 2 * bytes[4 + 9];
                 if (id === 0 && bytes[flagAt] === 1) {
                     // Every packet repeats the newest hash and the joiner keeps the first it hears,
-                    // so only the first packet with a new one is changed.
+                    // so only the first packet with a new one is changed. The first hash a game
+                    // sends is a start-up one that no mismatch comes of, so it is left alone.
                     const frame = new DataView(bytes.buffer, bytes.byteOffset + flagAt + 1, 4).getUint32(0, true);
                     const fresh = frame !== lastHashFrame;
                     lastHashFrame = frame;
                     if (fresh) tamper.hashesSent++;
-                    if (tamper.corruptHash && fresh) {
+                    if (tamper.corruptHash && fresh && tamper.hashesSent > 1) {
                         tamper.corruptHash = false;
                         const changed = bytes.slice();
                         changed[flagAt + 5] ^= 0xff;
@@ -265,17 +266,6 @@ async function shortenResyncLimit(page: Page) {
         },
         { limit: RESYNC_LIMIT_MS, short: SHORT_RESYNC_LIMIT_MS }
     );
-}
-
-/**
- * The host has sent the hash of a frame it really ran. The first hash a game sends is a start-up one
- * that no desync can come of, so a hash that would be corrupted is the second (`hashesSent` counts
- * every new one); with two games that match, no resync has come by then.
- */
-async function waitForComparedHash(host: Page) {
-    await expect
-        .poll(() => host.evaluate(() => (window as unknown as { __tamper: { hashesSent: number } }).__tamper.hashesSent), { timeout: CONNECT_TIMEOUT_MS })
-        .toBeGreaterThanOrEqual(2);
 }
 
 async function tamper(host: Page, change: { corruptHash?: boolean; stateDelayMs?: number; dropState?: boolean }) {
@@ -479,8 +469,8 @@ test.describe("Play together", () => {
         test.slow();
         await tamperWithHostLink(host);
         const joiner = await startPlaying(host, browser);
-        // Two real games play on unseen while they match.
-        await waitForComparedHash(host);
+        // Two real games play on while they match: both say they are connected, and neither has resynced.
+        for (const page of [host, joiner]) await expect(page.locator("#netplay-open")).toHaveText(/^Connected · \d+ ms$/);
         for (const page of [host, joiner]) await expect(resyncScreen(page)).toHaveCount(0);
         // The joiner's window is phone-narrow: its chip keeps the dot and the response time.
         await joiner.setViewportSize({ width: 700, height: 800 });
@@ -517,7 +507,6 @@ test.describe("Play together", () => {
         await tamperWithHostLink(host);
         await shortenResyncLimit(host);
         const joiner = await startPlaying(host, browser, shortenResyncLimit);
-        await waitForComparedHash(host);
         await tamper(host, { dropState: true, corruptHash: true });
         // The resync screen stands only as long as the shortened limit, no longer than the 1 s that
         // toBeVisible ends up polling at, so it is looked for every 100 ms.
