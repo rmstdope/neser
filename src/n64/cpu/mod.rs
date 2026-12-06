@@ -181,7 +181,7 @@ impl Vr4300 {
             ReservedInstructionCop2 => self.deliver(code::RI, Some(2), None),
             CoprocessorUnusable(n) => self.deliver(code::CPU, Some(n), None),
             AddressError { vaddr, store } => {
-                self.cp0.note_address_error(vaddr);
+                self.cp0.note_tlb_fault(vaddr);
                 self.deliver(if store { code::ADES } else { code::ADEL }, None, None);
             }
             TlbMiss { vaddr, store, xtlb } => {
@@ -223,6 +223,12 @@ impl Vr4300 {
             });
         }
         let paddr = self.translate(self.pc, false)?;
+        // Reverse-endian user mode fetches the other word of the doubleword.
+        let paddr = if self.cp0.reverse_endian() {
+            paddr ^ 4
+        } else {
+            paddr
+        };
         let instruction = bus.read32(paddr);
         let (pc, next_pc, in_delay_slot) = (self.pc, self.next_pc, self.in_delay_slot);
         self.pc = next_pc;

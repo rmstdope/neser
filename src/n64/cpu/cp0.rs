@@ -39,6 +39,7 @@ pub const STATUS_UX: u32 = 1 << 5;
 pub const STATUS_SX: u32 = 1 << 6;
 pub const STATUS_KX: u32 = 1 << 7;
 pub const STATUS_BEV: u32 = 1 << 22;
+pub const STATUS_RE: u32 = 1 << 25;
 pub const CAUSE_BD: u32 = 1 << 31;
 /// Cause.IP7: the timer interrupt.
 pub const CAUSE_TIMER: u32 = 1 << 15;
@@ -162,6 +163,11 @@ impl Cp0 {
         self.status & (STATUS_EXL | STATUS_ERL) != 0 || self.ksu() == 0
     }
 
+    /// Status.RE reverses the byte order of user-mode accesses.
+    pub fn reverse_endian(&self) -> bool {
+        self.status & STATUS_RE != 0 && !self.kernel_mode() && !self.supervisor_mode()
+    }
+
     pub fn supervisor_mode(&self) -> bool {
         !self.kernel_mode() && self.ksu() == 1
     }
@@ -202,11 +208,13 @@ impl Cp0 {
 
     /// One CPU cycle: Count, Random and the timer interrupt.
     pub fn tick(&mut self) {
-        if self.random <= self.wired {
-            self.random = 31;
+        // Random counts down within 6 bits and reloads 31 on reaching Wired, so a Wired of 32 or
+        // more makes it run through 0..=63.
+        self.random = if self.random == self.wired {
+            31
         } else {
-            self.random -= 1;
-        }
+            (self.random + 63) & 63
+        };
         self.odd_cycle = !self.odd_cycle;
         if !self.odd_cycle {
             self.count = self.count.wrapping_add(1);
@@ -258,7 +266,11 @@ impl Cp0 {
             ENTRY_LO0 => self.entry_lo0 = value & 0x3FFF_FFFF,
             ENTRY_LO1 => self.entry_lo1 = value & 0x3FFF_FFFF,
             CONTEXT => self.context = (self.context & 0x007F_FFF0) | (value & !0x007F_FFFF),
-            PAGE_MASK => self.page_mask = low & 0x01FF_E000,
+            PAGE_MASK => {
+                // Only the upper bit of each pair of mask bits counts, and sets both.
+                let high = low & 0x0155_4000;
+                self.page_mask = high | (high >> 1);
+            }
             WIRED => {
                 self.wired = low & 0x3F;
                 self.random = 31;
@@ -328,15 +340,6 @@ impl Cp0 {
             _ => 0x180,
         };
         base + offset
-    }
-
-    /// What an address error leaves behind: BadVAddr, and the BadVPN2 fields of Context and XContext.
-    pub(super) fn note_address_error(&mut self, vaddr: u64) {
-        self.bad_vaddr = vaddr;
-        self.context = (self.context & !0x007F_FFF0) | (((vaddr >> 13) & 0x7FFFF) << 4);
-        self.xcontext = (self.xcontext & 0xFFFF_FFFE_0000_000F)
-            | (((vaddr >> 62) & 3) << 31)
-            | (((vaddr >> 13) & 0x7FF_FFFF) << 4);
     }
 
     /// The BadVAddr, Context, XContext and EntryHi side effects of an address that missed, was

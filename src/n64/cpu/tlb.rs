@@ -50,8 +50,8 @@ impl Cp0 {
         let e = self.tlb[(self.index & 31) as usize];
         self.page_mask = e.mask;
         self.entry_hi = e.hi & REGION_VPN_MASK & !((e.mask as u64) | 0x1FFF) | e.asid();
-        self.entry_lo0 = (e.lo0 as u64 & !1) | e.global as u64;
-        self.entry_lo1 = (e.lo1 as u64 & !1) | e.global as u64;
+        self.entry_lo0 = (e.lo0 as u64 & 0x03FF_FFFE) | e.global as u64;
+        self.entry_lo1 = (e.lo1 as u64 & 0x03FF_FFFE) | e.global as u64;
     }
 
     /// TLBP: looks EntryHi up and sets Index (P set on a miss).
@@ -59,7 +59,7 @@ impl Cp0 {
         let asid = self.entry_hi & 0xFF;
         match (0..32).find(|&n| self.tlb[n].matches(self.entry_hi, asid)) {
             Some(n) => self.index = n as u32,
-            None => self.index |= 0x8000_0000,
+            None => self.index = 0x8000_0000,
         }
     }
 
