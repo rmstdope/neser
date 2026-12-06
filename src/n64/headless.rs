@@ -20,7 +20,7 @@ pub struct RunOptions {
 impl Default for RunOptions {
     fn default() -> Self {
         Self {
-            max_steps: 100_000_000,
+            max_steps: 400_000_000,
             until: None,
         }
     }
@@ -40,6 +40,8 @@ pub struct RunReport {
     pub stopped_on_text: bool,
     /// The picture on screen when the run stopped; `None` while the video interface is off.
     pub frame: Option<Frame>,
+    /// Whether the run used up `max_steps` while still waiting for `until`.
+    pub hit_step_budget: bool,
 }
 
 /// Loads `image` (any byte order), boots it and runs it.
@@ -62,6 +64,11 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
             break;
         }
     }
+    // The loop only looks every 1024 steps; look once more so text printed in the last
+    // steps is not reported as missing.
+    if let Some(text) = &options.until {
+        stopped_on_text |= n64.bus.isviewer_output().contains(text.as_str());
+    }
     Ok(RunReport {
         title,
         entry,
@@ -70,6 +77,7 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
         output: n64.bus.isviewer_output().to_string(),
         stopped_on_text,
         frame: n64.frame(),
+        hit_step_budget: options.until.is_some() && !stopped_on_text,
     })
 }
 
@@ -109,7 +117,11 @@ mod tests {
 
     #[test]
     fn run_image_reports_the_entry_reached_and_the_text_printed_through_isviewer() {
-        let report = run_image(&printing_rom(), &RunOptions::default()).unwrap();
+        let options = RunOptions {
+            max_steps: 10_000,
+            until: None,
+        };
+        let report = run_image(&printing_rom(), &options).unwrap();
         assert_eq!(report.title, "PRINTS");
         assert_eq!(report.entry, 0xFFFF_FFFF_8000_0400);
         assert_eq!(report.output, "ok\n");
@@ -137,6 +149,29 @@ mod tests {
         let report = run_image(&printing_rom(), &options).unwrap();
         assert!(report.stopped_on_text);
         assert!(report.steps < 10_000);
+    }
+
+    #[test]
+    fn a_run_that_never_sees_its_text_says_it_hit_the_budget() {
+        let waiting = |until: Option<&str>, max_steps: u64| {
+            let options = RunOptions {
+                max_steps,
+                until: until.map(str::to_string),
+            };
+            run_image(&printing_rom(), &options)
+                .unwrap()
+                .hit_step_budget
+        };
+        assert!(waiting(Some("never"), 5000));
+        assert!(!waiting(Some("ok"), 5000));
+        assert!(!waiting(None, 5000));
+        // Printed before the budget ended, though no 1024-step check followed it.
+        assert!(!waiting(Some("ok"), 1000));
+    }
+
+    #[test]
+    fn the_default_budget_covers_n64_systemtest() {
+        assert!(RunOptions::default().max_steps >= 400_000_000);
     }
 
     #[test]
