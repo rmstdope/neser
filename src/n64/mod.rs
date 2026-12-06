@@ -2,7 +2,7 @@
 //!
 //! The N64 is emulated low-level. This module grows one hardware block at a time (nr-qwhh): so far
 //! the VR4300 ([`cpu`]), the console's physical memory map ([`system`], with [`mi`], [`pi`] and the audio interface [`ai`]), cartridge
-//! images ([`cartridge`]), the simulated boot ([`boot`]), the video interface ([`vi`]) and a headless
+//! images ([`cartridge`]), the RSP ([`rsp`]), the simulated boot ([`boot`]), the video interface ([`vi`]) and a headless
 //! runner ([`headless`]).
 
 pub mod ai;
@@ -15,6 +15,7 @@ pub mod headless;
 mod integration_tests;
 pub mod mi;
 pub mod pi;
+pub mod rsp;
 pub mod si;
 pub mod system;
 #[cfg(test)]

@@ -1,0 +1,240 @@
+RSP ADD
+RSP ADDI
+RSP ADDIU
+RSP ADDU
+RSP AND
+RSP ANDI
+RSP BEQ
+RSP BGEZ
+RSP BGEZAL
+RSP BGEZAL (test RA)
+RSP BGTZ
+RSP BLEZ
+RSP BLTZ
+RSP BLTZAL
+RSP BLTZAL (test RA)
+RSP BNE
+RSP BREAK
+RSP BREAK (within delay slot of a branch that wasn't taken)
+RSP BREAK (within delay slot)
+RSP CFC2 (index higher than three)
+RSP CTC2 (index higher than three)
+RSP CTC2/CFC2
+RSP hidden flag register
+RSP J
+RSP JAL
+RSP JALR: Register change in delay slot
+RSP JALR: Return address in delay slot
+RSP JALR: Return register is equal to target register
+RSP JALR: Simple
+RSP JR: Register change in delay slot
+RSP JR: Simple
+RSP LB
+RSP LBU
+RSP LBV
+RSP LDV
+RSP LDV (overflow)
+RSP LFV
+RSP LFV Zero Extended
+RSP LH
+RSP LHU
+RSP LHV
+RSP LHV (end of DMEM)
+RSP LLV
+RSP LLV (overflow)
+RSP LPV
+RSP LPV (end of DMEM)
+RSP LQV
+RSP LQV (end of DMEM)
+RSP LRV
+RSP LRV (start of DMEM)
+RSP LSV
+RSP LSV (overflow)
+RSP LTV
+RSP LUV
+RSP LUV (end of DMEM)
+RSP LW
+RSP LWU
+RSP LWV
+RSP MFC2
+RSP MTC2
+RSP NOR
+RSP OR
+RSP ORI
+RSP PC REG
+RSP RCP (verify table)
+RSP RSQ (verify table)
+RSP running in parallel to the CPU
+RSP SB
+RSP SBV
+RSP SDV
+RSP SFV
+RSP SH (aligned)
+RSP SH (unaligned)
+RSP SHV
+RSP SLL
+RSP SLLV
+RSP SLLV (where target=shift amount)
+RSP SLT
+RSP SLTI
+RSP SLTIU
+RSP SLV
+RSP SPV
+RSP SQV
+RSP SRA
+RSP SRAV
+RSP SRAV (where target=shift amount)
+RSP SRL
+RSP SRLV
+RSP SRLV (where target=shift amount)
+RSP SRV
+RSP SSV
+RSP STV
+RSP SUB
+RSP SUBU
+RSP SUV
+RSP SW (aligned)
+RSP SW (unaligned)
+RSP SWV
+RSP V30
+RSP V31
+RSP V46
+RSP V47
+RSP V59
+RSP VABS
+RSP VACCB
+RSP VADD
+RSP VADDB
+RSP VADDC
+RSP VAND
+RSP VCH
+RSP VCL
+RSP VCR
+RSP VEQ
+RSP VEXTN
+RSP VEXTQ
+RSP VEXTT
+RSP VGE
+RSP VINSN
+RSP VINSQ
+RSP VINST
+RSP VLT
+RSP VMACF
+RSP VMACF (accumulator itself overflowed)
+RSP VMACF (e=_5)
+RSP VMACF (e=H0)
+RSP VMACQ
+RSP VMACU
+RSP VMACU (accumulator itself overflowed)
+RSP VMACU (e=_0)
+RSP VMACU (e=H0)
+RSP VMADH
+RSP VMADH (accumulator itself overflowed)
+RSP VMADH (e=_7)
+RSP VMADH (e=H1)
+RSP VMADH (e=Q1)
+RSP VMADL
+RSP VMADL (accumulator itself overflowed)
+RSP VMADL (e=_4)
+RSP VMADM
+RSP VMADM (accumulator itself overflowed)
+RSP VMADM (e=_4)
+RSP VMADN
+RSP VMADN (accumulator itself overflowed)
+RSP VMADN (e=_6)
+RSP VMADN (e=H1)
+RSP VMADN (e=H3)
+RSP VMOV
+RSP VMRG
+RSP VMUDH
+RSP VMUDH (e=_7)
+RSP VMUDH (e=H0)
+RSP VMUDH (e=Q1)
+RSP VMUDL
+RSP VMUDL (e=_5)
+RSP VMUDL (H1)
+RSP VMUDM
+RSP VMUDM (e=_7)
+RSP VMUDM (H1)
+RSP VMUDN
+RSP VMUDN (e=_7)
+RSP VMUDN (e=H2)
+RSP VMULF
+RSP VMULF (e={1})
+RSP VMULF (e=H0)
+RSP VMULF (e=H1)
+RSP VMULQ
+RSP VMULQ (e=H1)
+RSP VMULU
+RSP VMULU (e=H1)
+RSP VNAND
+RSP VNE
+RSP VNOP
+RSP VNOR
+RSP VNULL
+RSP VNXOR
+RSP VOR
+RSP VRCP (all 16 bit values)
+RSP VRCP (register and element combinations)
+RSP VRCPH (register and element combinations)
+RSP VRCPH sets input for VRCPL
+RSP VRCPH sets input for VRSQL
+RSP VRCPH/VRCPL (32 bit)
+RSP VRCPH/VRSQH (read high VRCP) )
+RSP VRCPH/VRSQH (read high VRCPL) )
+RSP VRCPH/VRSQH (read high VRSQ) )
+RSP VRCPH/VRSQH (read high VRSQL) )
+RSP VRCPL (register and element combinations)
+RSP VRNDN (accumulator itself overflowed)
+RSP VRNDN (even vs)
+RSP VRNDN (Negative accumulator is clamped before writing the result)
+RSP VRNDN (odd vs)
+RSP VRNDN (overwrite itself with element specifier)
+RSP VRNDP (accumulator itself overflowed)
+RSP VRNDP (even vs)
+RSP VRNDP (Negative accumulator is clamped before writing the result)
+RSP VRNDP (odd vs)
+RSP VRNDP (overwrite itself with element specifier)
+RSP VRSQ (all 16 bit values)
+RSP VRSQ (register and element combinations)
+RSP VRSQH (register and element combinations)
+RSP VRSQH/VRSQL (32 bit)
+RSP VRSQL (register and element combinations)
+RSP VSAC
+RSP VSAD
+RSP VSAR
+RSP VSUB
+RSP VSUBB
+RSP VSUBC
+RSP VSUCB
+RSP VSUM
+RSP VSUT
+RSP VXOR
+RSP Wrap around
+RSP XOR
+RSP XORI
+SP halt itself through Status.halt
+SP Register Read Access From RSP
+SP Semaphore Register (CPU and RSP)
+SP Semaphore Register (CPU only)
+SP Semaphore Register (RSP only)
+SP Set/Clear Halt
+SP Set/Clear Interrupt
+SP Set/Clear Interrupt on Break
+SP Set/Clear Signal
+spmem: DMA (nowhere) -> IMEM (overflow stays in IMEM)
+spmem: DMA RDRAM -> DMEM (all aligned)
+spmem: DMA RDRAM -> DMEM (length = 11)
+spmem: DMA RDRAM -> DMEM (overflow)
+spmem: DMA RDRAM -> DMEM (RAM offset unaligned)
+spmem: DMA RDRAM -> DMEM (SP offset unaligned)
+spmem: DMA RDRAM -> DMEM (until the end)
+spmem: DMA RDRAM -> IMEM (length = 11)
+spmem: DMA RDRAM -> IMEM (overflow)
+spmem: DMA RDRAM -> IMEM (SP offset unaligned)
+spmem: DMA RDRAM -> IMEM (until the end)
+spmem: DMA RDRAM <- DMEM (overflow with count != 1)
+spmem: DMA RDRAM <- DMEM (overflow)
+spmem: DMA RDRAM <- IMEM (overflow with count != 1)
+spmem: DMA RDRAM <-> DMEM (multi-row overflow roundtrip)
+spmem: DMA RDRAM <-> IMEM (multi-row overflow roundtrip)
