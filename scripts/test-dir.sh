@@ -37,6 +37,7 @@ SLOW_MODULES=(
     'gb::integration_tests'
     'gba::integration_tests'
     'snes::integration_tests'
+    'n64::integration_tests'
 )
 
 DIRS=()

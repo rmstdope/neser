@@ -591,6 +591,15 @@ The SNES (Super Nintendo Entertainment System) module now includes active 65816 
 | `src/nes/integration_tests/miscellaneous_tests.rs` | Miscellaneous integration tests. |
 | `build.rs` | Build script that scans `roms/games/mappers/` for `.autorun` files and generates per-ROM regression tests at compile time. It watches that gitignored directory only when it exists, since Cargo counts a missing watched path as changed and would rebuild the crate on every call; `scripts/sort_roms.py` touches `build.rs` when it creates the directory, and anyone creating it by hand runs `touch build.rs`. |
 
+### `src/n64/` — Nintendo 64 (in progress, nr-qwhh)
+
+| Path | Description |
+| ---- | ----------- |
+| `src/n64/bus.rs` | `Bus` trait: the big-endian 32-bit physical bus the VR4300 runs against; the console's real memory map (nr-qwhh.5) implements it. |
+| `src/n64/cpu/` | `Vr4300`, the MIPS III integer core: 64-bit registers, HI/LO, delay slots, branch-likely, the load/store family incl. LL/SC. One `step` is one instruction and one cycle. Overflow, traps, address errors and TLB-needing addresses come back as `Exception` for CP0 (nr-qwhh.3) to deliver; COP0/1/2 opcodes come back as `Exception::Coprocessor`. |
+| `src/n64/test_system.rs` | Test-only flat bus and an HLE stand-in for IPL3 (copy 1 MiB from ROM 0x1000 to the entry point); replaced by nr-qwhh.5. |
+| `src/n64/integration_tests/krom_cpu.rs` | Runs Krom's CPUTest ROMs and counts PASS/FAIL rows in the frame buffer. |
+
 ### `web/` — Browser Frontend
 
 The web frontend is bundled with **Vite** (config at `vite.config.ts`, root: `web/`, build output: `dist/`). Styled with **Tailwind CSS v4** and **DaisyUI v5**, with a custom `steel` theme (Steel Glow: night-blue glass panels, steel-blue gradients and a soft glow; the agreed drawings are in `docs/ui/steel-glow/`). The page has a top bar (logo, the running game, Play together, Library and Settings) over one of two views, switched by `data-view` on `<main>`: the library (where a game is picked: drop target, file chooser and the searchable bundled test ROMs; picking a game starts it) or the game (the picture and one control bar under it). Settings live in a `<dialog>` sheet with General, Controls and Developer tabs. TypeScript modules are organized into feature folders under `web/src/`.
@@ -642,6 +651,7 @@ Shader presets using the Slang shading language, loaded via librashader:
 | `roms/snes/automated_tests/manifest.json` | Canonical SNES automated-test asset provenance manifest. Tracks source URL/ref, license status, oracle type, and CI-subset vs optional-local corpus variants for each SNES suite. Validated by `python -m scripts.validate_snes_test_assets`. |
 | `roms/snes/automated_tests/snes_test_roms/gilyon/` | gilyon/snes-tests vendored as a git-subtree mirror (`snes-tests/`) plus prebuilt `cputest.sfc` (full 1610-test 65816 build) and `spctest.sfc` (1320-test SPC-700 build). Used by `src/snes/integration_tests/gilyon_cpu_tests.rs` and `gilyon_spc_tests.rs`. |
 | `roms/snes/automated_tests/snes_test_roms/undisbeliever-inidisp/` | undisbeliever/snes-test-roms (20210217 release), vendored via the `snes_test_roms` submodule: 29 hardware-glitch/timing-hammer ROMs (HDMA-to-$2100 glitches, HDMAEN latch, INIDISP brightness/force-blank hammering, S-CPU-A DMA bug). Used by `src/snes/integration_tests/undisbeliever_tests.rs` (all 29 automated, each a 0-pixel match against a Mesen2 capture of the same frame). |
+| `roms/n64/automated_tests/krom_cputest/` | 43 prebuilt Krom CPUTest integer-core ROMs (Unlicense, source commit in its README), run headless by `src/n64/integration_tests/krom_cpu.rs`: pass/fail is read from the green/red PASS/FAIL text each ROM draws into the RDRAM frame buffer. |
 | `roms/nes/automated_tests/mapper_verification/` | Custom mapper verification ROMs built from assembly source with per-mapper test definitions. |
 | `roms/games/` | Game ROMs: git-ignored, local to each checkout. Subdirectories organized by mapper number for autorun regression tests. |
 

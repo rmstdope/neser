@@ -27,11 +27,13 @@ jobs:
       gb: ${{ steps.filter.outputs.gb }}
       gba: ${{ steps.filter.outputs.gba }}
       snes: ${{ steps.filter.outputs.snes }}
+      n64: ${{ steps.filter.outputs.n64 }}
       nes_test_assets: ${{ steps.filter.outputs.nes_test_assets }}
       gb_test_assets: ${{ steps.filter.outputs.gb_test_assets }}
       gba_test_assets: ${{ steps.filter.outputs.gba_test_assets }}
       snes_test_assets: ${{ steps.filter.outputs.snes_test_assets }}
-      test_assets: ${{ steps.filter.outputs.nes_test_assets == 'true' || steps.filter.outputs.gb_test_assets == 'true' || steps.filter.outputs.gba_test_assets == 'true' || steps.filter.outputs.snes_test_assets == 'true' }}
+      n64_test_assets: ${{ steps.filter.outputs.n64_test_assets }}
+      test_assets: ${{ steps.filter.outputs.nes_test_assets == 'true' || steps.filter.outputs.gb_test_assets == 'true' || steps.filter.outputs.gba_test_assets == 'true' || steps.filter.outputs.snes_test_assets == 'true' || steps.filter.outputs.n64_test_assets == 'true' }}
       platform: ${{ steps.filter.outputs.platform }}
       root_rust: ${{ steps.filter.outputs.root_rust }}
 
@@ -117,12 +119,16 @@ jobs:
               - 'src/gba/**'
             snes:
               - 'src/snes/**'
+            n64:
+              - 'src/n64/**'
             nes_test_assets:
               - 'roms/nes/automated_tests/**'
             gb_test_assets:
               - 'roms/gb/automated_tests/**'
             gba_test_assets:
               - 'roms/gba/automated_tests/**'
+            n64_test_assets:
+              - 'roms/n64/automated_tests/**'
             snes_test_assets:
               # Bare path entry detects submodule (gitlink) pointer bumps.
               - 'roms/snes/automated_tests/snes_test_roms'
@@ -253,10 +259,12 @@ jobs:
           CHANGED_GB: ${{ needs.changes.outputs.gb }}
           CHANGED_GBA: ${{ needs.changes.outputs.gba }}
           CHANGED_SNES: ${{ needs.changes.outputs.snes }}
+          CHANGED_N64: ${{ needs.changes.outputs.n64 }}
           CHANGED_NES_TEST_ASSETS: ${{ needs.changes.outputs.nes_test_assets }}
           CHANGED_GB_TEST_ASSETS: ${{ needs.changes.outputs.gb_test_assets }}
           CHANGED_GBA_TEST_ASSETS: ${{ needs.changes.outputs.gba_test_assets }}
           CHANGED_SNES_TEST_ASSETS: ${{ needs.changes.outputs.snes_test_assets }}
+          CHANGED_N64_TEST_ASSETS: ${{ needs.changes.outputs.n64_test_assets }}
           CHANGED_PLATFORM: ${{ needs.changes.outputs.platform }}
           CHANGED_ROOT: ${{ needs.changes.outputs.root_rust }}
         run: |
@@ -271,6 +279,7 @@ jobs:
             [[ "$CHANGED_GB" == "true" || "$CHANGED_GB_TEST_ASSETS" == "true" ]] && FILTER="${FILTER} gb::"
             [[ "$CHANGED_GBA" == "true" || "$CHANGED_GBA_TEST_ASSETS" == "true" ]] && FILTER="${FILTER} gba::"
             [[ "$CHANGED_SNES" == "true" || "$CHANGED_SNES_TEST_ASSETS" == "true" ]] && FILTER="${FILTER} snes::"
+            [[ "$CHANGED_N64" == "true" || "$CHANGED_N64_TEST_ASSETS" == "true" ]] && FILTER="${FILTER} n64::"
             FILTER="$(echo "$FILTER" | xargs)"
             if [[ -n "$FILTER" ]]; then
               echo "mode=filter" >> "$GITHUB_OUTPUT"
