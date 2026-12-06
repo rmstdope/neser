@@ -1,4 +1,4 @@
-# Krom's RDP demos (fill and copy mode)
+# Krom's RDP demos (fill, copy, triangles, combiner)
 
 Prebuilt ROMs and the console screenshot beside each, from <https://github.com/PeterLemon/N64>
 (commit `7085543e4a19d8c539fc9e0a4d2869e788b4ed4b`), Unlicense (see `LICENSE`):
@@ -12,8 +12,18 @@ Each `.png` is what Krom's real console showed (320x240, RGB). `src/n64/integrat
 runs every ROM headless, requires 0 differing pixels against `golden/<name>.png` (NESER's own frame,
 see Goldens below) and requires the frame and the console screenshot to hold the same set of rows.
 
-Left out on purpose: the `Cycle1*` ROMs (1-cycle mode), triangles, lines and Z buffer
-(nr-qwhh.8), `RDPTestRSP` (needs the RSP, nr-qwhh.6).
+nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `SetPrimColor16BPP`,
+`Cycle1ShadeTriangle16BPP320X240`, `Cycle1FillZBufferTriangle16BPP320X240`,
+`Cycle1TextureTriangle16BPP{RGBA16B,RGBA32B,I4B,I8B,IA4B,IA8B,IA16B}320X240`,
+`CopyTextureTriangle16BPPRGBA16B320X240`, `CombinerOverflow` and `AlphaCompare` (same commit).
+
+Approved by eye against the console screenshots (the VI stretches those, so no pixel diff): flat,
+shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match.
+Known differences, left as NESER draws them: I4 and IA4 show a faint tint in the transparent box
+around each arrow (the console draws none); `CombinerOverflow` differs by a 1-pixel edge on some
+blocks; `AlphaCompare`'s first column of rows is not the console's. No Z-buffer compression, no
+anti-aliasing coverage, no texture LOD, no YUV16 textures (left out: `Cycle1TextureTriangle...YUV16B`),
+no lines and `RDPTestRSP` (needs the RSP, nr-qwhh.6).
 
 Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour
 image (both ignored), 4 bit and RGBA32 texture loads.

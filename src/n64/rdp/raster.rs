@@ -90,3 +90,32 @@ pub fn copy_rectangle(a: &CopyArgs, rdram: &mut [u8]) {
         }
     }
 }
+
+/// FILL mode triangle: the fill colour over every covered pixel, laid on memory by address as the
+/// rectangle does.
+pub fn fill_triangle(
+    tri: &super::triangle::Triangle,
+    image: &Image,
+    fill: u32,
+    scissor: [u32; 4],
+    rdram: &mut [u8],
+) {
+    if image.size == 0 {
+        return;
+    }
+    let bytes = 1 << (image.size - 1);
+    let (row0, row1) = tri.rows();
+    for y in row0.max((scissor[1] >> 2) as i32)..row1.min(((scissor[3] + 3) >> 2) as i32) {
+        let Some((x0, x1, _)) = tri.span(y) else {
+            continue;
+        };
+        for x in x0.max((scissor[0] >> 2) as i32)..=x1.min((scissor[2] >> 2) as i32 - 1) {
+            let at = image.addr as usize + (y * image.width as i32 + x) as usize * bytes;
+            for i in 0..bytes {
+                if let Some(b) = rdram.get_mut(at + i) {
+                    *b = fill.to_be_bytes()[(at + i) & 3];
+                }
+            }
+        }
+    }
+}

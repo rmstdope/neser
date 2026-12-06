@@ -4,13 +4,15 @@
 //! Specification: n64brew `Reality Display Processor`, `/Interface` (the DPC registers, 0x04100000)
 //! and `/Commands`. A program writes DPC_START and DPC_END; the RDP fetches the 64-bit commands
 //! between them from RDRAM (or the RSP's DMEM through XBUS) and runs them. Commands run to
-//! completion when fetched: nothing in FILL or COPY mode depends on the pipeline's timing. Triangles
-//! and the 1-cycle and 2-cycle modes are nr-qwhh.8: their commands are fetched, sized correctly
-//! and ignored, so a list never loses its place. So is Texture Rectangle Flip in COPY mode, whose
-//! step axes no test pins down.
+//! completion when fetched: nothing in the drawing depends on the pipeline's timing. Triangles
+//! (`triangle.rs`) and the pixel pipeline of 1-cycle and 2-cycle mode (`pipeline.rs`: texture
+//! fetch, combiner, blender, Z buffer) are nr-qwhh.8's. Texture Rectangle Flip is fetched and
+//! ignored: no test pins its step axes down.
 
+mod pipeline;
 mod raster;
 mod tmem;
+mod triangle;
 
 use tmem::Tmem;
 
@@ -72,6 +74,7 @@ pub struct Rdp {
     color_image: Image,
     texture_image: Image,
     fill_color: u32,
+    regs: pipeline::Regs,
     tiles: [Tile; 8],
     tmem: Tmem,
 }
@@ -113,6 +116,7 @@ impl Rdp {
             color_image: Image::default(),
             texture_image: Image::default(),
             fill_color: 0,
+            regs: pipeline::Regs::default(),
             tiles: [Tile::default(); 8],
             tmem: Tmem::new(),
         }
@@ -213,29 +217,44 @@ impl Rdp {
             if self.current + 8 * words as u32 > self.end {
                 break;
             }
-            let second = if words > 1 {
-                fetch(rdram, self.current + 8).unwrap_or(0)
-            } else {
-                0
-            };
+            let mut cmd = [0u64; 22];
+            cmd[0] = first;
+            for (i, w) in cmd.iter_mut().enumerate().take(words).skip(1) {
+                *w = fetch(rdram, self.current + 8 * i as u32).unwrap_or(0);
+            }
             self.current += 8 * words as u32;
             self.pipe_busy = true;
-            synced |= self.execute(first, second, rdram);
+            synced |= self.execute(&cmd[..words], rdram);
         }
         synced
     }
 
     /// Runs one command; true for Sync Full.
-    fn execute(&mut self, w0: u64, w1: u64, rdram: &mut [u8]) -> bool {
+    fn execute(&mut self, cmd: &[u64], rdram: &mut [u8]) -> bool {
+        let (w0, w1) = (cmd[0], cmd.get(1).copied().unwrap_or(0));
         let field = |hi: u32, lo: u32| ((w0 >> lo) & ((1u64 << (hi - lo + 1)) - 1)) as u32;
         match field(61, 56) {
+            0x08..=0x0F => self.triangle(cmd, rdram),
             0x24 | 0x25 => self.texture_rectangle(w0, w1, rdram),
+            0x2E => {
+                self.regs.prim_z = field(31, 16);
+            }
+            0x38 => self.regs.fog = (w0 as u32).to_be_bytes(),
+            0x39 => self.regs.blend = (w0 as u32).to_be_bytes(),
+            0x3A => {
+                self.regs.prim = (w0 as u32).to_be_bytes();
+                self.regs.prim_lod_frac = field(39, 32) as u8;
+            }
+            0x3B => self.regs.env = (w0 as u32).to_be_bytes(),
+            0x3C => self.regs.combine = w0,
+            0x3E => self.regs.z_image = field(23, 0),
             0x29 => {
                 self.pipe_busy = false;
                 return true;
             }
             0x2D => self.scissor = [field(55, 44), field(43, 32), field(23, 12), field(11, 0)],
             0x2F => {
+                self.regs.modes = w0;
                 self.cycle_type = field(53, 52);
                 self.tlut_en = field(47, 47) == 1;
                 self.alpha_compare = field(0, 0) == 1;
@@ -287,6 +306,15 @@ impl Rdp {
                         field(11, 0),
                         rdram,
                     );
+                } else if self.cycle_type < 2 {
+                    let target = self.target();
+                    pipeline::draw_rect(
+                        &target,
+                        [field(23, 12), field(11, 0), field(55, 44), field(43, 32)],
+                        0,
+                        None,
+                        rdram,
+                    );
                 }
             }
             0x37 => self.fill_color = w0 as u32,
@@ -332,6 +360,25 @@ impl Rdp {
         );
     }
 
+    fn triangle(&mut self, cmd: &[u64], rdram: &mut [u8]) {
+        let tri = triangle::Triangle::decode(cmd);
+        if self.cycle_type == CYCLE_COPY {
+            pipeline::draw_copy(&tri, &self.target(), rdram);
+            return;
+        }
+        if self.cycle_type == CYCLE_FILL {
+            raster::fill_triangle(
+                &tri,
+                &self.color_image,
+                self.fill_color,
+                self.scissor,
+                rdram,
+            );
+            return;
+        }
+        pipeline::draw(&tri, &self.target(), rdram);
+    }
+
     fn texture_rectangle(&mut self, w0: u64, w1: u64, rdram: &mut [u8]) {
         let f = |hi: u32, lo: u32| ((w0 >> lo) & ((1u64 << (hi - lo + 1)) - 1)) as u32;
         let rect = [f(23, 12), f(11, 0), f(55, 44), f(43, 32)];
@@ -351,7 +398,28 @@ impl Rdp {
                 },
                 rdram,
             ),
+            _ if self.cycle_type < 2 => {
+                let target = self.target();
+                let delta = [(w1 >> 16) as i16 as i32, w1 as i16 as i32];
+                pipeline::draw_rect(
+                    &target,
+                    rect,
+                    f(26, 24) as usize,
+                    Some(([(w1 >> 48) as i16 as i32, (w1 >> 32) as i16 as i32], delta)),
+                    rdram,
+                );
+            }
             _ => {}
+        }
+    }
+
+    fn target(&self) -> pipeline::Target<'_> {
+        pipeline::Target {
+            regs: &self.regs,
+            color_image: self.color_image,
+            tiles: &self.tiles,
+            tmem: &self.tmem,
+            scissor: self.scissor,
         }
     }
 }
