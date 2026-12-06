@@ -1250,7 +1250,7 @@ impl Emulator for Nes {
     }
 
     fn allowed_shaders(&self) -> &'static [&'static str] {
-        &["none", "crt", "smooth", "ntsc", "pal"]
+        crate::nes::console::NES_FILTER_NAMES
     }
 
     fn load_rom(&mut self, bytes: &[u8], name: &str) -> Result<(), String> {
@@ -3671,6 +3671,7 @@ mod tests {
             Config::default(),
         ));
         let shaders = nes.allowed_shaders();
+        assert_eq!(shaders, crate::filter_names!(crate::platform::shaders::NES));
         assert!(
             shaders.contains(&"none"),
             "NES must allow the 'none' (stock) shader"

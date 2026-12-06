@@ -133,15 +133,15 @@ impl ShaderManager {
     /// the cycling list to the shaders relevant to the active emulator.
     pub(crate) fn presets_for_names(
         allowed_names: &[&str],
-        all_presets: &[(&str, &str)],
+        all_presets: &[(&str, &str, u8)],
     ) -> Vec<PathBuf> {
         allowed_names
             .iter()
             .filter_map(|allowed| {
                 all_presets
                     .iter()
-                    .find(|(name, _)| name == allowed)
-                    .map(|(_, path)| PathBuf::from(path))
+                    .find(|(name, _, _)| name == allowed)
+                    .map(|(_, path, _)| PathBuf::from(path))
             })
             .collect()
     }
@@ -345,7 +345,7 @@ impl Drop for ShaderManager {
 fn is_gb_lcd_preset(path: &Path) -> bool {
     SHADER_PRESETS
         .iter()
-        .any(|(name, preset)| *name == "dmg" && Path::new(preset) == path)
+        .any(|(name, preset, _)| *name == "dmg" && Path::new(preset) == path)
 }
 
 /// A 2x1 RGB PNG: background texel, then foreground texel, as the LCD
@@ -495,22 +495,25 @@ mod tests {
 
     #[test]
     fn test_presets_for_names_returns_only_allowed_presets() {
-        let all: &[(&str, &str)] = &[
-            ("none", "shaders/stock.slangp"),
-            ("crt", "vendor/slang-shaders/crt/crt-lottes.slangp"),
+        let all: &[(&str, &str, u8)] = &[
+            ("none", "shaders/stock.slangp", 0),
+            ("crt", "vendor/slang-shaders/crt/crt-lottes.slangp", 0),
             (
                 "smooth",
                 "vendor/slang-shaders/edge-smoothing/xbrz/xbrz-freescale-multipass.slangp",
+                0,
             ),
             (
                 "ntsc",
                 "vendor/slang-shaders/ntsc/ntsc-256px-composite.slangp",
+                0,
             ),
             (
                 "pal",
                 "vendor/slang-shaders/pal/decoupled-guest-advanced-pal 3-RF.slangp",
+                0,
             ),
-            ("dmg", "vendor/slang-shaders/handheld/gameboy.slangp"),
+            ("dmg", "vendor/slang-shaders/handheld/gameboy.slangp", 0),
         ];
 
         let gb_allowed = &["none", "dmg"];
@@ -540,21 +543,24 @@ mod tests {
 
     #[test]
     fn test_presets_for_names_preserves_allowed_names_order() {
-        let all: &[(&str, &str)] = &[
+        let all: &[(&str, &str, u8)] = &[
             (
                 "gba-lcd-grid",
                 "vendor/slang-shaders/handheld/console-border/gba-lcd-grid-v2.slangp",
+                0,
             ),
             (
                 "sp101-color",
                 "vendor/slang-shaders/handheld/color-mod/sp101-color.slangp",
+                0,
             ),
-            ("none", "shaders/stock.slangp"),
+            ("none", "shaders/stock.slangp", 0),
             (
                 "nso-gba-color",
                 "vendor/slang-shaders/handheld/color-mod/NSO-gba-color.slangp",
+                0,
             ),
-            ("agb001", "vendor/slang-shaders/handheld/agb001.slangp"),
+            ("agb001", "vendor/slang-shaders/handheld/agb001.slangp", 0),
         ];
 
         let discovered = ShaderManager::presets_for_names(GBA_FILTER_NAMES, all);
