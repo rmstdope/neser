@@ -38,11 +38,14 @@ nt_read: .res 1
 
 ; Write a value to a specific nametable offset
 ; A = value, X = high byte of NT address ($20/$24/$28/$2C), Y = low byte offset
+; Also writes A to the next cell: the auto-incremented PPUDATA read in read_nt
+; refills the read buffer from that cell, so it must hold a written value too.
 .proc write_nt
     bit PPUSTATUS
     stx PPUADDR
     sty PPUADDR
     sta PPUDATA
+    sta PPUDATA             ; Auto-increment: the cell read_nt's buffer refill reads
     rts
 .endproc
 
