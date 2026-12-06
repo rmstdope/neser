@@ -5,7 +5,10 @@
 //! line's tag is the physical address >> 12. The data cache is write-back and write-allocate.
 //! Nothing keeps RAM and the caches coherent but the program: a store through an uncached address
 //! is not seen by a cached load of the line until CACHE invalidates it, and a cached store reaches
-//! RAM only when its line is written back. Timing and parity are not modelled.
+//! RAM only when its line is written back. The dirty flag is set only by a store and cleared only by
+//! a fill or a hit write back: invalidating, or CACHE store tag, leave it as it was, so a dirty line
+//! made invalid and valid again by hand is still written back (nr-tdsc). Timing and parity are not
+//! modelled.
 
 use super::{Exception, Vr4300};
 use crate::n64::bus::Bus;
@@ -109,20 +112,25 @@ impl DCache {
         line.valid && line.tag == paddr >> 12
     }
 
-    /// Writes the line back if it is valid and dirty.
-    fn write_back(&mut self, bus: &mut impl Bus, index: usize) {
-        let line = &mut self.lines[index];
+    /// Writes the line out if it is valid and dirty, leaving the dirty flag as it was.
+    fn flush(&mut self, bus: &mut impl Bus, index: usize) {
+        let line = &self.lines[index];
         if line.valid && line.dirty {
             let base = line_address(line.tag, index, 4);
             for (n, word) in line.data.iter().enumerate() {
                 bus.write32(base + 4 * n as u32, *word);
             }
-            line.dirty = false;
         }
     }
 
+    /// Writes the line back if it is valid and dirty, and marks it clean.
+    fn write_back(&mut self, bus: &mut impl Bus, index: usize) {
+        self.flush(bus, index);
+        self.lines[index].dirty = false;
+    }
+
     /// Makes the line for `paddr` the one at `index`: writes the victim back, then loads it (or,
-    /// for create dirty exclusive, leaves the data as it was).
+    /// for create dirty exclusive, leaves the data as it was). The new line is clean.
     fn allocate(&mut self, bus: &mut impl Bus, index: usize, paddr: u32, load: bool) {
         self.write_back(bus, index);
         let base = paddr & !0xF;
@@ -226,7 +234,12 @@ impl Vr4300 {
         };
         let (di, ii) = (dindex(vaddr, paddr), iindex(vaddr, paddr));
         match op {
-            I_INDEX_INVALIDATE => self.icache.lines[ii].valid = false,
+            I_INDEX_INVALIDATE => {
+                // The line takes the operand's tag, valid or not (nemu64-test).
+                let line = &mut self.icache.lines[ii];
+                line.tag = paddr >> 12;
+                line.valid = false;
+            }
             I_INDEX_LOAD_TAG => {
                 let line = &self.icache.lines[ii];
                 let state = if line.valid { 2 } else { 0 };
@@ -253,8 +266,15 @@ impl Vr4300 {
             }
             I_FILL => self.icache.fill(bus, ii, paddr),
             D_INDEX_WRITEBACK_INVALIDATE => {
-                self.dcache.write_back(bus, di);
-                self.dcache.lines[di].valid = false;
+                // Writes a dirty line out but does not clean it: the dirty flag survives while
+                // the line is invalid. A valid line takes the operand's tag; an invalid one keeps
+                // its own.
+                self.dcache.flush(bus, di);
+                let line = &mut self.dcache.lines[di];
+                if line.valid {
+                    line.tag = paddr >> 12;
+                }
+                line.valid = false;
             }
             D_INDEX_LOAD_TAG => {
                 let line = &self.dcache.lines[di];
@@ -265,25 +285,26 @@ impl Vr4300 {
                 let t = self.cp0.tag_lo();
                 let line = &mut self.dcache.lines[di];
                 line.tag = (t >> 8) & 0xF_FFFF;
-                line.valid = (t >> 6) & 3 == 3;
-                line.dirty = false;
+                // Clean and dirty are the same to a store, and so are invalid and the illegal 01;
+                // the dirty flag is only ever set by a store.
+                line.valid = (t >> 6) & 2 != 0;
             }
             D_CREATE_DIRTY_EXCLUSIVE => {
+                // On the console the line this creates is not written back when it is evicted
+                // later, and a line that hit keeps its flag (nemu64-test).
                 if !self.dcache.hits(di, paddr) {
                     self.dcache.allocate(bus, di, paddr, false);
                 }
-                self.dcache.lines[di].dirty = true;
             }
             D_HIT_INVALIDATE => {
                 if self.dcache.hits(di, paddr) {
                     self.dcache.lines[di].valid = false;
                 }
             }
-            D_HIT_WRITEBACK_INVALIDATE | D_HIT_WRITEBACK if self.dcache.hits(di, paddr) => {
-                self.dcache.write_back(bus, di);
-                if op == D_HIT_WRITEBACK_INVALIDATE {
-                    self.dcache.lines[di].valid = false;
-                }
+            D_HIT_WRITEBACK if self.dcache.hits(di, paddr) => self.dcache.write_back(bus, di),
+            D_HIT_WRITEBACK_INVALIDATE if self.dcache.hits(di, paddr) => {
+                self.dcache.flush(bus, di);
+                self.dcache.lines[di].valid = false;
             }
             _ => {}
         }

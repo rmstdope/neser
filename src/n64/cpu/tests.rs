@@ -613,9 +613,10 @@ fn linked_load_store_conditional() {
         3,
         &[(1, a), (3, 0x55)],
     );
-    // The first SC succeeds and stores; the second has no LLbit and fails.
-    assert_eq!((cpu.gpr(3), cpu.gpr(4)), (1, 0));
-    assert_eq!(ram.read32(0x2000), 0x55);
+    // SC does not clear the LLbit, so both SCs succeed (nemu64-test).
+    assert_eq!((cpu.gpr(3), cpu.gpr(4)), (1, 1));
+    // ... and the second stores r4, which is 0.
+    assert_eq!(ram.read32(0x2000), 0);
     let (cpu, mut ram) = run(
         &[i(0x34, 1, 2, 0), i(0x3C, 1, 3, 0)],
         2,

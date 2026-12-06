@@ -274,3 +274,56 @@ fn uncached_accesses_bypass_the_caches() {
     t.exec(i(LW, 2, 3, 0)).unwrap();
     assert_eq!(t.cpu.gpr(3), 2);
 }
+
+#[test]
+fn invalidating_keeps_the_dirty_flag_so_store_tag_can_revive_a_dirty_line() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 1);
+    t.lw();
+    t.sw_cached(0x0123_4567);
+    t.cache(D_HIT_WRITEBACK_INVALIDATE);
+    assert_eq!(t.ram.read32(DATA), 0x0123_4567);
+    t.ram.write32(DATA, 0);
+    // Make the line valid again by hand (state 3 at TagLo bits 7:6, tag = DATA >> 12).
+    t.cpu.cp0_mut().set_tag_lo(((DATA >> 12) << 8) | (3 << 6));
+    t.cache(D_INDEX_STORE_TAG);
+    t.cache(D_INDEX_WRITEBACK_INVALIDATE);
+    assert_eq!(t.ram.read32(DATA), 0x0123_4567);
+}
+
+#[test]
+fn store_tag_neither_sets_nor_clears_dirty_and_clean_state_is_valid() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 7);
+    t.lw();
+    // A clean line marked "dirty" by store tag is still clean: nothing is written back.
+    t.cpu.cp0_mut().set_tag_lo(((DATA >> 12) << 8) | (3 << 6));
+    t.cache(D_INDEX_STORE_TAG);
+    t.ram.write32(DATA, 9);
+    t.cache(D_INDEX_WRITEBACK_INVALIDATE);
+    assert_eq!(t.ram.read32(DATA), 9);
+    // State 2 (clean) makes a line valid, as 3 does.
+    t.cpu.cp0_mut().set_tag_lo(((DATA >> 12) << 8) | (2 << 6));
+    t.cache(D_INDEX_STORE_TAG);
+    t.ram.write32(DATA, 11);
+    assert_eq!(t.lw(), 7);
+}
+
+#[test]
+fn index_invalidate_retags_the_line_with_the_operand() {
+    let mut t = Rig::new();
+    t.lw();
+    t.cpu.set_gpr(1, KSEG0 + DATA as u64 + 0x2000);
+    t.cache(D_INDEX_WRITEBACK_INVALIDATE);
+    t.cache(D_INDEX_LOAD_TAG);
+    assert_eq!(t.tag_lo(), ((DATA + 0x2000) >> 12) << 8);
+}
+
+#[test]
+fn create_dirty_exclusive_leaves_a_clean_line_that_is_not_written_back() {
+    let mut t = Rig::new();
+    t.ram.write32(DATA, 5);
+    t.cache(D_CREATE_DIRTY_EXCLUSIVE);
+    t.cache(D_INDEX_WRITEBACK_INVALIDATE);
+    assert_eq!(t.ram.read32(DATA), 5);
+}

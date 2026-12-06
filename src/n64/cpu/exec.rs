@@ -587,15 +587,15 @@ impl Vr4300 {
                 if self.ll_bit {
                     bus.write32(paddr, t as u32);
                 }
+                // SC leaves the LLbit set: only ERET (or an exception) clears it (nemu64-test).
                 self.set_gpr(rt, self.ll_bit as u64);
-                self.ll_bit = false;
             }
             0x3C => {
                 if self.ll_bit {
                     bus.write64(paddr, t);
                 }
+                // SC leaves the LLbit set: only ERET (or an exception) clears it (nemu64-test).
                 self.set_gpr(rt, self.ll_bit as u64);
-                self.ll_bit = false;
             }
             _ => return Err(Exception::ReservedInstruction),
         }
@@ -694,15 +694,15 @@ impl Vr4300 {
                 if self.ll_bit {
                     bus.write32(plain, t as u32);
                 }
+                // SC leaves the LLbit set: only ERET (or an exception) clears it (nemu64-test).
                 self.set_gpr(rt, self.ll_bit as u64);
-                self.ll_bit = false;
             }
             0x3C => {
                 if self.ll_bit {
                     bus.write64(plain, t);
                 }
+                // SC leaves the LLbit set: only ERET (or an exception) clears it (nemu64-test).
                 self.set_gpr(rt, self.ll_bit as u64);
-                self.ll_bit = false;
             }
             _ => return Err(Exception::ReservedInstruction),
         }
