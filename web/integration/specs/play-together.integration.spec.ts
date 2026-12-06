@@ -16,7 +16,14 @@ import { RESYNC_LIMIT_MS } from "../../src/netplay/play";
 // Chromium hides its local addresses behind multicast-DNS names by default; the runner may not
 // resolve those, so this spec has the browser offer its addresses as they are. What is under test
 // is the page's connecting, not the operating system's mDNS.
+//
+// Both windows are small: each runs a game on the runner's software GPU, and the pair painted
+// 1280x720 pictures so slowly that the joiner's page waited about 25 s to set the host's game up
+// (nr-2ecl). Every check here is of what a page says or does, none of its size; the top bar keeps
+// its words from 760 px.
+const WINDOW = { width: 800, height: 480 };
 test.use({
+    viewport: WINDOW,
     launchOptions: {
         ...config.use?.launchOptions,
         args: [...(config.use?.launchOptions?.args ?? []), "--disable-features=WebRtcHideLocalIpsWithMdns"]
@@ -107,7 +114,7 @@ async function shownCode(page: Page): Promise<string> {
 let joinerContext: BrowserContext | null = null;
 
 async function secondBrowser(browser: Browser): Promise<Page> {
-    joinerContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+    joinerContext = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: WINDOW });
     const page = await joinerContext.newPage();
     await liaison.serve(page);
     return page;
@@ -164,31 +171,16 @@ async function confirmEnd(page: Page) {
 }
 
 /**
- * A joiner that has set a NES game up and let it go: back in the library, as a joiner starts, but
- * with its display and emulator ready. Without that, the joiner builds both when the host's game
- * arrives, while the host's page has the runner's software GPU to itself, and the count waits
- * about 25 s for it (nr-2ecl).
- */
-async function warmedJoiner(browser: Browser, prepareJoiner?: (joiner: Page) => Promise<void>): Promise<Page> {
-    const joiner = await secondBrowser(browser);
-    await prepareJoiner?.(joiner);
-    await openApp(joiner);
-    await loadRomFromFileInput(joiner);
-    await waitForRunningState(joiner);
-    await joiner.locator("#stop").click();
-    await waitForIdleState(joiner);
-    return joiner;
-}
-
-/**
  * The host runs a NES game, the two connect, the host starts it, and both are playing after the count.
  * `prepareJoiner` runs on the joiner's page before it opens, as an init script must.
  */
 async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joiner: Page) => Promise<void>): Promise<Page> {
-    const joiner = await warmedJoiner(browser, prepareJoiner);
     await openApp(host);
     await loadRomFromFileInput(host);
     await waitForRunningState(host);
+    const joiner = await secondBrowser(browser);
+    await prepareJoiner?.(joiner);
+    await openApp(joiner);
     await connect(host, joiner);
     await panel(host).getByRole("button", { name: "Start game" }).click();
     // Both count at the same time, so each page's count is watched while the other's runs.
