@@ -528,3 +528,43 @@ impl Vu {
         (if negative { !r } else { r }) as i32
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn op(op: u32, vt: u32, vs: u32, vd: u32) -> u32 {
+        0x4A00_0000 | vt << 16 | vs << 11 | vd << 6 | op
+    }
+
+    fn set(vu: &mut Vu, r: usize, v: [u16; 8]) {
+        for (i, x) in v.iter().enumerate() {
+            vu.set_lane(r, i, *x);
+        }
+    }
+
+    #[test]
+    fn vmadn_adds_to_the_accumulator_and_clamps_to_the_low_slice() {
+        let mut vu = Vu::new();
+        set(&mut vu, 1, [0xFFFF; 8]);
+        set(&mut vu, 2, [0x7FFF; 8]);
+        vu.acc = [0x0000_7FFF_0000; 8]; // hi 0, mid 0x7FFF: already past what the low slice can show
+        vu.execute(op(0x0E, 2, 1, 3));
+        assert_eq!(vu.lane(3, 0), 0xFFFF, "overflowed: clamps to 0xFFFF");
+        assert_eq!(vu.acc[0], 0x0000_7FFF_0000 + 0xFFFF * 0x7FFF);
+    }
+
+    #[test]
+    fn vch_flags_opposite_signs_and_vcl_uses_them_to_clip() {
+        let mut vu = Vu::new();
+        set(&mut vu, 1, [5, 5, 0xFFFB, 0, 0, 0, 0, 0]); // vs
+        set(&mut vu, 2, [0xFFFB, 5, 5, 0, 0, 0, 0, 0]); // vt
+        vu.execute(op(0x25, 2, 1, 3));
+        assert_eq!(vu.vco & 1, 1, "lane 0: signs differ -> carry");
+        assert_eq!(vu.vco >> 1 & 1, 0, "lane 1: same sign -> no carry");
+        assert_eq!(vu.vce & 1, 0);
+        assert_eq!(vu.lane(3, 0), 5, "5 + -5 == 0: le set, result is -vt = 5");
+        vu.execute(op(0x24, 2, 1, 4));
+        assert_eq!((vu.vco, vu.vce), (0, 0), "VCL clears the flags");
+    }
+}

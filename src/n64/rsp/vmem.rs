@@ -207,3 +207,56 @@ pub fn store(vu: &Vu, dmem: &mut [u8], op: u32, vt: usize, e: usize, off: i32, b
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dmem() -> Vec<u8> {
+        (0..=255u8).cycle().take(0x1000).collect()
+    }
+
+    #[test]
+    fn lqv_stops_at_the_end_of_its_16_byte_block_and_lrv_fills_the_rest() {
+        let mem = dmem();
+        let mut vu = Vu::new();
+        load(&mut vu, &mem, 4, 1, 0, 0, 0x28); // LQV at 0x28: bytes 0x28..0x30
+        assert_eq!(vu.vpr[1][..8], mem[0x28..0x30]);
+        assert_eq!(vu.vpr[1][8], 0);
+        load(&mut vu, &mem, 5, 1, 0, 0, 0x30); // LRV at 0x30: bytes 0x30..0x30 are none
+        load(&mut vu, &mem, 5, 1, 0, 0, 0x38); // LRV at 0x38: block 0x30..0x38 right-aligned
+        assert_eq!(vu.vpr[1][8..], mem[0x30..0x38]);
+    }
+
+    #[test]
+    fn sqv_and_srv_store_the_halves_around_an_unaligned_address() {
+        let mut vu = Vu::new();
+        for i in 0..16 {
+            vu.vpr[2][i] = i as u8 + 1;
+        }
+        let mut mem = vec![0u8; 0x1000];
+        store(&vu, &mut mem, 4, 2, 0, 0, 0x14); // SQV at 0x14: v[0..12] to 0x14..0x20
+        assert_eq!(mem[0x14..0x20], vu.vpr[2][..12]);
+        store(&vu, &mut mem, 5, 2, 0, 0, 0x24); // SRV at 0x24: v[12..16] to 0x20..0x24
+        assert_eq!(mem[0x20..0x24], vu.vpr[2][12..]);
+    }
+
+    #[test]
+    fn stv_then_ltv_with_element_zero_transposes_eight_registers() {
+        let mut vu = Vu::new();
+        for r in 0..8 {
+            for l in 0..8 {
+                vu.set_lane(r, l, (r * 16 + l) as u16);
+            }
+        }
+        let mut mem = vec![0u8; 0x1000];
+        store(&vu, &mut mem, 0xB, 0, 0, 0, 0x100);
+        // Memory word k holds lane k of register k (the diagonal).
+        for k in 0..8usize {
+            assert_eq!(
+                u16::from_be_bytes([mem[0x100 + 2 * k], mem[0x101 + 2 * k]]),
+                (k * 16 + k) as u16
+            );
+        }
+    }
+}

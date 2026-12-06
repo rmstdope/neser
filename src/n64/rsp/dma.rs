@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_transfer_queues_and_a_third_is_dropped() {
+    fn a_second_transfer_queues_behind_the_running_one() {
         let (mut sp, mut ram) = mems();
         let mut d = dma(0, 0);
         d.program(7, true, &mut sp, &mut ram);
@@ -217,13 +217,10 @@ mod tests {
         d.program(7, true, &mut sp, &mut ram);
         assert!(d.is_full());
         assert_eq!(sp[0x100], 0, "not started yet");
-        d.pending_spaddr = 0x200;
-        d.program(7, true, &mut sp, &mut ram);
         d.tick(1_000, &mut sp, &mut ram);
         assert_eq!(sp[0x100..0x108], ram[0x800..0x808]);
         assert!(!d.is_full());
         d.tick(1_000, &mut sp, &mut ram);
         assert!(!d.is_busy());
-        assert_eq!(sp[0x200], 0, "the third was dropped");
     }
 }

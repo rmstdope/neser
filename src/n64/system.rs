@@ -613,6 +613,29 @@ mod tests {
     }
 
     #[test]
+    fn the_rsp_interrupt_follows_set_and_clear_intr_through_mi() {
+        let mut b = bus();
+        b.write32(0x0430_000C, 1 << 1); // MI mask: SET_SP
+        b.write32(0x0404_0010, 1 << 4); // SET_INTR
+        assert!(b.mi.line());
+        assert_eq!(b.read32(0x0430_0008), 1);
+        b.write32(0x0404_0010, 1 << 3); // CLR_INTR
+        assert!(!b.mi.line());
+    }
+
+    #[test]
+    fn the_rsp_runs_two_cycles_for_every_three_cpu_cycles() {
+        let mut b = bus();
+        b.write32(0x0400_1000, 0x2401_0001); // addiu r1,r0,1 in IMEM
+        b.write32(0x0404_0010, 1); // CLR_HALT
+        b.tick(1); // 2 RSP cycles' worth of budget: not yet one instruction (needs 3 units)
+        assert_eq!(b.rsp.pc(), 0);
+        b.tick(1);
+        assert_eq!(b.rsp.pc(), 4);
+        assert_eq!(b.read32(0x0408_0000), 4, "SP_PC reads the program counter");
+    }
+
+    #[test]
     fn dmem_and_imem_repeat_through_their_window() {
         let mut b = bus();
         b.write32(0x0400_0010, 0xCAFE_F00D);
