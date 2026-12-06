@@ -103,8 +103,6 @@ pub enum BreakpointKind<A = u16> {
     Frame(u64),
     /// Break when the CPU writes to the given address (non-dummy write).
     WriteAddress(A),
-    /// Break when a specific GB interrupt is about to fire (GB only).
-    GbInterrupt(GbInterruptKind),
 }
 
 impl<A: BreakpointAddr> fmt::Display for BreakpointKind<A> {
@@ -116,7 +114,6 @@ impl<A: BreakpointAddr> fmt::Display for BreakpointKind<A> {
             BreakpointKind::WriteAddress(addr) => {
                 write!(f, "WR={:0width$X}", addr, width = A::HEX_DIGITS)
             }
-            BreakpointKind::GbInterrupt(kind) => write!(f, "INT={}", kind),
         }
     }
 }
@@ -148,16 +145,6 @@ impl<A: BreakpointAddr> Breakpoint<A> {
             }
             BreakpointKind::Frame(target) => ctx.prev_frame < target && ctx.frame >= target,
             BreakpointKind::WriteAddress(addr) => ctx.write_addr == Some(addr),
-            BreakpointKind::GbInterrupt(kind) => {
-                // Check if GB interrupt is about to fire
-                if let (Some(ie), Some(if_reg), Some(ime)) = (ctx.gb_ie, ctx.gb_if, ctx.gb_ime) {
-                    let mask = kind.bit_mask();
-                    // Interrupt is pending and enabled
-                    ime && (ie & if_reg & mask) != 0
-                } else {
-                    false
-                }
-            }
         }
     }
 
@@ -172,16 +159,6 @@ impl<A: BreakpointAddr> Breakpoint<A> {
             BreakpointKind::Frame(n) => format!("frame {} {}", n, state),
             BreakpointKind::WriteAddress(addr) => {
                 format!("write 0x{:0width$X} {}", addr, state, width = A::HEX_DIGITS)
-            }
-            BreakpointKind::GbInterrupt(kind) => {
-                let name = match kind {
-                    GbInterruptKind::VBlank => "vblank",
-                    GbInterruptKind::Stat => "stat",
-                    GbInterruptKind::Timer => "timer",
-                    GbInterruptKind::Serial => "serial",
-                    GbInterruptKind::Joypad => "joypad",
-                };
-                format!("gbinterrupt {} {}", name, state)
             }
         }
     }
@@ -213,10 +190,6 @@ impl<A: BreakpointAddr> Breakpoint<A> {
             "write" => {
                 let addr = A::parse(parts[1])?;
                 BreakpointKind::WriteAddress(addr)
-            }
-            "gbinterrupt" => {
-                let int_kind = GbInterruptKind::parse(parts[1])?;
-                BreakpointKind::GbInterrupt(int_kind)
             }
             _ => return None,
         };
@@ -947,6 +920,12 @@ mod tests {
     #[test]
     fn test_breakpoint_list_parse_ignores_empty_lines() {
         assert!(Breakpoint::parse("").is_none());
+    }
+
+    #[test]
+    fn a_run_to_interrupt_line_in_a_debug_file_is_not_a_breakpoint() {
+        // Run to stops once lived in the list; an old file's line is skipped, not loaded.
+        assert!(Breakpoint::parse("gbinterrupt vblank enabled").is_none());
     }
 
     #[test]

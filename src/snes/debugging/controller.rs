@@ -587,7 +587,7 @@ impl SnesDebuggerController {
                 BreakpointKind::WriteAddress(addr) => hooks.write_breakpoints.push(addr),
                 BreakpointKind::Cycle(n) => hooks.cycle_breakpoints.push(n),
                 // Frame breakpoints are the console's, judged after each step.
-                BreakpointKind::Frame(_) | BreakpointKind::GbInterrupt(_) => {}
+                BreakpointKind::Frame(_) => {}
             }
         }
         let idle = hooks == SpcDebugHooks::default();
