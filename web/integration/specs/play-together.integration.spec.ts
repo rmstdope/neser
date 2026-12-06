@@ -19,9 +19,11 @@ import { RESYNC_LIMIT_MS } from "../../src/netplay/play";
 //
 // Both windows are small: each runs a game on the runner's software GPU, and the pair painted
 // 1280x720 pictures so slowly that the joiner's page waited about 25 s to set the host's game up
-// (nr-2ecl). Every check here is of what a page says or does, none of its size; the top bar keeps
-// its words from 760 px.
-const WINDOW = { width: 800, height: 480 };
+// (nr-2ecl), and 800x480 still left the slowest tests above 30 s on CI (nr-iy4h): the game's
+// picture grows with the window's height, so the window is kept as short as the panels and
+// dialogs fit. Every check here is of what a page says or does, none of its size; the top bar
+// keeps its words from 760 px.
+const WINDOW = { width: 800, height: 300 };
 test.use({
     viewport: WINDOW,
     launchOptions: {
