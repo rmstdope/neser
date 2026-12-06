@@ -1,6 +1,6 @@
 """Tests for the shape of the ``web-integration`` CI job in ``.github/workflows/ci.yml``.
 
-The job runs the Playwright suite as two shards on separate runners (nr-ks6), each keeping the
+The job runs the Playwright suite as five shards on separate runners (nr-ks6), each keeping the
 failure artifact from nr-dv5 under a name of its own. The workflow is read as text, as
 ``test_rust_toolchain.py`` does, since the venv carries no YAML parser.
 """
@@ -27,13 +27,13 @@ class WebIntegrationShardsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.job = web_integration_job()
 
-    def test_job_is_a_two_shard_matrix(self) -> None:
+    def test_job_is_a_five_shard_matrix(self) -> None:
         self.assertRegex(self.job, r"\n {6}fail-fast: false\n")
-        self.assertRegex(self.job, r"\n {8}shard: \[1, 2\]\n")
+        self.assertRegex(self.job, r"\n {8}shard: \[1, 2, 3, 4, 5\]\n")
 
     def test_each_shard_runs_its_share(self) -> None:
         self.assertIn(
-            "run: pnpm run test:integration:web --shard=${{ matrix.shard }}/2",
+            "run: pnpm run test:integration:web --shard=${{ matrix.shard }}/5",
             self.job,
         )
 
@@ -73,7 +73,7 @@ class WebIntegrationShardsTest(unittest.TestCase):
     def test_test_step_reports_each_test_duration(self) -> None:
         """The list reporter logs every test's duration, the data the next rebalance needs."""
 
-        self.assertIn("--shard=${{ matrix.shard }}/2 --reporter=list\n", self.job)
+        self.assertIn("--shard=${{ matrix.shard }}/5 --reporter=list\n", self.job)
 
     def test_each_shard_uploads_its_own_failure_artifact(self) -> None:
         upload = re.search(r"- name: Upload Playwright test results\n((?: {8}.*\n)+)", self.job)
@@ -84,7 +84,7 @@ class WebIntegrationShardsTest(unittest.TestCase):
         self.assertIn("name: web-integration-test-results-${{ matrix.shard }}", step)
 
     def test_check_names_say_which_shard(self) -> None:
-        pattern = re.compile(r"^ {4}name: web-integration \(\$\{\{ matrix\.shard \}\}/2\)$", re.MULTILINE)
+        pattern = re.compile(r"^ {4}name: web-integration \(\$\{\{ matrix\.shard \}\}/5\)$", re.MULTILINE)
         self.assertRegex(self.job, pattern)
 
 

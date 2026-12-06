@@ -73,6 +73,9 @@ pub struct Cpu {
     /// Instructions executed since power-on; interrupt entries, DMA and a jammed CPU's
     /// cycles do not count. A trace aid (nr-ggx), not machine state.
     instructions_executed: u64,
+    /// The bus accesses since the trace was switched on, `None` while it is off (nr-bxlv).
+    /// A trace aid, not machine state: left out of save states.
+    access_trace: Option<Vec<crate::platform::timing_trace::BusAccess>>,
     /// NMI pending flag - set by external hardware (NES loop)
     /// Checked during BRK execution to determine vector hijacking
     nmi_pending: bool,
@@ -249,6 +252,7 @@ impl Cpu {
             total_cycles: 0,
             nmis_taken: 0,
             instructions_executed: 0,
+            access_trace: None,
             nmi_pending: false,
             prev_need_nmi: false,
             prev_run_irq: false,

@@ -58,6 +58,19 @@ impl Cpu {
         self.instructions_executed
     }
 
+    /// Switch the bus-access log on (emptied) or off. `timing_trace io` reads it (nr-bxlv).
+    pub fn set_access_trace(&mut self, on: bool) {
+        self.access_trace = on.then(Vec::new);
+    }
+
+    /// Drain the bus accesses logged since the last call.
+    pub fn take_accesses(&mut self) -> Vec<crate::platform::timing_trace::BusAccess> {
+        self.access_trace
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
     /// Returns the address of the most recent non-dummy CPU write during the last instruction,
     /// or `None` if no write occurred.
     pub fn last_cpu_write_addr(&self) -> Option<u16> {

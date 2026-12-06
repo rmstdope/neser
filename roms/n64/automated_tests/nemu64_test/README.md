@@ -12,7 +12,7 @@ The ROM prints `Running <test>...` and each failure through ISViewer, and ends w
 `Finished in ... Base: Failed N of M tests`.
 
 - `cp0_tests.txt`: the tests of the groups the CPU's CP0 work owns (nr-qwhh.3): address errors,
-  exception instructions, jumps, overflow, privilege, startup, TLB (32 and 64 bit), traps,
+  exception instructions, the cache tests (nr-qwhh.13, nr-tdsc), jumps, overflow, privilege, startup, TLB (32 and 64 bit), traps,
   arithmetic, COP0, COP unusable and reverse-endian mode. One name per line.
 - `memory_map_tests.txt`: the tests of the memory map's groups (nr-qwhh.5): cartridge reads,
   writes and PI DMA to RDRAM, MI repeat mode, PIF RAM, RDRAM and its registers, and SP memory

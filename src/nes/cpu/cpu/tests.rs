@@ -15093,3 +15093,41 @@ fn test_branch_nmi_rule_from_cli_value() {
     );
     assert_eq!(BranchNmiRule::from_cli_value("bogus"), None);
 }
+
+#[test]
+fn test_the_access_trace_records_each_bus_access_with_its_clock_once_enabled() {
+    // LDA #$80; STA $2000; LDA $2002
+    let mut cpu = cpu_with_nmi_and_irq_vectors(&[0xA9, 0x80, 0x8D, 0x00, 0x20, 0xAD, 0x02, 0x20]);
+    cpu.execute();
+    assert!(
+        cpu.take_accesses().is_empty(),
+        "nothing is recorded until the trace is switched on"
+    );
+
+    cpu.set_access_trace(true);
+    let before_store = cpu.get_total_cycles();
+    cpu.execute(); // STA $2000
+    cpu.execute(); // LDA $2002
+    let accesses = cpu.take_accesses();
+
+    let store = accesses
+        .iter()
+        .find(|a| a.write && a.addr == 0x2000)
+        .expect("the PPUCTRL write is recorded");
+    assert_eq!(store.value, 0x80);
+    assert_eq!(
+        store.clk,
+        before_store + 4,
+        "the cycle count at the write, as Mesen2 reports it"
+    );
+    let load = accesses
+        .iter()
+        .find(|a| !a.write && a.addr == 0x2002)
+        .expect("the PPUSTATUS read is recorded");
+    assert_eq!(load.clk, before_store + 4 + 4);
+    assert!(
+        accesses.windows(2).all(|pair| pair[0].clk <= pair[1].clk),
+        "in bus order"
+    );
+    assert!(cpu.take_accesses().is_empty(), "taking drains the log");
+}

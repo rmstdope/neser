@@ -169,7 +169,8 @@ under `roms/n64/` run through `cargo test --lib`.
 
 When an NES or SNES game drifts from Mesen2, `timing_trace` (`cargo build --release
 --features native --bin timing_trace`) writes NESER's half of two traces: the clock at each
-NMI entry, and every instruction between two NMI entries. The Mesen2 scripts in
+NMI entry, and every instruction between two NMI entries; on the NES also the register and
+mapper reads and writes between two NMI entries (`io`) and CPU RAM at each NMI entry (`ram`). The Mesen2 scripts in
 `scripts/reference_capture/` write the other half, and `python -m scripts.diff_timing_traces`
 names the first divergent line. It reads no `neser.conf` but takes `neser`'s NES flags, such
 as `--nes-debug-nmi-rule mesen2`. The recipe is in `scripts/reference_capture/README.md`,

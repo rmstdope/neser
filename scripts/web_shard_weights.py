@@ -3,12 +3,12 @@
 Playwright 1.60 splits shards by test count, not by time, and not in plain file order either: it
 groups tests by worker hash first, so a spec with launch options of its own (``test.use``) sorts
 after every other. This tool therefore asks Playwright itself which tests shard 1 gets for each
-candidate count, and picks the count whose summed CI durations come nearest half (nr-uwqk).
+candidate count, and picks the counts whose summed CI durations come nearest each 1/N of the total (nr-uwqk, nr-mlko).
 
-Usage, from the repository root, with the logs of both shards of one or more CI runs::
+Usage, from the repository root, with the logs of every shard of one or more CI runs::
 
     gh run view --job <job id> --log > shard.log      # once per web-integration job
-    python scripts/web_shard_weights.py shard1.log shard2.log [more logs...]
+    python scripts/web_shard_weights.py [--shards N] shard1.log shard2.log ... (N is 5 by default)
 
 It prints the weights to put in ``.github/workflows/ci.yml`` and the time each shard is predicted
 to take. Weights equal to the shard sizes place the cut exactly: Playwright floors w1 * N / sum.
@@ -29,6 +29,7 @@ PASSED = re.compile(
     r" \((?P<value>[\d.]+)(?P<unit>ms|s|m)\)\s*$"
 )
 LISTED = re.compile(r"^\s+(?P<file>web/integration/specs/\S+?):\d+:\d+(?P<title> › .*\S)\s*$")
+DEFAULT_SHARDS = 5
 UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0}
 
 
@@ -55,33 +56,44 @@ def list_ids(output: str) -> list[str]:
     return [match["file"] + match["title"] for match in map(LISTED.match, output.splitlines()) if match]
 
 
-def best_cut(total_tests: int, shard_one: Callable[[int], float]) -> int:
-    """The shard-1 test count, 1..total_tests-1, whose shard-1 time is nearest half the total.
+def best_cuts(total_tests: int, prefix_time: Callable[[int], float], shards: int) -> list[int]:
+    """The shard sizes' running totals, ``shards - 1`` of them: the counts whose prefix time is nearest j/shards.
 
-    ``shard_one(k)`` is the time shard 1 takes when it is given k tests; it never decreases in k.
+    ``prefix_time(k)`` is the time the first k tests take (a serial group is pulled in whole, so it
+    can jump); it never decreases in k. The cuts are strictly increasing, so the weights are all
+    positive; a serial group that crosses a cut can still leave a shard empty, which ``main`` prints.
     """
 
-    half = shard_one(total_tests) / 2
-    low, high = 1, total_tests - 1
-    while low < high:  # the smallest k whose shard 1 reaches half
-        middle = (low + high) // 2
-        if shard_one(middle) >= half:
-            high = middle
-        else:
-            low = middle + 1
-    if low > 1 and half - shard_one(low - 1) <= shard_one(low) - half:
-        return low - 1
-    return low
+    total = prefix_time(total_tests)
+    cuts: list[int] = []
+    previous = 0
+    for j in range(1, shards):
+        goal = total * j / shards
+        low = previous + 1
+        high = total_tests - (shards - j)
+        while low < high:  # the smallest k whose prefix reaches the goal
+            middle = (low + high) // 2
+            if prefix_time(middle) >= goal:
+                high = middle
+            else:
+                low = middle + 1
+        if low > previous + 1 and goal - prefix_time(low - 1) <= prefix_time(low) - goal:
+            low -= 1
+        cuts.append(low)
+        previous = low
+    return cuts
 
 
-def format_weights(shard_one_tests: int, total_tests: int) -> str:
-    return f"{shard_one_tests}:{total_tests - shard_one_tests}"
+def format_weights(sizes: list[int]) -> str:
+    return ":".join(str(size) for size in sizes)
 
 
-def playwright_list(env: dict[str, str] | None = None, shard: bool = False) -> list[str]:
+def playwright_list(env: dict[str, str] | None = None, shard: str | None = None) -> list[str]:
+    """Playwright's test ids, or those of one shard (``"1/4"``) under the weights in ``env``."""
+
     command = ["pnpm", "exec", "playwright", "test", *sorted_specs(), "--list"]
     if shard:
-        command.append("--shard=1/2")
+        command.append(f"--shard={shard}")
     result = subprocess.run(command, capture_output=True, text=True, check=True, env=env)
     return list_ids(result.stdout)
 
@@ -90,8 +102,12 @@ def sorted_specs() -> list[str]:
     return sorted(glob.glob(SPECS))
 
 
-def main(paths: list[str]) -> int:
-    if not paths:
+def main(args: list[str]) -> int:
+    shards = DEFAULT_SHARDS
+    if args[:1] == ["--shards"] and len(args) > 1 and args[1].isdigit():
+        shards, args = int(args[1]), args[2:]
+    paths = args
+    if not paths or shards < 2:
         print(__doc__, file=sys.stderr)
         return 2
     logs = []
@@ -109,17 +125,20 @@ def main(paths: list[str]) -> int:
 
     cache: dict[int, float] = {}
 
-    def shard_one(k: int) -> float:
+    def prefix_time(k: int) -> float:
         if k not in cache:
-            env = {**os.environ, "PWTEST_SHARD_WEIGHTS": format_weights(k, len(every))}
-            cache[k] = sum(seconds[test] for test in playwright_list(env, shard=True))
+            env = {**os.environ, "PWTEST_SHARD_WEIGHTS": format_weights([k, len(every) - k])}
+            cache[k] = sum(seconds[test] for test in playwright_list(env, shard="1/2"))
         return cache[k]
 
-    cut = best_cut(len(every), shard_one)
-    total = sum(seconds.values())
-    print(f'PWTEST_SHARD_WEIGHTS: "{format_weights(cut, len(every))}"')
-    first = shard_one(cut)
-    print(f"shard 1: {cut} tests, {first:.0f} s; shard 2: {len(every) - cut} tests, {total - first:.0f} s")
+    cuts = best_cuts(len(every), prefix_time, shards)
+    sizes = [high - low for low, high in zip([0, *cuts], [*cuts, len(every)], strict=True)]
+    weights = format_weights(sizes)
+    print(f'PWTEST_SHARD_WEIGHTS: "{weights}"')
+    env = {**os.environ, "PWTEST_SHARD_WEIGHTS": weights}
+    for index in range(1, shards + 1):  # what Playwright really gives each shard under these weights
+        tests = playwright_list(env, shard=f"{index}/{shards}")
+        print(f"shard {index}/{shards}: {len(tests)} tests, {sum(seconds[test] for test in tests):.0f} s")
     for test in unmeasured:
         print(f"not in the logs, counted at the mean of {mean:.1f} s: {test}")
     return 0
