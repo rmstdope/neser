@@ -74,12 +74,12 @@ fn krom_cop1_full_mode_matches_the_console_screenshot() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("roms/n64/automated_tests/krom_cputest_cp1/COP1FullMode.N64");
     let rom = std::fs::read(path).unwrap();
-    let (mut cpu, mut bus) = crate::n64::test_system::boot_hle(&rom);
+    let mut n64 = crate::n64::test_system::boot_rom(&rom);
     for _ in 0..30_000_000 {
-        cpu.step(&mut bus);
+        n64.step();
     }
-    let (origin, width) = bus.frame_buffer();
-    let frame = &bus.rdram[origin..origin + width * 480 * 4];
+    let (origin, width) = n64.bus.frame_buffer();
+    let frame = &n64.bus.rdram[origin..origin + width * 480 * 4];
     assert_eq!(
         fnv(frame),
         FULL_MODE_FRAME_HASH,

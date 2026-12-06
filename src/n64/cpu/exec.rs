@@ -545,8 +545,8 @@ impl Vr4300 {
                 let keep = t & !(u64::MAX >> shift);
                 self.set_gpr(rt, (word >> shift) | keep);
             }
-            0x28 => bus.write8(paddr, t as u8),
-            0x29 => bus.write16(paddr, t as u16),
+            0x28 => bus.store8(paddr, t),
+            0x29 => bus.store16(paddr, t),
             0x2B => bus.write32(paddr, t as u32),
             0x3F => bus.write64(paddr, t),
             0x2A => {
@@ -634,8 +634,8 @@ impl Vr4300 {
             0x25 => self.set_gpr(rt, bus.read16(plain) as u64),
             0x27 => self.set_gpr(rt, bus.read32(plain) as u64),
             0x37 => self.set_gpr(rt, bus.read64(plain)),
-            0x28 => bus.write8(plain, t as u8),
-            0x29 => bus.write16(plain, t as u16),
+            0x28 => bus.store8(plain, t),
+            0x29 => bus.store16(plain, t),
             0x2B => bus.write32(plain, t as u32),
             0x3F => bus.write64(plain, t),
             0x22 => {

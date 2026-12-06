@@ -14,9 +14,11 @@ The ROM prints `Running <test>...` and each failure through ISViewer, and ends w
 - `cp0_tests.txt`: the tests of the groups the CPU's CP0 work owns (nr-qwhh.3): address errors,
   exception instructions, the cache tests (nr-qwhh.13, nr-tdsc), jumps, overflow, privilege, startup, TLB (32 and 64 bit), traps,
   arithmetic, COP0, COP unusable and reverse-endian mode. One name per line.
-- `known_failures.txt`: the tests of that list that still fail, each with the bead that owns the
+- `memory_map_tests.txt`: the tests of the memory map's groups (nr-qwhh.5): cartridge reads,
+  writes and PI DMA to RDRAM, MI repeat mode, PIF RAM, RDRAM and its registers, and SP memory
+  accesses (not the RSP's DMA, which is nr-qwhh.6's). Startup is in the list above.
+- `known_failures.txt`: the tests of those two lists that still fail, each with the bead that owns the
   fix (`<bead><TAB><name>`). `src/n64/integration_tests/nemu64.rs` fails when a listed test passes
   (remove it here) and when an unlisted one fails.
 
-The other groups (RSP, RDP, MI, cartridge, PIF and SP memory, FPU) belong to later beads
-and are not asserted.
+The other groups (RSP, RDP, SP registers and DMA) belong to later beads and are not asserted.
