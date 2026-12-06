@@ -16,7 +16,14 @@ import { RESYNC_LIMIT_MS } from "../../src/netplay/play";
 // Chromium hides its local addresses behind multicast-DNS names by default; the runner may not
 // resolve those, so this spec has the browser offer its addresses as they are. What is under test
 // is the page's connecting, not the operating system's mDNS.
+//
+// Both windows are small: each runs a game on the runner's software GPU, and the pair painted
+// 1280x720 pictures so slowly that the joiner's page waited about 25 s to set the host's game up
+// (nr-2ecl). Every check here is of what a page says or does, none of its size; the top bar keeps
+// its words from 760 px.
+const WINDOW = { width: 800, height: 480 };
 test.use({
+    viewport: WINDOW,
     launchOptions: {
         ...config.use?.launchOptions,
         args: [...(config.use?.launchOptions?.args ?? []), "--disable-features=WebRtcHideLocalIpsWithMdns"]
@@ -107,7 +114,7 @@ async function shownCode(page: Page): Promise<string> {
 let joinerContext: BrowserContext | null = null;
 
 async function secondBrowser(browser: Browser): Promise<Page> {
-    joinerContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+    joinerContext = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: WINDOW });
     const page = await joinerContext.newPage();
     await liaison.serve(page);
     return page;
@@ -176,11 +183,14 @@ async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joine
     await openApp(joiner);
     await connect(host, joiner);
     await panel(host).getByRole("button", { name: "Start game" }).click();
-    for (const page of [host, joiner]) {
-        await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS });
-        await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
-        await waitForPlaying(page);
-    }
+    // Both count at the same time, so each page's count is watched while the other's runs.
+    await Promise.all(
+        [host, joiner].map(async (page) => {
+            await expect(page.locator(".netplay-countdown")).toBeVisible({ timeout: CONNECT_TIMEOUT_MS });
+            await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
+            await waitForPlaying(page);
+        })
+    );
     return joiner;
 }
 
@@ -194,7 +204,7 @@ async function startPlaying(host: Page, browser: Browser, prepareJoiner?: (joine
  */
 async function tamperWithHostLink(host: Page) {
     await host.addInitScript(() => {
-        const tamper = { corruptHash: false, stateDelayMs: 0, dropState: false };
+        const tamper = { corruptHash: false, stateDelayMs: 0, dropState: false, hashesSent: 0 };
         (window as unknown as { __tamper: typeof tamper }).__tamper = tamper;
         const send = RTCDataChannel.prototype.send;
         let lastHashFrame = -1;
@@ -205,11 +215,13 @@ async function tamperWithHostLink(host: Page) {
                 const flagAt = 4 + 10 + 2 * bytes[4 + 9];
                 if (id === 0 && bytes[flagAt] === 1) {
                     // Every packet repeats the newest hash and the joiner keeps the first it hears,
-                    // so only the first packet with a new one is changed.
+                    // so only the first packet with a new one is changed. The first hash a game
+                    // sends is a start-up one that no mismatch comes of, so it is left alone.
                     const frame = new DataView(bytes.buffer, bytes.byteOffset + flagAt + 1, 4).getUint32(0, true);
                     const fresh = frame !== lastHashFrame;
                     lastHashFrame = frame;
-                    if (tamper.corruptHash && fresh) {
+                    if (fresh) tamper.hashesSent++;
+                    if (tamper.corruptHash && fresh && tamper.hashesSent > 1) {
                         tamper.corruptHash = false;
                         const changed = bytes.slice();
                         changed[flagAt + 5] ^= 0xff;
@@ -323,14 +335,15 @@ test.describe("Play together", () => {
         await expect(panel(host).getByRole("button", { name: "Start game" })).toBeFocused();
 
         await panel(host).getByRole("button", { name: "Start game" }).click();
-        for (const [page, player] of [[host, 1], [joiner, 2]] as const) {
-            await expect(page.locator(".netplay-countdown")).toContainText(`You are player ${player}`, { timeout: CONNECT_TIMEOUT_MS });
-            await expect(panel(page)).toBeHidden();
-        }
-        for (const page of [host, joiner]) {
-            await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
-            await waitForPlaying(page);
-        }
+        // Both count at the same time, so each page's count is watched while the other's runs.
+        await Promise.all(
+            ([[host, 1], [joiner, 2]] as const).map(async ([page, player]) => {
+                await expect(page.locator(".netplay-countdown")).toContainText(`You are player ${player}`, { timeout: CONNECT_TIMEOUT_MS });
+                await expect(panel(page)).toBeHidden();
+                await expect(page.locator(".netplay-countdown")).toBeHidden({ timeout: 5_000 });
+                await waitForPlaying(page);
+            })
+        );
         await expect(joiner.locator("#game-name")).toHaveText(hostName!);
         await expect(joiner.locator("#netplay-open")).toHaveText(/^Connected · \d+ ms$/);
         await expect(joiner.locator("#save-state")).toBeDisabled();
@@ -448,8 +461,11 @@ test.describe("Play together", () => {
         test.slow();
         await tamperWithHostLink(host);
         const joiner = await startPlaying(host, browser);
-        // Two real games, compared once a second, play on unseen while they match.
-        await host.waitForTimeout(4000);
+        // Two real games play on while they match: once the host has sent a hash of a frame it really
+        // ran (the first one sent is a start-up one) for the joiner to compare, neither has resynced.
+        await expect
+            .poll(() => host.evaluate(() => (window as unknown as { __tamper: { hashesSent: number } }).__tamper.hashesSent), { timeout: CONNECT_TIMEOUT_MS })
+            .toBeGreaterThanOrEqual(2);
         for (const page of [host, joiner]) await expect(resyncScreen(page)).toHaveCount(0);
         // The joiner's window is phone-narrow: its chip keeps the dot and the response time.
         await joiner.setViewportSize({ width: 700, height: 800 });
