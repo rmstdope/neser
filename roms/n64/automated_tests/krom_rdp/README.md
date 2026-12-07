@@ -52,6 +52,12 @@ alpha-dither value to the combined alpha before comparing (point sampling takes 
 Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour
 image (both ignored), 4 bit texture loads (an I4 or CI4 tile reads 16-bit loaded data).
 
+## Comparing a golden with the console screenshot
+
+`python -m scripts.compare_krom_screenshot <name>` (or `<golden.png> <screenshot.png>`) prints the number of
+pixels where a golden differs from Krom's console screenshot, row-aligned (monotone, so the VI's vertical
+stretch does not count) and dither-tolerant (a channel must be more than 20 levels off; `--tolerance N`).
+
 ## Goldens
 
 These are the framebuffer goldens: the RDP's frame buffer before the video interface, so the RDP tests
