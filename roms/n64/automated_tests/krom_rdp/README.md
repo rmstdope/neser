@@ -13,7 +13,7 @@ runs every ROM headless, requires 0 differing pixels against `golden/<name>.png`
 see Goldens below) (the six nr-qwhh.7 ROMs' frames were also approved row for row against the screenshot).
 
 nr-qwhh.20 added `Cycle1TextureTriangle16BPPYUV16B320X240` (same commit): YUV16 tiles are converted by Set Convert
-K0-K3 in the texture filter (no K4/K5 combiner inputs, no bilinear YUV); approved by eye against the
+K0-K3 in the texture filter (bi_lerp_0 only, so 2-cycle's second filter cycle is not modelled; a point-sampled YUV tile reads its texel by flooring, as the pinned bilinear-flagged ROM does; no K4/K5 combiner inputs, no bilinear YUV; other tile formats are never converted); approved by eye against the
 screenshot.
 
 nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `SetPrimColor16BPP`,

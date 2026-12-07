@@ -158,9 +158,9 @@ fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
     let tlut = bits(m, 47, 47) == 1;
     let tlut_ia = bits(m, 46, 46) == 1;
     let (s, t) = (Tmem::shifted(tile, 0, s), Tmem::shifted(tile, 1, t));
-    // A YUV tile with the cycle's bi_lerp bit clear goes through the texture filter's colour
+    // A YUV tile with bi_lerp_0 (bit 43, the first filter cycle, which 1-cycle mode uses) clear goes through the texture filter's colour
     // conversion (Set Convert), one texel, no bilinear mix.
-    if tile.format == 1 && bits(m, 42, 42) == 0 {
+    if tile.format == 1 && bits(m, 43, 43) == 0 {
         let [y, u, v] = tg.tmem.texel_yuv(
             tile,
             Tmem::wrap(tile, 0, s >> 5, true),

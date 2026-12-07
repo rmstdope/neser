@@ -689,3 +689,28 @@ fn a_yuv16_texel_pair_shares_its_chroma_and_converts_through_set_convert() {
     // Texel 1 has the same chroma and Y 200.
     assert_eq!(pixel32(&rdram, 1, 0)[..3], [178, 206, 228]);
 }
+
+#[test]
+fn yuv16_converts_only_while_the_first_cycles_bi_lerp_bit_is_clear() {
+    // n64brew Set Other Modes: bi_lerp_0 (bit 43) picks the first filter cycle, which 1-cycle
+    // mode uses; bi_lerp_1 (bit 42) is the second cycle's.
+    let draw = |modes: u64| {
+        let (mut rdp, mut rdram) = setup();
+        rdram[TEX..TEX + 8].copy_from_slice(&[0x90, 100, 0x70, 200, 0x80, 50, 0x80, 60]);
+        let convert = 0x2C << 56 | 175 << 45 | 222 << 18;
+        let mut list = colors(0, combine1(6, 15, 1, 15), modes);
+        list.extend([
+            convert,
+            set_image(0x3D, 2, 4, TEX as u64),
+            set_tile(1, 2, 1, 0, 0, 0),
+            load(0x34, 0, 0, 0, 3 << 2, 0),
+            rect_word(0x24, 4 << 2, 1 << 2, 0, 0, 0),
+            (1 << 10) << 16,
+        ]);
+        run(&mut rdp, &mut rdram, &list);
+        pixel32(&rdram, 0, 0)[..3].to_vec()
+    };
+    let converted = draw(0);
+    assert_eq!(draw(1 << 42), converted);
+    assert_ne!(draw(1 << 43), converted);
+}
