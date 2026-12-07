@@ -16,6 +16,7 @@ Mesen2 recipe was re-verified on animated NES and SNES content on 2026-09-27 (nr
 | NES, SNES | Mesen2 2.1.1 | `compare_mesen2` (`Mesen --testRunner` + `mesen2_capture.lua`) | yes |
 | GB / CGB | SameBoy 1.0.3 | `sameboy_tester` (built from source, patched) | no, time-based |
 | GBA | mGBA 0.11 (git) | `mgba-headless` (built from source, patched) + `mgba_capture.lua` | yes |
+| N64 | ares master `99a40a4` | `ares` desktop-ui (built from source, patched: `ares-capture-frame.patch`), see "ares (N64)" | yes |
 
 NESER side, for every system:
 
@@ -491,3 +492,62 @@ Frame numbering. Both sides count frames from power-on (`emu:currentFrame()` and
 
 Before the cartridge writes DISPCNT, both show a white screen (forced blank, DISPCNT =
 0x0080).
+
+## ares (N64)
+
+ares (the screenshot reference the `n64-hardware-research` skill names) has no command-line
+screenshot mode, and its CaptureScreenshot hotkey cannot be pressed from a script without
+macOS Accessibility. Build ares from source with one small patch instead (nr-qwhh.16); it
+makes the run frame-exact like the mGBA recipe. Verified 2026-12-07 on macOS (Apple
+Silicon) with ares master `99a40a4`, Xcode 27.2, `brew install cmake ninja`:
+
+```bash
+git clone --depth 1 --recurse-submodules https://github.com/ares-emulator/ares ~/repos/ares
+cd ~/repos/ares && git apply <neser>/scripts/reference_capture/ares-capture-frame.patch
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARES_CORES="n64" -DCMAKE_OSX_ARCHITECTURES=arm64
+ninja -C build desktop-ui        # first run downloads the prebuilt dependencies
+```
+
+The patch writes the n-th frame ares presents (post-VI, as ares draws it) to a PNG and exits.
+ares starts a GUI, so give it its own settings file and tell it to keep running unfocused
+(`Input/Defocus=Allow`: otherwise ares pauses while its window is in the background and no
+frame ever arrives). The PIF boot code is built into ares; no firmware file is needed. The
+ROM must end in `.n64`, `.z64` or `.v64` in lower case (copy a `.N64` first):
+
+```bash
+ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
+  ~/repos/ares/build/desktop-ui/ares.app/Contents/MacOS/ares \
+    --settings-file "$PWD/ares-settings.bml" --setting Input/Defocus=Allow \
+    --no-file-prompt --system "Nintendo 64" rom.n64
+```
+
+It prints `SAVED <path> <w>x<h>` and exits 0 (1 if the PNG could not be written).
+
+Frame 300 was used for all nine ROMs: each draws its picture once, goes idle within a few
+frames and then shows a static screen, so any later frame equals the one NESER captures at its
+idle loop plus 4 retraces. For an animated ROM, align the two sides' frame counts first, as
+for mGBA above.
+
+### What the diff shows: the goldens are not pixel-comparable (2026-12-07)
+
+ares's picture is not the picture NESER's golden holds, so `python -m scripts.diff_screenshots`
+stops at `image sizes differ` for all nine goldens, and a 0-px diff is not reachable by this
+recipe alone:
+
+| Golden | NESER | ares |
+|---|---|---|
+| CPUADD, CP1ADD | 640x237 | 640x480 |
+| ExceptionSyscall | 640x237 | 640x240 |
+| FrameBuffer CPU/DMA 16 bpp | 640x237 | 640x240 |
+| FrameBuffer CPU/DMA 32 bpp | 640x237 | 640x480 |
+| SetScreenNTSC, SetScreenPAL | 640x237 | 1x1 (blank, at frames 2, 10, 60 and 300) |
+
+NESER takes the picture height from the ROM's own `V_VIDEO` register (`(v_end - v_start) / 2`,
+`src/n64/vi.rs`); every Krom ROM here uses the standard NTSC or PAL values, which give 237 rows.
+ares shows the frame buffer's height (240, or 480 for the interlaced ROMs), filtered by its VI
+emulation: keeping rows 0, 2, 4 ... 472 of the 480-row CPUADD frame (237 rows), 9445
+pixels still differ from the golden, and `Nintendo64/Quality=SD` and
+`Nintendo64/DisableVideoInterfaceProcessing=true` change neither the size nor that count.
+Compared by eye, CPUADD shows the same table with the same PASS rows. The SetScreen ROMs draw
+nothing, which ares reports as a 1x1 frame. Which side's geometry and filtering is the
+console's is a decision for the navigator, filed as nr-k2zh, not for this recipe.

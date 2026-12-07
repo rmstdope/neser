@@ -1,0 +1,20 @@
+"""The ares capture recipe's committed patch and its README stay together (nr-qwhh.16)."""
+
+import unittest
+from pathlib import Path
+
+DIR = Path(__file__).parent / "reference_capture"
+
+
+class TestAresCaptureRecipe(unittest.TestCase):
+    def test_readme_names_the_patch_and_the_patch_reads_the_env_vars(self) -> None:
+        readme = (DIR / "README.md").read_text(encoding="utf-8")
+        patch = (DIR / "ares-capture-frame.patch").read_text(encoding="utf-8")
+        self.assertIn("ares-capture-frame.patch", readme)
+        for var in ("ARES_CAPTURE_FRAME", "ARES_CAPTURE_OUT"):
+            self.assertIn(var, patch)
+            self.assertIn(var, readme)
+
+
+if __name__ == "__main__":
+    unittest.main()

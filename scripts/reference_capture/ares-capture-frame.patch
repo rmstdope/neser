@@ -1,0 +1,21 @@
+diff --git a/desktop-ui/program/platform.cpp b/desktop-ui/program/platform.cpp
+index 4f49c5a..01ba854 100644
+--- a/desktop-ui/program/platform.cpp
++++ b/desktop-ui/program/platform.cpp
+@@ -80,6 +80,16 @@ auto Program::status(string_view message) -> void {
+ auto Program::video(ares::Node::Video::Screen node, const u32* data, u32 pitch, u32 width, u32 height) -> void {
+   if(screens.empty()) return;
+ 
++  //NESER capture patch: ARES_CAPTURE_FRAME=<n> ARES_CAPTURE_OUT=<file.png> writes the n-th presented frame and exits.
++  static const char* captureFrame = getenv("ARES_CAPTURE_FRAME");
++  static const char* captureOut = getenv("ARES_CAPTURE_OUT");
++  static u32 capturedFrames = 0;
++  if(captureFrame && captureOut && ++capturedFrames == (u32)atoi(captureFrame)) {
++    bool ok = Encode::PNG::RGB8(captureOut, data, pitch, width, height);
++    print(ok ? "SAVED " : "FAILED ", captureOut, " ", width, "x", height, "\n");
++    _exit(ok ? 0 : 1);
++  }
++
+   if(requestScreenshot) {
+     requestScreenshot = false;
+     captureScreenshot(data, pitch, width, height);
