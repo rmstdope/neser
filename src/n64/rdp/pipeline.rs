@@ -166,7 +166,7 @@ fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
         )
     };
     if bits(m, 45, 45) == 0 {
-        return fetch((s + 16) >> 5, (t + 16) >> 5).map(|v| v as i32);
+        return fetch(s >> 5, t >> 5).map(|v| v as i32);
     }
     let (s0, t0) = (s >> 5, t >> 5);
     let (sf, tf) = (s & 31, t & 31);
