@@ -1,8 +1,10 @@
 //! Triangles: the command's decoding and the edge walk (n64brew `Reality Display Processor/
 //! Commands`, Fill Triangle).
 //!
-//! A scanline is walked as four sub-scanlines; a pixel is drawn when any of them covers it, with
-//! full coverage (no anti-aliasing edge blending: nothing yet reads the coverage).
+//! A scanline is walked as four sub-scanlines. `span` is the any-sub-scanline pixel range (fill
+//! mode); `coverage` is the 8-sample mask the shaded pipeline draws from.
+
+use super::coverage;
 
 /// One interpolated attribute set in s15.16: its value at the major edge's start, its step across
 /// a scanline (`dx`) and along the major edge (`de`); `dy` is not needed, as every scanline starts
@@ -110,25 +112,33 @@ impl Triangle {
         (self.yh >> 2, (self.yl + 3) >> 2)
     }
 
+    /// Sub-scanline `sub` (in quarter scanlines): the left and right edge x (s15.16), or None
+    /// outside the triangle's y range.
+    fn edges(&self, sub: i32) -> Option<(i64, i64)> {
+        if sub < self.yh || sub >= self.yl {
+            return None;
+        }
+        let base = (self.yh >> 2) * 4;
+        let major = self.xh as i64 + self.dxh as i64 * (sub - base) as i64 / 4;
+        let minor = if sub < self.ym {
+            self.xm as i64 + self.dxm as i64 * (sub - base) as i64 / 4
+        } else {
+            self.xl as i64 + self.dxl as i64 * (sub - self.ym) as i64 / 4
+        };
+        Some(if self.flip {
+            (major, minor)
+        } else {
+            (minor, major)
+        })
+    }
+
     /// The pixels `[first, last]` of scanline `y` covered by any of its sub-scanlines, and the
     /// major edge's x (s15.16) at the start of the scanline.
     pub fn span(&self, y: i32) -> Option<(i32, i32, i64)> {
-        let base = (self.yh >> 2) * 4;
         let mut range: Option<(i32, i32)> = None;
         for sub in y * 4..y * 4 + 4 {
-            if sub < self.yh || sub >= self.yl {
+            let Some((left, right)) = self.edges(sub) else {
                 continue;
-            }
-            let major = self.xh as i64 + self.dxh as i64 * (sub - base) as i64 / 4;
-            let minor = if sub < self.ym {
-                self.xm as i64 + self.dxm as i64 * (sub - base) as i64 / 4
-            } else {
-                self.xl as i64 + self.dxl as i64 * (sub - self.ym) as i64 / 4
-            };
-            let (left, right) = if self.flip {
-                (major, minor)
-            } else {
-                (minor, major)
             };
             let first = ((left + 0xFFFF) >> 16) as i32;
             let last = ((right - 1) >> 16) as i32;
@@ -140,8 +150,24 @@ impl Triangle {
             }
         }
         let (a, b) = range?;
-        let major_start = self.xh as i64 + self.dxh as i64 * (y * 4 - base) as i64 / 4;
-        Some((a, b, major_start))
+        Some((a, b, self.major_start(y)))
+    }
+
+    fn major_start(&self, y: i32) -> i64 {
+        let base = (self.yh >> 2) * 4;
+        self.xh as i64 + self.dxh as i64 * (y * 4 - base) as i64 / 4
+    }
+
+    /// Scanline `y`'s anti-aliasing coverage: the first pixel, one 8-sample mask per pixel (see
+    /// `coverage`) and the major edge's x at the start of the scanline.
+    pub fn coverage(&self, y: i32) -> Option<(i32, Vec<u8>, i64)> {
+        let subs = [0, 1, 2, 3].map(|i| {
+            let (l, r) = self.edges(y * 4 + i)?;
+            // A sub-scanline whose edges have crossed (compared at quarter pixels) is invalid.
+            (r >> 14 >= l >> 14).then(|| (coverage::edge_eighths(l), coverage::edge_eighths(r)))
+        });
+        let (first, masks) = coverage::masks(subs)?;
+        Some((first, masks, self.major_start(y)))
     }
 }
 
