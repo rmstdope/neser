@@ -565,28 +565,57 @@ python -m scripts.reference_capture.compare_ares_n64 --ares <ares binary> --sett
 The Krom RDP ROMs show the buffer with X_SCALE 0x200, so frame buffer pixel (x, y) is at ares
 pixel (2x, y + 1) (the first line of the raster is above V_START), frame buffer columns 4 to
 316 and rows 0 to 236 are visible (guard band and V_END), and a 16 bpp golden is reduced to its
-top five bits per channel. Result, 2026-12-07, frame 300 (pixels differing of 74,181):
+top five bits per channel (the two 32 bpp buffers, FillRectangle32BPP and RDPTestCPU, are
+compared in full). The script compares the 22 ROMs with a 320x240 golden; RDPTex0And1 and
+CombinerLongTailConstants are 640x480 and are checked against Krom's console screenshot instead.
 
-| ROM | differing |
-|---|---|
-| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP | 0 |
-| CopyTextureTriangle16BPPRGBA16B | 33 |
-| FillTriangle16BPP | 400 |
-| Cycle1FillTriangle16BPP | 450 |
-| Cycle1FillZBufferTriangle16BPP | 976 |
-| FillRectangle16BPP | 1,024 |
-| AlphaCompare | 1,183 |
-| SetPrimColor16BPP | 3,852 |
-| Cycle1ShadeTriangle16BPP | 4,463 |
-| Cycle1TextureTriangle16BPP I8B, IA8B, IA16B, RGBA16B, RGBA32B | 7,670 each |
-| CombinerOverflow | 11,396 |
-| Cycle1TextureTriangle16BPP I4B, IA4B | 14,936 each |
-| RDPTestCPU | 16,499 |
+Re-run 2026-12-07 (nr-iyau, NESER at `8f9186f9`, ares `99a40a4`, frame 300, pixels differing of
+74,181). angrylion-rdp-plus (`9c8b9ed`) is the tie-break ("The tie-break" below). "Console's" says
+whose picture is the console's.
 
-The exact ones are the ROMs without partial-coverage pixels. The others differ where the ares
-RDP leaves partial coverage in the buffer's hidden bits (shape edges, shaded and textured
-fills), which the VI's anti-alias filter blends and which NESER's RDP does not track ("no
-anti-aliasing coverage" in `krom_rdp/README.md`); the FillRectangle16 differences are the
-rectangle's edge pixels. Whether the interiors of the textured triangles also differ (RGBA16B
-differs by 7,670 pixels, more than edges explain) is not settled: it is taken to the navigator
-as an RDP question, not a VI one.
+| ROM | differing | why | console's |
+|---|---|---|---|
+| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP | 0 | | both |
+| Cycle1FillTriangle16BPP | 300 | VI filter on edges | NESER's golden |
+| Cycle1FillZBufferTriangle16BPP | 586 | VI filter on edges | NESER's golden |
+| FillRectangle16BPP | 1,024 | VI filter on the rectangle's edges | NESER's golden |
+| RDPTestCPU | 75-97 | the DPC CLOCK value the ROM prints, a running counter that differs from run to run | neither value can be held to the console |
+| SetPrimColor16BPP | 1,968 | ares shows only the background, no shapes | NESER's golden |
+| CombinerOverflow | 6,426 | every one is a NESER and angrylion difference of one 5-bit step | ares |
+| FillTriangle16BPP | 400 | NESER draws these pixels differently | ares |
+| CopyTextureTriangle16BPPRGBA16B | 33 | NESER draws these pixels differently | ares |
+| Cycle1TextureTriangle16BPPYUV16B | 839 | NESER draws these pixels differently | ares |
+| Cycle1ShadeTriangle16BPP | 4,313 | 4,071 are NESER one 5-bit step off; 242 are VI filter on edges | ares on the 4,071; NESER's golden on the 242 |
+| AlphaCompare | 93 | rows 16-31: NESER one 5-bit step off (66 pixels); rows 128-143: alpha compare against noise, random | ares on the 66; neither on the noise |
+| Cycle1TextureTriangle16BPP I8B | 4,769 | ares shows no shapes; NESER differs from angrylion on 598 | NESER's golden except those 598, which are angrylion's |
+| Cycle1TextureTriangle16BPP IA8B, IA16B | 4,769 each | the same, 691 | NESER's golden except those 691 |
+| Cycle1TextureTriangle16BPP RGBA16B, RGBA32B | 4,769 each | the same, 689 | NESER's golden except those 689 |
+| Cycle1TextureTriangle16BPP I4B | 8,116 | the same, 760 | NESER's golden except those 760 |
+| Cycle1TextureTriangle16BPP IA4B | 8,116 | the same, 833 | NESER's golden except those 833 |
+
+**ares shows no shapes** on SetPrimColor and the seven non-YUV Cycle1TextureTriangle ROMs: its
+frame is the plain background at every frame tried (300, 301, 302, 600, 601 on SetPrimColor,
+RGBA16B and I4B; 300 on the rest). angrylion draws the shapes from the same command list, and so
+does Krom's console screenshot. Why ares does not is not established. Do not approve a golden for
+these ROMs against this ares build.
+
+**The VI.** Where the frame buffer is angrylion's but the table says "VI filter", NESER's own VI
+output still differs from ares (Cycle1FillTriangle 849, Cycle1FillZBufferTriangle 1,665,
+FillRectangle16BPP 2,490 pixels of the 640x240 raster), while angrylion's VI output equals ares
+with 0 differing pixels. That is a difference in NESER, not in the golden: `src/n64/vi.rs` does
+not read the RDP's hidden coverage bits for 16 bpp pixels (reads them as 0). Whether that is the
+only cause is not established.
+
+#### The tie-break
+
+angrylion has no command-line mode, so nr-iyau replayed each ROM through its core with a
+throwaway harness that is not in the tree. To redo it: dump from NESER the RDRAM as it is at the
+first RDP command, every command up to the first Sync Full, and the VI registers; build
+`src/core/n64video.c` and `parallel.cpp` with a `main` that byte-swaps RDRAM to host-order 32-bit
+words, feeds the commands one at a time from DMEM (DPC_STATUS XBUS, so RDRAM is untouched), then
+reads the colour image back and calls `n64video_update_screen` (`parallel = false`,
+`VI_MODE_NORMAL`). Its VI output equals the ares capture with 0 differing pixels on the three
+copy rectangles, both fill rectangles, CombinerOverflow, CopyTextureTriangle, FillTriangle, the
+Cycle1 fill, Z buffer and shade triangles and YUV16B, which is the check that the replay is sound.
+RDPTestCPU's text is written by the CPU after the dump, so the replay cannot judge it; there NESER's
+VI output differs from ares only in the CLOCK value.

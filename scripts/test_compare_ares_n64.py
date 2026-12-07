@@ -1,10 +1,12 @@
 """The N64 ares comparison's crop and scale (nr-k2zh)."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from PIL import Image
 
-from scripts.reference_capture.compare_ares_n64 import compare_region
+from scripts.reference_capture.compare_ares_n64 import comparable_names, compare_region, is_five_bit
 
 
 def raster(fill: tuple[int, int, int]) -> Image.Image:
@@ -40,6 +42,28 @@ class TestCompareRegion(unittest.TestCase):
         ares.putpixel((100, 21), (248, 0, 0))
         self.assertEqual(compare_region(ares, golden, five_bit=False).differing, 1)
         self.assertEqual(compare_region(ares, golden, five_bit=True).differing, 0)
+
+
+class TestIsFiveBit(unittest.TestCase):
+    def test_the_32_bit_frame_buffers_are_not_reduced(self) -> None:
+        # RDPTestCPU's buffer is 32 bpp although its name does not say so (nr-iyau).
+        self.assertFalse(is_five_bit("RDPTestCPU"))
+        self.assertFalse(is_five_bit("FillRectangle32BPP320X240"))
+
+    def test_a_16_bit_frame_buffer_with_a_32_bit_texture_is_reduced(self) -> None:
+        self.assertTrue(is_five_bit("Cycle1TextureTriangle16BPPRGBA32B320X240"))
+
+
+class TestComparableNames(unittest.TestCase):
+    def test_only_roms_with_a_320x240_golden_are_compared(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rdp = Path(tmp)
+            (rdp / "golden").mkdir()
+            for name in ("Small", "NoGolden", "Large"):
+                (rdp / f"{name}.N64").write_bytes(b"")
+            Image.new("RGB", (320, 240)).save(rdp / "golden" / "Small.png")
+            Image.new("RGB", (640, 480)).save(rdp / "golden" / "Large.png")
+            self.assertEqual(comparable_names(rdp), ["Small"])
 
 
 if __name__ == "__main__":
