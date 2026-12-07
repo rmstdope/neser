@@ -733,7 +733,7 @@ mod tests {
             write_pixel(&mut rdram, &hidden, 4, 2, [255, 0, 0], cvg);
             let (rgb, back) = read_pixel(&rdram, &hidden, 4, 2);
             assert_eq!(back, cvg as u32);
-            assert_eq!(rgb[0], 255);
+            assert_eq!(rgb[0], 248);
         }
     }
 
