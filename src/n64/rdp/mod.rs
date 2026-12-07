@@ -82,7 +82,8 @@ pub struct Rdp {
     /// RDRAM's hidden ninth bits, which hold the low two coverage bits of 16-bit pixels, by
     /// halfword. A CPU write does not clear them.
     hidden: std::cell::RefCell<Vec<u8>>,
-    /// The blender's memory colour register, kept between primitives.
+    /// The blender's memory colour register (see `pipeline::Target::last_memory`); a primitive's
+    /// first pixel sees what the one before it left.
     last_memory: std::cell::Cell<([u8; 3], u32)>,
 }
 

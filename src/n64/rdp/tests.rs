@@ -1242,7 +1242,52 @@ fn two_cycle_memory_row(flip: u64) -> [u8; 4] {
 fn the_first_blender_cycle_of_2_cycle_mode_reads_the_previous_pixels_memory_colour() {
     // The console's blender gets the current pixel's memory colour only in its second cycle; the
     // first still holds the one of the pixel processed before (angrylion-rdp-plus
-    // `pre_memory_color`). A span runs away from its major edge.
+    // `pre_memory_color`). A span runs away from its major edge. Left to right, pixel 2 is the first
+    // ever read and sees the reset register.
     assert_eq!(two_cycle_memory_row(1), [0, 2, 3, 4], "left to right");
-    assert_eq!(two_cycle_memory_row(0), [3, 4, 5, 0], "right to left");
+    // Right to left the span starts on the uncovered pixel 6 of the edge, which is read too.
+    assert_eq!(two_cycle_memory_row(0), [3, 4, 5, 6], "right to left");
+}
+
+/// 2-cycle, force blend: the first cycle returns the memory colour as it is (A = 0, B = 1), the
+/// second passes it on.
+const FIRST_CYCLE_IS_MEMORY: u64 = 1 << 52 | 1 << 14 | 3 << 26 | 1 << 22 | 2 << 18;
+
+/// Draws x 2..=5 of row 2 left to right with `modes` and `prim`, over a background whose red is 32
+/// times the column; `before` runs first in the same list.
+fn row_over_columns(before: &[u64], prim: u32, modes: u64) -> [u8; 4] {
+    let (mut rdp, mut rdram) = setup();
+    for (i, px) in rdram[FB as usize..FB as usize + 16 * 16 * 4]
+        .chunks_mut(4)
+        .enumerate()
+    {
+        px.copy_from_slice(&[(i % 8) as u8 * 32, 0, 0, 0xE0]);
+    }
+    let mut list = colors(prim, combine1(15, 15, 0, 3) | 3, modes);
+    list.push(0x39 << 56 | 132); // blend alpha, the alpha compare threshold
+    list.extend_from_slice(before);
+    list.push(0x2F << 56 | modes);
+    list.extend(triangle(0x08, 1, 12, 12, 8, 6, 0, 2, 0, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    [2, 3, 4, 5].map(|x| pixel32(&rdram, x, 2)[0])
+}
+
+#[test]
+fn a_pixel_alpha_compare_rejects_still_hands_its_memory_colour_on() {
+    // The magic dither of row 2 adds 2, 4, 3, 5 to alpha 128, so x 2 and 4 are rejected and keep
+    // their background; x 3 and 5 show the memory colour read for them.
+    let modes = FIRST_CYCLE_IS_MEMORY | 1 << 6 | 1;
+    assert_eq!(row_over_columns(&[], 0x80, modes), [64, 64, 128, 128]);
+}
+
+#[test]
+fn without_image_read_the_memory_colour_register_keeps_its_colour() {
+    // A first row with image read leaves the colour of column 6 (red 192, the uncovered pixel at
+    // the span's end) in the register; the same drawn again without image read does not overwrite it.
+    let mut before = vec![0x2F << 56 | FIRST_CYCLE_IS_MEMORY | 1 << 6];
+    before.extend(triangle(0x08, 1, 16, 16, 12, 6, 0, 2, 0, 6, 0));
+    assert_eq!(
+        row_over_columns(&before, 0xFF, FIRST_CYCLE_IS_MEMORY),
+        [192; 4]
+    );
 }

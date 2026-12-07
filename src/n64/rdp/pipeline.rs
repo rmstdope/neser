@@ -644,6 +644,21 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         cc[3] = (cvg << 5).min(255) as i32;
     }
 
+    // The stored coverage of the pixel being drawn over, and its colour for the blender. The
+    // console reads them for every pixel of a span, those rejected below included.
+    let bytes = 1usize << (tg.color_image.size - 1);
+    let at = tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
+    let image_read = bits(m, 6, 6) == 1;
+    let (memory, memcvg) = if image_read {
+        read_pixel(rdram, tg.hidden, at, bytes)
+    } else {
+        ([0; 3], 7)
+    };
+    // Without image read the register keeps its colour; only the coverage is set to full.
+    let (previous, previous_cvg) = tg.last_memory.get();
+    tg.last_memory
+        .set((if image_read { memory } else { previous }, memcvg));
+
     // Alpha compare: on the console the alpha dither value is added to the combined alpha before
     // the comparison, so alpha just under the threshold survives in some pixels (Krom's
     // AlphaCompare; angrylion-rdp-plus `get_dither_noise`).
@@ -658,15 +673,6 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         return;
     }
 
-    // The stored coverage of the pixel being drawn over, and its colour for the blender.
-    let bytes = 1usize << (tg.color_image.size - 1);
-    let at = tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
-    let (memory, memcvg) = if bits(m, 6, 6) == 1 {
-        read_pixel(rdram, tg.hidden, at, bytes)
-    } else {
-        ([0; 3], 7)
-    };
-    let (previous, previous_cvg) = tg.last_memory.replace((memory, memcvg));
     let overflow = (memcvg + cvg) & 8 != 0;
 
     // Z buffer: 18-bit (15.3) depth, stored compressed.
