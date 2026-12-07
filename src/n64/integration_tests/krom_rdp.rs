@@ -55,6 +55,10 @@ fn raw_frame(n64: &crate::n64::system::N64, height: usize) -> Option<(usize, usi
 
 /// Runs `name` until it idles and returns its frame buffer as RGB.
 fn frame_of(name: &str) -> (usize, usize, Vec<u8>) {
+    frame_of_height(name, 240)
+}
+
+fn frame_of_height(name: &str, height: usize) -> (usize, usize, Vec<u8>) {
     let rom = std::fs::read(dir().join(format!("{name}.N64"))).unwrap();
     let mut n64 = boot_rom(&rom);
     let (mut prev, mut prev2, mut same) = (0, 0, 0);
@@ -68,7 +72,7 @@ fn frame_of(name: &str) -> (usize, usize, Vec<u8>) {
         prev2 = prev;
         prev = pc;
     }
-    raw_frame(&n64, 240).expect("the ROM turned the screen on")
+    raw_frame(&n64, height).expect("the ROM turned the screen on")
 }
 
 fn read_png(path: &std::path::Path) -> (usize, usize, Vec<u8>) {
@@ -173,4 +177,33 @@ fn the_combiner_and_alpha_compare_demos_match_the_golden_frames() {
 #[test]
 fn yuv16_textured_triangles_match_the_golden_frame() {
     check("Cycle1TextureTriangle16BPPYUV16B320X240");
+}
+
+/// 640x480 is shown 1:1, so the frame buffer is compared with the console's screenshot itself
+/// (nr-qwhh.27: Set Convert K4/K5 and Set Key R/GB read by the combiner). The two differ in 801 of
+/// 307200 pixels, every one by a single 5-bit colour step (8 or 9 of 255) in a dithered gradient:
+/// the blender's or the dither's rounding, which no bead has pinned yet. The bound below keeps that
+/// from growing; the K4, K5 and key rows themselves match the console.
+#[test]
+fn the_long_tail_constants_demo_matches_the_console_screenshot() {
+    let name = "CombinerLongTailConstants";
+    let (width, height, rgb) = frame_of_height(name, 480);
+    let (sw, sh, want) = read_png(&dir().join(format!("{name}.png")));
+    assert_eq!((width, height), (sw, sh));
+    let step = |(a, b): (&[u8], &[u8])| a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap();
+    let steps: Vec<u8> = rgb
+        .chunks(3)
+        .zip(want.chunks(3))
+        .map(step)
+        .filter(|d| *d != 0)
+        .collect();
+    assert!(
+        steps.len() <= 801,
+        "{} pixels differ from the screenshot",
+        steps.len()
+    );
+    assert!(
+        steps.iter().all(|d| *d <= 9),
+        "a pixel differs by more than one 5-bit step"
+    );
 }

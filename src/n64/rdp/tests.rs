@@ -714,3 +714,47 @@ fn yuv16_converts_only_while_the_first_cycles_bi_lerp_bit_is_clear() {
     assert_eq!(draw(1 << 42), converted);
     assert_ne!(draw(1 << 43), converted);
 }
+
+/// Draws one 1-cycle flat triangle with the given extra commands and combine fields, returns the
+/// RGB of its pixel (2, 2).
+fn combined_pixel(extra: &[u64], combine: u64) -> [u8; 3] {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0x0000_00FF, combine, 0);
+    list.extend_from_slice(extra);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 2, 2)[..3].try_into().unwrap()
+}
+
+#[test]
+fn convert_k5_is_the_c_input_as_a_signed_9_bit_value() {
+    // (1.0 - 0) * K5 + 0: 200 stays, 300 saturates, 0x1E0 is -32 and wraps to black.
+    for (k5, want) in [(200u64, 200u8), (300, 255), (0x1E0, 0)] {
+        let got = combined_pixel(&[0x2C << 56 | k5], combine1(6, 15, 15, 7));
+        assert_eq!(got, [want; 3], "K5 {k5}");
+    }
+}
+
+#[test]
+fn convert_k4_is_the_b_input() {
+    // (1.0 - K4) * PRIM alpha (255) + 0 = (256 - 100) * 255 >> 8.
+    let got = combined_pixel(&[0x2C << 56 | 100 << 9], combine1(6, 7, 10, 7));
+    assert_eq!(got, [155; 3]);
+}
+
+#[test]
+fn key_scale_is_the_c_input_per_channel() {
+    // Set Key R (0x2B): scale R 77 | Set Key GB (0x2A): scale G 88, scale B 99; (1.0 - 0) * scale.
+    let keys = [0x2B << 56 | 77, 0x2A << 56 | 88 << 16 | 99];
+    assert_eq!(combined_pixel(&keys, combine1(6, 15, 6, 7)), [77, 88, 99]);
+}
+
+#[test]
+fn key_center_is_the_b_input_per_channel() {
+    // Set Key R (0x2B): centre R 100 | Set Key GB (0x2A): centre G 50, centre B 0; (1.0 - centre) * 255 >> 8.
+    let keys = [0x2B << 56 | 100 << 8, 0x2A << 56 | 50 << 24];
+    assert_eq!(
+        combined_pixel(&keys, combine1(6, 6, 10, 7)),
+        [155, 205, 255]
+    );
+}

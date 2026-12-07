@@ -16,6 +16,12 @@ nr-qwhh.20 added `Cycle1TextureTriangle16BPPYUV16B320X240` (same commit): YUV16 
 K0-K3 in the texture filter (bi_lerp_0 only, so 2-cycle's second filter cycle is not modelled; a point-sampled YUV tile reads its texel by flooring, as the pinned bilinear-flagged ROM does; no K4/K5 combiner inputs, no bilinear YUV; other tile formats are never converted); approved by eye against the
 screenshot.
 
+nr-qwhh.27 added `CombinerLongTailConstants` (`RDP/CombinerLongTailConstants`, same commit, 640x480 AA mode 2 so shown 1:1):
+Set Convert K4/K5 and Set Key R/GB (0x2B / 0x2A) are stored and read by the combiner (B: key centre, K4; C: key
+scale, K5). Its test compares the frame buffer with the console screenshot directly: 801 of 307200 pixels differ,
+each by one 5-bit step in a dithered gradient (blender/dither rounding, not the constants); PrimLodFraction rows, K4, K5 and
+key rows are otherwise identical. Key width and the chroma key's alpha are not modelled.
+
 nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `SetPrimColor16BPP`,
 `Cycle1ShadeTriangle16BPP320X240`, `Cycle1FillZBufferTriangle16BPP320X240`,
 `Cycle1TextureTriangle16BPP{RGBA16B,RGBA32B,I4B,I8B,IA4B,IA8B,IA16B}320X240`,
