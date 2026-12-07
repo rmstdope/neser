@@ -5,7 +5,7 @@
 //! full coverage (no anti-aliasing edge blending: nothing yet reads the coverage).
 
 /// One interpolated attribute set in s15.16: its value at the major edge's start, its step across
-/// a scanline (`dx`) and along the major edge (`de`); `dy` is not needed, as every scanline starts
+/// a scanline (`dx`) and along the major edge (`de`); `dy` is not needed (texture LOD steps to the next scanline by evaluating it), as every scanline starts
 /// on the major edge. Up to four channels
 /// (r, g, b, a), (s, t, w) or (z).
 #[derive(Debug, Clone, Copy, Default)]

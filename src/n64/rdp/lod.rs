@@ -46,7 +46,8 @@ pub fn compute(base: usize, m: &Modes, dx: [i32; 2], dy: [i32; 2]) -> Lod {
             (m.min_level.max(d) << 3) + if m.sharpen { -0x100 } else { 0 }
         };
     } else {
-        let level = (d >> 5).ilog2();
+        // The level index is 8 bits of the step, as angrylion's log2 table is.
+        let level = ((d >> 5) & 0xFF).checked_ilog2().unwrap_or(0);
         distant = level >= m.max_level;
         if distant && !m.sharpen && !m.detail {
             frac = 0xFF;

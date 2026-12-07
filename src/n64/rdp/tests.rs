@@ -766,11 +766,26 @@ fn yuv16_converts_only_while_the_first_cycles_bi_lerp_bit_is_clear() {
 /// A texture triangle (rows 2..5, x 2..5, s = 0 at x = 2, t = 0) stepping `dsdx` texels (s10.5)
 /// per pixel, with `max_level` mip levels; tile 0 holds red texels and tile 1 green ones.
 fn lod_triangle(other_modes: u64, max_level: u64, dsdx: i64) -> (Rdp, Vec<u8>) {
+    lod_triangle_with(
+        colors(0, combine1(6, 15, 1, 15), other_modes),
+        max_level,
+        dsdx,
+        None,
+    )
+}
+
+/// `lod_triangle` with its own register setup and an optional Set Prim Color word on top.
+fn lod_triangle_with(
+    mut list: Vec<u64>,
+    max_level: u64,
+    dsdx: i64,
+    prim: Option<u64>,
+) -> (Rdp, Vec<u8>) {
     let (mut rdp, mut rdram) = setup();
     put16(&mut rdram, TEX, &[0xF801; 4]);
     put16(&mut rdram, TEX + 8, &[0x07C1; 4]);
     put16(&mut rdram, TEX + 16, &[0x003F; 4]);
-    let mut list = colors(0, combine1(6, 15, 1, 15), other_modes);
+    list.extend(prim.map(|p| 0x3A << 56 | p));
     for (i, addr) in [TEX, TEX + 8, TEX + 16].into_iter().enumerate() {
         list.extend([
             set_image(0x3D, 2, 4, addr as u64),
@@ -819,4 +834,27 @@ fn a_distant_triangle_samples_the_last_level_tile() {
     // 8 texels per pixel is level 3, past max level 1: tile 1.
     let (_, rdram) = lod_triangle(LOD_ON, 1, 256);
     assert_eq!(pixel32(&rdram, 2, 2)[..3], [0, 255, 0]);
+}
+
+/// RGB C = LOD fraction (13), A = 1.0: the pixel's red is the fraction itself.
+fn lod_fraction_pixel(other_modes: u64, dsdx: i64, prim: Option<u64>) -> u8 {
+    let list = colors(0, combine1(6, 15, 13, 15), other_modes);
+    let (_, rdram) = lod_triangle_with(list, 3, dsdx, prim);
+    pixel32(&rdram, 2, 2)[0]
+}
+
+#[test]
+fn a_combiner_that_reads_the_lod_fraction_gets_it_computed_even_without_texture_lod() {
+    // Detail (bit 50), tex_lod off: a magnified pixel (half a texel per pixel) has fraction
+    // lod * 8 = 128; without detail the fraction of a magnified pixel is 0 (max level 3).
+    assert_eq!(lod_fraction_pixel(1 << 50, 16, None), 128);
+    assert_eq!(lod_fraction_pixel(0, 16, None), 0);
+}
+
+#[test]
+fn sharpen_makes_the_fraction_negative_and_min_level_floors_it() {
+    // Sharpen (bit 49): 128 - 256 = -128, which the combiner's C input reads as -0.5.
+    assert_eq!(lod_fraction_pixel(1 << 49, 16, None), 0);
+    // Detail with a min level of 20 (Set Prim Color bits 44:40) floors a 4/32 texel step.
+    assert_eq!(lod_fraction_pixel(1 << 50, 4, Some(20 << 40)), 160);
 }
