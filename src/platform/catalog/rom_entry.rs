@@ -51,6 +51,12 @@ impl RomEntry {
         self.hardware.as_deref().unwrap_or("-")
     }
 
+    /// The mapper to show in the game browser, or `None` where it shows no mapper line.
+    /// Only NES entries have one; an unparsed NES file reads "-".
+    pub fn browser_mapper_label(&self) -> Option<&str> {
+        (self.platform == Platform::Nes).then_some(self.mapper_label.as_str())
+    }
+
     /// Return a CRC label suitable for display in a table column.
     pub fn crc_label(&self) -> &str {
         self.crc.as_deref().unwrap_or("-")

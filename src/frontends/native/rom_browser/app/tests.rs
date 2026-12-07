@@ -1090,3 +1090,80 @@ fn grid_height_accounts_for_strip_height() {
     app.launch_strip_height = 60.0;
     assert_eq!(app.grid_height(720.0), 720.0 - theme::HEADER_HEIGHT - 60.0);
 }
+
+/// Every string painted by one headless egui frame.
+fn painted_text(mut draw: impl FnMut(&mut egui::Ui)) -> String {
+    fn collect(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(text) => {
+                out.push_str(text.galley.text());
+                out.push('\n');
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 1600.0),
+        )),
+        ..Default::default()
+    };
+    // A window is sized on its first frame and painted from the next one.
+    let _ = ctx.run_ui(input.clone(), &mut draw);
+    let output = ctx.run_ui(input, &mut draw);
+    let mut out = String::new();
+    for clipped in &output.shapes {
+        collect(&clipped.shape, &mut out);
+    }
+    out
+}
+
+fn sidebar_text(entry: &RomEntry) -> String {
+    painted_text(|ui| RomBrowserApp::render_sidebar_egui(ui, entry, &Default::default()))
+}
+
+fn detail_text(entry: &RomEntry) -> String {
+    painted_text(|ui| {
+        let tex_map = Default::default();
+        let ctx = ui.ctx();
+        RomBrowserApp::render_detail_view_egui(ctx, entry, &tex_map, &[], 0, 1280.0, 1600.0, false)
+    })
+}
+
+#[test]
+fn games_without_mappers_show_no_mapper_line() {
+    for platform in [
+        Platform::N64,
+        Platform::Gb,
+        Platform::Gbc,
+        Platform::Gba,
+        Platform::Snes,
+    ] {
+        let mut entry = make_entry("Game");
+        entry.platform = platform;
+        for text in [sidebar_text(&entry), detail_text(&entry)] {
+            assert!(text.contains("File: Game.nes"), "{platform:?}: {text}");
+            assert!(!text.contains("Mapper:"), "{platform:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn nes_games_keep_their_mapper_line() {
+    let mut entry = make_entry("Game");
+    entry.mapper = Some(4);
+    entry.mapper_label = "4".to_string();
+    assert!(sidebar_text(&entry).contains("Mapper: 4"));
+    assert!(detail_text(&entry).contains("Mapper: 4"));
+}
+
+#[test]
+fn an_unparsed_nes_file_keeps_its_mapper_line() {
+    let entry = make_entry("Game");
+    assert!(sidebar_text(&entry).contains("Mapper: -"));
+    assert!(detail_text(&entry).contains("Mapper: -"));
+}
