@@ -1851,13 +1851,14 @@ async function loadRomFile(file: File) {
     // Before anything is given up for the new file (a sending host, a recording): a file that
     // will not load costs the player nothing (nr-h9m3).
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (refusesToLoad(bytes, file.name)) {
-        lastPickedName = file.name;
+    // The picked name is set first: the error names the file that failed, not the game running.
+    const previousPick = lastPickedName;
+    lastPickedName = file.name;
+    if (refusesToLoad(bytes, file.name)) return;
+    if (!mayLeaveGameForNetplay() || !(await mayLeaveRecording(file.name))) {
+        lastPickedName = previousPick;
         return;
     }
-    if (!mayLeaveGameForNetplay()) return;
-    if (!(await mayLeaveRecording(file.name))) return;
-    lastPickedName = file.name;
     requestPointerLockFromUserGesture();
     // A file that is no game never becomes the current one: "Last game" keeps naming what it did
     // (nr-j3e0). A table that fails to load is left for start() to report.
