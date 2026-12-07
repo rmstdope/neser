@@ -54,10 +54,6 @@ fn raw_frame(n64: &crate::n64::system::N64, height: usize) -> Option<(usize, usi
 }
 
 /// Runs `name` until it idles and returns its frame buffer as RGB.
-fn frame_of(name: &str) -> (usize, usize, Vec<u8>) {
-    frame_of_height(name, 240)
-}
-
 fn frame_of_height(name: &str, height: usize) -> (usize, usize, Vec<u8>) {
     let rom = std::fs::read(dir().join(format!("{name}.N64"))).unwrap();
     let mut n64 = boot_rom(&rom);
