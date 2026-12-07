@@ -543,15 +543,16 @@ frame is the whole 640-pixel raster of one NTSC field (640x240; PAL 640x288) wit
 active area inside it, or the 480 (576) line raster with only the current field's rows lit when
 SERRATE is set, and 1x1 black when ORIGIN is 0. The geometry (active area from H_START 108 and
 V_START 34 on NTSC, 128 and 44 on PAL) is n64brew's `Video Interface`; the filters (anti-alias
-blend, dither filter, divot, the bilinear resample in 1/32 steps, 16 bpp read as the top five
-bits per channel with no bit replication, and the 8-pixel left and 7-pixel right guard band) are
-parallel-rdp's, the renderer ares uses. Eight are captures from ares at frame 300, made with the
+blend by coverage, which for 16 bpp includes the RDP's two hidden bits, dither filter, divot, the bilinear resample in 1/32
+steps, 16 bpp read as the top five bits per channel with no bit replication, and the 8-pixel left
+and 7-pixel right guard band) are
+parallel-rdp's, the renderer ares uses. Eleven are captures from ares at frame 300, made with the
 recipe above (`ARES_CAPTURE_FRAME=300`), and NESER matches each with **0 px difference**.
 Unmodelled VI features are listed at the top of `src/n64/vi.rs`.
-The ninth, `ExceptionSyscall.png`, is NESER's own capture: the ROM prints the CP0 registers and
+The twelfth, `ExceptionSyscall.png`, is NESER's own capture: the ROM prints the CP0 registers and
 ares starts them at other values than the ROM's PASS rows expect (ErrorEPC 0 and Status
 0x34000000 against 0xFFFFFFFF and 0x241000E0, so ares shows FAIL rows), so the text differs; its
-VI geometry is the same code as the other eight. The 640x480 ROMs flip Y_SCALE's offset on every
+VI geometry is the same code as the other eleven. The 640x480 ROMs flip Y_SCALE's offset on every
 retrace, so which of two pictures ares shows at frame 300 differs per ROM; the golden tests
 settle one retrace less for CPUADD, CP1ADD and FrameBufferCPU32 (`ODD_STATE`). That is a fitted
 parity: NESER counts retraces from its idle detection, ares from power-on, so a change that
@@ -611,12 +612,14 @@ that mode runs; angrylion (`rdp.c`) does the same. With it, the eight captures a
 pixel counts above are exactly the ones nr-iyau measured between NESER and angrylion, and the other
 ROMs' counts did not change (RDPTestCPU's varies from run to run).
 
-**The VI.** Where the frame buffer is angrylion's but the table says "VI filter", NESER's own VI
-output still differs from ares (Cycle1FillTriangle 849, Cycle1FillZBufferTriangle 1,665,
-FillRectangle16BPP 2,490 pixels of the 640x240 raster), while angrylion's VI output equals ares
-with 0 differing pixels. That is a difference in NESER, not in the golden: `src/n64/vi.rs` does
-not read the RDP's hidden coverage bits for 16 bpp pixels (reads them as 0). Whether that is the
-only cause is not established.
+**The VI.** On the three "VI filter" ROMs (Cycle1FillTriangle, Cycle1FillZBufferTriangle,
+FillRectangle16BPP) what differs is the VI's anti-aliasing, which the raw frame buffer golden does
+not have. NESER's 640x240 VI output equals the ares capture with 0 differing pixels (nr-l6u1; the
+three VI-output goldens above pin it). Before nr-l6u1 it differed on 849, 1,665 and 2,490 pixels
+because `src/n64/vi.rs` read a 16 bpp pixel's two hidden coverage bits as 0.
+
+A halfword the RDP never wrote has hidden bits 3, and a CPU write leaves them as they are, in
+NESER as in ares's renderer. n64brew does not say what a CPU write does to them on the console.
 
 #### The tie-break
 

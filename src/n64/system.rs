@@ -467,7 +467,9 @@ impl N64 {
 
     /// The picture the video interface is showing now, if it shows one.
     pub fn frame(&self) -> Option<Frame> {
-        self.bus.vi.scan_out(&self.bus.rdram)
+        self.bus
+            .vi
+            .scan_out(&self.bus.rdram, &self.bus.rdp.hidden_bits())
     }
 
     /// Plugs a standard controller into `port` (0..4) in the given state, or unplugs it. A game
