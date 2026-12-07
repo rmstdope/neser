@@ -114,3 +114,10 @@ Gaps, left as they are:
   not cleared by a CPU write to RDRAM (hardware unverified);
 - rectangles carry full coverage; fill and copy triangles carry none; the VI's anti-aliasing filter is
   nr-qwhh.9's.
+
+## Seam coverage (nr-qwhh.22)
+
+Triangles sharing a slanted edge under force blend write the seam pixel once: without AA_EN a pixel is
+written on the first sample of the row only (nr-qwhh.26's coverage, after angrylion-rdp-plus `cvbit`), so
+the edge has one owner. Unit test `shared_edge_under_force_blend_is_blended_once` pins it; the goldens
+already carry the result. No ares binary was available; angrylion is the only reference.
