@@ -233,6 +233,19 @@ test.describe("the library over a running game", () => {
         await expect(page.locator("#library")).toBeHidden();
     });
 
+    test("Given a running game under the library, when a file that fails to load is picked, then the game is still running and the error is shown (nr-h9m3)", async ({ page }) => {
+        await startFromBundledRom(page);
+        await page.locator("#library-open").click();
+
+        await page.locator("#rom").setInputFiles({ name: "junk.sfc", mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
+
+        await expect(page.locator("#status")).toContainText("Failed to load ROM");
+        await page.locator("#library-back").click();
+        await expect(page.locator("#library")).toBeHidden();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).not.toHaveText("junk");
+    });
+
     test("Given a game the player paused, when the library opens and Back is pressed, then it is still paused", async ({ page }) => {
         await startFromBundledRom(page);
         await page.locator("#pause").click();

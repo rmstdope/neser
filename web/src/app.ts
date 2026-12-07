@@ -1863,6 +1863,7 @@ async function loadRomFile(file: File) {
         return;
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
+    if (refusesToLoad(bytes, file.name)) return;
     // Only now, with the new game in hand, is the one under the library left behind.
     romFromFile = true;
     leaveLibraryForNewGame();
@@ -1875,6 +1876,34 @@ async function loadRomFile(file: File) {
         start,
         focusCanvas: () => canvas.focus()
     });
+}
+
+/**
+ * Whether a game under way must be kept because `bytes` will not load (nr-h9m3): the file is
+ * tried on a console of its own, thrown away after, so the running one is not touched. The error
+ * is shown and nothing else changes. A game chosen with none under way, and a DSP game whose
+ * firmware the console is given first, are left to start() as before.
+ */
+function refusesToLoad(bytes: Uint8Array, name: string): boolean {
+    if (!running || !emulator) return false;
+    const kind = webRomConsoleKindForName(name);
+    if (!kind) return false;
+    let trial: { load_rom(rom: Uint8Array, name: string): void; free(): void } | null = null;
+    try {
+        if (kind === "snes" && snes_rom_dsp_chip(bytes)) return false;
+        trial = kind === "gb" ? new WasmGb() : kind === "gba" ? WasmGba.new_with_skip_bios_intro(true) : kind === "snes" ? new WasmSnes() : new WasmNes();
+        trial.load_rom(bytes, name);
+        return false;
+    } catch (err: unknown) {
+        setStatus(`Failed to load ROM: ${err}`);
+        return true;
+    } finally {
+        try {
+            trial?.free();
+        } catch {
+            // A console that panicked cannot be freed; it is simply dropped.
+        }
+    }
 }
 
 /** Says in the library that `name` is no game NESER knows; a game under way is left, as for any pick. */
