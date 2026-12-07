@@ -508,7 +508,11 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARES_CORES="n64" -DCMAKE_OS
 ninja -C build desktop-ui        # first run downloads the prebuilt dependencies
 ```
 
-The patch writes the n-th frame ares presents (post-VI, as ares draws it) to a PNG and exits.
+The patch does two things. It writes the n-th frame ares presents (post-VI, as ares draws it) to a
+PNG and exits. And it fixes one bug in the RDP renderer ares bundles, parallel-rdp (nr-ed14, see
+"LOD_FRAC in one-cycle mode" below); an ares built without that hunk draws only the background on
+SetPrimColor and seven of the textured triangle ROMs. An ares already built with the older patch
+needs `git checkout .`, the `git apply` above and the `ninja` run again.
 ares starts a GUI, so give it its own settings file and tell it to keep running unfocused
 (`Input/Defocus=Allow`: otherwise ares pauses while its window is in the background and no
 frame ever arrives). The PIF boot code is built into ares; no firmware file is needed. The
@@ -569,7 +573,7 @@ top five bits per channel (the two 32 bpp buffers, FillRectangle32BPP and RDPTes
 compared in full). The script compares the 22 ROMs with a 320x240 golden; RDPTex0And1 and
 CombinerLongTailConstants are 640x480 and are checked against Krom's console screenshot instead.
 
-Re-run 2026-12-07 (nr-h1l7, ares `99a40a4`, frame 300, pixels differing of
+Re-run 2026-12-07 (nr-h1l7, ares `99a40a4` with the LOD_FRAC hunk, frame 300, pixels differing of
 74,181). angrylion-rdp-plus (`9c8b9ed`) is the tie-break ("The tie-break" below). "Console's" says
 whose picture is the console's.
 
@@ -584,9 +588,18 @@ whose picture is the console's.
 | Cycle1TextureTriangle16BPPYUV16B | 209 | NESER differs from angrylion on 209 too; Krom's screenshot is within tolerance of NESER's | not settled |
 | AlphaCompare | 93 | rows 16-31: NESER one 5-bit step off (66 pixels); rows 128-143: alpha compare against noise, random | ares on the 66; neither on the noise |
 
-nr-iyau saw ares draw only the background on SetPrimColor and the textured triangles; the nr-h1l7
-run, with an empty settings file, drew them. Why the earlier run did not is not established, so
-look at a capture before explaining a count from it.
+#### LOD_FRAC in one-cycle mode (nr-ed14)
+
+The cause of the empty captures was ares itself, not the capture hunk or the settings. SetPrimColor
+and the seven non-YUV Cycle1TextureTriangle ROMs draw in one-cycle mode with an alpha of
+`texel0 alpha * LOD_FRAC` and blend by that alpha. parallel-rdp (`combiner_uses_lod_frac` in
+`rdp_renderer.cpp`, the same on its own master on 2026-12-07) asks for LOD_FRAC only in two-cycle
+mode, so in one-cycle mode it was never computed, the alpha came out 0 and every shape blended
+into the background. Replacing that multiplier with the primitive alpha in SetPrimColor's commands, inside ares,
+brought the shapes back. The patch's hunk makes one-cycle mode look at the second combiner, the one
+that mode runs; angrylion (`rdp.c`) does the same. With it, the eight captures are usable: nr-ed14's
+pixel counts were exactly the ones nr-iyau measured between NESER and angrylion, and the other
+ROMs' counts did not change (RDPTestCPU's varies from run to run).
 
 **The VI.** Where the frame buffer is angrylion's but the table says "VI filter", NESER's own VI
 output still differs from ares (Cycle1FillTriangle 849, Cycle1FillZBufferTriangle 1,665,

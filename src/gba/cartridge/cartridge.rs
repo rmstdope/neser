@@ -9,6 +9,7 @@ use crate::gba::cartridge::flash::{Flash, FlashStateSnapshot};
 use crate::gba::cartridge::header::{GbaHeader, HEADER_SIZE, HeaderError, parse_header};
 use crate::gba::cartridge::save_type::{SaveType, detect_save_type};
 use crate::gba::cartridge::sram::{Sram, SramState};
+use crate::platform::file_size;
 use serde::{Deserialize, Serialize};
 
 /// Maximum cartridge ROM size addressable on the GBA (32 MB).
@@ -25,6 +26,23 @@ pub enum CartridgeError {
         max: usize,
     },
     HeaderParse(HeaderError),
+}
+
+impl CartridgeError {
+    /// The sentence a player reads when a file of `file_len` bytes can't start.
+    pub fn player_message(&self, file_len: usize) -> String {
+        match self {
+            Self::TooShort | Self::HeaderParse(HeaderError::TooShort) => format!(
+                "The file is {}; a Game Boy Advance game is at least {HEADER_SIZE} bytes.",
+                file_size::rounded_down(file_len)
+            ),
+            Self::TooLarge { max, .. } => format!(
+                "The file is {}; a Game Boy Advance game is at most {}.",
+                file_size::rounded_up(file_len),
+                file_size::rounded_up(*max)
+            ),
+        }
+    }
 }
 
 impl From<HeaderError> for CartridgeError {
@@ -239,6 +257,27 @@ mod tests {
         }
         rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
         rom
+    }
+
+    #[test]
+    fn player_messages_say_the_size_and_the_limit() {
+        assert_eq!(
+            CartridgeError::TooShort.player_message(120),
+            "The file is 120 bytes; a Game Boy Advance game is at least 192 bytes."
+        );
+        assert_eq!(
+            CartridgeError::HeaderParse(HeaderError::TooShort).player_message(0),
+            "The file is 0 bytes; a Game Boy Advance game is at least 192 bytes."
+        );
+        let len = ROM_MAX_SIZE + 1;
+        let too_large = CartridgeError::TooLarge {
+            actual: len,
+            max: ROM_MAX_SIZE,
+        };
+        assert_eq!(
+            too_large.player_message(len),
+            "The file is 33 MB; a Game Boy Advance game is at most 32 MB."
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod debugging;
 #[cfg(test)]
 pub(crate) mod determinism;
 pub mod emulator;
+pub mod file_size;
 pub mod frame_benchmark;
 pub mod frontend_toasts;
 pub mod headless_capture;

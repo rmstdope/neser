@@ -15,6 +15,12 @@ class TestAresCaptureRecipe(unittest.TestCase):
             self.assertIn(var, patch)
             self.assertIn(var, readme)
 
+    def test_patch_computes_lod_frac_in_one_cycle_mode(self) -> None:
+        """Without it ares draws nothing where one-cycle alpha is scaled by LOD_FRAC (nr-ed14)."""
+        patch = (DIR / "ares-capture-frame.patch").read_text(encoding="utf-8")
+        self.assertIn("parallel-rdp/parallel-rdp/rdp_renderer.cpp", patch)
+        self.assertIn("\n+\t\treturn combiner_accesses_lod_frac(state.combiner[1]);\n", patch)
+
 
 if __name__ == "__main__":
     unittest.main()
