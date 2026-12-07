@@ -16,6 +16,7 @@ Mesen2 recipe was re-verified on animated NES and SNES content on 2026-09-27 (nr
 | NES, SNES | Mesen2 2.1.1 | `compare_mesen2` (`Mesen --testRunner` + `mesen2_capture.lua`) | yes |
 | GB / CGB | SameBoy 1.0.3 | `sameboy_tester` (built from source, patched) | no, time-based |
 | GBA | mGBA 0.11 (git) | `mgba-headless` (built from source, patched) + `mgba_capture.lua` | yes |
+| N64 | ares master `99a40a4` | `ares` desktop-ui (built from source, patched: `ares-capture-frame.patch`), see "ares (N64)" | yes |
 
 NESER side, for every system:
 
@@ -522,6 +523,11 @@ ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
 
 It prints `SAVED <path> <w>x<h>` and exits 0 (1 if the PNG could not be written).
 
+Frame 300 was used for all nine ROMs: each draws its picture once, goes idle within a few
+frames and then shows a static screen, so any later frame equals the one NESER captures at its
+idle loop plus 4 retraces. For an animated ROM, align the two sides' frame counts first, as
+for mGBA above.
+
 ### What the diff shows: the goldens are not pixel-comparable (2026-12-07)
 
 ares's picture is not the picture NESER's golden holds, so `python -m scripts.diff_screenshots`
@@ -536,11 +542,12 @@ recipe alone:
 | FrameBuffer CPU/DMA 32 bpp | 640x237 | 640x480 |
 | SetScreenNTSC, SetScreenPAL | 640x237 | 1x1 (blank, at frames 2, 10, 60 and 300) |
 
-NESER's goldens are 237 rows for every ROM, whatever the ROM programs the VI for. ares shows
-the active area at the height the ROM set (240, or 480 for the interlaced ROMs), filtered by
-its VI emulation: with every second row of the 480-row CPUADD frame cropped to 237 rows, 9445
+NESER takes the picture height from the ROM's own `V_VIDEO` register (`(v_end - v_start) / 2`,
+`src/n64/vi.rs`); every Krom ROM here uses the standard NTSC or PAL values, which give 237 rows.
+ares shows the frame buffer's height (240, or 480 for the interlaced ROMs), filtered by its VI
+emulation: keeping rows 0, 2, 4 ... 472 of the 480-row CPUADD frame (237 rows), 9445
 pixels still differ from the golden, and `Nintendo64/Quality=SD` and
 `Nintendo64/DisableVideoInterfaceProcessing=true` change neither the size nor that count.
 Compared by eye, CPUADD shows the same table with the same PASS rows. The SetScreen ROMs draw
 nothing, which ares reports as a 1x1 frame. Which side's geometry and filtering is the
-console's is a decision for the navigator (nr-qwhh.16), not for this recipe.
+console's is a decision for the navigator, filed as nr-k2zh, not for this recipe.

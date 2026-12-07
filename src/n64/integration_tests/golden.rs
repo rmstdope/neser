@@ -5,7 +5,7 @@
 //! CPUTest ROMs' PASS rows (checked by the Krom suites beside this one) vouch for their content;
 //! the `krom_video` ROMs have none, so for them the picture is the only evidence. The ares
 //! capture recipe is in `scripts/reference_capture/README.md`; its frames differ in size and
-//! filtering from these, so the goldens are still not approved against ares (nr-qwhh.16). The
+//! filtering from these, so the goldens are still not approved against ares (nr-qwhh.16; geometry decision: nr-k2zh). The
 //! FrameBuffer ROMs' 32 bpp picture is four copies of one image because the ROM's own `Image.bin`
 //! is tiled so. Set
 //! `NESER_UPDATE_GOLDENS=1` to write them anew after a deliberate change, and look at the result.
