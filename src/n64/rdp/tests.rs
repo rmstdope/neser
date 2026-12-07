@@ -657,7 +657,6 @@ fn shade_interpolates_across_a_scanline() {
 
 #[test]
 fn two_cycle_mode_feeds_the_first_combiner_and_blender_cycle_into_the_second() {
-    let (mut rdp, mut rdram) = setup();
     // Cycle 0 gives PRIM (rgb) and PRIM alpha (D = 3), cycle 1 passes COMBINED (D = 0); the
     // blender (M = memory, 0) scales by alpha 255 -> 31/32: 200 -> 193 in the first cycle. The
     // second cycle's plain alpha blend of a fully opaque pixel is not done (angrylion's
