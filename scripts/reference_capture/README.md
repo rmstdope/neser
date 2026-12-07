@@ -621,6 +621,22 @@ because `src/n64/vi.rs` read a 16 bpp pixel's two hidden coverage bits as 0.
 A halfword the RDP never wrote has hidden bits 3, and a CPU write leaves them as they are, in
 NESER as in ares's renderer. n64brew does not say what a CPU write does to them on the console.
 
+**Cycle1ShadeTriangle16BPP has no VI-output golden yet** (nr-8rpx, 2026-12-07, NESER at
+`92614fe9`, ares `99a40a4`, frame 300, two identical captures). NESER's 640x240 VI output differs
+from ares on 9,577 pixels, all of them from the RDP and none from the VI:
+
+- Of the 242 "VI filter on edges" pixels in the table above, NESER's VI output equals ares on 240
+  at the sample point (2x, y + 1). The other 2 are among the pixels below.
+- 4,071 frame buffer pixels are one 5-bit step off. Giving NESER's frame buffer ares's values
+  there, and running NESER's VI again, leaves 0 differing pixels: 4,013 values read straight off
+  the capture, and 58 on anti-aliased edges, where the capture shows a filtered value, so each was
+  found by trying one step either way per channel until the VI output matched. The 0 therefore
+  says that such values exist, not that they were read from ares. The other pixels of the 9,577
+  are the VI resampling those into their neighbours.
+
+When the rounding is fixed (nr-no02), add the ares capture to `golden/` with its test in
+`golden.rs`; it should match with 0 px.
+
 #### The tie-break
 
 angrylion has no command-line mode, so nr-iyau replayed each ROM through its core with a
