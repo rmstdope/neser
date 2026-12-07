@@ -8,13 +8,14 @@
 //! console's compressed form.
 
 use super::coverage;
+use super::lod;
 use super::tmem::Tmem;
 use super::triangle::{Interp, Triangle};
 use super::{Image, Tile};
 use std::cell::RefCell;
 
-/// Texture LOD is not modelled: the LOD fraction reads as fully on, so a combiner that multiplies by
-/// it passes the other input (Krom's texture demos rely on it for their alpha).
+/// The LOD fraction of a pixel with no texture, or whose LOD nothing reads: fully on, so a combiner
+/// that multiplies by it passes the other input (Krom's texture demos rely on it for their alpha).
 const LOD_FRACTION: i32 = 0xFF;
 const MAGIC: [u8; 16] = [0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0];
 const BAYER: [u8; 16] = [0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2];
@@ -26,6 +27,7 @@ pub struct Regs {
     pub combine: u64,
     pub prim: [u8; 4],
     pub prim_lod_frac: u8,
+    pub prim_min_level: u8,
     pub env: [u8; 4],
     pub blend: [u8; 4],
     pub fog: [u8; 4],
@@ -88,6 +90,7 @@ struct Inputs {
     shade: [i32; 4],
     env: [i32; 4],
     prim_lod_frac: i32,
+    lod_frac: i32,
     k4: i32,
     k5: i32,
     key_center: [i32; 3],
@@ -145,7 +148,7 @@ fn combine_cycle(w: u64, second: bool, i: &Inputs) -> [i32; 4] {
         10 => i.prim[3],
         11 => i.shade[3],
         12 => i.env[3],
-        13 => LOD_FRACTION,
+        13 => i.lod_frac,
         14 => i.prim_lod_frac,
         15 => i.k5,
         _ => 0,
@@ -157,7 +160,7 @@ fn combine_cycle(w: u64, second: bool, i: &Inputs) -> [i32; 4] {
         _ => 0,
     };
     let c_alpha = match ac {
-        0 => LOD_FRACTION,
+        0 => i.lod_frac,
         1 => i.tex0[3],
         2 => i.tex1[3],
         3 => i.prim[3],
@@ -353,6 +356,8 @@ fn alpha_dither(rgb_sel: u32, alpha_sel: u32, x: i32, y: i32) -> i32 {
 /// What one pixel's inputs come from: a triangle's interpolators or a rectangle's steps.
 struct Source<'a> {
     tile: usize,
+    /// The mip levels below `tile`.
+    max_level: u32,
     shade: [i32; 4],
     z: i32,
     /// The pixel's coverage: samples covered (0..=8) and the one sample AA_EN off uses.
@@ -360,6 +365,8 @@ struct Source<'a> {
     cvbit: bool,
     /// The (s, t) of a pixel column in s10.5 on this scanline, None without a texture.
     st: Option<&'a dyn Fn(i32) -> (i32, i32)>,
+    /// The same on the next scanline, for the LOD's step down.
+    st_next: Option<&'a dyn Fn(i32) -> (i32, i32)>,
 }
 
 fn two_cycle(tg: &Target) -> bool {
@@ -391,13 +398,15 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
         let chan = |i: &Option<Interp>, c: usize, px: i32| {
             i.as_ref().map_or(0, |i| i.at(c, px, y, row0, major, 1))
         };
-        let st = |px: i32| {
-            let (mut s, mut t) = (
-                chan(&tri.texture, 0, px) >> 16,
-                chan(&tri.texture, 1, px) >> 16,
-            );
+        let st_at = |px: i32, y: i32, major: i64| {
+            let chan = |c: usize| {
+                tri.texture
+                    .as_ref()
+                    .map_or(0, |i| i.at(c, px, y, row0, major, 1))
+            };
+            let (mut s, mut t) = (chan(0) >> 16, chan(1) >> 16);
             if bits(m, 51, 51) == 1 {
-                let w = (chan(&tri.texture, 2, px) >> 16) as i16 as i64;
+                let w = (chan(2) >> 16) as i16 as i64;
                 if w > 0 {
                     s = ((s as i64 * 0x8000) / w).clamp(-0x8000, 0x7FFF) as i32;
                     t = ((t as i64 * 0x8000) / w).clamp(-0x8000, 0x7FFF) as i32;
@@ -405,6 +414,9 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
             }
             (s, t)
         };
+        let st = |px: i32| st_at(px, y, major);
+        let next_major = tri.major_start(y + 1);
+        let st_next = |px: i32| st_at(px, y + 1, next_major);
         for (i, &mask) in masks.iter().enumerate() {
             let x = first + i as i32;
             if x < x0c || x > x1c {
@@ -412,6 +424,7 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
             }
             let src = Source {
                 tile: tri.tile,
+                max_level: tri.max_level,
                 shade: [0, 1, 2, 3].map(|c| (chan(&tri.shade, c, x) >> 16).clamp(0, 255)),
                 z: if tri.depth.is_some() {
                     (chan(&tri.depth, 0, x) >> 16).clamp(0, 0xFFFF)
@@ -421,6 +434,7 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
                 cvg: coverage::count(mask),
                 cvbit: coverage::bit(mask),
                 st: tri.texture.is_some().then_some(&st),
+                st_next: tri.texture.is_some().then_some(&st_next),
             };
             pixel(tg, x, y, &src, rdram);
         }
@@ -447,18 +461,69 @@ pub fn draw_rect(
             let ([s, t], [dsdx, dtdy]) = texture.unwrap_or_default();
             (s + (((px - xh) * dsdx) >> 5), t + (((y - yh) * dtdy) >> 5))
         };
+        let st_next = |px: i32| {
+            let ([s, t], [dsdx, dtdy]) = texture.unwrap_or_default();
+            (
+                s + (((px - xh) * dsdx) >> 5),
+                t + (((y + 1 - yh) * dtdy) >> 5),
+            )
+        };
         for x in xh.max(x0c)..=(((rect[2] + 3) >> 2) as i32 - 1).min(x1c) {
             let src = Source {
                 tile,
+                max_level: 0,
                 shade: [0; 4],
                 z: 0,
                 cvg: 8,
                 cvbit: true,
                 st: texture.is_some().then_some(&st),
+                st_next: texture.is_some().then_some(&st_next),
             };
             pixel(tg, x, y, &src, rdram);
         }
     }
+}
+
+/// Whether a combine word reads the LOD fraction as the RGB C input (13) or the alpha C input (0).
+fn combine_reads_lod(w: u64) -> bool {
+    [(51, 47), (36, 32)]
+        .iter()
+        .any(|&(h, l)| bits(w, h, l) == 13)
+        || [(43, 41), (20, 18)]
+            .iter()
+            .any(|&(h, l)| bits(w, h, l) == 0)
+}
+
+/// The tiles and LOD fraction of the pixel at column `x`: from how far (s, t) moves to the next
+/// pixel and to the next scanline, when texture LOD is on or the combiner reads the fraction.
+fn pixel_lod(tg: &Target, x: i32, src: &Source) -> lod::Lod {
+    let m = tg.regs.modes;
+    let tex_lod = bits(m, 48, 48) == 1;
+    let plain = lod::Lod {
+        tile0: src.tile & 7,
+        tile1: (src.tile + 1) & 7,
+        frac: LOD_FRACTION,
+    };
+    let (Some(st), Some(st_next)) = (src.st, src.st_next) else {
+        return plain;
+    };
+    if !tex_lod && !combine_reads_lod(tg.regs.combine) {
+        return plain;
+    }
+    let (here, right, down) = (st(x), st(x + 1), st_next(x));
+    let modes = lod::Modes {
+        tex_lod,
+        sharpen: bits(m, 49, 49) == 1,
+        detail: bits(m, 50, 50) == 1,
+        max_level: src.max_level,
+        min_level: tg.regs.prim_min_level as i32,
+    };
+    lod::compute(
+        src.tile & 7,
+        &modes,
+        [right.0 - here.0, right.1 - here.1],
+        [down.0 - here.0, down.1 - here.1],
+    )
 }
 
 fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
@@ -466,7 +531,7 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     let m = regs.modes;
     let two_cycle = two_cycle(tg);
     let shade = src.shade;
-    let tile = src.tile;
+    let lod = pixel_lod(tg, x, src);
     let tex = |tile: usize, px: i32| match src.st {
         Some(st) => {
             let (s, t) = st(px);
@@ -477,12 +542,13 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     let widen = |c: [u8; 4]| c.map(|v| v as i32);
     let mut inp = Inputs {
         combined: [0; 4],
-        tex0: tex(tile, x),
-        tex1: tex((tile + 1) & 7, x),
+        tex0: tex(lod.tile0, x),
+        tex1: tex(lod.tile1, x),
         prim: widen(regs.prim),
         shade,
         env: widen(regs.env),
         prim_lod_frac: regs.prim_lod_frac as i32,
+        lod_frac: lod.frac,
         k4: regs.k4,
         k5: regs.k5,
         key_center: regs.key_center,
@@ -493,12 +559,12 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         // pixel's TEX0.
         let first = combine_cycle(regs.combine, false, &inp);
         inp.combined = first;
-        inp.tex0 = tex((tile + 1) & 7, x);
-        inp.tex1 = tex(tile, x + 1);
+        inp.tex0 = tex(lod.tile1, x);
+        inp.tex1 = tex(lod.tile0, x + 1);
         combine_cycle(regs.combine, true, &inp)
     } else {
         // 1-cycle: only the second cycle's setup is used, TEX1 is the next pixel's TEX0.
-        inp.tex1 = tex(tile, x + 1);
+        inp.tex1 = tex(lod.tile0, x + 1);
         combine_cycle(regs.combine, true, &inp)
     };
     let mut cc = combined.map(clamp9);
