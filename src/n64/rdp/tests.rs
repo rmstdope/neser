@@ -833,7 +833,7 @@ fn key_center_is_the_b_input_per_channel() {
         [155, 205, 255]
     );
 }
-=======
+
 // ---- anti-aliasing coverage and edge blending (nr-qwhh.26) ----
 
 /// The 45-degree triangle of the tests below: left edge x = 2, right edge from (6, 2) down-left.
@@ -975,4 +975,3 @@ fn a_fill_rectangle_rewrites_the_hidden_coverage_bits_of_16_bit_pixels() {
     run(&mut rdp, &mut rdram, &fill(0));
     assert_eq!(hidden(&rdp, 5, 2), 0);
 }
->>>>>>> ddc8c877 (feat(nr-qwhh.26): the RDP builds anti-aliasing coverage and blends edge pixels with it)
