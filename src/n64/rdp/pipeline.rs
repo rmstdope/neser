@@ -4,8 +4,10 @@
 //!
 //! Anti-aliasing coverage (`coverage.rs`) is drawn from per pixel: triangles carry an 8-sample
 //! mask, rectangles full coverage. The coverage is stored with the pixel and read back as the
-//! blender's memory alpha. The Z buffer holds the 16-bit depth the triangle's z gives, not the
-//! console's compressed form.
+//! blender's memory alpha. The Z buffer holds the console's format: 18-bit depth compressed to a
+//! 3-bit exponent and 11-bit mantissa in bits 15..2, with the low two bits of the pixel's dz in
+//! bits 1..0 (the other two bits of dz sit in RDRAM's hidden ninth bits, which are not modelled
+//! for the Z buffer).
 
 use super::coverage;
 use super::lod;
@@ -32,6 +34,7 @@ pub struct Regs {
     pub blend: [u8; 4],
     pub fog: [u8; 4],
     pub prim_z: u32,
+    pub prim_dz: u32,
     pub z_image: u32,
     /// Set Convert K0..K3, each as the filter uses it: `K * 2 + 1` with K signed 9 bit.
     pub convert: [i32; 4],
@@ -52,6 +55,45 @@ pub struct Target<'a> {
     pub scissor: [u32; 4],
     /// The two low coverage bits of every 16-bit pixel: RDRAM's hidden ninth bits, by halfword.
     pub hidden: &'a RefCell<Vec<u8>>,
+}
+
+/// The exponent bands of the 14-bit depth code: right shift and the 18-bit value each band starts at.
+const Z_BANDS: [(u32, u32); 8] = [
+    (6, 0x00000),
+    (5, 0x20000),
+    (4, 0x30000),
+    (3, 0x38000),
+    (2, 0x3C000),
+    (1, 0x3E000),
+    (0, 0x3F000),
+    (0, 0x3F800),
+];
+
+/// An 18-bit depth as the 14-bit code the Z buffer stores (exponent in bits 13..11).
+pub(super) fn z_compress(z: u32) -> u16 {
+    let z = z & 0x3FFFF;
+    let e = Z_BANDS.iter().rposition(|&(_, add)| z >= add).unwrap_or(0);
+    let (shift, add) = Z_BANDS[e];
+    ((e as u16) << 11) | (((z - add) >> shift) as u16 & 0x7FF)
+}
+
+/// The 18-bit depth a 14-bit code stands for.
+pub(super) fn z_decompress(code: u16) -> u32 {
+    let (shift, add) = Z_BANDS[(code >> 11 & 7) as usize];
+    ((code as u32 & 0x7FF) << shift) + add
+}
+
+/// Whether a new depth passes against the Z buffer's, by z_mode (0 opaque, 1 interpenetrating,
+/// 2 transparent, 3 decal). `dz` is the new pixel's depth step in 18-bit units.
+fn z_passes(mode: u32, new: i32, old: i32, dz: i32) -> bool {
+    if old == 0x3FFFF {
+        return true;
+    }
+    match mode {
+        1 => new - dz <= old,
+        3 => (new - old).abs() <= dz,
+        _ => new <= old,
+    }
 }
 
 fn bits(v: u64, hi: u32, lo: u32) -> u32 {
@@ -359,7 +401,9 @@ struct Source<'a> {
     /// The mip levels below `tile`.
     max_level: u32,
     shade: [i32; 4],
+    /// 18-bit depth and its step.
     z: i32,
+    dz: i32,
     /// The pixel's coverage: samples covered (0..=8) and the one sample AA_EN off uses.
     cvg: u32,
     cvbit: bool,
@@ -391,6 +435,10 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
     if tg.color_image.size < 2 {
         return;
     }
+    let dz = tri.depth.as_ref().map_or(1, |d| {
+        let step = (d.dx[0].unsigned_abs() as u64 + d.dx[1].unsigned_abs() as u64) >> 14;
+        (step.max(1).next_power_of_two()).min(0x10000) as i32
+    });
     for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
         let Some((first, masks, major)) = tri.coverage(y) else {
             continue;
@@ -427,10 +475,11 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
                 max_level: tri.max_level,
                 shade: [0, 1, 2, 3].map(|c| (chan(&tri.shade, c, x) >> 16).clamp(0, 255)),
                 z: if tri.depth.is_some() {
-                    (chan(&tri.depth, 0, x) >> 16).clamp(0, 0xFFFF)
+                    (chan(&tri.depth, 0, x) >> 14).clamp(0, 0x3FFFF)
                 } else {
                     0
                 },
+                dz,
                 cvg: coverage::count(mask),
                 cvbit: coverage::bit(mask),
                 st: tri.texture.is_some().then_some(&st),
@@ -474,6 +523,7 @@ pub fn draw_rect(
                 max_level: 0,
                 shade: [0; 4],
                 z: 0,
+                dz: 1,
                 cvg: 8,
                 cvbit: true,
                 st: texture.is_some().then_some(&st),
@@ -606,11 +656,11 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     };
     let overflow = (memcvg + cvg) & 8 != 0;
 
-    // Z buffer: 16-bit depth.
-    let z = if bits(m, 2, 2) == 1 {
-        regs.prim_z as i32
+    // Z buffer: 18-bit depth, stored compressed.
+    let (z, dz) = if bits(m, 2, 2) == 1 {
+        ((regs.prim_z as i32) << 2, regs.prim_dz.max(1) as i32)
     } else {
-        src.z
+        (src.z, src.dz)
     };
     let z_at = regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
     let mut farther = true;
@@ -618,8 +668,8 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         let Some(old) = rdram.get(z_at..z_at + 2) else {
             return;
         };
-        let old = u16::from_be_bytes([old[0], old[1]]) as i32;
-        if z > old {
+        let old = z_decompress(u16::from_be_bytes([old[0], old[1]]) >> 2) as i32;
+        if !z_passes(bits(m, 11, 10), z, old, dz) {
             return;
         }
         farther = z >= old;
@@ -627,7 +677,8 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     if bits(m, 5, 5) == 1
         && let Some(slot) = rdram.get_mut(z_at..z_at + 2)
     {
-        slot.copy_from_slice(&(z as u16).to_be_bytes());
+        let dz_code = dz.max(1).ilog2() as u16 & 3;
+        slot.copy_from_slice(&((z_compress(z as u32) << 2) | dz_code).to_be_bytes());
     }
     let force_blend = bits(m, 14, 14) == 1;
     // Only edge pixels blend without force blend: those that do not overflow the stored coverage.

@@ -1095,3 +1095,74 @@ fn shared_edge_under_force_blend_is_blended_once() {
         assert!((px[0] as i32 - 126).abs() <= 8, "seam ({x},{y}) {px:?}");
     }
 }
+
+// ---- Z compression and z_mode (nr-qwhh.23) ----
+
+#[test]
+fn the_depth_format_compresses_18_bits_to_an_exponent_and_an_11_bit_mantissa() {
+    use super::pipeline::{z_compress, z_decompress};
+    // (18-bit z, 14-bit code): exponent bands 0x00000.., 0x20000.., 0x30000.., ..., 0x3F800...
+    for (z, code) in [
+        (0u32, 0u16),
+        (0x1FFFF, 0x7FF),
+        (0x20000, 1 << 11),
+        (0x2FFFF, 1 << 11 | 0x7FF),
+        (0x30000, 2 << 11),
+        (0x3F000, 6 << 11),
+        (0x3F800, 7 << 11),
+        (0x3FFFF, 7 << 11 | 0x7FF),
+    ] {
+        assert_eq!(z_compress(z), code, "compress {z:#x}");
+    }
+    assert_eq!(
+        z_decompress(0x7FF),
+        0x1FFC0,
+        "the lowest bits of the first band are lost"
+    );
+    assert_eq!(z_decompress(7 << 11 | 0x7FF), 0x3FFFF);
+    assert_eq!(z_decompress(1 << 11 | 5), 0x20000 + (5 << 5));
+}
+
+/// Draws a Z-buffered triangle of z (16-bit whole part) and dzdy `dzdy` (z32 units, flat in x so every pixel has depth `z`) over a Z buffer
+/// holding `old` (18-bit) with the given z_mode; true if it drew.
+fn z_mode_draws(mode: u64, old: u32, z: u64, dzdy: u64) -> bool {
+    let (mut rdp, mut rdram) = setup();
+    let word = (super::pipeline::z_compress(old) << 2).to_be_bytes();
+    for px in rdram[0x6000..0x6000 + 16 * 16 * 2].chunks_mut(2) {
+        px.copy_from_slice(&word);
+    }
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 4 | mode << 10);
+    list.push(0x3E << 56 | 0x6000);
+    list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend([z << 48, dzdy]);
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 2, 2)[0] == 255
+}
+
+#[test]
+fn opaque_and_transparent_surfaces_draw_when_not_farther_than_the_buffer() {
+    // The buffer holds z 100 << 2 = 400, stored as 384.
+    for mode in [0, 2] {
+        assert!(z_mode_draws(mode, 400, 96, 0), "mode {mode}: nearer");
+        assert!(!z_mode_draws(mode, 400, 101, 0), "mode {mode}: farther");
+    }
+}
+
+#[test]
+fn an_interpenetrating_surface_draws_within_its_own_dz_of_the_buffer() {
+    // dzdy 16.0 per scanline is dz 64 in 18-bit units.
+    assert!(!z_mode_draws(0, 400, 101, 0x10_0000));
+    assert!(z_mode_draws(1, 400, 101, 0x10_0000));
+    assert!(!z_mode_draws(1, 400, 140, 0x10_0000));
+}
+
+#[test]
+fn a_decal_surface_draws_only_within_dz_of_the_buffer_either_side() {
+    assert!(z_mode_draws(3, 400, 100, 0x10_0000), "coplanar");
+    assert!(z_mode_draws(3, 400, 108, 0x10_0000), "slightly behind");
+    assert!(!z_mode_draws(3, 400, 140, 0x10_0000), "far behind");
+    assert!(
+        !z_mode_draws(3, 400, 60, 0x10_0000),
+        "in front: a decal does not cut through"
+    );
+}

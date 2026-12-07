@@ -121,3 +121,13 @@ Triangles sharing a slanted edge under force blend write the seam pixel once: wi
 written on the first sample of the row only (nr-qwhh.26's coverage, after angrylion-rdp-plus `cvbit`), so
 the edge has one owner. Unit test `shared_edge_under_force_blend_is_blended_once` pins it; the goldens
 already carry the result. No ares binary was available; angrylion is the only reference.
+
+## Z compression and z_mode (nr-qwhh.23)
+
+The Z buffer now holds the console's format (18-bit depth compressed to a 3-bit exponent and
+11-bit mantissa, low two bits of dz beside it) and z_mode (opaque, interpenetrating, transparent, decal)
+is honoured. `Cycle1FillZBufferTriangle` moved by 128 pixels (compression rounding at one triangle's
+edge); both pictures were approved by eye against the console screenshot. **Gap, no ROM exists:** no
+vendored suite (Krom's RDP demos, nemu64-test) draws with interpenetrating or decal z_mode or reads a
+compressed Z buffer back with the CPU, so z_mode and the format are pinned by unit tests from the
+n64brew spec only.
