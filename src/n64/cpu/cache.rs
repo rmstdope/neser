@@ -203,6 +203,16 @@ fn tag_lo(tag: u32, state: u32) -> u32 {
 }
 
 impl Vr4300 {
+    /// Writes every dirty data line back and invalidates both caches: what a boot loader does
+    /// (libdragon's IPL3 `cop0_clear_cache`) before it hands the machine to a program.
+    pub fn flush_caches(&mut self, bus: &mut impl Bus) {
+        for index in 0..LINES {
+            self.dcache.write_back(bus, index);
+            self.dcache.lines[index].valid = false;
+            self.icache.lines[index].valid = false;
+        }
+    }
+
     /// CACHE `op` on `vaddr`. Index operations use only the address's index bits; the others
     /// translate it first, so they can raise TLB exceptions.
     pub(super) fn cache_op(

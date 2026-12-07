@@ -115,6 +115,14 @@ fn mem_size_address(cic: Cic) -> u32 {
 
 const ELF_MAGIC: &[u8] = &[0x7F, b'E', b'L', b'F'];
 const PT_LOAD: u32 = 1;
+/// The program header libdragon's `n64elfcompress` adds for the decompression function.
+const PT_N64_DECOMP: u32 = 0x64E3_6341;
+/// Set in the flags of a segment `n64elfcompress` compressed.
+const PF_N64_COMPRESSED: u32 = 0x1000;
+/// Where the decompressor's `jr ra` lands: never fetched, the run stops on arriving.
+const DECOMP_RETURN: u64 = 0xFFFF_FFFF_A400_0FF0;
+/// The most instructions a decompressor may take before the boot gives up on it.
+const DECOMP_STEP_BUDGET: u64 = 4_000_000_000;
 
 /// Where libdragon's IPL3 finds the ELF: the first 256-byte-aligned offset from 0x1000 holding its
 /// magic (libdragon `boot/loader.c`, stage 2).
@@ -127,7 +135,8 @@ fn find_elf(rom: &[u8]) -> Option<usize> {
 /// libdragon's IPL3, simulated: loads each PT_LOAD segment of the big-endian ELF at `elf` to its
 /// virtual address, clears the rest of RDRAM, leaves its boot flags at the start of DMEM (RDRAM size,
 /// TV type, where the ELF is in the ROM), points the stack at the end of RDRAM and jumps to the
-/// ELF's entry. Compressed segments (libdragon's `n64elfcompress`) are not supported.
+/// ELF's entry. A compressed segment (libdragon's `n64elfcompress`: lz4, aplib or shrinkler) is
+/// decompressed by the function the ELF itself carries, run on the emulated CPU.
 fn boot_elf(n64: &mut N64, elf: usize) {
     let rom = n64.bus.cartridge.rom().to_vec();
     // A damaged ELF reads as zeros past the end of the ROM rather than stopping the run.
@@ -155,27 +164,61 @@ fn boot_elf(n64: &mut N64, elf: usize) {
             be32(elf + 0x18),
         )
     };
+    // The decompression function a PT_N64_DECOMP segment carries, once loaded.
+    let mut decomp: Option<u32> = None;
     for i in 0..phnum {
         let ph = elf + phoff + i * phentsize;
         if ph + phentsize > rom.len() {
             break;
         }
-        // (type, offset, vaddr, filesz): the 32-bit and the 64-bit layouts differ.
-        let (kind, offset, vaddr, size) = if elf64 {
-            (be32(ph), be32(ph + 0x0C), be32(ph + 0x14), be32(ph + 0x24))
+        // (type, offset, vaddr, paddr, filesz, flags): the 32-bit and the 64-bit layouts differ.
+        let (kind, offset, mut vaddr, paddr, size, flags) = if elf64 {
+            (
+                be32(ph),
+                be32(ph + 0x0C),
+                be32(ph + 0x14),
+                be32(ph + 0x1C),
+                be32(ph + 0x24),
+                be32(ph + 4),
+            )
         } else {
-            (be32(ph), be32(ph + 4), be32(ph + 8), be32(ph + 0x10))
+            (
+                be32(ph),
+                be32(ph + 4),
+                be32(ph + 8),
+                be32(ph + 0x0C),
+                be32(ph + 0x10),
+                be32(ph + 0x18),
+            )
         };
-        if kind != PT_LOAD || size == 0 {
+        let is_decomp = kind == PT_N64_DECOMP;
+        if (kind != PT_LOAD && !is_decomp) || size == 0 {
             continue;
         }
+        if is_decomp && vaddr == 0 {
+            // The decompressor goes where IPL3 puts it: on its own stack, below the program's.
+            vaddr = 0x8000_0000 | (RDRAM_SIZE as u32 - 0x1000 - ((size + 7) & !7));
+        }
         let (from, to) = (elf + offset as usize, (vaddr & 0x1FFF_FFFF) as usize);
-        let len = (size as usize)
+        // An odd size is loaded one byte longer, as IPL3 does for the compressed segments.
+        let len = (size as usize + (size as usize & 1))
             .min(rom.len().saturating_sub(from))
             .min(RDRAM_SIZE.saturating_sub(to));
         if len > 0 {
             n64.bus.rdram[to..to + len].copy_from_slice(&rom[from..from + len]);
         }
+        if is_decomp {
+            decomp = Some(vaddr);
+        } else if flags & PF_N64_COMPRESSED != 0
+            && let Some(function) = decomp
+        {
+            decompress_segment(n64, function, vaddr, size, paddr);
+        }
+    }
+    // IPL3 ends by clearing the caches, so the program starts from a pristine state.
+    n64.cpu.flush_caches(&mut n64.bus);
+    for n in 1..32 {
+        n64.cpu.set_gpr(n, 0);
     }
 
     let tv = if n64.bus.cartridge.is_pal() { 0 } else { 1 };
@@ -191,6 +234,48 @@ fn boot_elf(n64: &mut N64, elf: usize) {
         .write(crate::n64::cpu::cp0::STATUS, ELF_STATUS_AFTER_BOOT as u64);
     cpu.cp0_mut().set_cause_raw(CAUSE_AFTER_BOOT);
     cpu.reset_to(entry as i32 as i64 as u64);
+}
+
+/// Runs libdragon's decompression function over the segment the boot has just loaded at `vaddr`
+/// (`size` bytes), writing the result to `paddr`, then clears what is left of the compressed data
+/// outside the result, as IPL3 does. The function is called as `int f(void *in, int size, void
+/// *out)`; it races the PI DMA IPL3 starts by reading the DMA's progress, which here has finished.
+fn decompress_segment(n64: &mut N64, function: u32, vaddr: u32, size: u32, paddr: u32) {
+    let sign = |v: u32| v as i32 as i64 as u64;
+    let dma_end = (vaddr + size + (size & 1) + 7) & !7;
+    n64.bus.pi.write(0x0460_0000, dma_end);
+    n64.cpu.reset_to(sign(function));
+    n64.cpu.set_gpr(4, sign(vaddr));
+    n64.cpu.set_gpr(5, size as u64);
+    n64.cpu.set_gpr(6, sign(paddr));
+    n64.cpu.set_gpr(31, DECOMP_RETURN);
+    n64.cpu
+        .cp0_mut()
+        .write(crate::n64::cpu::cp0::STATUS, ELF_STATUS_AFTER_BOOT as u64);
+    let mut steps = 0;
+    while n64.cpu.pc() != DECOMP_RETURN && steps < DECOMP_STEP_BUDGET {
+        n64.cpu.step(&mut n64.bus);
+        steps += 1;
+    }
+    let dec_size = n64.cpu.gpr(2) as u32;
+    // The decompressed bytes must be in RDRAM, not in the data cache, before the leftover
+    // compressed bytes are cleared.
+    n64.cpu.flush_caches(&mut n64.bus);
+
+    let (paddr_end, vaddr_end) = (paddr.wrapping_add(dec_size), vaddr + size);
+    let clear = if vaddr < paddr {
+        Some((vaddr, vaddr_end.min(paddr)))
+    } else if vaddr_end > paddr_end {
+        Some((vaddr.max(paddr_end), vaddr_end))
+    } else {
+        None
+    };
+    if let Some((a, b)) = clear {
+        let (a, b) = ((a & 0x1FFF_FFFF) as usize, (b & 0x1FFF_FFFF) as usize);
+        if a < b && b <= RDRAM_SIZE {
+            n64.bus.rdram[a..b].fill(0);
+        }
+    }
 }
 
 /// Status after libdragon's IPL3: CU0, CU1 and FR, no 64-bit addressing.

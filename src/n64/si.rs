@@ -4,7 +4,7 @@
 //! A game writes a joybus frame into PIF RAM (a 64-byte SI DMA, RDRAM to PIF); the PIF parses it
 //! when the command byte (offset 63) has bit 0x01 set. A 64-byte SI DMA read makes the PIF run the
 //! handshakes, last channel first, and the SI then copies PIF RAM to RDRAM. Only the standard
-//! controller is modelled: no accessories, no cartridge EEPROM. SI_PIF_AD_WR4B and RD4B (the
+//! controller and the cartridge's EEPROM (channel 4) are modelled: no accessories. SI_PIF_AD_WR4B and RD4B (the
 //! wiki calls the first broken) are not modelled: writes are ignored and they read as 0.
 
 /// The 16-bit state word of the standard controller, as Controller State returns it (high byte
@@ -60,12 +60,39 @@ const NO_DEVICE: u8 = 0x80;
 const TIMEOUT: u8 = 0x40;
 const COMMAND_BYTE: usize = 63;
 
+/// The size of the cartridge's EEPROM (n64brew `Joybus Protocol`, "EEPROM"): 4 Kbit is 64 blocks
+/// of 8 bytes, 16 Kbit 256.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EepromSize {
+    Kbit4,
+    Kbit16,
+}
+
+impl EepromSize {
+    fn blocks(self) -> usize {
+        match self {
+            Self::Kbit4 => 64,
+            Self::Kbit16 => 256,
+        }
+    }
+
+    /// The second byte Identify answers with.
+    fn id(self) -> u8 {
+        match self {
+            Self::Kbit4 => 0x80,
+            Self::Kbit16 => 0xC0,
+        }
+    }
+}
+
 /// The PIF's joybus side: the controllers on the four front ports and the parsed frame.
 #[derive(Debug, Clone)]
 pub struct Pif {
     controllers: [Option<ControllerState>; 4],
     /// Where each channel's handshake starts in PIF RAM, from the last parse.
     handshakes: [Option<usize>; CHANNELS],
+    /// The cartridge's EEPROM, blank (0xFF) until the game writes it. Not saved to disk.
+    eeprom: Option<(EepromSize, Vec<u8>)>,
 }
 
 impl Default for Pif {
@@ -74,6 +101,7 @@ impl Default for Pif {
         Self {
             controllers: [Some(ControllerState::default()), None, None, None],
             handshakes: [None; CHANNELS],
+            eeprom: None,
         }
     }
 }
@@ -84,6 +112,29 @@ impl Pif {
         // A port that does not exist is ignored.
         if let Some(slot) = self.controllers.get_mut(port) {
             *slot = state;
+        }
+    }
+
+    /// Puts an EEPROM of the given size on the cartridge (channel 4), or takes it away.
+    pub fn set_eeprom(&mut self, size: Option<EepromSize>) {
+        self.eeprom = size.map(|s| (s, vec![0xFF; s.blocks() * 8]));
+    }
+
+    /// The EEPROM's answer to a command: Identify, Read block or Write block.
+    fn eeprom_reply(&mut self, command: &[u8]) -> Option<Vec<u8>> {
+        let (size, data) = self.eeprom.as_mut()?;
+        match command {
+            [0x00] => Some(vec![0x00, size.id(), 0x00]),
+            [0x04, block] if (*block as usize) < size.blocks() => {
+                let at = *block as usize * 8;
+                Some(data[at..at + 8].to_vec())
+            }
+            [0x05, block, bytes @ ..] if bytes.len() == 8 && (*block as usize) < size.blocks() => {
+                let at = *block as usize * 8;
+                data[at..at + 8].copy_from_slice(bytes);
+                Some(vec![0x00])
+            }
+            _ => None,
         }
     }
 
@@ -130,15 +181,24 @@ impl Pif {
             let tx = (ram[at] & 0x3F) as usize;
             let rx = (ram[at + 1] & 0x3F) as usize;
             ram[at + 1] &= 0x3F;
-            let state = self.controllers.get(channel).copied().flatten();
-            let Some(state) = state else {
-                ram[at + 1] |= NO_DEVICE;
-                continue;
-            };
-            let reply: Option<Vec<u8>> = match (tx, ram[at + 2]) {
-                (1, 0x00 | 0xFF) => Some(vec![0x05, 0x00, 0x02]),
-                (1, 0x01) => Some(state.response().to_vec()),
-                _ => None,
+            let reply: Option<Vec<u8>> = if channel == 4 {
+                if self.eeprom.is_none() {
+                    ram[at + 1] |= NO_DEVICE;
+                    continue;
+                }
+                let command = ram[at + 2..at + 2 + tx].to_vec();
+                self.eeprom_reply(&command)
+            } else {
+                let state = self.controllers.get(channel).copied().flatten();
+                let Some(state) = state else {
+                    ram[at + 1] |= NO_DEVICE;
+                    continue;
+                };
+                match (tx, ram[at + 2]) {
+                    (1, 0x00 | 0xFF) => Some(vec![0x05, 0x00, 0x02]),
+                    (1, 0x01) => Some(state.response().to_vec()),
+                    _ => None,
+                }
             };
             // The device sends what it has; asking for more than that only sets the timeout flag.
             let bytes = reply.unwrap_or_default();
@@ -488,5 +548,68 @@ mod tests {
         pif.execute(&mut ram);
         assert_eq!(ram[4], 0x20);
         assert_eq!(&ram[12..16], &[0, 0, 0, 0]);
+    }
+
+    fn eeprom_frame(tx: &[u8], rx: u8) -> [u8; 64] {
+        // Channel 0 and 3 skipped, channel 4 (the cartridge) addressed.
+        let mut ram = [0u8; 64];
+        ram[0..4].copy_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+        ram[4] = tx.len() as u8;
+        ram[5] = rx;
+        ram[6..6 + tx.len()].copy_from_slice(tx);
+        ram[63] = 0x01;
+        ram
+    }
+
+    fn run(pif: &mut Pif, ram: &mut [u8; 64]) {
+        pif.parse(ram);
+        pif.execute(ram);
+    }
+
+    #[test]
+    fn a_cartridge_without_eeprom_leaves_channel_4_empty() {
+        let mut pif = Pif::default();
+        let mut ram = eeprom_frame(&[0x00], 3);
+        run(&mut pif, &mut ram);
+        assert_eq!(ram[5] & NO_DEVICE, NO_DEVICE);
+    }
+
+    #[test]
+    fn eeprom_identifies_as_4_or_16_kilobit() {
+        for (size, id) in [(EepromSize::Kbit4, 0x80), (EepromSize::Kbit16, 0xC0)] {
+            let mut pif = Pif::default();
+            pif.set_eeprom(Some(size));
+            let mut ram = eeprom_frame(&[0x00], 3);
+            run(&mut pif, &mut ram);
+            assert_eq!(&ram[7..10], &[0x00, id, 0x00]);
+            assert_eq!(ram[5] & 0xC0, 0);
+        }
+    }
+
+    #[test]
+    fn eeprom_blocks_are_written_and_read_back_eight_bytes_at_a_time() {
+        let mut pif = Pif::default();
+        pif.set_eeprom(Some(EepromSize::Kbit4));
+        let mut write = [0x05, 3, 1, 2, 3, 4, 5, 6, 7, 8];
+        let mut ram = eeprom_frame(&write, 1);
+        run(&mut pif, &mut ram);
+        assert_eq!(ram[5] & 0xC0, 0, "the write is answered");
+        write[0] = 0x04;
+        let mut ram = eeprom_frame(&write[..2], 8);
+        run(&mut pif, &mut ram);
+        assert_eq!(&ram[8..16], &[1, 2, 3, 4, 5, 6, 7, 8]);
+        // Another block is still blank.
+        let mut ram = eeprom_frame(&[0x04, 4], 8);
+        run(&mut pif, &mut ram);
+        assert_eq!(&ram[8..16], &[0xFF; 8]);
+    }
+
+    #[test]
+    fn eeprom_blocks_past_the_end_time_out() {
+        let mut pif = Pif::default();
+        pif.set_eeprom(Some(EepromSize::Kbit4));
+        let mut ram = eeprom_frame(&[0x04, 64], 8);
+        run(&mut pif, &mut ram);
+        assert_eq!(ram[5] & TIMEOUT, TIMEOUT);
     }
 }

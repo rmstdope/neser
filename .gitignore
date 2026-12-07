@@ -106,3 +106,6 @@ scripts/metadata_scraper/thegamesdb_cache.sqlite
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# The N64 homebrew game (scripts/fetch_n64_homebrew.sh)
+roms/n64/homebrew/

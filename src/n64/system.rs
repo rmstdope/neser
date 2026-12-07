@@ -71,6 +71,8 @@ impl SystemBus {
         } else {
             Region::Ntsc
         };
+        let mut si = Si::default();
+        si.pif.set_eeprom(cartridge.eeprom_size());
         Self {
             rdram: vec![0; RDRAM_SIZE],
             sp_mem: vec![0; DMEM_SIZE],
@@ -78,7 +80,7 @@ impl SystemBus {
             mi: Mi::new(),
             pi: Pi::new(),
             rdp: Rdp::new(),
-            si: Si::default(),
+            si,
             ai: Ai::new(),
             rsp: Rsp::new(),
             cart_latch: None,
