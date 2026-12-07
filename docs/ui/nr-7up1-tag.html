@@ -1,0 +1,120 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What does the console tag look like? · Game cards show their console</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.g{background:#34343e;padding:14px;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;font-family:system-ui,sans-serif;max-width:720px}
+.c{position:relative;aspect-ratio:.71;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#8c8c99;font-size:11px;text-align:center;padding:4px;box-sizing:border-box}
+.c .art{position:absolute;inset:0;border-radius:8px;display:flex;align-items:flex-start;justify-content:center;padding-top:18%;color:#fff;font-weight:700;font-size:13px;text-shadow:0 1px 2px #000}
+.c.sel{box-shadow:0 0 0 4px #3373d9,0 0 14px 6px #3373d9}
+.h{position:absolute;top:4px;right:8px;color:#f24040;font-size:15px}
+.cap{color:#ccc;font:12px system-ui;margin:6px 0 0}
+@media(max-width:500px){.g{grid-template-columns:repeat(2,1fr)}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Game cards show their console</div>
+<h1 class="ux-heading">What does the console tag look like?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Dark tag, white letters<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — A colour for each console</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Dark tag, white letters<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">every console looks the same until you read the letters</p>
+<p class="ux-why">Recommended: the same tag on every card reads cleanly on any cover and matches the dark browser; the letters do the work</p>
+</div>
+<div class="ux-draw">
+<div class="g"><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#5a7a3a,#111)">The Legend of Zelda</div><span style="position:absolute;left:6px;bottom:6px;background:rgba(20,20,28,.82);color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">NES</span></div><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#7a7a3a,#111)">Tetris</div><span class="h">♥</span><span style="position:absolute;left:6px;bottom:6px;background:rgba(20,20,28,.82);color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">GB</span></div><div class="c sel" style=""><div class="art" style="background:linear-gradient(160deg,#a33a3a,#111)">Super Mario 64</div><span style="position:absolute;left:6px;bottom:6px;background:rgba(20,20,28,.82);color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">N64</span></div><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#3a4a7a,#111)">Metroid Fusion</div><span style="position:absolute;left:6px;bottom:6px;background:rgba(20,20,28,.82);color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">GBA</span></div><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#a35a8a,#111)">Kirby Super Star</div><span style="position:absolute;left:6px;bottom:6px;background:rgba(20,20,28,.82);color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">SNES</span></div><div class="c" style="background:#262638;">Pokémon Crystal<span style="position:absolute;left:6px;bottom:6px;background:rgba(20,20,28,.82);color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">GBC</span></div><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#3a6a8a,#111)">F-Zero</div><span class="h">♥</span><span style="position:absolute;left:6px;bottom:6px;background:rgba(20,20,28,.82);color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">SNES</span></div><div class="c" style="background:#262638;">Game Jam 2024 – Bounce<span style="position:absolute;left:6px;bottom:6px;background:rgba(20,20,28,.82);color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">N64</span></div></div>
+<p class="cap">The tag sits in the bottom-left corner of the cover, on covers and on name-only cards alike. The heart keeps the top-right corner.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — A colour for each console</h2>
+<p class="ux-cost">six new colours to keep apart, and some clash with cover art; the colours mean nothing until learned</p>
+</div>
+<div class="ux-draw">
+<div class="g"><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#5a7a3a,#111)">The Legend of Zelda</div><span style="position:absolute;left:6px;bottom:6px;background:#c8102e;color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">NES</span></div><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#7a7a3a,#111)">Tetris</div><span class="h">♥</span><span style="position:absolute;left:6px;bottom:6px;background:#6b8e23;color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">GB</span></div><div class="c sel" style=""><div class="art" style="background:linear-gradient(160deg,#a33a3a,#111)">Super Mario 64</div><span style="position:absolute;left:6px;bottom:6px;background:#1b8a3a;color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">N64</span></div><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#3a4a7a,#111)">Metroid Fusion</div><span style="position:absolute;left:6px;bottom:6px;background:#2d4fb3;color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">GBA</span></div><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#a35a8a,#111)">Kirby Super Star</div><span style="position:absolute;left:6px;bottom:6px;background:#5b5b9e;color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">SNES</span></div><div class="c" style="background:#262638;">Pokémon Crystal<span style="position:absolute;left:6px;bottom:6px;background:#7b2fbe;color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">GBC</span></div><div class="c" style=""><div class="art" style="background:linear-gradient(160deg,#3a6a8a,#111)">F-Zero</div><span class="h">♥</span><span style="position:absolute;left:6px;bottom:6px;background:#5b5b9e;color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">SNES</span></div><div class="c" style="background:#262638;">Game Jam 2024 – Bounce<span style="position:absolute;left:6px;bottom:6px;background:#1b8a3a;color:#fff;font:700 11px system-ui;letter-spacing:.04em;padding:2px 7px;border-radius:9px">N64</span></div></div>
+<p class="cap">Same place and letters; each console has its own colour (NES red, GB olive, GBC purple, GBA blue, SNES grey-violet, N64 green).</p>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
