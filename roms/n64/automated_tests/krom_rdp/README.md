@@ -18,9 +18,8 @@ screenshot.
 
 nr-qwhh.27 added `CombinerLongTailConstants` (`RDP/CombinerLongTailConstants`, same commit, 640x480 AA mode 2 so shown 1:1):
 Set Convert K4/K5 and Set Key R/GB (0x2B / 0x2A) are stored and read by the combiner (B: key centre, K4; C: key
-scale, K5). Its test compares the frame buffer with the console screenshot directly: 801 of 307200 pixels differ,
-each by one 5-bit step in a dithered gradient (blender/dither rounding, not the constants); PrimLodFraction rows, K4, K5 and
-key rows are otherwise identical. Key width and the chroma key's alpha are not modelled.
+scale, K5). Its test compares the frame buffer with the console screenshot directly, and every pixel is
+identical (nr-cg9y). Key width and the chroma key's alpha are not modelled.
 
 nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `SetPrimColor16BPP`,
 `Cycle1ShadeTriangle16BPP320X240`, `Cycle1FillZBufferTriangle16BPP320X240`,
