@@ -1,6 +1,7 @@
 //! Rectangles in FILL and COPY mode: whole pixels, no blending, no combiner.
 
-use super::{Image, Tile, tmem::Tmem};
+use super::{Image, Tile, pipeline::set_hidden, tmem::Tmem};
+use std::cell::RefCell;
 
 /// The pixel span `[lo, hi]` of a rectangle edge pair in u10.2 coordinates, inclusive on both ends
 /// in these modes: the upper-left rounds down and the lower-right up (n64brew `Fill Rectangle`).
@@ -28,6 +29,7 @@ pub fn fill_rectangle(
     scissor: [u32; 4],
     rect: [u32; 4],
     rdram: &mut [u8],
+    hidden: &RefCell<Vec<u8>>,
 ) {
     // A 4-bit colour image crashes the RDP (n64brew `Set Color Image`): nothing is drawn.
     if image.size == 0 {
@@ -45,6 +47,9 @@ pub fn fill_rectangle(
                     *b = fill.to_be_bytes()[(at + i) & 3];
                 }
             }
+            if bytes == 2 {
+                set_hidden(hidden, rdram, at);
+            }
         }
     }
 }
@@ -56,6 +61,7 @@ pub struct CopyArgs<'a> {
     pub tlut: bool,
     pub alpha_compare: bool,
     pub scissor: [u32; 4],
+    pub hidden: &'a RefCell<Vec<u8>>,
     /// xh, yh, xl, yl in u10.2.
     pub rect: [u32; 4],
     /// s, t in s10.5.
@@ -87,6 +93,7 @@ pub fn copy_rectangle(a: &CopyArgs, rdram: &mut [u8]) {
             if let Some(px) = rdram.get_mut(at..at + 2) {
                 px.copy_from_slice(&texel.to_be_bytes());
             }
+            set_hidden(a.hidden, rdram, at);
         }
     }
 }
@@ -99,6 +106,7 @@ pub fn fill_triangle(
     fill: u32,
     scissor: [u32; 4],
     rdram: &mut [u8],
+    hidden: &RefCell<Vec<u8>>,
 ) {
     if image.size == 0 {
         return;
@@ -115,6 +123,9 @@ pub fn fill_triangle(
                 if let Some(b) = rdram.get_mut(at + i) {
                     *b = fill.to_be_bytes()[(at + i) & 3];
                 }
+            }
+            if bytes == 2 {
+                set_hidden(hidden, rdram, at);
             }
         }
     }

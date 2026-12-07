@@ -657,13 +657,21 @@ fn shade_interpolates_across_a_scanline() {
 
 #[test]
 fn two_cycle_mode_feeds_the_first_combiner_and_blender_cycle_into_the_second() {
-    let (mut rdp, mut rdram) = setup();
     // Cycle 0 gives PRIM (rgb) and PRIM alpha (D = 3), cycle 1 passes COMBINED (D = 0); the
-    // blender (M = memory, 0) scales by alpha 255 -> 31/32 once per cycle: 200 -> 193 -> 186.
-    let mut list = colors(0xC8C8_C8FF, 3 << 15 | 3 << 9, 1 << 52 | 1 << 22 | 1 << 20);
-    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
-    run(&mut rdp, &mut rdram, &list);
-    assert_eq!(pixel32(&rdram, 2, 2)[0], 186);
+    // blender (M = memory, 0) scales by alpha 255 -> 31/32: 200 -> 193 in the first cycle. The
+    // second cycle's plain alpha blend of a fully opaque pixel is not done (angrylion's
+    // partial reject), with or without force blend, so its P passes: 193.
+    for force in [1u64 << 14, 0] {
+        let (mut rdp, mut rdram) = setup();
+        let mut list = colors(
+            0xC8C8_C8FF,
+            3 << 15 | 3 << 9,
+            1 << 52 | 1 << 22 | 1 << 20 | force,
+        );
+        list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+        run(&mut rdp, &mut rdram, &list);
+        assert_eq!(pixel32(&rdram, 2, 2)[0], 193, "force blend {force:#x}");
+    }
 }
 
 #[test]
@@ -922,4 +930,146 @@ fn key_center_is_the_b_input_per_channel() {
         combined_pixel(&keys, combine1(6, 6, 10, 7)),
         [155, 205, 255]
     );
+}
+
+// ---- anti-aliasing coverage and edge blending (nr-qwhh.26) ----
+
+/// The 45-degree triangle of the tests below: left edge x = 2, right edge from (6, 2) down-left.
+/// On row 2 its right edge runs 6, 5.75, 5.5, 5.25 over the sub-scanlines, so pixel (5, 2) has 4 of
+/// its 8 samples covered (sub-scanline 0's both, 1's and 2's one each, 3's none) and pixels 2 to 4
+/// all 8.
+fn slanted() -> Vec<u64> {
+    triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0)
+}
+
+const RED: u32 = 0xFF00_00FF;
+
+#[test]
+fn a_triangle_stores_its_coverage_in_the_top_alpha_bits_of_a_32_bit_pixel() {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    // CVG_DEST clamp without blending stores the count minus one: 8 -> 7, 4 -> 3.
+    assert_eq!(pixel32(&rdram, 3, 2), [255, 0, 0, 7 << 5]);
+    assert_eq!(pixel32(&rdram, 5, 2), [255, 0, 0, 3 << 5]);
+}
+
+#[test]
+fn a_16_bit_pixel_keeps_its_coverage_in_its_lowest_bit_and_two_hidden_bits() {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list[1] = set_image(0x3F, 2, 16, FB as u64);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    let hidden = |x: usize, y: usize| rdp.hidden.borrow()[(FB as usize + (y * 16 + x) * 2) / 2];
+    assert_eq!((pixel16(&rdram, 3, 2, 16) & 1, hidden(3, 2)), (1, 3), "7");
+    assert_eq!((pixel16(&rdram, 5, 2, 16) & 1, hidden(5, 2)), (0, 3), "3");
+}
+
+#[test]
+fn an_edge_pixel_blends_with_memory_by_the_stored_coverage_under_aa_en() {
+    let (mut rdp, mut rdram) = setup();
+    // Memory is blue with coverage 1: coverage 4 + 1 does not overflow, so the edge blends. The
+    // blender takes P = combiner, A = combiner alpha, M = memory, B = memory alpha.
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 200, 1 << 5]);
+    }
+    let modes = 1 << 3 | 1 << 6 | 1 << 22 | 1 << 18; // AA_EN, image read, M = memory, B = memory a
+    let mut list = colors(RED, combine1(15, 15, 0, 3) | 3, modes);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    // The weights are 28 (pixel) and 8 (memory), divided by 36: red 255 -> 198, blue 200 -> 44.
+    let edge = pixel32(&rdram, 5, 2);
+    assert!((edge[0] as i32 - 198).abs() <= 3, "{edge:?}");
+    assert!((edge[2] as i32 - 44).abs() <= 3, "{edge:?}");
+    assert_eq!(edge[3], 5 << 5, "the sum of the two coverages is stored");
+    // An interior pixel overflows the stored coverage and replaces the memory.
+    assert_eq!(pixel32(&rdram, 3, 2), [255, 0, 0, 7 << 5]);
+}
+
+#[test]
+fn color_on_cvg_keeps_the_memory_colour_until_the_coverage_overflows() {
+    let (mut rdp, mut rdram) = setup();
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 200, 1 << 5]);
+    }
+    let modes = 1 << 3 | 1 << 6 | 1 << 7 | 1 << 22 | 1 << 18 | 2 << 8; // + COLOR_ON_CVG, CVG_DEST zap
+    let mut list = colors(RED, combine1(15, 15, 0, 3) | 3, modes);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(
+        pixel32(&rdram, 5, 2),
+        [0, 0, 200, 7 << 5],
+        "memory colour, coverage zapped"
+    );
+    assert_eq!(
+        pixel32(&rdram, 3, 2)[..3],
+        [255, 0, 0],
+        "overflowed: the new colour"
+    );
+}
+
+#[test]
+fn alpha_cvg_select_makes_the_coverage_the_alpha() {
+    let (mut rdp, mut rdram) = setup();
+    // Alpha compare against 200: the interior's alpha is 8 << 5 (255), the edge pixel's 4 << 5.
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 1 << 13 | 1);
+    list.push(0x39 << 56 | 0xC8);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 3, 2)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 5, 2), [0; 4], "alpha 128 fails the compare");
+}
+
+#[test]
+fn cvg_times_alpha_scales_the_stored_coverage_by_the_alpha() {
+    let (mut rdp, mut rdram) = setup();
+    // Alpha 128 of a full pixel: (128 * 8 + 4) >> 3 = 128, coverage 128 >> 5 = 4, stored 3.
+    let mut list = colors(0xFF00_0080, combine1(15, 15, 0, 3) | 3, 1 << 12);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 3, 2)[3], 3 << 5);
+}
+
+#[test]
+fn without_aa_en_a_pixel_is_drawn_by_one_sample_not_by_any() {
+    let (mut rdp, mut rdram) = setup();
+    // The right edge moves right going down: row 2's sub-scanlines end at 6, 6.25, 6.5, 6.75.
+    // Pixel 6 has samples covered by sub-scanlines 1 to 3 but not sub-scanline 0's, the one
+    // sample that decides without AA_EN: it stays empty, as does pixel 7 on row 3.
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list.extend(triangle(0x08, 0, 24, 24, 8, 2, 0, 6, 1, 2, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 5, 2)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 6, 2), [0; 4]);
+    assert_eq!(pixel32(&rdram, 6, 3)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 7, 3), [0; 4]);
+}
+
+#[test]
+fn a_fill_rectangle_rewrites_the_hidden_coverage_bits_of_16_bit_pixels() {
+    let (mut rdp, mut rdram) = setup();
+    let hidden =
+        |rdp: &Rdp, x: usize, y: usize| rdp.hidden.borrow()[(FB as usize + (y * 16 + x) * 2) / 2];
+    // Frame 1: an edge pixel stores coverage 3 (hidden bits 3 here, LSB 0); give it hidden 0 by
+    // storing coverage 4 instead through a second pass would need blending, so pin the fill: it
+    // clears the pixel to a colour whose lowest bit is set, and that means full coverage.
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list[1] = set_image(0x3F, 2, 16, FB as u64);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    rdp.hidden.borrow_mut()[(FB as usize + (2 * 16 + 5) * 2) / 2] = 0;
+    // Fill the whole image with 0x0001_0001 (lowest bit set), then 0 (clear).
+    let fill = |color: u64| {
+        vec![
+            modes(3, 0),
+            0x37 << 56 | color,
+            rect_word(0x36, 16 << 2, 16 << 2, 0, 0, 0),
+        ]
+    };
+    run(&mut rdp, &mut rdram, &fill(0x0001_0001));
+    assert_eq!(hidden(&rdp, 5, 2), 3);
+    run(&mut rdp, &mut rdram, &fill(0));
+    assert_eq!(hidden(&rdp, 5, 2), 0);
 }

@@ -2,13 +2,17 @@
 //! blender, Z buffer, dither and the colour image write (n64brew `Reality Display Processor`,
 //! `/Commands` Set Other Modes and Set Combine Mode).
 //!
-//! Where a mode needs the hardware's anti-aliasing coverage it sees full coverage, and the Z
-//! buffer holds the 16-bit depth the triangle's z gives, not the console's compressed form.
+//! Anti-aliasing coverage (`coverage.rs`) is drawn from per pixel: triangles carry an 8-sample
+//! mask, rectangles full coverage. The coverage is stored with the pixel and read back as the
+//! blender's memory alpha. The Z buffer holds the 16-bit depth the triangle's z gives, not the
+//! console's compressed form.
 
+use super::coverage;
 use super::lod;
 use super::tmem::Tmem;
 use super::triangle::{Interp, Triangle};
 use super::{Image, Tile};
+use std::cell::RefCell;
 
 /// The LOD fraction of a pixel with no texture, or whose LOD nothing reads: fully on, so a combiner
 /// that multiplies by it passes the other input (Krom's texture demos rely on it for their alpha).
@@ -46,6 +50,8 @@ pub struct Target<'a> {
     pub tiles: &'a [Tile; 8],
     pub tmem: &'a Tmem,
     pub scissor: [u32; 4],
+    /// The two low coverage bits of every 16-bit pixel: RDRAM's hidden ninth bits, by halfword.
+    pub hidden: &'a RefCell<Vec<u8>>,
 }
 
 fn bits(v: u64, hi: u32, lo: u32) -> u32 {
@@ -233,11 +239,53 @@ fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
 struct Blend {
     pixel: [i32; 3],
     memory: [i32; 3],
+    /// The memory pixel's stored coverage as an alpha (coverage << 5).
+    memory_alpha: i32,
     cc_alpha: i32,
     shade_alpha: i32,
 }
 
-fn blend_cycle(m: u64, cycle: usize, prev: [i32; 3], b: &Blend, tg: &Target) -> [i32; 3] {
+/// The blender's P or M colour input `sel` (bits 31..30 / 23..22 of the other modes).
+fn pick(sel: u32, cycle: usize, prev: [i32; 3], b: &Blend, tg: &Target) -> [i32; 3] {
+    match sel {
+        0 if cycle == 0 => b.pixel,
+        0 => prev,
+        1 => b.memory,
+        2 => [0, 1, 2].map(|i| tg.regs.blend[i] as i32),
+        _ => [0, 1, 2].map(|i| tg.regs.fog[i] as i32),
+    }
+}
+
+/// The blender's divider for a blend without force blend: the hardware's bit-serial division of the
+/// weighted sum by the sum of the weights (index = weights << 9 | sum >> 2).
+fn bldiv(i: u32) -> i32 {
+    let (d, n) = ((i >> 11) & 0xF, i & 0x7FF);
+    let invd = !d & 0xF;
+    let mut res = 0u32;
+    let mut ps = (invd + (n >> 8) + 1) & 7;
+    for k in 0..8 {
+        let nbit = (n >> (7 - k)) & 1;
+        let temp = if res & (0x100 >> k) != 0 {
+            invd + (ps << 1) + nbit + 1
+        } else {
+            d + (ps << 1) + nbit
+        };
+        ps = temp & 7;
+        if temp & 0x10 != 0 {
+            res |= 1 << (7 - k);
+        }
+    }
+    res as i32
+}
+
+fn blend_cycle(
+    m: u64,
+    cycle: usize,
+    prev: [i32; 3],
+    b: &Blend,
+    tg: &Target,
+    divide: bool,
+) -> [i32; 3] {
     let sh = 2 * cycle as u32;
     let (m1a, m1b, m2a, m2b) = (
         bits(m, 31 - sh, 30 - sh),
@@ -245,29 +293,36 @@ fn blend_cycle(m: u64, cycle: usize, prev: [i32; 3], b: &Blend, tg: &Target) -> 
         bits(m, 23 - sh, 22 - sh),
         bits(m, 19 - sh, 18 - sh),
     );
-    let color = |sel: u32| match sel {
-        0 if cycle == 0 => b.pixel,
-        0 => prev,
-        1 => b.memory,
-        2 => [0, 1, 2].map(|i| tg.regs.blend[i] as i32),
-        _ => [0, 1, 2].map(|i| tg.regs.fog[i] as i32),
-    };
-    let a = match m1b {
+    let alpha1 = match m1b {
         0 => b.cc_alpha,
         1 => tg.regs.fog[3] as i32,
         2 => b.shade_alpha,
         _ => 0,
-    } >> 3;
-    let b5 = match m2b {
-        0 => 31 - a,
-        1 => 7 << 2,
-        2 => 31,
+    };
+    let mut a1 = alpha1 >> 3;
+    let mut a2 = match m2b {
+        0 => (!alpha1 & 0xFF) >> 3,
+        1 => b.memory_alpha >> 3,
+        2 => 0xFF >> 3,
         _ => 0,
     };
-    let (p, mm) = (color(m1a), color(m2a));
+    if m2b == 1 {
+        // Memory alpha as the weight: the pixel's weight keeps its top four bits, the memory's
+        // gains the two low ones (the Z comparison's shifters are not modelled).
+        a1 &= 0x3C;
+        a2 |= 3;
+    }
+    let (p, mm) = (pick(m1a, cycle, prev, b, tg), pick(m2a, cycle, prev, b, tg));
+    let mulb = a2 + 1;
     let mut out = [0; 3];
     for k in 0..3 {
-        out[k] = (p[k] * a + mm[k] * (b5 + 1)) >> 5;
+        let sum = p[k] * a1 + mm[k] * mulb;
+        out[k] = if divide {
+            let weights = ((a1 & !3) + (a2 & !3) + 4) << 9;
+            bldiv((weights as u32) | ((sum >> 2) & 0x7FF) as u32)
+        } else {
+            (sum >> 5) & 0xFF
+        };
     }
     out
 }
@@ -305,6 +360,9 @@ struct Source<'a> {
     max_level: u32,
     shade: [i32; 4],
     z: i32,
+    /// The pixel's coverage: samples covered (0..=8) and the one sample AA_EN off uses.
+    cvg: u32,
+    cvbit: bool,
     /// The (s, t) of a pixel column in s10.5 on this scanline, None without a texture.
     st: Option<&'a dyn Fn(i32) -> (i32, i32)>,
     /// The same on the next scanline, for the LOD's step down.
@@ -334,7 +392,7 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
         return;
     }
     for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
-        let Some((x0, x1, major)) = tri.span(y) else {
+        let Some((first, masks, major)) = tri.coverage(y) else {
             continue;
         };
         let chan = |i: &Option<Interp>, c: usize, px: i32| {
@@ -359,7 +417,11 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
         let st = |px: i32| st_at(px, y, major);
         let next_major = tri.major_start(y + 1);
         let st_next = |px: i32| st_at(px, y + 1, next_major);
-        for x in x0.max(x0c)..=x1.min(x1c) {
+        for (i, &mask) in masks.iter().enumerate() {
+            let x = first + i as i32;
+            if x < x0c || x > x1c {
+                continue;
+            }
             let src = Source {
                 tile: tri.tile,
                 max_level: tri.max_level,
@@ -369,6 +431,8 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
                 } else {
                     0
                 },
+                cvg: coverage::count(mask),
+                cvbit: coverage::bit(mask),
                 st: tri.texture.is_some().then_some(&st),
                 st_next: tri.texture.is_some().then_some(&st_next),
             };
@@ -410,6 +474,8 @@ pub fn draw_rect(
                 max_level: 0,
                 shade: [0; 4],
                 z: 0,
+                cvg: 8,
+                cvbit: true,
                 st: texture.is_some().then_some(&st),
                 st_next: texture.is_some().then_some(&st_next),
             };
@@ -501,7 +567,20 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         inp.tex1 = tex(lod.tile0, x + 1);
         combine_cycle(regs.combine, true, &inp)
     };
-    let cc = combined.map(clamp9);
+    let mut cc = combined.map(clamp9);
+    let aa = bits(m, 3, 3) == 1;
+    let mut cvg = src.cvg;
+    if bits(m, 12, 12) == 1 {
+        // CVG_TIMES_ALPHA: the coverage is scaled by the combiner alpha.
+        let temp = (cc[3] as u32 * cvg + 4) >> 3;
+        cvg = (temp >> 5) & 0xF;
+        if bits(m, 13, 13) == 1 {
+            cc[3] = temp.min(255) as i32;
+        }
+    } else if bits(m, 13, 13) == 1 {
+        // ALPHA_CVG_SELECT: the coverage is the alpha.
+        cc[3] = (cvg << 5).min(255) as i32;
+    }
 
     // Alpha compare: on the console the alpha dither value is added to the combined alpha before
     // the comparison, so alpha just under the threshold survives in some pixels (Krom's
@@ -512,58 +591,87 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
             return;
         }
     }
+    // Without anti-aliasing only one sample of the mask decides; with it any covered sample.
+    if if aa { cvg == 0 } else { !src.cvbit } {
+        return;
+    }
 
-    // Z buffer.
+    // The stored coverage of the pixel being drawn over, and its colour for the blender.
+    let bytes = 1usize << (tg.color_image.size - 1);
+    let at = tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
+    let (memory, memcvg) = if bits(m, 6, 6) == 1 {
+        read_pixel(rdram, tg.hidden, at, bytes)
+    } else {
+        ([0; 3], 7)
+    };
+    let overflow = (memcvg + cvg) & 8 != 0;
+
+    // Z buffer: 16-bit depth.
     let z = if bits(m, 2, 2) == 1 {
         regs.prim_z as i32
     } else {
         src.z
     };
     let z_at = regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
+    let mut farther = true;
     if bits(m, 4, 4) == 1 {
         let Some(old) = rdram.get(z_at..z_at + 2) else {
             return;
         };
-        if z > u16::from_be_bytes([old[0], old[1]]) as i32 {
+        let old = u16::from_be_bytes([old[0], old[1]]) as i32;
+        if z > old {
             return;
         }
+        farther = z >= old;
     }
     if bits(m, 5, 5) == 1
         && let Some(slot) = rdram.get_mut(z_at..z_at + 2)
     {
         slot.copy_from_slice(&(z as u16).to_be_bytes());
     }
+    let force_blend = bits(m, 14, 14) == 1;
+    // Only edge pixels blend without force blend: those that do not overflow the stored coverage.
+    let blend_en = force_blend || (!overflow && aa && farther);
 
     // Blender and write.
-    let bytes = 1usize << (tg.color_image.size - 1);
-    let at = tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
-    let memory = if bits(m, 6, 6) == 1 {
-        read_pixel(rdram, at, bytes)
-    } else {
-        [0; 3]
-    };
     let b = Blend {
         pixel: [cc[0], cc[1], cc[2]],
         memory: memory.map(|v| v as i32),
+        memory_alpha: (memcvg << 5) as i32,
         cc_alpha: cc[3],
         shade_alpha: shade[3],
     };
-    let mut out = blend_cycle(m, 0, b.pixel, &b, tg);
-    if two_cycle {
-        out = blend_cycle(m, 1, out, &b, tg);
-    } else if bits(m, 14, 14) == 0 {
-        // Without force blend only edge pixels blend; every pixel here has full coverage and
-        // passes the P input.
-        out = {
-            let sel = bits(m, 31, 30);
-            match sel {
-                0 => b.pixel,
-                1 => b.memory,
-                2 => [0, 1, 2].map(|i| regs.blend[i] as i32),
-                _ => [0, 1, 2].map(|i| regs.fog[i] as i32),
-            }
-        };
-    }
+    let color_on_cvg = bits(m, 7, 7) == 1;
+    // A pixel that is fully opaque (alpha 255) in the plain pixel-over-memory blend is not blended.
+    let opaque = |cycle: usize| {
+        let sh = 2 * cycle as u32;
+        bits(m, 27 - sh, 26 - sh) == 0 && bits(m, 19 - sh, 18 - sh) == 0 && cc[3] >= 0xFF
+    };
+    let mut out = if two_cycle {
+        blend_cycle(m, 0, b.pixel, &b, tg, false)
+    } else {
+        b.pixel
+    };
+    let cycle = two_cycle as usize;
+    out = if color_on_cvg && !overflow {
+        pick(
+            bits(m, 23 - 2 * cycle as u32, 22 - 2 * cycle as u32),
+            cycle,
+            out,
+            &b,
+            tg,
+        )
+    } else if !blend_en || opaque(cycle) {
+        pick(
+            bits(m, 31 - 2 * cycle as u32, 30 - 2 * cycle as u32),
+            cycle,
+            out,
+            &b,
+            tg,
+        )
+    } else {
+        blend_cycle(m, cycle, out, &b, tg, !force_blend)
+    };
     let rgb_dither = bits(m, 39, 38);
     let d = match rgb_dither {
         0 => Some(MAGIC[((y & 3) * 4 + (x & 3)) as usize]),
@@ -575,33 +683,69 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         Some(d) if bytes == 2 => c.map(|v| dither(v, d)),
         _ => c,
     };
-    write_pixel(rdram, at, bytes, c);
+    let stored = coverage::finalize(bits(m, 9, 8), blend_en, cvg, memcvg);
+    write_pixel(rdram, tg.hidden, at, bytes, c, stored as u8);
 }
 
-fn read_pixel(rdram: &[u8], at: usize, bytes: usize) -> [u8; 3] {
+/// The colour and stored coverage (0..=7) of the colour image pixel at `at`. 16-bit: the coverage
+/// is the pixel's lowest bit over the two hidden bits; 32-bit: the top three bits of alpha.
+fn read_pixel(rdram: &[u8], hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) -> ([u8; 3], u32) {
     let Some(px) = rdram.get(at..at + bytes) else {
-        return [0; 3];
+        return ([0; 3], 7);
     };
     if bytes == 2 {
         let v = u16::from_be_bytes([px[0], px[1]]);
         // The 5-bit channels sit in the top bits with the low three clear, not bit-replicated:
         // the dither then cannot carry an unchanged colour up a step (nr-qwhh.17).
         let e = |c: u16| (c << 3) as u8;
-        [e(v >> 11 & 31), e(v >> 6 & 31), e(v >> 1 & 31)]
+        let low = hidden.borrow().get(at >> 1).copied().unwrap_or(3) as u32 & 3;
+        (
+            [e(v >> 11 & 31), e(v >> 6 & 31), e(v >> 1 & 31)],
+            ((v as u32 & 1) << 2) | low,
+        )
     } else {
-        [px[0], px[1], px[2]]
+        ([px[0], px[1], px[2]], (px[3] as u32 >> 5) & 7)
     }
 }
 
-fn write_pixel(rdram: &mut [u8], at: usize, bytes: usize, c: [i32; 3]) {
+/// After a fill or copy wrote the 16-bit pixel at `at`: its hidden coverage bits are 3 when its
+/// lowest bit (the high coverage bit) is set and 0 otherwise, as the console writes them.
+pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &[u8], at: usize) {
+    let Some(px) = rdram.get(at..at + 2) else {
+        return;
+    };
+    let mut h = hidden.borrow_mut();
+    if h.len() <= at >> 1 {
+        h.resize((at >> 1) + 1, 3);
+    }
+    h[at >> 1] = if px[1] & 1 == 1 { 3 } else { 0 };
+}
+
+fn write_pixel(
+    rdram: &mut [u8],
+    hidden: &RefCell<Vec<u8>>,
+    at: usize,
+    bytes: usize,
+    c: [i32; 3],
+    cvg: u8,
+) {
     let Some(px) = rdram.get_mut(at..at + bytes) else {
         return;
     };
     if bytes == 2 {
-        let v = (c[0] as u16 >> 3) << 11 | (c[1] as u16 >> 3) << 6 | (c[2] as u16 >> 3) << 1 | 1;
+        let v = (c[0] as u16 >> 3) << 11
+            | (c[1] as u16 >> 3) << 6
+            | (c[2] as u16 >> 3) << 1
+            | (cvg >> 2) as u16;
         px.copy_from_slice(&v.to_be_bytes());
+        let mut h = hidden.borrow_mut();
+        // A pixel never read back has the hidden bits of a full pixel.
+        if h.len() <= at >> 1 {
+            h.resize((at >> 1) + 1, 3);
+        }
+        h[at >> 1] = cvg & 3;
     } else {
-        px.copy_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, 0xE0]);
+        px.copy_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, cvg << 5]);
     }
 }
 
@@ -638,6 +782,34 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
             if let Some(px) = rdram.get_mut(at..at + 2) {
                 px.copy_from_slice(&texel.to_be_bytes());
             }
+            set_hidden(tg.hidden, rdram, at);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_16_bit_pixel_round_trips_every_stored_coverage() {
+        for cvg in 0..8u8 {
+            let mut rdram = vec![0u8; 16];
+            let hidden = RefCell::new(Vec::new());
+            write_pixel(&mut rdram, &hidden, 4, 2, [255, 0, 0], cvg);
+            let (rgb, back) = read_pixel(&rdram, &hidden, 4, 2);
+            assert_eq!(back, cvg as u32);
+            assert_eq!(rgb[0], 248);
+        }
+    }
+
+    #[test]
+    fn a_32_bit_pixel_round_trips_every_stored_coverage() {
+        for cvg in 0..8u8 {
+            let mut rdram = vec![0u8; 16];
+            let hidden = RefCell::new(Vec::new());
+            write_pixel(&mut rdram, &hidden, 4, 4, [1, 2, 3], cvg);
+            assert_eq!(read_pixel(&rdram, &hidden, 4, 4), ([1, 2, 3], cvg as u32));
         }
     }
 }

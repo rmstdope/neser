@@ -9,6 +9,7 @@
 //! fetch, combiner, blender, Z buffer) are nr-qwhh.8's. Texture Rectangle Flip is fetched and
 //! ignored: no test pins its step axes down.
 
+mod coverage;
 mod lod;
 mod pipeline;
 mod raster;
@@ -78,6 +79,9 @@ pub struct Rdp {
     regs: pipeline::Regs,
     tiles: [Tile; 8],
     tmem: Tmem,
+    /// RDRAM's hidden ninth bits, which hold the low two coverage bits of 16-bit pixels, by
+    /// halfword. A CPU write does not clear them.
+    hidden: std::cell::RefCell<Vec<u8>>,
 }
 
 impl Default for Rdp {
@@ -120,6 +124,7 @@ impl Rdp {
             regs: pipeline::Regs::default(),
             tiles: [Tile::default(); 8],
             tmem: Tmem::new(),
+            hidden: Default::default(),
         }
     }
 
@@ -378,6 +383,7 @@ impl Rdp {
             self.scissor,
             [xh, yh, xl, yl],
             rdram,
+            &self.hidden,
         );
     }
 
@@ -394,6 +400,7 @@ impl Rdp {
                 self.fill_color,
                 self.scissor,
                 rdram,
+                &self.hidden,
             );
             return;
         }
@@ -413,6 +420,7 @@ impl Rdp {
                     tlut: self.tlut_en,
                     alpha_compare: self.alpha_compare,
                     scissor: self.scissor,
+                    hidden: &self.hidden,
                     rect,
                     st: [(w1 >> 48) as i16, (w1 >> 32) as i16],
                     delta: [(w1 >> 16) as i16, w1 as i16],
@@ -441,6 +449,7 @@ impl Rdp {
             tiles: &self.tiles,
             tmem: &self.tmem,
             scissor: self.scissor,
+            hidden: &self.hidden,
         }
     }
 }
