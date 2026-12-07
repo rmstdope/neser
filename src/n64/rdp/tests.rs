@@ -618,6 +618,25 @@ fn a_one_cycle_texture_rectangle_samples_the_tile() {
 }
 
 #[test]
+fn a_magnified_point_sampled_texture_changes_texel_at_the_texel_edge_not_half_way() {
+    // Krom's CombinerOverflow shows each texel 4 pixels wide from the left edge, so the nearest
+    // texel is s >> 5 (truncated): at 4 pixels per texel, pixels 0..3 read texel 0.
+    let (mut rdp, mut rdram) = setup();
+    put16(&mut rdram, TEX, &[0xF801, 0x07C1, 0x003F, 0xFFFF]);
+    let mut list = colors(0, combine1(6, 15, 1, 15), 0);
+    list.extend([
+        set_image(0x3D, 2, 4, TEX as u64),
+        set_tile(0, 2, 1, 0, 0, 0),
+        load(0x34, 0, 0, 0, 3 << 2, 0),
+        rect_word(0x24, 16 << 2, 1 << 2, 0, 0, 0),
+        (1 << 8) << 16, // dsdx = a quarter of a texel per pixel
+    ]);
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 3, 0)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 4, 0)[..3], [0, 255, 0]);
+}
+
+#[test]
 fn an_rgba32_load_block_reads_back_with_the_odd_row_swap() {
     let mut tmem = tmem::Tmem::new();
     let mut rdram = vec![0u8; 0x100];
