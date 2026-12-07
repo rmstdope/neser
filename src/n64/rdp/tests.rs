@@ -760,3 +760,63 @@ fn yuv16_converts_only_while_the_first_cycles_bi_lerp_bit_is_clear() {
     assert_eq!(draw(1 << 42), converted);
     assert_ne!(draw(1 << 43), converted);
 }
+
+// ---- texture LOD (nr-qwhh.25) ----
+
+/// A texture triangle (rows 2..5, x 2..5, s = 0 at x = 2, t = 0) stepping `dsdx` texels (s10.5)
+/// per pixel, with `max_level` mip levels; tile 0 holds red texels and tile 1 green ones.
+fn lod_triangle(other_modes: u64, max_level: u64, dsdx: i64) -> (Rdp, Vec<u8>) {
+    let (mut rdp, mut rdram) = setup();
+    put16(&mut rdram, TEX, &[0xF801; 4]);
+    put16(&mut rdram, TEX + 8, &[0x07C1; 4]);
+    put16(&mut rdram, TEX + 16, &[0x003F; 4]);
+    let mut list = colors(0, combine1(6, 15, 1, 15), other_modes);
+    for (i, addr) in [TEX, TEX + 8, TEX + 16].into_iter().enumerate() {
+        list.extend([
+            set_image(0x3D, 2, 4, addr as u64),
+            set_tile(0, 2, 1, i as u64, i as u64, 0),
+            load(0x34, i as u64, 0, 0, 3 << 2, 0),
+        ]);
+    }
+    let mut words = triangle(0x0A, 0, 24, 8, 8, 2, 0, 6, 0, 6, 0);
+    words[0] |= max_level << 51;
+    // s at the major edge x = 6 is 4 pixels of steps, so s = 0 at x = 2.
+    words.extend([
+        ((4 * dsdx) as u64 & 0xFFFF) << 48 | 1 << 16,
+        (dsdx as u64 & 0xFFFF) << 48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]);
+    list.extend(words);
+    run(&mut rdp, &mut rdram, &list);
+    (rdp, rdram)
+}
+
+const LOD_ON: u64 = 1 << 48;
+
+#[test]
+fn a_minified_triangle_samples_the_mip_tile_its_step_selects() {
+    // 2 texels per pixel is level 1: tile 1 (green) instead of tile 0 (red).
+    let (_, rdram) = lod_triangle(LOD_ON, 3, 64);
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [0, 255, 0]);
+    // 4 texels per pixel is level 2: tile 2 (blue).
+    let (_, rdram) = lod_triangle(LOD_ON, 3, 128);
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [0, 0, 255]);
+}
+
+#[test]
+fn without_texture_lod_the_base_tile_is_sampled_whatever_the_step() {
+    let (_, rdram) = lod_triangle(0, 3, 64);
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [255, 0, 0]);
+}
+
+#[test]
+fn a_distant_triangle_samples_the_last_level_tile() {
+    // 8 texels per pixel is level 3, past max level 1: tile 1.
+    let (_, rdram) = lod_triangle(LOD_ON, 1, 256);
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [0, 255, 0]);
+}

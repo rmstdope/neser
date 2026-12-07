@@ -20,6 +20,8 @@ pub struct Triangle {
     /// The major edge (xh) is the left one.
     pub flip: bool,
     pub tile: usize,
+    /// The mip levels below `tile` (header bits 53:51).
+    pub max_level: u32,
     /// s11.2.
     pub yl: i32,
     pub ym: i32,
@@ -90,6 +92,7 @@ impl Triangle {
         Self {
             flip: w[0] >> 55 & 1 == 1,
             tile: (w[0] >> 48) as usize & 7,
+            max_level: (w[0] >> 51) as u32 & 7,
             yl: signed(w[0] >> 32 & 0x3FFF, 14),
             ym: signed(w[0] >> 16 & 0x3FFF, 14),
             yh: signed(w[0] & 0x3FFF, 14),
@@ -140,8 +143,13 @@ impl Triangle {
             }
         }
         let (a, b) = range?;
-        let major_start = self.xh as i64 + self.dxh as i64 * (y * 4 - base) as i64 / 4;
-        Some((a, b, major_start))
+        Some((a, b, self.major_start(y)))
+    }
+
+    /// The major edge's x (s15.16) at the start of scanline `y`.
+    pub fn major_start(&self, y: i32) -> i64 {
+        let base = (self.yh >> 2) * 4;
+        self.xh as i64 + self.dxh as i64 * (y * 4 - base) as i64 / 4
     }
 }
 

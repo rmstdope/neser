@@ -9,6 +9,7 @@
 //! fetch, combiner, blender, Z buffer) are nr-qwhh.8's. Texture Rectangle Flip is fetched and
 //! ignored: no test pins its step axes down.
 
+mod lod;
 mod pipeline;
 mod raster;
 mod tmem;
@@ -251,6 +252,7 @@ impl Rdp {
             0x3A => {
                 self.regs.prim = (w0 as u32).to_be_bytes();
                 self.regs.prim_lod_frac = field(39, 32) as u8;
+                self.regs.prim_min_level = field(44, 40) as u8;
             }
             0x3B => self.regs.env = (w0 as u32).to_be_bytes(),
             0x3C => self.regs.combine = w0,
