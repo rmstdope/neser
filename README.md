@@ -320,7 +320,7 @@ cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo clippy --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings
 cargo clippy --no-default-features --features frontend --all-targets -- -D warnings
-cargo test --all-features --lib
+cargo test --all-features --lib --bins
 pnpm test
 pnpm run build:wasm && pnpm run typecheck
 ruff check scripts
