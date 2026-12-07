@@ -422,10 +422,10 @@ impl Fetch<'_> {
             return mid.0;
         }
         let mut out = [0; 3];
-        for i in 0..3 {
+        for (i, o) in out.iter_mut().enumerate() {
             let mut v = [left.0[i], mid.0[i], right.0[i]];
             v.sort_unstable();
-            out[i] = v[1];
+            *o = v[1];
         }
         out
     }
