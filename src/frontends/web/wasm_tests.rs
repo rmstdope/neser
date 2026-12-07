@@ -3255,3 +3255,33 @@ fn gba_debugger_keys_reach_the_game_only_when_it_next_runs() {
         assert_eq!(gba_pads(&gba), (0x01, 0), "{name}");
     }
 }
+
+#[wasm_bindgen_test]
+fn a_broken_game_boy_gba_or_snes_game_fails_to_load_with_the_reason_in_words() {
+    let reason = |error: JsValue| error.as_string().unwrap_or_default();
+    assert_eq!(
+        reason(
+            WasmGb::new()
+                .load_rom(&[0u8; 120], "broken.gbc")
+                .unwrap_err()
+        ),
+        "The file is 120 bytes; a Game Boy Color game is at least 32 KB."
+    );
+    assert_eq!(
+        reason(
+            WasmGba::new()
+                .load_rom(&[0u8; 120], "broken.gba")
+                .unwrap_err()
+        ),
+        "The file is 120 bytes; a Game Boy Advance game is at least 192 bytes."
+    );
+    assert_eq!(
+        reason(
+            WasmSnes::new()
+                .load_rom(&[0u8; 0x8000], "broken.sfc")
+                .unwrap_err()
+        ),
+        "No Super Nintendo game header was found; \
+         the file may be damaged or not a Super Nintendo game."
+    );
+}
