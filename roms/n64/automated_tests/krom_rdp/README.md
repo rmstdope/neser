@@ -20,8 +20,8 @@ nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `
 Approved by eye against the console screenshots (the VI stretches those, so no pixel diff): flat,
 shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match.
 Known differences, left as NESER draws them: I4 and IA4 show a faint tint in the transparent box
-around each arrow (the console draws none); `AlphaCompare`'s first column of rows is not the console's. No Z-buffer compression, no
-anti-aliasing coverage, no texture LOD, no YUV16 textures (left out: `Cycle1TextureTriangle...YUV16B`),
+around each arrow (the console draws none); `AlphaCompare`'s first column of rows is not the
+console's. No Z-buffer compression, no anti-aliasing coverage, no texture LOD, no YUV16 textures (left out: `Cycle1TextureTriangle...YUV16B`),
 no lines and `RDPTestRSP` (needs the RSP, nr-qwhh.6).
 
 Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour
@@ -47,5 +47,6 @@ unit test, no Krom ROM here uses it. The differences listed above are tracked in
 nr-qwhh.18: `CombinerOverflow` now matches the console screenshot: the point-sampled texel is
 `s >> 5` (truncated), where it had been rounded half a texel early, so each magnified texel started
 two pixels too soon. Checked by a monotone row alignment of the golden against the screenshot with
-a 20-level tolerance for the VI's dither (not modelled): 0 differing pixels. `AlphaCompare` also
+a 20-level tolerance for the VI's dither (not modelled): 0 differing pixels. (The alignment is
+what makes a pixel count meaningful here, unlike the by-eye approval above.) `AlphaCompare` also
 moved closer to its screenshot (2140 to 956 pixels differing by the same measure).
