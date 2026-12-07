@@ -193,6 +193,14 @@ impl Tmem {
         }
     }
 
+    /// The (Y, U, V) of texel (s, t) of a YUV16 tile, both already wrapped, U and V signed
+    /// around 0x80. Texels come in pairs of four bytes, U Y0 V Y1, and share their chroma.
+    pub fn texel_yuv(&self, tile: &Tile, s: usize, t: usize) -> [i32; 3] {
+        let at = Self::address(tile, t, (s & !1) * 2);
+        let byte = |i: usize| self.bytes[(at + i) & (SIZE - 1)] as i32;
+        [byte(1 + 2 * (s & 1)), byte(0) - 0x80, byte(2) - 0x80]
+    }
+
     /// The RGBA texel (s, t) of a tile, both already wrapped. `tlut` turns colour indexes into
     /// palette entries (`tlut_ia` says they hold IA16 rather than RGBA16); a texel the formats
     /// leave undefined reads as zero.

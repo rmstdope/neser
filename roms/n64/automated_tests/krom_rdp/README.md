@@ -12,6 +12,10 @@ Each `.png` is what Krom's real console showed (320x240, RGB). `src/n64/integrat
 runs every ROM headless, requires 0 differing pixels against `golden/<name>.png` (NESER's own frame,
 see Goldens below) (the six nr-qwhh.7 ROMs' frames were also approved row for row against the screenshot).
 
+nr-qwhh.20 added `Cycle1TextureTriangle16BPPYUV16B320X240` (same commit): YUV16 tiles are converted by Set Convert
+K0-K3 in the texture filter (no K4/K5 combiner inputs, no bilinear YUV); approved by eye against the
+screenshot.
+
 nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `SetPrimColor16BPP`,
 `Cycle1ShadeTriangle16BPP320X240`, `Cycle1FillZBufferTriangle16BPP320X240`,
 `Cycle1TextureTriangle16BPP{RGBA16B,RGBA32B,I4B,I8B,IA4B,IA8B,IA16B}320X240`,
@@ -21,8 +25,8 @@ Approved by eye against the console screenshots (the VI stretches those, so no p
 shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match.
 Known differences, left as NESER draws them: I4 and IA4 show a faint tint in the transparent box
 around each arrow (the console draws none); `AlphaCompare`'s first column of rows is not the
-console's. No Z-buffer compression, no anti-aliasing coverage, no texture LOD, no YUV16 textures (left out: `Cycle1TextureTriangle...YUV16B`),
-no lines and `RDPTestRSP` (needs the RSP, nr-qwhh.6).
+console's. No Z-buffer compression, no anti-aliasing coverage, no texture LOD, no lines and
+`RDPTestRSP` (needs the RSP, nr-qwhh.6).
 
 Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour
 image (both ignored), 4 bit texture loads (an I4 or CI4 tile reads 16-bit loaded data).

@@ -236,6 +236,13 @@ impl Rdp {
         match field(61, 56) {
             0x08..=0x0F => self.triangle(cmd, rdram),
             0x24 | 0x25 => self.texture_rectangle(w0, w1, rdram),
+            0x2C => {
+                let k = |lo: u32| {
+                    let v = ((w0 >> lo) & 0x1FF) as i32;
+                    ((v << 23) >> 23) * 2 + 1
+                };
+                self.regs.convert = [k(45), k(36), k(27), k(18)];
+            }
             0x2E => {
                 self.regs.prim_z = field(31, 16);
             }

@@ -169,3 +169,8 @@ fn the_combiner_and_alpha_compare_demos_match_the_golden_frames() {
     check("CombinerOverflow");
     check("AlphaCompare");
 }
+
+#[test]
+fn yuv16_textured_triangles_match_the_golden_frame() {
+    check("Cycle1TextureTriangle16BPPYUV16B320X240");
+}

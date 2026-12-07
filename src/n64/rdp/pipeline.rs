@@ -27,6 +27,8 @@ pub struct Regs {
     pub fog: [u8; 4],
     pub prim_z: u32,
     pub z_image: u32,
+    /// Set Convert K0..K3, each as the filter uses it: `K * 2 + 1` with K signed 9 bit.
+    pub convert: [i32; 4],
 }
 
 pub struct Target<'a> {
@@ -156,6 +158,23 @@ fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
     let tlut = bits(m, 47, 47) == 1;
     let tlut_ia = bits(m, 46, 46) == 1;
     let (s, t) = (Tmem::shifted(tile, 0, s), Tmem::shifted(tile, 1, t));
+    // A YUV tile with the cycle's bi_lerp bit clear goes through the texture filter's colour
+    // conversion (Set Convert), one texel, no bilinear mix.
+    if tile.format == 1 && bits(m, 42, 42) == 0 {
+        let [y, u, v] = tg.tmem.texel_yuv(
+            tile,
+            Tmem::wrap(tile, 0, s >> 5, true),
+            Tmem::wrap(tile, 1, t >> 5, true),
+        );
+        let [k0, k1, k2, k3] = tg.regs.convert;
+        let f = |v: i32| v & 0x1FF;
+        return [
+            f(y + ((k0 * v + 0x80) >> 8)),
+            f(y + ((k1 * u + k2 * v + 0x80) >> 8)),
+            f(y + ((k3 * u + 0x80) >> 8)),
+            f(y),
+        ];
+    }
     let fetch = |si: i32, ti: i32| {
         tg.tmem.texel(
             tile,

@@ -662,3 +662,30 @@ fn an_rgba32_load_block_reads_back_with_the_odd_row_swap() {
     assert_eq!(tmem.texel(&tile, false, false, 0, 1), [16, 17, 18, 19]);
     assert_eq!(tmem.texel(&tile, false, false, 3, 1), [28, 29, 30, 31]);
 }
+
+// ---- YUV16 textures (nr-qwhh.20) ----
+
+#[test]
+fn a_yuv16_texel_pair_shares_its_chroma_and_converts_through_set_convert() {
+    // Bytes U, Y0, V, Y1 of one pair (n64brew Set Convert: R = Y + K0*V, G = Y + K1*U + K2*V,
+    // B = Y + K3*U with U and V signed around 0x80; the coefficients are K * 2 + 1 over 256).
+    let (mut rdp, mut rdram) = setup();
+    rdram[TEX..TEX + 8].copy_from_slice(&[0x90, 100, 0x70, 200, 0x80, 50, 0x80, 60]);
+    let k = |n: u64| n & 0x1FF;
+    let (k0, k1, k2, k3) = (175, k(-43i64 as u64), k(-89i64 as u64), 222);
+    let convert = 0x2C << 56 | k0 << 45 | k1 << 36 | k2 << 27 | k3 << 18;
+    let mut list = colors(0, combine1(6, 15, 1, 15), 0);
+    list.extend([
+        convert,
+        set_image(0x3D, 2, 4, TEX as u64),
+        set_tile(1, 2, 1, 0, 0, 0),
+        load(0x34, 0, 0, 0, 3 << 2, 0),
+        rect_word(0x24, 4 << 2, 1 << 2, 0, 0, 0),
+        (1 << 10) << 16,
+    ]);
+    run(&mut rdp, &mut rdram, &list);
+    // Texel 0: Y 100, U 0x10, V -0x10.
+    assert_eq!(pixel32(&rdram, 0, 0)[..3], [78, 106, 128]);
+    // Texel 1 has the same chroma and Y 200.
+    assert_eq!(pixel32(&rdram, 1, 0)[..3], [178, 206, 228]);
+}
