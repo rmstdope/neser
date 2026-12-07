@@ -261,12 +261,15 @@ fn run_native_frontend(
         // ROM path provided via CLI — go straight to emulation (no return to browser).
         match run_native_emulator(app_context, &rom_path, None) {
             Ok(()) => Ok(()),
-            Err(LaunchError::Firmware(problem)) => {
+            Err(LaunchError::Runtime(e)) => Err(e.into()),
+            Err(error) => {
                 let game = neser::platform::rom_loader::game_name(&rom_path);
-                eprintln!("{}", problem.cli_message(&game));
+                let message = error
+                    .cli_message(&game)
+                    .expect("a game that did not start has a message");
+                eprintln!("{message}");
                 std::process::exit(1);
             }
-            Err(LaunchError::Load(e) | LaunchError::Runtime(e)) => Err(e.into()),
         }
     } else {
         // No ROM path — launch the ROM browser in a loop.
