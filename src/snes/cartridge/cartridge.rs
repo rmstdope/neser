@@ -1,3 +1,4 @@
+use crate::platform::file_size;
 use crate::snes::cartridge::header::{TITLE_LEN, parse_header_at};
 use crate::snes::cartridge::mapping::{Mapping, detect_mapping};
 use std::fmt;
@@ -17,6 +18,21 @@ pub enum RomSpeed {
 pub enum CartridgeError {
     TooShort,
     HeaderNotFound,
+}
+
+impl CartridgeError {
+    /// The sentence a player reads when a file of `file_len` bytes can't start.
+    pub fn player_message(&self, file_len: usize) -> String {
+        match self {
+            Self::TooShort => format!(
+                "The file is {}; a Super Nintendo game is at least 32 KB.",
+                file_size::rounded_down(file_len)
+            ),
+            Self::HeaderNotFound => "No Super Nintendo game header was found; \
+                 the file may be damaged or not a Super Nintendo game."
+                .to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +265,19 @@ mod tests {
         rom[base + 0x1D] = 0x12;
         rom[base + 0x1E] = 0xCB;
         rom[base + 0x1F] = 0xED;
+    }
+
+    #[test]
+    fn player_messages_say_why_in_words() {
+        assert_eq!(
+            CartridgeError::TooShort.player_message(20 * 1024),
+            "The file is 20 KB; a Super Nintendo game is at least 32 KB."
+        );
+        assert_eq!(
+            CartridgeError::HeaderNotFound.player_message(0x8000),
+            "No Super Nintendo game header was found; \
+             the file may be damaged or not a Super Nintendo game."
+        );
     }
 
     #[test]

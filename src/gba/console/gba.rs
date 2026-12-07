@@ -395,7 +395,7 @@ impl Emulator for Gba {
                 .unwrap_or_else(|| "GBA BIOS is required but was not loaded".to_string()));
         }
 
-        let cart = load_cartridge(bytes).map_err(|e| format!("{e:?}"))?;
+        let cart = load_cartridge(bytes).map_err(|e| e.player_message(bytes.len()))?;
         let (rom, save) = cart.into_rom_and_save();
         self.bus.load_rom_with_save(&rom, save);
 

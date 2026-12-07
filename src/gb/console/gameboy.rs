@@ -17,8 +17,9 @@ use crate::gb::model::GbHardware;
 use crate::gb::ppu::GbPalette;
 use crate::platform::app_context::{IntoSharedAppContext, SharedAppContext};
 use crate::platform::emulator::{Emulator, SystemType};
+use crate::platform::rom_extensions::{Platform, platform_for_path};
 use crate::platform::save_state::Stateful;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Corner message for a change of Game Boy Color colour correction (F8, and
 /// the web Colors button, whose labels read the same).
@@ -244,7 +245,14 @@ impl GameBoy {
     /// - `Dmg`: Forces [`DmgBus`] for DMG/dual ROMs, errors on CGB-only
     /// - `Cgb`/`Gba`: Forces [`CgbBus`] for all ROMs
     pub fn load_rom(&mut self, bytes: &[u8], name: &str) -> Result<(), String> {
-        let cart = load_cartridge(bytes).map_err(|e| format!("{e:?}"))?;
+        let cart = load_cartridge(bytes).map_err(|e| {
+            // A `.gbc` or `.cgb` file is named as the console the player picked it for.
+            let console = match platform_for_path(Path::new(name)) {
+                Some(Platform::Gbc) => "Game Boy Color",
+                _ => "Game Boy",
+            };
+            e.player_message(console, bytes.len())
+        })?;
         let use_cgb_bus = self.wants_cgb_bus(cart.read(0x0143))?;
         self.gb = Some(self.build_console(cart, use_cgb_bus));
         self.rom = Some(bytes.to_vec());

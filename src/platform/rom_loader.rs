@@ -720,6 +720,39 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_game_boy_gba_or_snes_game_says_why_in_words() {
+        for (extension, reason) in [
+            (
+                "gb",
+                "The file is 6 bytes; a Game Boy game is at least 32 KB.",
+            ),
+            (
+                "gbc",
+                "The file is 6 bytes; a Game Boy Color game is at least 32 KB.",
+            ),
+            (
+                "CGB",
+                "The file is 6 bytes; a Game Boy Color game is at least 32 KB.",
+            ),
+            (
+                "gba",
+                "The file is 6 bytes; a Game Boy Advance game is at least 192 bytes.",
+            ),
+            (
+                "sfc",
+                "The file is 6 bytes; a Super Nintendo game is at least 32 KB.",
+            ),
+        ] {
+            let dir = TempDir::new().expect("create temp dir");
+            let rom_path = write_rom(&dir, extension, b"broken");
+
+            let error = load_console(&make_app_context(), &rom_path).err();
+
+            assert_eq!(error.as_deref(), Some(reason), ".{extension}");
+        }
+    }
+
+    #[test]
     fn a_game_that_started_prints_no_cant_start_message() {
         let error = LaunchError::Runtime("the window closed".to_string());
 
