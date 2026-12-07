@@ -159,14 +159,19 @@ Note that a ROM may still be showing a blank screen in its first frames — the
 default of 60 is enough for the test ROMs in `roms/`, but a ROM with a longer
 boot or intro sequence needs a larger `--frames`.
 
-### Nintendo 64 (work in progress)
+### Nintendo 64
 
-The Nintendo 64 core is being built a hardware block at a time (nr-qwhh); its homebrew game reaches a minigame,
-not yet at full speed ([README-N64.md](README-N64.md)). Its headless runner, `cargo run --release --bin n64_run -- game.z64 --until "Finished in"`,
-loads a `.z64`, `.n64` or `.v64` image, boots it with no PIF boot file, runs it and prints
-what it wrote through ISViewer and where it stopped (`--steps N` bounds the run, 400 million by default, enough for n64-systemtest; a run that spends it without the `--until` text says so; `--screenshot out.png` saves the picture the video interface was showing). The test ROMs
-under `roms/n64/` run through `cargo test --lib`. The RDP draws fill and copy rectangles into the
-frame buffer (Krom's RDP demos, pinned frame by frame).
+The Nintendo 64 plays on the native desktop frontend: open a `.z64`, `.n64` or `.v64` file as for
+every other console, with no PIF boot file. The web frontend does not play it yet. The homebrew game
+NESER is built to play runs its first minigame with picture, sound and controls (the others have not
+been tried), and the emulator does not run it at full speed yet. See
+[README-N64.md](README-N64.md) for the game, the controls and what is not available yet.
+
+A headless runner, `cargo run --release --bin n64_run -- game.z64 --until "Finished in"`, runs an
+image with no window and prints what it wrote through ISViewer and where it stopped (`--steps N`
+bounds the run, 400 million by default, enough for n64-systemtest; a run that spends it without the
+`--until` text says so; `--screenshot out.png` saves the picture the video interface was showing).
+The test ROMs under `roms/n64/` run through `cargo test --lib`.
 
 ### Timing traces against Mesen2
 
