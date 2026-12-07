@@ -3258,7 +3258,7 @@ fn gba_debugger_keys_reach_the_game_only_when_it_next_runs() {
 
 #[wasm_bindgen_test]
 fn a_broken_game_boy_gba_or_snes_game_fails_to_load_with_the_reason_in_words() {
-    let reason = |error: JsValue| error.as_string().unwrap_or_default();
+    let reason = |error: wasm_bindgen::JsValue| error.as_string().unwrap_or_default();
     assert_eq!(
         reason(
             WasmGb::new()
