@@ -93,6 +93,9 @@ Gaps, left as they are:
   blender's dz-dependent shifters read as 0;
 - no attribute correction at partial coverage (angrylion's rgba_correct/z_correct), and no scissor
   clamping of the edge x, so coverage at a scissor edge is that of the unclipped triangle;
-- the hidden coverage bits are not cleared by a CPU write to RDRAM (hardware unverified);
+- z_mode, dz and the max-Z exception are not modelled here, so equal-Z pixels pass as before and a
+  coverage overflow does not tighten the Z test (nr-qwhh.23's compressed Z and z_mode land separately);
+- the hidden coverage bits follow fill and copy writes (3 when the pixel's lowest bit is set) but are
+  not cleared by a CPU write to RDRAM (hardware unverified);
 - rectangles carry full coverage; fill and copy triangles carry none; the VI's anti-aliasing filter is
   nr-qwhh.9's.

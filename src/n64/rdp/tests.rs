@@ -937,13 +937,42 @@ fn cvg_times_alpha_scales_the_stored_coverage_by_the_alpha() {
 #[test]
 fn without_aa_en_a_pixel_is_drawn_by_one_sample_not_by_any() {
     let (mut rdp, mut rdram) = setup();
-    // Row 5's right edge runs 3, 2.75, 2.5, 2.25: pixel 2 has samples covered but not sub-scanline
-    // 0's left one (its right edge is at 3.0 -> fully covers pixel 2), so it is drawn; row 6's
-    // sub-scanline 0 edge is 2.0 and nothing covers pixel 2 at all.
+    // The right edge moves right going down: row 2's sub-scanlines end at 6, 6.25, 6.5, 6.75.
+    // Pixel 6 has samples covered by sub-scanlines 1 to 3 but not sub-scanline 0's, the one
+    // sample that decides without AA_EN: it stays empty, as does pixel 7 on row 3.
     let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list.extend(triangle(0x08, 0, 24, 24, 8, 2, 0, 6, 1, 2, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 5, 2)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 6, 2), [0; 4]);
+    assert_eq!(pixel32(&rdram, 6, 3)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 7, 3), [0; 4]);
+}
+
+#[test]
+fn a_fill_rectangle_rewrites_the_hidden_coverage_bits_of_16_bit_pixels() {
+    let (mut rdp, mut rdram) = setup();
+    let hidden =
+        |rdp: &Rdp, x: usize, y: usize| rdp.hidden.borrow()[(FB as usize + (y * 16 + x) * 2) / 2];
+    // Frame 1: an edge pixel stores coverage 3 (hidden bits 3 here, LSB 0); give it hidden 0 by
+    // storing coverage 4 instead through a second pass would need blending, so pin the fill: it
+    // clears the pixel to a colour whose lowest bit is set, and that means full coverage.
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list[1] = set_image(0x3F, 2, 16, FB as u64);
     list.extend(slanted());
     run(&mut rdp, &mut rdram, &list);
-    assert_eq!(pixel32(&rdram, 2, 5)[..3], [255, 0, 0]);
-    assert_eq!(pixel32(&rdram, 2, 6), [0; 4]);
+    rdp.hidden.borrow_mut()[(FB as usize + (2 * 16 + 5) * 2) / 2] = 0;
+    // Fill the whole image with 0x0001_0001 (lowest bit set), then 0 (clear).
+    let fill = |color: u64| {
+        vec![
+            modes(3, 0),
+            0x37 << 56 | color,
+            rect_word(0x36, 16 << 2, 16 << 2, 0, 0, 0),
+        ]
+    };
+    run(&mut rdp, &mut rdram, &fill(0x0001_0001));
+    assert_eq!(hidden(&rdp, 5, 2), 3);
+    run(&mut rdp, &mut rdram, &fill(0));
+    assert_eq!(hidden(&rdp, 5, 2), 0);
 }
 >>>>>>> ddc8c877 (feat(nr-qwhh.26): the RDP builds anti-aliasing coverage and blends edge pixels with it)

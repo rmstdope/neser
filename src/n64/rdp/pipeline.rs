@@ -553,8 +553,7 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
             return;
         };
         let old = u16::from_be_bytes([old[0], old[1]]) as i32;
-        // An overflowing coverage means the pixel is in front of a pixel it fully replaces.
-        if z > old || (overflow && z == old) {
+        if z > old {
             return;
         }
         farther = z >= old;
@@ -643,6 +642,19 @@ fn read_pixel(rdram: &[u8], hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) 
     }
 }
 
+/// After a fill or copy wrote the 16-bit pixel at `at`: its hidden coverage bits are 3 when its
+/// lowest bit (the high coverage bit) is set and 0 otherwise, as the console writes them.
+pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &[u8], at: usize) {
+    let Some(px) = rdram.get(at..at + 2) else {
+        return;
+    };
+    let mut h = hidden.borrow_mut();
+    if h.len() <= at >> 1 {
+        h.resize((at >> 1) + 1, 3);
+    }
+    h[at >> 1] = if px[1] & 1 == 1 { 3 } else { 0 };
+}
+
 fn write_pixel(
     rdram: &mut [u8],
     hidden: &RefCell<Vec<u8>>,
@@ -704,6 +716,34 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
             if let Some(px) = rdram.get_mut(at..at + 2) {
                 px.copy_from_slice(&texel.to_be_bytes());
             }
+            set_hidden(tg.hidden, rdram, at);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_16_bit_pixel_round_trips_every_stored_coverage() {
+        for cvg in 0..8u8 {
+            let mut rdram = vec![0u8; 16];
+            let hidden = RefCell::new(Vec::new());
+            write_pixel(&mut rdram, &hidden, 4, 2, [255, 0, 0], cvg);
+            let (rgb, back) = read_pixel(&rdram, &hidden, 4, 2);
+            assert_eq!(back, cvg as u32);
+            assert_eq!(rgb[0], 255);
+        }
+    }
+
+    #[test]
+    fn a_32_bit_pixel_round_trips_every_stored_coverage() {
+        for cvg in 0..8u8 {
+            let mut rdram = vec![0u8; 16];
+            let hidden = RefCell::new(Vec::new());
+            write_pixel(&mut rdram, &hidden, 4, 4, [1, 2, 3], cvg);
+            assert_eq!(read_pixel(&rdram, &hidden, 4, 4), ([1, 2, 3], cvg as u32));
         }
     }
 }

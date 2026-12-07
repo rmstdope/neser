@@ -381,6 +381,7 @@ impl Rdp {
             self.scissor,
             [xh, yh, xl, yl],
             rdram,
+            &self.hidden,
         );
     }
 
@@ -397,6 +398,7 @@ impl Rdp {
                 self.fill_color,
                 self.scissor,
                 rdram,
+                &self.hidden,
             );
             return;
         }
@@ -416,6 +418,7 @@ impl Rdp {
                     tlut: self.tlut_en,
                     alpha_compare: self.alpha_compare,
                     scissor: self.scissor,
+                    hidden: &self.hidden,
                     rect,
                     st: [(w1 >> 48) as i16, (w1 >> 32) as i16],
                     delta: [(w1 >> 16) as i16, w1 as i16],
