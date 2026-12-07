@@ -178,32 +178,16 @@ fn yuv16_textured_triangles_match_the_golden_frame() {
 }
 
 /// 640x480 is shown 1:1, so the frame buffer is compared with the console's screenshot itself
-/// (nr-qwhh.27: Set Convert K4/K5 and Set Key R/GB read by the combiner). The two differ in 801 of
-/// 307200 pixels, every one by a single 5-bit colour step (8 or 9 of 255) in a dithered gradient:
-/// the blender's or the dither's rounding, which no bead has pinned yet. The bound below keeps that
-/// from growing; the K4, K5 and key rows themselves match the console.
+/// (nr-qwhh.27: Set Convert K4/K5 and Set Key R/GB read by the combiner; nr-cg9y: the pixel for
+/// pixel match).
 #[test]
 fn the_long_tail_constants_demo_matches_the_console_screenshot() {
     let name = "CombinerLongTailConstants";
     let (width, height, rgb) = frame_of_height(name, 480);
     let (sw, sh, want) = read_png(&dir().join(format!("{name}.png")));
     assert_eq!((width, height), (sw, sh));
-    let step = |(a, b): (&[u8], &[u8])| a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap();
-    let steps: Vec<u8> = rgb
-        .chunks(3)
-        .zip(want.chunks(3))
-        .map(step)
-        .filter(|d| *d != 0)
-        .collect();
-    assert!(
-        steps.len() <= 801,
-        "{} pixels differ from the screenshot",
-        steps.len()
-    );
-    assert!(
-        steps.iter().all(|d| *d <= 9),
-        "a pixel differs by more than one 5-bit step"
-    );
+    let differing = rgb.chunks(3).zip(want.chunks(3)).filter(|(a, b)| a != b);
+    assert_eq!(differing.count(), 0, "pixels differ from the screenshot");
 }
 
 /// 2-cycle mode against the console (nr-qwhh.21, tightened by nr-qwhh.28): `RDPTex0And1` draws the

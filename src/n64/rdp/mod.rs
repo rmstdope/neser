@@ -82,6 +82,8 @@ pub struct Rdp {
     /// RDRAM's hidden ninth bits, which hold the low two coverage bits of 16-bit pixels, by
     /// halfword. A CPU write does not clear them.
     hidden: std::cell::RefCell<Vec<u8>>,
+    /// The blender's memory colour register, kept between primitives.
+    last_memory: std::cell::Cell<([u8; 3], u32)>,
 }
 
 impl Default for Rdp {
@@ -125,6 +127,7 @@ impl Rdp {
             tiles: [Tile::default(); 8],
             tmem: Tmem::new(),
             hidden: Default::default(),
+            last_memory: Default::default(),
         }
     }
 
@@ -451,6 +454,7 @@ impl Rdp {
             tmem: &self.tmem,
             scissor: self.scissor,
             hidden: &self.hidden,
+            last_memory: &self.last_memory,
         }
     }
 }

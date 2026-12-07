@@ -1216,3 +1216,33 @@ fn a_primitive_dz_keeps_only_its_highest_bit_like_a_triangles() {
     run(&mut rdp, &mut rdram, &list);
     assert_eq!(pixel32(&rdram, 2, 2)[0], 0);
 }
+
+/// One row, x 2..=5, of a 2-cycle triangle whose first blender cycle returns memory red / 32 and
+/// whose second passes it on, over a background whose red is 32 times the column.
+fn two_cycle_memory_row(flip: u64) -> [u8; 4] {
+    let (mut rdp, mut rdram) = setup();
+    for (i, px) in rdram[FB as usize..FB as usize + 16 * 16 * 4]
+        .chunks_mut(4)
+        .enumerate()
+    {
+        px.copy_from_slice(&[(i % 8) as u8 * 32, 0, 0, 0xE0]);
+    }
+    // 2-cycle, force blend, image read, first cycle M = memory.
+    let modes = 1 << 52 | 1 << 14 | 1 << 6 | 1 << 22;
+    let mut list = colors(0x0000_00FF, combine1(15, 15, 0, 3) | 3, modes);
+    let (major, minor) = if flip == 1 { (2, 6) } else { (6, 2) };
+    list.extend(triangle(
+        0x08, flip, 12, 12, 8, minor, 0, major, 0, minor, 0,
+    ));
+    run(&mut rdp, &mut rdram, &list);
+    [2, 3, 4, 5].map(|x| pixel32(&rdram, x, 2)[0])
+}
+
+#[test]
+fn the_first_blender_cycle_of_2_cycle_mode_reads_the_previous_pixels_memory_colour() {
+    // The console's blender gets the current pixel's memory colour only in its second cycle; the
+    // first still holds the one of the pixel processed before (angrylion-rdp-plus
+    // `pre_memory_color`). A span runs away from its major edge.
+    assert_eq!(two_cycle_memory_row(1), [0, 2, 3, 4], "left to right");
+    assert_eq!(two_cycle_memory_row(0), [3, 4, 5, 0], "right to left");
+}

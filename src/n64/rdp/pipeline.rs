@@ -14,7 +14,7 @@ use super::lod;
 use super::tmem::Tmem;
 use super::triangle::{Interp, Triangle};
 use super::{Image, Tile};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// The LOD fraction of a pixel with no texture, or whose LOD nothing reads: fully on, so a combiner
 /// that multiplies by it passes the other input (Krom's texture demos rely on it for their alpha).
@@ -55,6 +55,9 @@ pub struct Target<'a> {
     pub scissor: [u32; 4],
     /// The two low coverage bits of every 16-bit pixel: RDRAM's hidden ninth bits, by halfword.
     pub hidden: &'a RefCell<Vec<u8>>,
+    /// The memory colour and coverage the blender read last, which the first cycle of the next
+    /// 2-cycle pixel still sees.
+    pub last_memory: &'a Cell<([u8; 3], u32)>,
 }
 
 /// The exponent bands of the 14-bit depth code: right shift and the 18-bit value each band starts at.
@@ -471,7 +474,10 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
         let st = |px: i32| st_at(px, y, major);
         let next_major = tri.major_start(y + 1);
         let st_next = |px: i32| st_at(px, y + 1, next_major);
-        for (i, &mask) in masks.iter().enumerate() {
+        // A span runs away from its major edge, which the order of memory reads depends on.
+        for n in 0..masks.len() {
+            let i = if tri.flip { n } else { masks.len() - 1 - n };
+            let mask = masks[i];
             let x = first + i as i32;
             if x < x0c || x > x1c {
                 continue;
@@ -660,6 +666,7 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     } else {
         ([0; 3], 7)
     };
+    let (previous, previous_cvg) = tg.last_memory.replace((memory, memcvg));
     let overflow = (memcvg + cvg) & 8 != 0;
 
     // Z buffer: 18-bit (15.3) depth, stored compressed.
@@ -709,7 +716,14 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         bits(m, 27 - sh, 26 - sh) == 0 && bits(m, 19 - sh, 18 - sh) == 0 && cc[3] >= 0xFF
     };
     let mut out = if two_cycle {
-        blend_cycle(m, 0, b.pixel, &b, tg, false)
+        // The current pixel's memory colour only arrives for the second cycle (angrylion-rdp-plus
+        // `pre_memory_color`).
+        let first = Blend {
+            memory: previous.map(|v| v as i32),
+            memory_alpha: (previous_cvg << 5) as i32,
+            ..b
+        };
+        blend_cycle(m, 0, b.pixel, &first, tg, false)
     } else {
         b.pixel
     };
