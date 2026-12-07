@@ -243,6 +243,18 @@ impl Rdp {
                     ((v << 23) >> 23) * 2 + 1
                 };
                 self.regs.convert = [k(45), k(36), k(27), k(18)];
+                self.regs.k4 = field(17, 9) as i32;
+                self.regs.k5 = field(8, 0) as i32;
+            }
+            0x2B => {
+                self.regs.key_center[0] = field(15, 8) as i32;
+                self.regs.key_scale[0] = field(7, 0) as i32;
+            }
+            0x2A => {
+                self.regs.key_center[1] = field(31, 24) as i32;
+                self.regs.key_scale[1] = field(23, 16) as i32;
+                self.regs.key_center[2] = field(15, 8) as i32;
+                self.regs.key_scale[2] = field(7, 0) as i32;
             }
             0x2E => {
                 self.regs.prim_z = field(31, 16);

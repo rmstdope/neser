@@ -16,6 +16,12 @@ nr-qwhh.20 added `Cycle1TextureTriangle16BPPYUV16B320X240` (same commit): YUV16 
 K0-K3 in the texture filter (bi_lerp_0 only, so 2-cycle's second filter cycle is not modelled; a point-sampled YUV tile reads its texel by flooring, as the pinned bilinear-flagged ROM does; no K4/K5 combiner inputs, no bilinear YUV; other tile formats are never converted); approved by eye against the
 screenshot.
 
+nr-qwhh.27 added `CombinerLongTailConstants` (`RDP/CombinerLongTailConstants`, same commit, 640x480 AA mode 2 so shown 1:1):
+Set Convert K4/K5 and Set Key R/GB (0x2B / 0x2A) are stored and read by the combiner (B: key centre, K4; C: key
+scale, K5). Its test compares the frame buffer with the console screenshot directly: 801 of 307200 pixels differ,
+each by one 5-bit step in a dithered gradient (blender/dither rounding, not the constants); PrimLodFraction rows, K4, K5 and
+key rows are otherwise identical. Key width and the chroma key's alpha are not modelled.
+
 nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `SetPrimColor16BPP`,
 `Cycle1ShadeTriangle16BPP320X240`, `Cycle1FillZBufferTriangle16BPP320X240`,
 `Cycle1TextureTriangle16BPP{RGBA16B,RGBA32B,I4B,I8B,IA4B,IA8B,IA16B}320X240`,
@@ -23,8 +29,12 @@ nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `
 
 Approved by eye against the console screenshots (the VI stretches those, so no pixel diff): flat,
 shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match.
-Known differences, left as NESER draws them: I4 and IA4 show a faint tint in the transparent box
-around each arrow (the console draws none); `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
+nr-qwhh.17 fixed the faint tint in the I4 and IA4 transparent boxes (and the same one-step
+green lift on every blended background): the blender read memory back with its 5-bit channels
+bit-replicated (green 28 as 231), which the dither carried up to 29. Memory is now read with the low
+three bits clear, as the console does (a blend over a 16-bit buffer is now up to 7/255 darker per
+channel than before, which is why the other blended goldens changed). Known differences, left as
+NESER draws them: `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
 (alpha compare against noise, which is random) are not the console's. Every alpha-compare row between them matches the
 screenshot texel for texel in the visible-pixel counts of both columns (nr-qwhh.19): alpha compare adds the
 alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No Z-buffer compression, no
