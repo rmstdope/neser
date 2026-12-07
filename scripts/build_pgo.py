@@ -60,21 +60,26 @@ def cargo_command(target: str, bins: list[str], flag: str, target_dir: Path) -> 
     return [*command, "--config", f"target.{target}.rustflags={json.dumps([flag])}"]
 
 
+def profdata_path(sysroot: str, host: str) -> Path:
+    suffix = ".exe" if "windows" in host else ""
+    return Path(sysroot) / "lib" / "rustlib" / host / "bin" / f"llvm-profdata{suffix}"
+
+
 def find_profdata(host: str) -> str:
     named = os.environ.get("LLVM_PROFDATA")
     if named:
         return named
     sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
-    tool = Path(sysroot) / "lib" / "rustlib" / host / "bin" / "llvm-profdata"
-    found = shutil.which(str(tool))
-    if found is None:
+    tool = profdata_path(sysroot, host)
+    if not tool.is_file():
         raise SystemExit("llvm-profdata not found: run `rustup component add llvm-tools` or set LLVM_PROFDATA")
-    return found
+    return str(tool)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--target", help="target triple (default: the host's)")
+    parser.add_argument("--bin", action="append", help="binary to build (default: neser and n64_run)")
     args = parser.parse_args()
     if "RUSTFLAGS" in os.environ or "CARGO_ENCODED_RUSTFLAGS" in os.environ:
         raise SystemExit("unset RUSTFLAGS: it would replace the flags this build adds")
@@ -94,8 +99,8 @@ def main() -> int:
     subprocess.run([str(trainer), *training_arguments(ROOT)], cwd=ROOT, check=True)
     subprocess.run([profdata, "merge", "-o", str(merged), str(work / "raw")], check=True)
     use = f"-Cprofile-use={merged}"
-    subprocess.run(cargo_command(target, ["neser", "n64_run"], use, target_dir), cwd=ROOT, check=True)
-    print(f"built {target_dir / target / 'release' / f'neser{suffix}'}")
+    subprocess.run(cargo_command(target, args.bin or ["neser", "n64_run"], use, target_dir), cwd=ROOT, check=True)
+    print(f"built into {target_dir / target / 'release'}")
     return 0
 
 

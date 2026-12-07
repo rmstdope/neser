@@ -89,7 +89,7 @@ jobs:
         shell: bash
         run: |
           scripts/fetch_n64_homebrew.sh
-          python scripts/build_pgo.py --target ${{ matrix.target }}
+          python scripts/build_pgo.py --target ${{ matrix.target }} --bin neser
 
       - name: Package release archive
         run: >

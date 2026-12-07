@@ -11,10 +11,14 @@ fn main() {
     let mut options = RunOptions::default();
     let mut screenshot = None;
     let mut speed = None;
+    let mut steps_given = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--steps" => match args.next().and_then(|n| n.parse().ok()) {
-                Some(n) => options.max_steps = n,
+                Some(n) => {
+                    options.max_steps = n;
+                    steps_given = true;
+                }
                 None => fail("--steps needs a number"),
             },
             "--until" => match args.next() {
@@ -50,6 +54,9 @@ fn main() {
     };
     let image = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     if let Some(seconds) = speed {
+        if let Some(flag) = speed_conflict(&options, steps_given, screenshot.is_some()) {
+            fail(&format!("--speed cannot be combined with {flag}"));
+        }
         let report = measure_speed(&image, seconds, &options.presses)
             .unwrap_or_else(|e| fail(&format!("{path}: {e}")));
         println!(
@@ -135,9 +142,40 @@ fn line_break_after(output: &str) -> &'static str {
     }
 }
 
+/// The first option given that a `--speed` run does not use.
+fn speed_conflict(options: &RunOptions, steps: bool, screenshot: bool) -> Option<&'static str> {
+    [
+        (steps, "--steps"),
+        (options.until.is_some(), "--until"),
+        (options.watch_every.is_some(), "--every"),
+        (screenshot, "--screenshot"),
+    ]
+    .into_iter()
+    .find_map(|(given, flag)| given.then_some(flag))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{line_break_after, numbered};
+    use super::{line_break_after, numbered, speed_conflict};
+    use neser::n64::headless::RunOptions;
+
+    #[test]
+    fn a_speed_measurement_refuses_the_options_it_would_ignore() {
+        let plain = RunOptions::default();
+        assert_eq!(speed_conflict(&plain, false, false), None);
+        assert_eq!(speed_conflict(&plain, true, false), Some("--steps"));
+        assert_eq!(speed_conflict(&plain, false, true), Some("--screenshot"));
+        let until = RunOptions {
+            until: Some("done".into()),
+            ..RunOptions::default()
+        };
+        assert_eq!(speed_conflict(&until, false, false), Some("--until"));
+        let every = RunOptions {
+            watch_every: Some(1),
+            ..RunOptions::default()
+        };
+        assert_eq!(speed_conflict(&every, false, false), Some("--every"));
+    }
 
     #[test]
     fn a_picture_along_the_run_is_named_after_its_step() {

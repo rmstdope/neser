@@ -417,6 +417,18 @@ mod tests {
     }
 
     #[test]
+    fn cycles_to_event_is_the_cycle_the_transfer_completes_on() {
+        let mut pi = Pi::new();
+        assert_eq!(pi.cycles_to_event(), u64::MAX);
+        pi.write(BASE + 12, 0x7F);
+        let due = pi.cycles_to_event();
+        assert!(pi.tick(due - 1).is_none());
+        assert_eq!(pi.cycles_to_event(), 1);
+        assert!(pi.tick(1).is_some());
+        assert_eq!(pi.cycles_to_event(), u64::MAX);
+    }
+
+    #[test]
     fn a_longer_transfer_takes_longer() {
         let cycles = |len: u32| {
             let mut pi = Pi::new();

@@ -41,9 +41,14 @@ class BuildPgoTest(unittest.TestCase):
             "x86_64-unknown-linux-gnu",
         )
 
+    def test_llvm_profdata_is_named_as_the_platform_names_executables(self) -> None:
+        tool = build_pgo.profdata_path("/sysroot", "x86_64-pc-windows-msvc")
+        self.assertEqual(tool.name, "llvm-profdata.exe")
+        self.assertEqual(build_pgo.profdata_path("/sysroot", "aarch64-apple-darwin").name, "llvm-profdata")
+
     def test_the_release_workflow_builds_with_the_profile(self) -> None:
         workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        self.assertIn("python scripts/build_pgo.py --target ${{ matrix.target }}", workflow)
+        self.assertIn("python scripts/build_pgo.py --target ${{ matrix.target }} --bin neser", workflow)
         self.assertIn("rustup component add llvm-tools", workflow)
 
 

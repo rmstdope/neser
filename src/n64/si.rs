@@ -341,6 +341,18 @@ impl Si {
 mod tests {
     use super::*;
 
+    #[test]
+    fn cycles_to_event_is_the_cycle_the_transfer_completes_on() {
+        let mut si = Si::default();
+        assert_eq!(si.cycles_to_event(), u64::MAX);
+        si.start(Kind::Direct, 100);
+        assert_eq!(si.cycles_to_event(), 100);
+        assert!(si.tick(99).is_none());
+        assert_eq!(si.cycles_to_event(), 1);
+        assert!(si.tick(1).is_some());
+        assert_eq!(si.cycles_to_event(), u64::MAX);
+    }
+
     /// A PIF RAM holding one controller poll on channel 0 (Krom's InputCPU frame) and the
     /// command byte asking for a parse.
     fn poll_frame() -> [u8; 64] {
