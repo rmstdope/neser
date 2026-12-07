@@ -29,6 +29,13 @@ pub struct Regs {
     pub z_image: u32,
     /// Set Convert K0..K3, each as the filter uses it: `K * 2 + 1` with K signed 9 bit.
     pub convert: [i32; 4],
+    /// Set Convert K4 and K5 as the 9 bit values the combiner reads (B and C inputs).
+    pub k4: i32,
+    pub k5: i32,
+    /// Set Key R and Set Key GB: the centre and scale of each of r, g, b (8 bit). The key's
+    /// width is for the chroma key's alpha, which is not modelled.
+    pub key_center: [i32; 3],
+    pub key_scale: [i32; 3],
 }
 
 pub struct Target<'a> {
@@ -75,6 +82,10 @@ struct Inputs {
     shade: [i32; 4],
     env: [i32; 4],
     prim_lod_frac: i32,
+    k4: i32,
+    k5: i32,
+    key_center: [i32; 3],
+    key_scale: [i32; 3],
 }
 
 fn combine_cycle(w: u64, second: bool, i: &Inputs) -> [i32; 4] {
@@ -113,9 +124,15 @@ fn combine_cycle(w: u64, second: bool, i: &Inputs) -> [i32; 4] {
         7 => 0x20,
         _ => a_in(ra, c),
     };
-    let b_rgb = |c| if rb <= 5 { rgb(rb)[c] } else { 0 };
+    let b_rgb = |c| match rb {
+        0..=5 => rgb(rb)[c],
+        6 => i.key_center[c],
+        7 => i.k4,
+        _ => 0,
+    };
     let c_rgb = |c| match rc {
         0..=5 => rgb(rc)[c],
+        6 => i.key_scale[c],
         7 => i.combined[3],
         8 => i.tex0[3],
         9 => i.tex1[3],
@@ -124,6 +141,7 @@ fn combine_cycle(w: u64, second: bool, i: &Inputs) -> [i32; 4] {
         12 => i.env[3],
         13 => LOD_FRACTION,
         14 => i.prim_lod_frac,
+        15 => i.k5,
         _ => 0,
     };
     let d_rgb = |c| a_in(rd, c);
@@ -399,6 +417,10 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         shade,
         env: widen(regs.env),
         prim_lod_frac: regs.prim_lod_frac as i32,
+        k4: regs.k4,
+        k5: regs.k5,
+        key_center: regs.key_center,
+        key_scale: regs.key_scale,
     };
     let combined = if two_cycle {
         // Pipeline bug: the second cycle's TEX0 is the first cycle's TEX1 and its TEX1 the next
