@@ -37,8 +37,7 @@ channel than before, which is why the other blended goldens changed). Known diff
 NESER draws them: `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
 (alpha compare against noise, which is random) are not the console's. Every alpha-compare row between them matches the
 screenshot texel for texel in the visible-pixel counts of both columns (nr-qwhh.19): alpha compare adds the
-alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No Z-buffer compression, no
-anti-aliasing coverage, no texture LOD, no lines and
+alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No Z-buffer compression, no texture LOD, no lines and
 `RDPTestRSP` (needs the RSP, nr-qwhh.6).
 
 Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour
@@ -67,3 +66,33 @@ two pixels too soon. Checked by a monotone row alignment of the golden against t
 a 20-level tolerance for the VI's dither (not modelled): 0 differing pixels. (The alignment is
 what makes a pixel count meaningful here, unlike the by-eye approval above.) `AlphaCompare` also
 moved closer to its screenshot (2140 to 956 pixels differing by the same measure).
+
+## Anti-aliasing coverage (nr-qwhh.26)
+
+No vendored ROM sets AA_EN, so none exercises coverage; the unit tests in `src/n64/rdp/tests.rs` and
+`coverage.rs` pin it, with expected values worked by hand from angrylion-rdp-plus (`coverage.c`,
+`blender.c`, `fbuffer.c`, `combiner.c`, `zbuffer.c`'s blend_en/prewrap). n64brew's Set Other Modes text
+only names the bits. No ares capture of an AA frame exists, so nothing here is checked against ares or
+Gopher64 (parallel-rdp); where angrylion and the hardware could differ nothing was available to tell.
+
+Built: the 8-sample mask per triangle pixel (4 sub-scanlines x 2 samples, quarter-pixel edges with a
+sticky bit, crossed or out-of-range sub-scanlines losing their samples); a pixel is drawn by the one
+sample of sub-scanline 0 without AA_EN and by any sample with it; coverage stored with the pixel (32
+bpp alpha bits 7..5; 16 bpp the lowest bit plus two hidden bits kept in a side store, `Rdp::hidden`)
+and read back as the blender's memory alpha under image read; CVG_DEST (clamp, wrap, zap, save),
+COLOR_ON_CVG, CVG_TIMES_ALPHA, ALPHA_CVG_SELECT; edge-only blending without force blend, with the
+blender's divider; the plain blend of a fully opaque pixel (partial reject) is skipped.
+
+Goldens that moved (edge pixels the old any-sub-scanline rule over-drew now show the background, and
+a fully opaque pixel is no longer darkened 31/32 by the blender): `Cycle1FillTriangle`,
+`Cycle1ShadeTriangle`, `Cycle1FillZBufferTriangle`, `CombinerOverflow` (its greens 123 -> 132 now equal
+the console screenshot's 132) and `AlphaCompare`.
+
+Gaps, left as they are:
+- the Z comparison is still the plain 16-bit one: `farther` in blend_en is `z >= old` and the
+  blender's dz-dependent shifters read as 0;
+- no attribute correction at partial coverage (angrylion's rgba_correct/z_correct), and no scissor
+  clamping of the edge x, so coverage at a scissor edge is that of the unclipped triangle;
+- the hidden coverage bits are not cleared by a CPU write to RDRAM (hardware unverified);
+- rectangles carry full coverage; fill and copy triangles carry none; the VI's anti-aliasing filter is
+  nr-qwhh.9's.
