@@ -136,6 +136,15 @@ impl Vi {
         false
     }
 
+    /// How many CPU cycles until [`Self::tick`] next starts a line; `u64::MAX` while off.
+    pub fn cycles_to_event(&self) -> u64 {
+        if self.pixel_type() == 0 {
+            return u64::MAX;
+        }
+        let cost = ((self.regs[H_TOTAL] & 0xFFF) as u64 + 1) * CPU_HZ;
+        cost.saturating_sub(self.acc).div_ceil(self.vi_hz)
+    }
+
     /// Runs the video for `cycles` CPU cycles. Returns whether the VI interrupt fired.
     pub fn tick(&mut self, cycles: u64) -> bool {
         if self.pixel_type() == 0 {
@@ -882,5 +891,22 @@ mod tests {
             9,
             "raster column 0 shows source pixel 8, no guard band"
         );
+    }
+
+    #[test]
+    fn cycles_to_event_is_the_cycle_the_next_line_starts_on() {
+        let mut vi = Vi::new(Region::Ntsc);
+        assert_eq!(vi.cycles_to_event(), u64::MAX, "off: no line ever starts");
+        vi.write(0x00, 3);
+        vi.write(0x18, 525);
+        vi.write(0x1C, 3093);
+        for _ in 0..5 {
+            let due = vi.cycles_to_event();
+            let line = vi.read(0x10);
+            vi.tick(due - 1);
+            assert_eq!(vi.read(0x10), line);
+            vi.tick(1);
+            assert_ne!(vi.read(0x10), line);
+        }
     }
 }

@@ -221,6 +221,13 @@ impl Pi {
         Some(done)
     }
 
+    /// CPU cycles until the running transfer completes; `u64::MAX` with none.
+    pub fn cycles_to_event(&self) -> u64 {
+        self.transfer
+            .as_ref()
+            .map_or(u64::MAX, |t| t.remaining_cycles)
+    }
+
     /// Whether the PI is busy with a write to the cartridge bus (PI_STATUS bit 1).
     pub fn set_io_busy(&mut self, busy: bool) {
         self.io_busy = busy;

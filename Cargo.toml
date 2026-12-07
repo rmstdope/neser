@@ -154,8 +154,12 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 opt-level = 1
 incremental = false
 
+# LTO and one codegen unit let the emulators' per-instruction loops inline across modules: the
+# N64 core runs about 30% faster with them (nr-qwhh.30).
 [profile.release]
 incremental = false
+lto = "fat"
+codegen-units = 1
 
 # Dedicated profile for the WASM web build.
 # LTO + codegen-units=1 enable cross-crate inlining, which is critical for

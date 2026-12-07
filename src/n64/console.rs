@@ -172,6 +172,10 @@ impl N64Console {
         let Some(machine) = self.machine.as_mut() else {
             return;
         };
+        // Most instructions play no sample.
+        if !machine.has_audio() {
+            return;
+        }
         let frames = machine.take_audio();
         let source_rate = machine.audio_sample_rate() as f32;
         self.resample_into_queue(&frames, source_rate);

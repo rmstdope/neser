@@ -77,6 +77,7 @@ impl Cp0 {
     /// Virtual to physical, and whether the access goes through the caches. Faults are returned
     /// with their TLB side effects not yet applied: the
     /// CPU does that when it delivers the exception (it needs `&mut`).
+    #[inline]
     pub fn translate(&self, vaddr: u64, store: bool) -> Result<(u32, bool), Exception> {
         // The segment every program but a TLB test spends its time in: kseg0 and kseg1 (also
         // ckseg0/1 in 64-bit mode), unmapped, the physical address its low 29 bits.
@@ -87,6 +88,12 @@ impl Cp0 {
         {
             return Ok((low & 0x1FFF_FFFF, low < 0xA000_0000));
         }
+        self.translate_segment(vaddr, store)
+    }
+
+    /// Every other segment and mode.
+    #[inline(never)]
+    fn translate_segment(&self, vaddr: u64, store: bool) -> Result<(u32, bool), Exception> {
         let address_error = Exception::AddressError { vaddr, store };
         let kernel = self.kernel_mode();
         let supervisor = self.supervisor_mode();

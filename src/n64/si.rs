@@ -311,6 +311,11 @@ impl Si {
         true
     }
 
+    /// CPU cycles until the pending transfer completes; `u64::MAX` with none.
+    pub fn cycles_to_event(&self) -> u64 {
+        self.pending.as_ref().map_or(u64::MAX, |(_, left)| *left)
+    }
+
     /// Advances the transfer by `cycles`; returns it when it ends.
     pub fn tick(&mut self, cycles: u64) -> Option<Completed> {
         let (kind, left) = self.pending.as_mut()?;

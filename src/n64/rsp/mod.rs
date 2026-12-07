@@ -154,6 +154,13 @@ impl Rsp {
         }
     }
 
+    /// Whether [`Self::tick`] would do anything: running, a DMA in flight, or a time budget to
+    /// drop after halting.
+    #[inline]
+    pub fn needs_tick(&self) -> bool {
+        !self.halted || self.budget != 0 || self.dma.is_busy()
+    }
+
     /// Runs the RSP for `cpu_cycles` of the VR4300's clock, and the DMA engine alongside.
     pub fn tick(&mut self, cpu_cycles: u64, env: &mut Env) {
         self.dma.tick(cpu_cycles, env.sp, env.rdram);

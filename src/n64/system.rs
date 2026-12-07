@@ -19,6 +19,8 @@ use crate::n64::vi::{Frame, Region, Vi};
 /// RDRAM as the console boots with it: the 4 MiB on the board plus the Expansion Pak's 4 MiB.
 pub const RDRAM_SIZE: usize = 8 * 1024 * 1024;
 const DMEM_SIZE: usize = 0x2000;
+/// Where the registers start: below are RDRAM and nothing a timed device owns.
+const DEVICE_BASE: u32 = 0x0430_0000;
 const ISVIEWER_BASE: u32 = 0x13FF_0000;
 
 /// ISViewer: the debug window homebrew prints through (libdragon's `isviewer`): a 512-byte text
@@ -62,6 +64,11 @@ pub struct SystemBus {
     stub_regs: std::collections::BTreeMap<u32, u32>,
     pub vi: Vi,
     isviewer: IsViewer,
+    /// CPU cycles the timed devices (VI, AI, PI, SI and the cartridge bus) have not been
+    /// advanced by yet, and how many they may owe before one of them has something to do. Any
+    /// access outside RDRAM and SP memory catches them up first, so none of this shows.
+    owed: u64,
+    due: u64,
 }
 
 impl SystemBus {
@@ -110,6 +117,8 @@ impl SystemBus {
                 buffer: vec![0; 0x200],
                 output: String::new(),
             },
+            owed: 0,
+            due: 0,
         }
     }
 
@@ -123,27 +132,53 @@ impl SystemBus {
         (self.vi.origin() as usize, self.vi.width() as usize)
     }
 
-    /// Advances the RCP by `cycles` CPU cycles: the video interface and its interrupt, and the PI
-    /// transfer with its own.
+    /// Advances the RCP by `cycles` CPU cycles: the RSP at once, the timed devices when one of
+    /// them is due.
+    ///
+    /// Runs after every instruction, so the common case (RSP halted, nothing due) is kept to a
+    /// couple of tests inlined in the caller.
+    #[inline]
     pub fn tick(&mut self, cycles: u64) {
-        if self.vi.tick(cycles) {
-            self.mi.raise(Source::Vi);
+        if self.rsp.needs_tick() {
+            self.run_rsp(cycles);
         }
-        let synced;
-        {
-            let mut env = Env {
-                sp: &mut self.sp_mem,
-                rdram: &mut self.rdram,
-                dp: &mut self.rdp,
-                dp_synced: false,
-            };
-            self.rsp.tick(cycles, &mut env);
-            synced = env.dp_synced;
+        self.owed += cycles;
+        if self.owed >= self.due {
+            self.advance_devices();
         }
-        if synced {
+    }
+
+    #[inline(never)]
+    fn run_rsp(&mut self, cycles: u64) {
+        let mut env = Env {
+            sp: &mut self.sp_mem,
+            rdram: &mut self.rdram,
+            dp: &mut self.rdp,
+            dp_synced: false,
+        };
+        self.rsp.tick(cycles, &mut env);
+        if env.dp_synced {
             self.mi.raise(Source::Dp);
         }
         self.sync_sp_interrupt();
+    }
+
+    /// Before a register access: the devices are brought up to this instruction, and looked at
+    /// again right after it, as the access may change when they are next due.
+    fn catch_up(&mut self) {
+        if self.owed > 0 {
+            self.advance_devices();
+        }
+        self.due = 0;
+    }
+
+    /// Gives the timed devices the cycles they are owed, and works out when one is next due.
+    #[inline(never)]
+    fn advance_devices(&mut self) {
+        let cycles = std::mem::take(&mut self.owed);
+        if self.vi.tick(cycles) {
+            self.mi.raise(Source::Vi);
+        }
         if let Some(latch) = &mut self.cart_latch {
             if latch.1 <= cycles {
                 self.cart_latch = None;
@@ -189,6 +224,15 @@ impl SystemBus {
             Some(Completed::Direct) => self.mi.raise(Source::Si),
             None => {}
         }
+        let busy = |cycles: u64| if cycles > 0 { cycles } else { u64::MAX };
+        self.due = self
+            .vi
+            .cycles_to_event()
+            .min(self.ai.cycles_to_event())
+            .min(self.pi.cycles_to_event())
+            .min(self.si.cycles_to_event())
+            .min(self.cart_latch.map_or(u64::MAX, |latch| latch.1))
+            .min(busy(self.cart_write_busy));
     }
 
     /// MI's SP interrupt follows the RSP's: set by BREAK with INTBREAK or SET_INTR, cleared by CLR_INTR.
@@ -227,6 +271,7 @@ impl SystemBus {
 
     /// A cartridge-bus read starting at `addr` itself, for the narrow reads that do not start on a word.
     fn read32_at(&mut self, addr: u32) -> u32 {
+        self.catch_up();
         match self.cart_latch.take() {
             Some((value, _)) => {
                 self.cart_write_busy = 0;
@@ -313,6 +358,9 @@ impl Bus for SystemBus {
     #[allow(clippy::match_overlapping_arm)]
     fn read32(&mut self, addr: u32) -> u32 {
         let a = (addr & !3) as usize;
+        if addr >= DEVICE_BASE {
+            self.catch_up();
+        }
         match addr {
             0..=0x007F_FFFF => u32::from_be_bytes(self.rdram[a..a + 4].try_into().unwrap()),
             // DMEM and IMEM repeat through the 256 KiB window.
@@ -351,6 +399,9 @@ impl Bus for SystemBus {
     #[allow(clippy::match_overlapping_arm)]
     fn write32(&mut self, addr: u32, value: u32) {
         let a = (addr & !3) as usize;
+        if addr >= DEVICE_BASE {
+            self.catch_up();
+        }
         match addr {
             0..=0x007F_FFFF if self.mi.repeat() => {
                 let word = value as u64;
@@ -472,6 +523,11 @@ impl N64 {
     /// sees the state at its next controller read.
     pub fn set_controller(&mut self, port: usize, state: Option<ControllerState>) {
         self.bus.si.pif.set_controller(port, state);
+    }
+
+    /// Whether [`Self::take_audio`] has anything to hand over.
+    pub(crate) fn has_audio(&self) -> bool {
+        self.bus.ai.has_samples()
     }
 
     /// The stereo frames the audio interface has played since the last call, at
@@ -908,5 +964,57 @@ mod tests {
         n.bus.write32(0x0460_0010, 2);
         n.step();
         assert_eq!(n.cpu.cp0().cause() & (1 << 10), 0);
+    }
+
+    /// The video interface on, with its interrupt at line 2.
+    fn video_on(b: &mut SystemBus) {
+        b.write32(0x0430_000C, 0b10 << 6);
+        b.write32(0x0440_0000, 3);
+        b.write32(0x0440_0018, 525);
+        b.write32(0x0440_001C, 3093);
+        b.write32(0x0440_000C, 2);
+    }
+
+    #[test]
+    fn ticking_a_cycle_at_a_time_raises_the_vi_interrupt_on_the_same_cycle_as_one_long_tick() {
+        let mut first = None;
+        let mut stepped = bus();
+        video_on(&mut stepped);
+        for cycle in 1..10_000u64 {
+            stepped.tick(1);
+            if stepped.mi.line() {
+                first = Some(cycle);
+                break;
+            }
+        }
+        let first = first.expect("the interrupt fires");
+        let mut early = bus();
+        video_on(&mut early);
+        early.tick(first - 1);
+        assert!(!early.mi.line());
+        early.tick(1);
+        assert!(early.mi.line());
+    }
+
+    #[test]
+    fn a_register_read_between_events_sees_the_device_caught_up() {
+        let mut b = bus();
+        b.write32(0x0460_0000, 0x1000);
+        b.write32(0x0460_0004, 0x1000_0000);
+        b.write32(0x0460_000C, 0x0FFF);
+        assert_eq!(b.read32(0x0460_0010) & 1, 1, "the transfer runs");
+        b.write32(0x0450_0010, 1103);
+        b.write32(0x0450_0008, 1);
+        b.write32(0x0450_0004, 0x1000);
+        b.tick(1);
+        for _ in 0..1000 {
+            b.tick(1);
+        }
+        // 1001 cycles at 2126 cycles a frame: nothing played yet; 1200 more play one.
+        assert_eq!(b.read32(0x0450_0004), 0x1000);
+        for _ in 0..1200 {
+            b.tick(1);
+        }
+        assert_eq!(b.read32(0x0450_0004), 0x0FFC);
     }
 }
