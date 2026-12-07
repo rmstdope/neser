@@ -581,30 +581,20 @@ top five bits per channel (the two 32 bpp buffers, FillRectangle32BPP and RDPTes
 compared in full). The script compares the 22 ROMs with a 320x240 golden; RDPTex0And1 and
 CombinerLongTailConstants are 640x480 and are checked against Krom's console screenshot instead.
 
-Re-run 2026-12-07 (nr-iyau, NESER at `8f9186f9`, ares `99a40a4`, frame 300, pixels differing of
-74,181; SetPrimColor and the seven non-YUV Cycle1TextureTriangle rows re-measured the same day
-with the LOD_FRAC hunk, NESER at `5cdf8f68`, nr-ed14). angrylion-rdp-plus (`9c8b9ed`) is the tie-break ("The tie-break" below). "Console's" says
+Re-run 2026-12-07 (nr-h1l7, ares `99a40a4` with the LOD_FRAC hunk, frame 300, pixels differing of
+74,181). angrylion-rdp-plus (`9c8b9ed`) is the tie-break ("The tie-break" below). "Console's" says
 whose picture is the console's.
 
 | ROM | differing | why | console's |
 |---|---|---|---|
-| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP | 0 | | both |
-| SetPrimColor16BPP | 0 | | both |
-| Cycle1FillTriangle16BPP | 300 | VI filter on edges | NESER's golden |
+| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP; FillTriangle16BPP; CopyTextureTriangle16BPPRGBA16B; SetPrimColor16BPP; the seven non-YUV Cycle1TextureTriangle16BPP | 0 | | both (but see `krom_rdp/README.md`, "Triangle edges against the console") |
+| Cycle1FillTriangle16BPP, Cycle1ShadeTriangle16BPP | 300 each | VI filter on edges | NESER's golden |
 | Cycle1FillZBufferTriangle16BPP | 586 | VI filter on edges | NESER's golden |
 | FillRectangle16BPP | 1,024 | VI filter on the rectangle's edges | NESER's golden |
-| RDPTestCPU | 75-98 | the DPC CLOCK value the ROM prints, a running counter that differs from run to run | neither value can be held to the console |
+| RDPTestCPU | 75-99 | the DPC CLOCK value the ROM prints, a running counter that differs from run to run | neither value can be held to the console |
 | CombinerOverflow | 6,426 | every one is a NESER and angrylion difference of one 5-bit step | ares |
-| FillTriangle16BPP | 400 | NESER draws these pixels differently | ares |
-| CopyTextureTriangle16BPPRGBA16B | 33 | NESER draws these pixels differently | ares |
-| Cycle1TextureTriangle16BPPYUV16B | 839 | NESER draws these pixels differently | ares |
-| Cycle1ShadeTriangle16BPP | 4,313 | 4,071 are NESER one 5-bit step off; 242 are VI filter on edges | ares on the 4,071; NESER's golden on the 242 |
+| Cycle1TextureTriangle16BPPYUV16B | 209 | NESER differs from angrylion on 209 too; Krom's screenshot is within tolerance of NESER's | not settled |
 | AlphaCompare | 93 | rows 16-31: NESER one 5-bit step off (66 pixels); rows 128-143: alpha compare against noise, random | ares on the 66; neither on the noise |
-| Cycle1TextureTriangle16BPP I8B | 598 | NESER differs from angrylion on 598 | ares |
-| Cycle1TextureTriangle16BPP IA8B, IA16B | 691 each | the same, 691 | ares |
-| Cycle1TextureTriangle16BPP RGBA16B, RGBA32B | 689 each | the same, 689 | ares |
-| Cycle1TextureTriangle16BPP I4B | 760 | the same, 760 | ares |
-| Cycle1TextureTriangle16BPP IA4B | 833 | the same, 833 | ares |
 
 #### LOD_FRAC in one-cycle mode (nr-ed14)
 
@@ -615,8 +605,8 @@ and the seven non-YUV Cycle1TextureTriangle ROMs draw in one-cycle mode with an 
 mode, so in one-cycle mode it was never computed, the alpha came out 0 and every shape blended
 into the background. Replacing that multiplier with the primitive alpha in SetPrimColor's commands, inside ares,
 brought the shapes back. The patch's hunk makes one-cycle mode look at the second combiner, the one
-that mode runs; angrylion (`rdp.c`) does the same. With it, the eight captures are usable: the
-pixel counts above are exactly the ones nr-iyau measured between NESER and angrylion, and the other
+that mode runs; angrylion (`rdp.c`) does the same. With it, the eight captures are usable: nr-ed14's
+pixel counts were exactly the ones nr-iyau measured between NESER and angrylion, and the other
 ROMs' counts did not change (RDPTestCPU's varies from run to run).
 
 **The VI.** On the three "VI filter" ROMs (Cycle1FillTriangle, Cycle1FillZBufferTriangle,

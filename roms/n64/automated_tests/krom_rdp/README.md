@@ -27,7 +27,8 @@ nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `
 `CopyTextureTriangle16BPPRGBA16B320X240`, `CombinerOverflow` and `AlphaCompare` (same commit).
 
 Approved by eye against the console screenshots (the VI stretches those, so no pixel diff): flat,
-shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match.
+shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match
+(counted since, see "Triangle edges against the console").
 nr-qwhh.21 added `RDPTex0And1` (`RDP/RDPTex0And1`, same commit), which reaches 2-cycle mode: the same
 8x8 texture through the 1-cycle path, the 2-cycle path and the 2-cycle path with the combined
 colour, 4 times magnified with point sampling. Its 640x480 mode reaches the video interface 1:1, so
@@ -57,6 +58,54 @@ pixels where a golden differs from Krom's console screenshot, row-aligned (one m
 offset for the whole frame, so the VI's stretch does not count; a console line the golden lacks counts, but a 0 is not
 proof of row-exactness: a picture moved by a row or so, a lone edge one scanline off, or an extra golden line in a
 frame with few edges can be absorbed) and dither-tolerant (a channel must be more than 20 levels off; `--tolerance N`).
+
+## Triangle edges against the console (nr-h1l7)
+
+`compare_krom_screenshot` on FillTriangle and the textured triangle goldens, before and after:
+
+| golden | before | now |
+|---|---|---|
+| FillTriangle16BPP | 400 | 0 |
+| Cycle1TextureTriangle16BPP RGBA16B, RGBA32B | 711 | 178 |
+| Cycle1TextureTriangle16BPP I4B | 1,484 | 1,122 |
+| Cycle1TextureTriangle16BPP I8B | 1,472 | 1,210 |
+| Cycle1TextureTriangle16BPP IA4B | 1,239 | 535 |
+| Cycle1TextureTriangle16BPP IA8B, IA16B | 1,001 | 482 |
+| Cycle1TextureTriangle16BPP YUV16B | 592 | 0 |
+
+Three rasterizer faults, not the video interface (these ROMs run it with AA off: VI_CTRL 0x202, no
+gamma, no dedither filter):
+
+- FILL and COPY triangles dropped the partly covered pixels at both ends of a span, and the
+  scissor's right column (n64brew `Set Scissor`: inclusive on the right in these modes).
+- Where the major edge leans with the left-major flag (`(dxhdy < 0) == flip`), the console takes
+  a scanline's shade, texture and depth at the fourth sub-scanline and adds 3/4 of `de - dy`.
+  NESER never read the `dy` words (n64brew `Commands`, texture coefficients: `dsdy`). Krom's ROMs
+  leave `dy` at 0 and allow for the offset in the start values, so the second half of every
+  textured quad was shifted.
+- The 3-point filter rounded down each of its two terms instead of rounding their sum.
+
+n64brew does not describe the last two; they follow angrylion-rdp-plus (`9c8b9ed`). After the fix,
+NESER's frame buffer is byte for byte angrylion's replay of the same command list on these eight
+goldens, and ares (`99a40a4`) shows 0 differing pixels on them.
+
+What is still counted is therefore in the screenshot, not in NESER's frame buffer:
+
+| golden | half-and-half texel mix | screenshot's vertical stretch |
+|---|---|---|
+| RGBA16B, RGBA32B | 144 | 34 |
+| I4B | 1,122 | 0 |
+| I8B | 1,192 | 18 |
+| IA4B | 535 | 0 |
+| IA8B, IA16B | 452 | 30 |
+
+- **Half-and-half texel mix:** pixels where the filter mixes two texels equally. The screenshot is
+  darker than NESER, angrylion and ares, by up to 9 of 31 steps, as if the darker texel weighed
+  3/4. n64brew names the 3-point filter (`mid_texel` 0, which these ROMs use) but gives no
+  weights, and no VI setting these ROMs make mixes pixels this way. **Why the screenshot shows it
+  is not established**; NESER follows the two references.
+- **Vertical stretch:** the screenshot's value is on the golden's row above or below, where the
+  tool's one-scale row mapping misses (see below).
 
 ## Goldens
 

@@ -2,19 +2,34 @@
 //! Commands`, Fill Triangle).
 //!
 //! A scanline is walked as four sub-scanlines. `span` is the any-sub-scanline pixel range (fill
-//! mode); `coverage` is the 8-sample mask the shaded pipeline draws from.
+//! and copy mode); `coverage` is the 8-sample mask the shaded pipeline draws from. Edge stepping
+//! and where a scanline's attributes start follow angrylion-rdp-plus (`rasterizer.c`) as
+//! behaviour, rewritten here: n64brew does not describe them.
 
 use super::coverage;
 
 /// One interpolated attribute set in s15.16: its value at the major edge's start, its step across
-/// a scanline (`dx`) and along the major edge (`de`); `dy` is not needed (texture LOD steps to the next scanline by evaluating it), as every scanline starts
-/// on the major edge. Up to four channels
-/// (r, g, b, a), (s, t, w) or (z).
+/// a scanline (`dx`), along the major edge (`de`) and down a column (`dy`, which only corrects the
+/// start of a scanline, see `SpanOrigin`). Up to four channels (r, g, b, a), (s, t, w) or (z).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Interp {
     pub v: [i32; 4],
     pub dx: [i32; 4],
     pub de: [i32; 4],
+    pub dy: [i32; 4],
+}
+
+/// Where one scanline's attributes are taken.
+#[derive(Debug, Clone, Copy)]
+pub struct SpanOrigin {
+    /// Scanlines below the triangle's first.
+    rows: i32,
+    /// The major edge's whole pixel and the eight bits of fraction below it.
+    x: i32,
+    xfrac: i32,
+    /// The major edge leans so that the console samples at the fourth sub-scanline instead of the
+    /// first, adding 3/4 of `de - dy`.
+    late: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -59,6 +74,7 @@ fn interp(w: &[u64]) -> Interp {
         v: join(w[0], w[2]),
         dx: join(w[1], w[3]),
         de: join(w[4], w[6]),
+        dy: join(w[5], w[7]),
     }
 }
 
@@ -88,9 +104,9 @@ impl Triangle {
         let texture = take(8, op & 2 != 0).map(interp_texture);
         let depth = take(2, op & 1 != 0).map(|d| Interp {
             v: [(d[0] >> 32) as i32, 0, 0, 0],
-            // Channel 1 of `dx` carries dzdy: the Z words have no other use for it.
-            dx: [d[0] as i32, d[1] as i32, 0, 0],
+            dx: [d[0] as i32, 0, 0, 0],
             de: [(d[1] >> 32) as i32, 0, 0, 0],
+            dy: [d[1] as i32, 0, 0, 0],
         });
         Self {
             flip: w[0] >> 55 & 1 == 1,
@@ -116,64 +132,67 @@ impl Triangle {
         (self.yh >> 2, (self.yl + 3) >> 2)
     }
 
+    /// The major edge's x (s15.16) at sub-scanline `sub`. The edge walker drops the lowest bit
+    /// of the start and of the step per sub-scanline.
+    fn major_x(&self, sub: i32) -> i64 {
+        walk(self.xh, self.dxh, sub - (self.yh >> 2) * 4)
+    }
+
     /// Sub-scanline `sub` (in quarter scanlines): the left and right edge x (s15.16), or None
-    /// outside the triangle's y range.
+    /// outside the triangle's y range or where the edges have crossed (compared at quarter pixels).
     fn edges(&self, sub: i32) -> Option<(i64, i64)> {
         if sub < self.yh || sub >= self.yl {
             return None;
         }
-        let base = (self.yh >> 2) * 4;
-        let major = self.xh as i64 + self.dxh as i64 * (sub - base) as i64 / 4;
+        let major = self.major_x(sub);
         let minor = if sub < self.ym {
-            self.xm as i64 + self.dxm as i64 * (sub - base) as i64 / 4
+            walk(self.xm, self.dxm, sub - (self.yh >> 2) * 4)
         } else {
-            self.xl as i64 + self.dxl as i64 * (sub - self.ym) as i64 / 4
+            walk(self.xl, self.dxl, sub - self.ym)
         };
-        Some(if self.flip {
+        let (left, right) = if self.flip {
             (major, minor)
         } else {
             (minor, major)
-        })
+        };
+        (right >> 14 >= left >> 14).then_some((left, right))
     }
 
-    /// The pixels `[first, last]` of scanline `y` covered by any of its sub-scanlines, and the
-    /// major edge's x (s15.16) at the start of the scanline.
-    pub fn span(&self, y: i32) -> Option<(i32, i32, i64)> {
-        let mut range: Option<(i32, i32)> = None;
-        for sub in y * 4..y * 4 + 4 {
-            let Some((left, right)) = self.edges(sub) else {
-                continue;
-            };
-            let first = ((left + 0xFFFF) >> 16) as i32;
-            let last = ((right - 1) >> 16) as i32;
-            if first <= last {
-                range = Some(match range {
-                    Some((a, b)) => (a.min(first), b.max(last)),
-                    None => (first, last),
-                });
-            }
+    /// Fill and copy mode: the pixels `[first, last]` of scanline `y`, every pixel either edge
+    /// touches on any sub-scanline, both ends included.
+    pub fn span(&self, y: i32) -> Option<(i32, i32)> {
+        (y * 4..y * 4 + 4)
+            .filter_map(|sub| self.edges(sub))
+            .map(|(left, right)| ((left >> 16) as i32, (right >> 16) as i32))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// Where scanline `y`'s attributes are taken.
+    pub fn origin(&self, y: i32) -> SpanOrigin {
+        let late = (self.dxh < 0) == self.flip;
+        let x = self.major_x(y * 4 + if late { 3 } else { 0 });
+        SpanOrigin {
+            rows: y - (self.yh >> 2),
+            x: (x >> 16) as i32,
+            xfrac: (x >> 8) as i32 & 0xFF,
+            late,
         }
-        let (a, b) = range?;
-        Some((a, b, self.major_start(y)))
     }
 
-    /// The major edge's x (s15.16) at the start of scanline `y`.
-    pub fn major_start(&self, y: i32) -> i64 {
-        let base = (self.yh >> 2) * 4;
-        self.xh as i64 + self.dxh as i64 * (y * 4 - base) as i64 / 4
-    }
-
-    /// Scanline `y`'s anti-aliasing coverage: the first pixel, one 8-sample mask per pixel (see
-    /// `coverage`) and the major edge's x at the start of the scanline.
-    pub fn coverage(&self, y: i32) -> Option<(i32, Vec<u8>, i64)> {
+    /// Scanline `y`'s anti-aliasing coverage: the first pixel and one 8-sample mask per pixel
+    /// (see `coverage`).
+    pub fn coverage(&self, y: i32) -> Option<(i32, Vec<u8>)> {
         let subs = [0, 1, 2, 3].map(|i| {
             let (l, r) = self.edges(y * 4 + i)?;
-            // A sub-scanline whose edges have crossed (compared at quarter pixels) is invalid.
-            (r >> 14 >= l >> 14).then(|| (coverage::edge_eighths(l), coverage::edge_eighths(r)))
+            Some((coverage::edge_eighths(l), coverage::edge_eighths(r)))
         });
-        let (first, masks) = coverage::masks(subs)?;
-        Some((first, masks, self.major_start(y)))
+        coverage::masks(subs)
     }
+}
+
+/// An edge `subs` sub-scanlines after it was at `x`, moving `dx` per scanline.
+fn walk(x: i32, dx: i32, subs: i32) -> i64 {
+    (x & !1) as i64 + ((dx >> 2) & !1) as i64 * subs as i64
 }
 
 /// The texture words keep s, t and w as 32-bit values whose high half is s10.5: the same layout
@@ -183,10 +202,41 @@ fn interp_texture(w: &[u64]) -> Interp {
 }
 
 impl Interp {
-    /// Channel `c` at pixel `x` of scanline `y`, given the major edge's x at that scanline's start.
-    pub fn at(&self, c: usize, x: i32, y: i32, yh_row: i32, major_x: i64, per_x: i64) -> i32 {
-        let along = self.v[c] as i64 + self.de[c] as i64 * (y - yh_row) as i64;
-        let across = ((((x as i64) << 16) - major_x) * self.dx[c] as i64 / per_x) >> 16;
-        (along + across) as i32
+    /// Channel `c` at the whole pixel of the major edge on the scanline: `across` is the step
+    /// that takes the value from the edge's fraction back to that pixel (0 in copy mode).
+    fn start(&self, c: usize, o: &SpanOrigin, across: i32) -> i32 {
+        let value = self.v[c].wrapping_add(self.de[c].wrapping_mul(o.rows));
+        let late = if o.late {
+            let (de, dy) = (self.de[c] & !0x1FF, self.dy[c] & !0x1FF);
+            (de.wrapping_sub(de >> 2)).wrapping_sub(dy.wrapping_sub(dy >> 2))
+        } else {
+            0
+        };
+        (value & !0x1FF)
+            .wrapping_add(late)
+            .wrapping_sub(o.xfrac.wrapping_mul(across))
+            & !0x3FF
+    }
+
+    fn pixel(&self, c: usize, x: i32, o: &SpanOrigin, step: i32) -> i32 {
+        self.start(c, o, (self.dx[c] >> 8) & !1)
+            .wrapping_add((x - o.x).wrapping_mul(step))
+    }
+
+    /// Colour or texture channel `c` at pixel `x`.
+    pub fn at(&self, c: usize, x: i32, o: &SpanOrigin) -> i32 {
+        self.pixel(c, x, o, self.dx[c] & !0x1F)
+    }
+
+    /// Depth at pixel `x`: its step across keeps every bit.
+    pub fn depth_at(&self, x: i32, o: &SpanOrigin) -> i32 {
+        self.pixel(0, x, o, self.dx[0])
+    }
+
+    /// Channel `c` at pixel `x` in copy mode, which starts at the span's pixel on the major side
+    /// (`end`) and steps a quarter of `dx` per pixel, four pixels to a cycle.
+    pub fn copy_at(&self, c: usize, x: i32, end: i32, o: &SpanOrigin) -> i32 {
+        let across = (x - end) as i64 * (self.dx[c] & !0x1F) as i64 / 4;
+        self.start(c, o, 0).wrapping_add(across as i32)
     }
 }
