@@ -41,6 +41,18 @@ impl LaunchError {
             Self::Runtime(_) => None,
         }
     }
+
+    /// What the command line prints for `game` when it could not start, or `None` when it did
+    /// start.
+    pub fn cli_message(&self, game: &str) -> Option<String> {
+        match self {
+            Self::Firmware(problem) => Some(problem.cli_message(game)),
+            Self::Load(_) => self
+                .strip_lines(game)
+                .map(|(heading, reason)| format!("{heading}\n{reason}")),
+            Self::Runtime(_) => None,
+        }
+    }
 }
 
 /// The firmware problem that stops `rom_bytes` from starting, if it is a DSP-1 game whose
@@ -686,6 +698,32 @@ mod tests {
             toasts_of(&app_context),
             [cartridge_load_toast_message(&rom_path, true)]
         );
+    }
+
+    #[test]
+    fn a_broken_game_of_every_console_prints_cant_start_and_the_reason_on_the_command_line() {
+        for extension in ["nes", "gb", "gbc", "gba", "sfc", "z64"] {
+            let dir = TempDir::new().expect("create temp dir");
+            let rom_path = write_rom(&dir, extension, b"broken");
+            let reason = load_console(&make_app_context(), &rom_path)
+                .err()
+                .expect("a six byte ROM cannot load");
+
+            let message = LaunchError::Load(reason.clone()).cli_message("Broken Game");
+
+            assert_eq!(
+                message,
+                Some(format!("Broken Game can't start.\n{reason}")),
+                ".{extension}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_game_that_started_prints_no_cant_start_message() {
+        let error = LaunchError::Runtime("the window closed".to_string());
+
+        assert_eq!(error.cli_message("Broken Game"), None);
     }
 
     #[test]
