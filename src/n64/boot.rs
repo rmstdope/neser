@@ -121,6 +121,8 @@ const PT_N64_DECOMP: u32 = 0x64E3_6341;
 const PF_N64_COMPRESSED: u32 = 0x1000;
 /// Where the decompressor's `jr ra` lands: never fetched, the run stops on arriving.
 const DECOMP_RETURN: u64 = 0xFFFF_FFFF_A400_0FF0;
+/// Where the CPU lands on a general exception while BEV is clear.
+const EXCEPTION_VECTOR: u64 = 0xFFFF_FFFF_8000_0180;
 /// The most instructions a decompressor may take before the boot gives up on it.
 const DECOMP_STEP_BUDGET: u64 = 4_000_000_000;
 
@@ -248,12 +250,17 @@ fn decompress_segment(n64: &mut N64, function: u32, vaddr: u32, size: u32, paddr
     n64.cpu.set_gpr(4, sign(vaddr));
     n64.cpu.set_gpr(5, size as u64);
     n64.cpu.set_gpr(6, sign(paddr));
+    n64.cpu.set_gpr(29, sign(function & !0xF));
     n64.cpu.set_gpr(31, DECOMP_RETURN);
     n64.cpu
         .cp0_mut()
         .write(crate::n64::cpu::cp0::STATUS, ELF_STATUS_AFTER_BOOT as u64);
     let mut steps = 0;
-    while n64.cpu.pc() != DECOMP_RETURN && steps < DECOMP_STEP_BUDGET {
+    // A decompressor that faults has no result to wait for.
+    while n64.cpu.pc() != DECOMP_RETURN
+        && n64.cpu.pc() != EXCEPTION_VECTOR
+        && steps < DECOMP_STEP_BUDGET
+    {
         n64.cpu.step(&mut n64.bus);
         steps += 1;
     }

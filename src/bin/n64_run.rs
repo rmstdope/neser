@@ -49,10 +49,11 @@ fn main() {
                 }
             }
             println!(
-                "{}: started at {:#018x}, ran {} steps, stopped at {:#018x}{}",
+                "{}: started at {:#018x}, ran {} steps ({:.1} s of console time), stopped at {:#018x}{}",
                 report.title,
                 report.entry,
                 report.steps,
+                report.cycles as f64 / 93_750_000.0,
                 report.final_pc,
                 if report.stopped_on_text {
                     " after the awaited text"

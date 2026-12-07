@@ -94,6 +94,8 @@ pub struct RunReport {
     /// The program counter the boot jumped to.
     pub entry: u64,
     pub steps: u64,
+    /// CPU cycles the run took: 93,750,000 are a second of console time.
+    pub cycles: u64,
     pub final_pc: u64,
     /// Everything the program printed through ISViewer.
     pub output: String,
@@ -147,6 +149,7 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
         title,
         entry,
         steps,
+        cycles: n64.cpu.cycles(),
         final_pc: n64.cpu.pc(),
         output: n64.bus.isviewer_output().to_string(),
         stopped_on_text,
@@ -219,6 +222,7 @@ mod tests {
         let options = RunOptions {
             max_steps: 1_000_000,
             until: Some("ok".into()),
+            ..RunOptions::default()
         };
         let report = run_image(&printing_rom(), &options).unwrap();
         assert!(report.stopped_on_text);
@@ -231,6 +235,7 @@ mod tests {
             let options = RunOptions {
                 max_steps,
                 until: until.map(str::to_string),
+                ..RunOptions::default()
             };
             run_image(&printing_rom(), &options)
                 .unwrap()
