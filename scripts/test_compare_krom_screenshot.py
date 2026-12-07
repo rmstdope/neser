@@ -5,66 +5,88 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
+from scripts import compare_krom_screenshot
 from scripts.compare_krom_screenshot import count_differing, main
 
-
-def solid(width: int, height: int, rgb: tuple[int, int, int]) -> Image.Image:
-    return Image.new("RGB", (width, height), rgb)
+RED = (255, 0, 0)
 
 
-def ramp(height: int, step: int = 4) -> Image.Image:
-    """One distinct grey per row, so only one alignment matches."""
-    image = Image.new("RGB", (4, height))
-    for y in range(height):
-        for x in range(4):
-            image.putpixel((x, y), (y * step % 256, y * step % 256, y * step % 256))
+def frame(*boxes: tuple[int, int], width: int = 8, height: int = 240) -> Image.Image:
+    """A black frame with full-width red bands covering rows ``top`` to ``bottom`` inclusive."""
+    image = Image.new("RGB", (width, height))
+    draw = ImageDraw.Draw(image)
+    for top, bottom in boxes:
+        draw.rectangle((0, top, width - 1, bottom), fill=RED)
     return image
 
 
-class CountDifferingTest(unittest.TestCase):
-    def test_identical_images_have_none(self) -> None:
-        self.assertEqual(count_differing(ramp(40, 6), ramp(40, 6)), 0)
+def console_stretch(golden: Image.Image) -> Image.Image:
+    """The picture's first 237 lines scaled to 240, as Krom's screenshots show the VI output."""
+    shot = Image.new("RGB", golden.size)
+    for y in range(240):
+        row = golden.crop((0, int(y * 237 / 240 + 0.125), golden.width, int(y * 237 / 240 + 0.125) + 1))
+        shot.paste(row, (0, y))
+    return shot
 
+
+class CountDifferingTest(unittest.TestCase):
     def test_a_pixel_beyond_the_tolerance_is_counted(self) -> None:
-        shot = solid(8, 8, (100, 100, 100))
+        shot = Image.new("RGB", (8, 240), (100, 100, 100))
         golden = shot.copy()
-        golden.putpixel((3, 3), (100, 100, 121))
+        golden.putpixel((3, 100), (100, 100, 121))
         self.assertEqual(count_differing(golden, shot), 1)
 
     def test_dither_within_the_tolerance_is_ignored(self) -> None:
-        shot = solid(8, 8, (100, 100, 100))
+        shot = Image.new("RGB", (8, 240), (100, 100, 100))
         golden = shot.copy()
-        golden.putpixel((3, 3), (120, 80, 100))
+        golden.putpixel((3, 100), (120, 80, 100))
         self.assertEqual(count_differing(golden, shot), 0)
 
-    def test_a_vertically_stretched_screenshot_still_matches(self) -> None:
-        golden = ramp(40, 6)
-        stretched = Image.new("RGB", (4, 48))
-        rows = list(range(40))
-        rows[10:10] = [10] * 4
-        rows[30:30] = [30] * 4
-        for y, source in enumerate(rows):
-            for x in range(4):
-                stretched.putpixel((x, y), golden.getpixel((x, source)))
-        self.assertEqual(count_differing(golden, stretched), 0)
+    def test_the_consoles_vertical_stretch_is_not_a_difference(self) -> None:
+        golden = frame((20, 60), (100, 100), (180, 230))
+        self.assertEqual(count_differing(golden, console_stretch(golden)), 0)
 
-    def test_width_mismatch_is_an_error(self) -> None:
+    def test_a_rectangle_one_scanline_short_is_counted(self) -> None:
+        # The other bands hold the mapping in place.
+        pins = ((2, 20), (200, 230))
+        self.assertEqual(count_differing(frame((50, 99), *pins), frame((50, 100), *pins)), 8)
+
+    def test_a_missing_line_is_counted(self) -> None:
+        self.assertEqual(count_differing(frame((20, 60)), frame((20, 60), (120, 120))), 8)
+
+    def test_a_picture_moved_further_than_the_search_is_counted(self) -> None:
+        self.assertGreater(count_differing(frame((56, 106)), frame((50, 100))), 0)
+
+    def test_a_size_mismatch_is_an_error(self) -> None:
         with self.assertRaises(ValueError):
-            count_differing(solid(4, 4, (0, 0, 0)), solid(5, 4, (0, 0, 0)))
+            count_differing(frame(width=4), frame(width=5))
+        with self.assertRaises(ValueError):
+            count_differing(frame(height=240), frame(height=480))
 
 
 class MainTest(unittest.TestCase):
-    def test_prints_the_number_of_differing_pixels(self) -> None:
+    def run_main(self, argv: list[str]) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(argv), 0)
+        return out.getvalue().strip()
+
+    def test_a_rom_name_compares_its_golden_with_its_screenshot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            a, b = Path(tmp) / "a.png", Path(tmp) / "b.png"
-            ramp(4, 60).save(a)
-            changed = ramp(4, 60)
-            changed.putpixel((0, 0), (255, 255, 255))
-            changed.save(b)
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                code = main([str(a), str(b)])
-        self.assertEqual((code, out.getvalue().strip()), (0, "1"))
+            (Path(tmp) / "golden").mkdir()
+            frame((2, 20), (50, 99), (200, 230)).save(Path(tmp) / "golden" / "Demo.png")
+            frame((2, 20), (50, 100), (200, 230)).save(Path(tmp) / "Demo.png")
+            with mock.patch.object(compare_krom_screenshot, "KROM_DIR", Path(tmp)):
+                self.assertEqual(self.run_main(["Demo"]), "8")
+            paths = [str(Path(tmp) / "golden" / "Demo.png"), str(Path(tmp) / "Demo.png")]
+            self.assertEqual(self.run_main(paths), "8")
+
+    def test_a_missing_file_is_a_usage_error_naming_it(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            main(["NoSuchRom"])
+        self.assertIn("NoSuchRom.png", err.getvalue())

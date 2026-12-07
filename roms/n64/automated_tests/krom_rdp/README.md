@@ -55,8 +55,9 @@ image (both ignored), 4 bit texture loads (an I4 or CI4 tile reads 16-bit loaded
 ## Comparing a golden with the console screenshot
 
 `python -m scripts.compare_krom_screenshot <name>` (or `<golden.png> <screenshot.png>`) prints the number of
-pixels where a golden differs from Krom's console screenshot, row-aligned (monotone, so the VI's vertical
-stretch does not count) and dither-tolerant (a channel must be more than 20 levels off; `--tolerance N`).
+pixels where a golden differs from Krom's console screenshot, row-aligned (one monotone vertical scale and
+offset for the whole frame, so the VI's stretch does not count; a missing line counts, but a 0 is not proof of
+row-exactness: a picture moved by a row or so, or a lone edge one scanline off, can be absorbed) and dither-tolerant (a channel must be more than 20 levels off; `--tolerance N`).
 
 ## Goldens
 
