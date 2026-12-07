@@ -211,6 +211,7 @@ fn the_long_tail_constants_demo_matches_the_console_screenshot() {
 /// magnified 4 times with point sampling. The ROM's 640x480 mode is shown by the video interface
 /// 1:1, so Krom's screenshot is compared pixel for pixel: every byte must equal it, the 1-cycle
 /// row's pure black texels over the coloured background included (they stay black, undithered).
+/// The golden below holds the same picture today; this test is the one a regeneration cannot move.
 #[test]
 fn the_2_cycle_demo_matches_the_consoles_screenshot_exactly() {
     let (width, height, rgb) = frame_of_height("RDPTex0And1", 480);
