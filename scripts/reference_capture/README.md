@@ -523,10 +523,11 @@ ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
 
 It prints `SAVED <path> <w>x<h>` and exits 0 (1 if the PNG could not be written).
 
-Frame 300 was used for all nine ROMs: each draws its picture once, goes idle within a few
-frames and then shows a static screen, so any later frame equals the one NESER captures at its
-idle loop plus 4 retraces. For an animated ROM, align the two sides' frame counts first, as
-for mGBA above.
+Frame 300 was used for all nine ROMs: each draws its picture once and goes idle within a few
+frames. Most then show a static screen, so any later frame equals the one NESER captures at its
+idle loop plus 4 retraces; the 640x480 ROMs alternate Y_SCALE's offset every retrace, so their
+frames alternate between two pictures (see "Which golden is which" below). For an animated
+ROM, align the two sides' frame counts first, as for mGBA above.
 
 ### Which golden is which (nr-k2zh, 2026-12-07)
 
@@ -548,7 +549,10 @@ ares starts them at other values than the ROM's PASS rows expect (ErrorEPC 0 and
 0x34000000 against 0xFFFFFFFF and 0x241000E0, so ares shows FAIL rows), so the text differs; its
 VI geometry is the same code as the other eight. The 640x480 ROMs flip Y_SCALE's offset on every
 retrace, so which of two pictures ares shows at frame 300 differs per ROM; the golden tests
-settle one retrace less for CPUADD, CP1ADD and FrameBufferCPU32 (`ODD_STATE`).
+settle one retrace less for CPUADD, CP1ADD and FrameBufferCPU32 (`ODD_STATE`). That is a fitted
+parity: NESER counts retraces from its idle detection, ares from power-on, so a change that
+moves a ROM's idle point by one retrace flips it.  Aligning by counting
+retraces from power-on, as ares does, was not tried.
 
 **Framebuffer goldens**, `roms/n64/automated_tests/krom_rdp/golden/*.png`: the raw RDP frame
 buffer before the VI (320x240), so the RDP tests do not depend on the VI. ares has no such

@@ -804,4 +804,83 @@ mod tests {
         vi.write(REG_CTRL, 3);
         assert_ne!(px(&vi.scan_out(&ram).unwrap(), 10, 1)[0], 30);
     }
+
+    #[test]
+    fn the_dither_filter_pulls_a_full_coverage_pixel_toward_its_neighbours_low_bits() {
+        // CTRL bit 16, coverage 7: (mid & 0xF8) plus the clamped 5-bit differences to 8 neighbours.
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 3 << 8 | 1 << 16);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        // Three lines of grey: the filter looks one line above and below.
+        for x in 0..640 * 3 {
+            ram[FB - 640 * 4 + x * 4..][..4].copy_from_slice(&[0x40, 0x40, 0x40, 0xFF]);
+        }
+        // One brighter neighbour (5-bit 10 against 8) on the row, at x = 11.
+        ram[FB + 11 * 4..][..3].copy_from_slice(&[0x50, 0x50, 0x50]);
+        let frame = vi.scan_out(&ram).unwrap();
+        // Pixel 10 sees the bright one once: 0x40 + 1.
+        assert_eq!(px(&frame, 10, 1)[0], 0x41);
+        // Pixel 11 sees only darker neighbours, eight of them: 0x50 - 8.
+        assert_eq!(px(&frame, 11, 1)[0], 0x48);
+    }
+
+    #[test]
+    fn an_odd_field_of_a_serrated_picture_lights_the_even_rows() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 3 << 8 | 1 << 6);
+        vi.write(REG_V_TOTAL, 524); // interlaced timing: the field alternates
+        vi.write(REG_H_TOTAL, 3093);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let ram = vec![0xFFu8; 1 << 22];
+        let even = vi.scan_out(&ram).unwrap();
+        assert_eq!(px(&even, 100, 3)[0], 255, "field 0: odd rows");
+        for _ in 0..264 {
+            vi.tick(NTSC_LINE);
+        }
+        assert_eq!(vi.v_current() & 1, 1);
+        let odd = vi.scan_out(&ram).unwrap();
+        assert_eq!(px(&odd, 100, 4)[0], 255, "field 1: even rows");
+        assert_eq!(px(&odd, 100, 3)[0], 0);
+    }
+
+    #[test]
+    fn a_fractional_y_offset_blends_the_two_buffer_lines_it_falls_between() {
+        // Y_SCALE offset 0x200 is half a line: vi_lerp(line 0, line 1, 16).
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 2 << 8);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x200 << 16 | 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        for x in 0..640 {
+            ram[FB + x * 4..][..3].copy_from_slice(&[200, 200, 200]);
+        }
+        let frame = vi.scan_out(&ram).unwrap();
+        assert_eq!(px(&frame, 100, 1)[0], 100, "line 0 (200) and line 1 (0)");
+    }
+
+    #[test]
+    fn a_picture_starting_left_of_the_raster_is_cropped_and_keeps_the_scale_phase() {
+        // H_START 100 is 8 pixels left of the raster at 108: the left clamp adds x_add * 8 to the
+        // start and drops the guard band there.
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 3 << 8);
+        vi.write(REG_H_VIDEO, (100 << 16) | 748);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        ram[FB + 8 * 4..][..4].copy_from_slice(&[9, 9, 9, 0xFF]);
+        let frame = vi.scan_out(&ram).unwrap();
+        assert_eq!(
+            px(&frame, 0, 1)[0],
+            9,
+            "raster column 0 shows source pixel 8, no guard band"
+        );
+    }
 }

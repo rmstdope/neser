@@ -75,11 +75,13 @@ def capture(ares: Path, settings: Path, rom: Path, frame: int, out: Path) -> Non
         copy = Path(tmp) / (rom.stem + ".n64")
         copy.write_bytes(rom.read_bytes())
         env = {**os.environ, "ARES_CAPTURE_FRAME": str(frame), "ARES_CAPTURE_OUT": str(out)}
-        subprocess.run(
+        done = subprocess.run(
             [str(ares), "--settings-file", str(settings), "--setting", "Input/Defocus=Allow",
              "--no-file-prompt", "--system", "Nintendo 64", str(copy)],
-            env=env, check=True, capture_output=True, timeout=120,
+            env=env, check=False, capture_output=True, timeout=120,
         )  # fmt: skip
+    if done.returncode != 0:
+        raise RuntimeError(f"ares failed on {rom.name}: {done.stderr.decode(errors='replace')[-500:]}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -87,7 +89,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ares", type=Path, required=True)
     parser.add_argument("--settings", type=Path, required=True)
     parser.add_argument("--frame", type=int, default=300)
-    parser.add_argument("--bits", type=int, choices=(16, 32), default=16)
     parser.add_argument("names", nargs="*")
     args = parser.parse_args(argv)
     names = args.names or sorted(p.stem for p in RDP_DIR.glob("*.N64"))
