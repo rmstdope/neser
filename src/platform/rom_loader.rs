@@ -73,6 +73,18 @@ pub fn firmware_problem(
     dsp::load_from_dir(&dir, model, dsp::FIRMWARE_FILES).err()
 }
 
+/// Refuse `rom_path` before anything else is set up when [`firmware_problem`] stops it. A file
+/// that cannot be read passes: loading it reports why.
+pub fn check_firmware(app_context: &SharedAppContext, rom_path: &str) -> Result<(), LaunchError> {
+    match std::fs::read(rom_path)
+        .ok()
+        .and_then(|rom_bytes| firmware_problem(app_context, rom_path, &rom_bytes))
+    {
+        Some(problem) => Err(LaunchError::Firmware(problem)),
+        None => Ok(()),
+    }
+}
+
 /// The name a message uses for a game: its ROM file name without the extension.
 pub fn game_name(rom_path: &str) -> String {
     Path::new(rom_path)

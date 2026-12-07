@@ -10,7 +10,7 @@ use crate::platform::app_context::SharedAppContext;
 use crate::platform::config::HeadlessCapture;
 use crate::platform::emulator::Console;
 use crate::platform::png_utils::write_rgb_png;
-use crate::platform::rom_loader::load_console;
+use crate::platform::rom_loader::{LaunchError, check_firmware, load_console};
 use std::path::{Path, PathBuf};
 
 /// Ticks one frame may consume before the emulator is declared stuck.
@@ -58,7 +58,7 @@ impl FrameStepper for Console {
 /// The decision lives here rather than in `main.rs` so it can be tested: the
 /// binary's own dispatch is not reachable from the library test suite, so
 /// keeping it to a single call keeps the untested surface to a minimum.
-pub fn run_if_requested(app_context: &SharedAppContext) -> Result<bool, String> {
+pub fn run_if_requested(app_context: &SharedAppContext) -> Result<bool, LaunchError> {
     // Cloned out of the borrow before running, because the capture itself
     // borrows the context mutably to raise its cartridge-load toast.
     let (capture, rom_path) = {
@@ -71,7 +71,8 @@ pub fn run_if_requested(app_context: &SharedAppContext) -> Result<bool, String> 
         return Ok(false);
     };
 
-    let rom_path = rom_path.ok_or_else(|| "--headless requires a ROM path".to_string())?;
+    let rom_path = rom_path
+        .ok_or_else(|| LaunchError::Runtime("--headless requires a ROM path".to_string()))?;
     run(app_context, &rom_path, &capture)?;
 
     Ok(true)
@@ -84,13 +85,21 @@ pub fn run_if_requested(app_context: &SharedAppContext) -> Result<bool, String> 
 /// written on the way, as `<stem>_<frame>.png` next to `capture.output`
 /// (see [`checkpoint_path`]), so a series of checkpoints costs one run
 /// instead of one run per checkpoint.
+///
+/// A game that cannot start is [`LaunchError::Firmware`] or [`LaunchError::Load`], as on the
+/// windowed command line; a failure of the capture itself is [`LaunchError::Runtime`].
 pub fn run(
     app_context: &SharedAppContext,
     rom_path: &str,
     capture: &HeadlessCapture,
-) -> Result<(), String> {
-    let mut console = loaded_console(app_context, rom_path)?;
+) -> Result<(), LaunchError> {
+    check_firmware(app_context, rom_path)?;
+    let mut console = loaded_console(app_context, rom_path).map_err(LaunchError::Load)?;
+    capture_frames(&mut console, capture).map_err(LaunchError::Runtime)
+}
 
+/// Run the loaded `console` and write the frames `capture` asks for.
+fn capture_frames(console: &mut Console, capture: &HeadlessCapture) -> Result<(), String> {
     let mut done = 0u32;
     if let Some(every) = capture.every {
         // The CLI rejects this, but `run` is public: a zero interval would
@@ -102,14 +111,14 @@ pub fn run(
         // cannot overflow, and an interval beyond `frames` writes no checkpoint
         // instead of panicking.
         while capture.frames - done >= every {
-            advance_frames(&mut console, every, done)?;
+            advance_frames(console, every, done)?;
             done += every;
             let path = checkpoint_path(&capture.output, done, capture.frames);
-            write_frame(&console, &path)?;
+            write_frame(console, &path)?;
         }
     }
-    advance_frames(&mut console, capture.frames - done, done)?;
-    write_frame(&console, &capture.output)
+    advance_frames(console, capture.frames - done, done)?;
+    write_frame(console, &capture.output)
 }
 
 /// The console a capture runs, as it stands before its first frame: exactly as loaded, since
@@ -184,6 +193,7 @@ mod tests {
     use crate::nes::console::{Config, RamInitMode};
     use crate::platform::app_context::AppContext;
     use crate::platform::config::{DEFAULT_CAPTURE_FRAMES, FrontendConfig};
+    use crate::platform::rom_loader::{LaunchError, game_name};
     use crate::platform::test_roms::{
         minimal_gb_rom, minimal_gba_rom, minimal_nes_rom, minimal_snes_rom,
     };
@@ -429,7 +439,10 @@ mod tests {
         let error = run_if_requested(&context).expect_err("missing ROM should be reported");
 
         // Then the failure names what is missing
-        assert!(error.contains("ROM"), "expected the ROM named in {error:?}");
+        assert!(
+            text_of(&error).contains("ROM"),
+            "expected the ROM named in {error:?}"
+        );
     }
 
     #[test]
@@ -449,9 +462,58 @@ mod tests {
         // Then the error surfaces instead of being swallowed into Ok(true),
         // which would let the binary exit 0 having captured nothing
         assert!(
-            error.contains("nope.nes"),
+            text_of(&error).contains("nope.nes"),
             "expected the ROM path in {error:?}"
         );
+    }
+
+    #[test]
+    fn run_if_requested_reports_a_game_that_cannot_start_as_the_command_line_does() {
+        // Given a Game Boy file too short to be a game
+        let temp = TempDir::new().expect("create temp dir");
+        let rom = temp.path().join("small.gb");
+        std::fs::write(&rom, vec![0u8; 20 * 1024]).expect("write ROM fixture");
+        let rom = rom.to_string_lossy().into_owned();
+        let output = temp.path().join("shot.png");
+        let context = app_context_requesting(Some(&rom), Some(capture_to(&output, 1)));
+
+        // When dispatch runs
+        let error = run_if_requested(&context).expect_err("a broken game cannot start");
+
+        // Then it carries the player's two command-line lines
+        assert_eq!(
+            error.cli_message(&game_name(&rom)).as_deref(),
+            Some("small can't start.\nThe file is 20 KB; a Game Boy game is at least 32 KB.")
+        );
+    }
+
+    #[test]
+    fn run_if_requested_refuses_a_dsp_game_without_its_firmware() {
+        // Given a DSP-1 game and an empty firmware folder
+        let temp = TempDir::new().expect("create temp dir");
+        let rom = write_rom(
+            &temp,
+            "sfc",
+            &crate::snes::test_support::dsp_rom(b"SUPER MARIO KART", true),
+        );
+        let output = temp.path().join("shot.png");
+        let context = app_context_requesting(Some(&rom), Some(capture_to(&output, 1)));
+        context.borrow_mut().config_mut().snes.firmware_dir =
+            Some(temp.path().join("firmware").to_string_lossy().into_owned());
+
+        // When dispatch runs
+        let error = run_if_requested(&context).expect_err("the firmware is missing");
+
+        // Then it is the firmware refusal the command line words for a player
+        assert!(matches!(error, LaunchError::Firmware(_)), "got {error:?}");
+    }
+
+    /// The words a load or capture failure carries.
+    fn text_of(error: &LaunchError) -> &str {
+        match error {
+            LaunchError::Load(text) | LaunchError::Runtime(text) => text,
+            LaunchError::Firmware(problem) => panic!("unexpected firmware refusal {problem:?}"),
+        }
     }
 
     // --- end-to-end capture ---
@@ -615,7 +677,10 @@ mod tests {
         let error = run(&make_app_context(), &rom, &capture).expect_err("zero interval");
 
         // Then it fails with a message rather than spinning forever
-        assert!(error.contains("interval"), "unexpected error: {error:?}");
+        assert!(
+            text_of(&error).contains("interval"),
+            "unexpected error: {error:?}"
+        );
     }
 
     #[test]
@@ -876,7 +941,7 @@ mod tests {
             rom,
             &capture_to(&output, DEFAULT_CAPTURE_FRAMES),
         )
-        .unwrap_or_else(|err| panic!("capture of {rom} should succeed: {err}"));
+        .unwrap_or_else(|err| panic!("capture of {rom} should succeed: {err:?}"));
 
         let (width, height, rgb) = decode_png(&output);
         assert_eq!(
@@ -982,7 +1047,7 @@ mod tests {
 
         // Then the failure names the ROM, and nothing was written
         assert!(
-            error.contains("nope.nes"),
+            text_of(&error).contains("nope.nes"),
             "expected the ROM path in {error:?}"
         );
         assert!(!output.exists(), "no PNG should be written on failure");
@@ -1003,7 +1068,7 @@ mod tests {
 
         // Then the write failure is surfaced rather than panicking
         assert!(
-            error.contains("shot.png") || error.contains("blocker"),
+            text_of(&error).contains("shot.png") || text_of(&error).contains("blocker"),
             "expected the output path in {error:?}"
         );
     }
