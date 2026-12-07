@@ -630,16 +630,67 @@ fn a_fill_mode_triangle_fills_both_major_directions() {
         list.extend(triangle(0x08, flip, 24, 24, 8, xl, 0, xh, dxh, xm, 0));
         run(&mut rdp, &mut rdram, &list);
         let covered = |x: usize, y: usize| pixel32(&rdram, x, y) != [0; 4];
+        // Fill mode draws every pixel either edge touches on any sub-scanline, both ends
+        // inclusive (nr-h1l7: Krom's FillTriangle and angrylion-rdp-plus).
         if flip == 0 {
-            assert!(
-                covered(2, 2) && covered(5, 2) && !covered(6, 2) && covered(2, 5) && !covered(3, 5)
-            );
+            assert!(covered(2, 2) && covered(6, 2) && !covered(7, 2) && !covered(1, 2));
+            assert!(covered(2, 5) && covered(3, 5) && !covered(4, 5));
         } else {
-            assert!(
-                covered(5, 2) && covered(2, 2) && !covered(1, 2) && covered(5, 5) && !covered(4, 5)
-            );
+            assert!(covered(2, 2) && covered(6, 2) && !covered(7, 2) && !covered(1, 2));
+            assert!(covered(5, 5) && covered(6, 5) && !covered(4, 5));
         }
     }
+}
+
+#[test]
+fn a_fill_mode_triangle_includes_the_scissors_right_column() {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = vec![
+        scissor(0, 0, 8 << 2, 16 << 2),
+        modes(3, 0),
+        set_image(0x3F, 3, 16, FB as u64),
+        0x37 << 56 | 0x1122_3344,
+    ];
+    list.extend(triangle(0x08, 1, 24, 24, 8, 12, 0, 2, 0, 12, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_ne!(pixel32(&rdram, 8, 2), [0; 4]);
+    assert_eq!(pixel32(&rdram, 9, 2), [0; 4]);
+}
+
+#[test]
+fn attributes_are_offset_by_the_edge_when_the_major_edge_leans_with_flip() {
+    // Left-major (flip) triangle whose major edge moves left going down: the console takes the
+    // attributes at the fourth sub-scanline, adding 3/4 of (de - dy) (nr-h1l7: Krom's textured
+    // triangles, angrylion-rdp-plus). r = 96, de = 16 per line, nothing across.
+    for (dy, want) in [(0u64, [108u8, 124]), (16, [96, 112])] {
+        let (mut rdp, mut rdram) = setup();
+        let mut list = colors(0, combine1(15, 15, 0, 4), 0);
+        list.extend(triangle(0x0C, 1, 24, 8, 8, 10, 0, 6, -1, 10, 0));
+        list.extend([96 << 48, 0, 0, 0, 16 << 48, dy << 48, 0, 0]);
+        run(&mut rdp, &mut rdram, &list);
+        assert_eq!(
+            [pixel32(&rdram, 8, 2)[0], pixel32(&rdram, 8, 3)[0]],
+            want,
+            "dy {dy}"
+        );
+    }
+}
+
+#[test]
+fn the_3_point_filter_rounds_the_sum_of_its_terms_once() {
+    // A quarter of the way from black to white: (255 * 8 + 16) >> 5 = 64, not 63.
+    let (mut rdp, mut rdram) = setup();
+    put16(&mut rdram, TEX, &[0x0001, 0xFFFF, 0x0001, 0xFFFF]);
+    let mut list = colors(0, combine1(6, 15, 1, 15), 1 << 45);
+    list.extend([
+        set_image(0x3D, 2, 4, TEX as u64),
+        set_tile(0, 2, 1, 0, 0, 0),
+        load(0x34, 0, 0, 0, 3 << 2, 0),
+        rect_word(0x24, 1 << 2, 1 << 2, 0, 0, 0),
+        8 << 48 | (1 << 10) << 16,
+    ]);
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 0, 0)[..3], [64, 64, 64]);
 }
 
 #[test]

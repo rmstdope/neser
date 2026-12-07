@@ -12,7 +12,7 @@
 use super::coverage;
 use super::lod;
 use super::tmem::Tmem;
-use super::triangle::{Interp, Triangle};
+use super::triangle::{Interp, SpanOrigin, Triangle};
 use super::{Image, Tile};
 use std::cell::{Cell, RefCell};
 
@@ -274,11 +274,12 @@ fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
     let mut out = [0; 4];
     for k in 0..4 {
         let (a, b, c, d) = (a[k] as i32, b[k] as i32, c[k] as i32, d[k] as i32);
-        // 3-point filter: the triangle the position falls in, from the lower-left texel.
+        // 3-point filter: the triangle the position falls in, from the lower-left texel. The
+        // two terms are summed and rounded once (angrylion-rdp-plus `tex.c`).
         out[k] = if sf + tf >= 32 {
-            d + (((b - d) * (32 - tf)) >> 5) + (((c - d) * (32 - sf)) >> 5)
+            d + (((b - d) * (32 - tf) + (c - d) * (32 - sf) + 0x10) >> 5)
         } else {
-            a + (((b - a) * sf) >> 5) + (((c - a) * tf) >> 5)
+            a + (((b - a) * sf + (c - a) * tf + 0x10) >> 5)
         };
     }
     out
@@ -445,22 +446,18 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
     // dzdx + dzdy in integer depth units as its highest set bit (the hardware's integer log2),
     // then in the 15.3 units the depth is compared in.
     let dz = tri.depth.as_ref().map_or(8, |d| {
-        let step = (d.dx[0].unsigned_abs() as u64 + d.dx[1].unsigned_abs() as u64) >> 16;
+        let step = (d.dx[0].unsigned_abs() as u64 + d.dy[0].unsigned_abs() as u64) >> 16;
         (1 << step.max(1).ilog2().min(15)) << 3
     });
     for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
-        let Some((first, masks, major)) = tri.coverage(y) else {
+        let Some((first, masks)) = tri.coverage(y) else {
             continue;
         };
-        let chan = |i: &Option<Interp>, c: usize, px: i32| {
-            i.as_ref().map_or(0, |i| i.at(c, px, y, row0, major, 1))
-        };
-        let st_at = |px: i32, y: i32, major: i64| {
-            let chan = |c: usize| {
-                tri.texture
-                    .as_ref()
-                    .map_or(0, |i| i.at(c, px, y, row0, major, 1))
-            };
+        let origin = tri.origin(y);
+        let chan =
+            |i: &Option<Interp>, c: usize, px: i32| i.as_ref().map_or(0, |i| i.at(c, px, &origin));
+        let st_at = |px: i32, origin: &SpanOrigin| {
+            let chan = |c: usize| tri.texture.as_ref().map_or(0, |i| i.at(c, px, origin));
             let (mut s, mut t) = (chan(0) >> 16, chan(1) >> 16);
             if bits(m, 51, 51) == 1 {
                 let w = (chan(2) >> 16) as i16 as i64;
@@ -471,9 +468,9 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
             }
             (s, t)
         };
-        let st = |px: i32| st_at(px, y, major);
-        let next_major = tri.major_start(y + 1);
-        let st_next = |px: i32| st_at(px, y + 1, next_major);
+        let st = |px: i32| st_at(px, &origin);
+        let next = tri.origin(y + 1);
+        let st_next = |px: i32| st_at(px, &next);
         // A span runs away from its major edge, which the order of memory reads depends on.
         for n in 0..masks.len() {
             let i = if tri.flip { n } else { masks.len() - 1 - n };
@@ -486,11 +483,10 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
                 tile: tri.tile,
                 max_level: tri.max_level,
                 shade: [0, 1, 2, 3].map(|c| (chan(&tri.shade, c, x) >> 16).clamp(0, 255)),
-                z: if tri.depth.is_some() {
-                    (chan(&tri.depth, 0, x) >> 13).clamp(0, 0x3FFFF)
-                } else {
-                    0
-                },
+                z: tri
+                    .depth
+                    .as_ref()
+                    .map_or(0, |d| (d.depth_at(x, &origin) >> 13).clamp(0, 0x3FFFF)),
                 dz,
                 cvg: coverage::count(mask),
                 cvbit: coverage::bit(mask),
@@ -844,13 +840,19 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
     let (x0c, y0c, x1c, y1c) = scissor(tg);
     let tile = &tg.tiles[tri.tile & 7];
     for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
-        let Some((x0, x1, major)) = tri.span(y) else {
+        let Some((first, last)) = tri.span(y) else {
             continue;
         };
-        for x in x0.max(x0c)..=x1.min(x1c) {
+        // The scissor's right column is drawn in this mode, unless the span starts on it.
+        let right = x1c + 1;
+        if first >= right || last < x0c {
+            continue;
+        }
+        let (origin, end) = (tri.origin(y), if tri.flip { first } else { last });
+        for x in first.max(x0c)..=last.min(right) {
             let (s, t) = (
-                tex.at(0, x, y, row0, major, 4) >> 16,
-                tex.at(1, x, y, row0, major, 4) >> 16,
+                tex.copy_at(0, x, end, &origin) >> 16,
+                tex.copy_at(1, x, end, &origin) >> 16,
             );
             let Some(texel) = tg.tmem.texel16(tile, s, t, bits(m, 47, 47) == 1) else {
                 continue;
