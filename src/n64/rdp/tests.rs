@@ -1367,3 +1367,41 @@ fn without_image_read_the_memory_colour_register_keeps_its_colour() {
         [192; 4]
     );
 }
+
+// ---- alpha dither on the blender's alpha (nr-no02) ----
+
+#[test]
+fn the_alpha_dither_is_added_to_the_alpha_the_blender_multiplies_by() {
+    // White force-blended over black is (255 * a) >> 5 with `a` the top five bits of the combiner
+    // alpha (A select 0) or shade alpha (2). The magic values of pixels (2, 2) and (3, 2) are 2
+    // and 4.
+    let blend = |alpha: u32, a_sel: u64, extra: u64| {
+        let (mut rdp, mut rdram) = setup();
+        let modes = 1 << 14 | 1 << 6 | 1 << 22 | a_sel << 26 | extra;
+        let mut list = colors(0xFFFF_FF00 | alpha, combine1(15, 15, 0, 3) | 3, modes);
+        let mut tri = triangle(0x0C, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0);
+        tri.extend([alpha as u64, 0, 0, 0, 0, 0, 0, 0]);
+        list.extend(tri);
+        run(&mut rdp, &mut rdram, &list);
+        [pixel32(&rdram, 2, 2)[0], pixel32(&rdram, 3, 2)[0]]
+    };
+    // 0x85: + 2 = 0x87 (step 16), + 4 = 0x89 (step 17).
+    for a_sel in [0, 2] {
+        assert_eq!(blend(0x85, a_sel, 0), [127, 135], "A select {a_sel}");
+        assert_eq!(blend(0x85, a_sel, 3 << 36), [127, 127], "A select {a_sel}");
+    }
+    // A sum past 255 stays 255.
+    assert_eq!(blend(0xFF, 0, 0), [255, 255]);
+}
+
+#[test]
+fn alpha_cvg_select_alpha_is_not_dithered() {
+    let (mut rdp, mut rdram) = setup();
+    // Coverage 8 is alpha 255 and coverage 4 is 128: 128 against a threshold of 129 fails in
+    // every pixel, whatever the dither.
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 1 << 13 | 1);
+    list.push(0x39 << 56 | 129);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 5, 2), [0; 4]);
+}

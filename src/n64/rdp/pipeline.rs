@@ -235,7 +235,9 @@ fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
     let tlut_ia = bits(m, 46, 46) == 1;
     let (s, t) = (Tmem::shifted(tile, 0, s), Tmem::shifted(tile, 1, t));
     // A YUV tile with bi_lerp_0 (bit 43, the first filter cycle, which 1-cycle mode uses) clear goes through the texture filter's colour
-    // conversion (Set Convert), one texel, no bilinear mix.
+    // conversion (Set Convert), one texel, no bilinear mix. The texel is the floored one even with
+    // sample_type set: ares and angrylion-rdp-plus take the diagonal texel by the fraction there,
+    // Krom's console screenshot does not (nr-no02).
     if tile.format == 1 && bits(m, 43, 43) == 0 {
         let [y, u, v] = tg.tmem.texel_yuv(
             tile,
@@ -640,6 +642,16 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         cc[3] = (cvg << 5).min(255) as i32;
     }
 
+    // The alpha dither value is added to the alpha that the blender and the alpha compare read,
+    // unless the coverage is that alpha, and always to the shade alpha the blender can read
+    // (n64brew `Reality Display Processor/Pipeline`, Dither Shade Alpha; angrylion-rdp-plus
+    // `combiner_1cycle`).
+    let alpha_d = alpha_dither(bits(m, 39, 38), bits(m, 37, 36), x, y);
+    if bits(m, 13, 13) == 0 {
+        cc[3] = (cc[3] + alpha_d).min(255);
+    }
+    let shade_alpha = (shade[3] + alpha_d).min(255);
+
     // The stored coverage of the pixel being drawn over, and its colour for the blender. The
     // console reads them for every pixel of a span, those rejected below included.
     let bytes = 1usize << (tg.color_image.size - 1);
@@ -655,14 +667,10 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     tg.last_memory
         .set((if image_read { memory } else { previous }, memcvg));
 
-    // Alpha compare: on the console the alpha dither value is added to the combined alpha before
-    // the comparison, so alpha just under the threshold survives in some pixels (Krom's
-    // AlphaCompare; angrylion-rdp-plus `get_dither_noise`).
-    if bits(m, 0, 0) == 1 {
-        let d = alpha_dither(bits(m, 39, 38), bits(m, 37, 36), x, y);
-        if cc[3] + d < regs.blend[3] as i32 {
-            return;
-        }
+    // Alpha compare: an alpha just under the threshold survives in the pixels the dither lifts
+    // (Krom's AlphaCompare).
+    if bits(m, 0, 0) == 1 && cc[3] < regs.blend[3] as i32 {
+        return;
     }
     // Without anti-aliasing only one sample of the mask decides; with it any covered sample.
     if if aa { cvg == 0 } else { !src.cvbit } {
@@ -709,7 +717,7 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
         memory: memory.map(|v| v as i32),
         memory_alpha: (memcvg << 5) as i32,
         cc_alpha: cc[3],
-        shade_alpha: shade[3],
+        shade_alpha,
     };
     let color_on_cvg = bits(m, 7, 7) == 1;
     // A pixel that is fully opaque (alpha 255) in the plain pixel-over-memory blend is not blended.

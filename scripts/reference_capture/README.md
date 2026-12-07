@@ -587,14 +587,26 @@ whose picture is the console's.
 
 | ROM | differing | why | console's |
 |---|---|---|---|
-| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP; FillTriangle16BPP; CopyTextureTriangle16BPPRGBA16B; SetPrimColor16BPP; the seven non-YUV Cycle1TextureTriangle16BPP | 0 | | both (but see `krom_rdp/README.md`, "Triangle edges against the console") |
+| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP; FillTriangle16BPP; CopyTextureTriangle16BPPRGBA16B; SetPrimColor16BPP; CombinerOverflow; the seven non-YUV Cycle1TextureTriangle16BPP | 0 | | both (but see `krom_rdp/README.md`, "Triangle edges against the console") |
 | Cycle1FillTriangle16BPP, Cycle1ShadeTriangle16BPP | 300 each | VI filter on edges | NESER's golden |
 | Cycle1FillZBufferTriangle16BPP | 586 | VI filter on edges | NESER's golden |
 | FillRectangle16BPP | 1,024 | VI filter on the rectangle's edges | NESER's golden |
 | RDPTestCPU | 75-99 | the DPC CLOCK value the ROM prints, a running counter that differs from run to run | neither value can be held to the console |
-| CombinerOverflow | 6,426 | every one is a NESER and angrylion difference of one 5-bit step | ares |
-| Cycle1TextureTriangle16BPPYUV16B | 209 | NESER differs from angrylion on 209 too; Krom's screenshot is within tolerance of NESER's | not settled |
-| AlphaCompare | 93 | rows 16-31: NESER one 5-bit step off (66 pixels); rows 128-143: alpha compare against noise, random | ares on the 66; neither on the noise |
+| Cycle1TextureTriangle16BPPYUV16B | 209 | ares and angrylion convert the diagonal texel where the fraction passes one texel; NESER the floored one (below) | NESER's golden |
+| AlphaCompare | 27 | rows 128-131: alpha compare against noise (`dither_alpha_en`), a random threshold that NESER does not model | neither can be held to it pixel for pixel |
+
+**The one-step pixels (nr-no02).** CombinerOverflow (6,426) and AlphaCompare's second row (66) were
+one 5-bit step off: the console adds the alpha dither value to the alpha the blender multiplies by,
+not only to the one alpha compare tests (n64brew `Reality Display Processor/Pipeline`, "Dither
+Shade Alpha"; angrylion `combiner_1cycle`). Krom's console screenshot has NESER's new value, to the
+level, at all 6,492 of them.
+
+**YUV16B (nr-no02).** The ROM samples with `sample_type` 1 and `bi_lerp_0` 0. There angrylion (and
+ares) take luma and chroma from the first or the diagonal texel by the fractions. Krom's console
+screenshot has NESER's value, to the level, at all 209 pixels and angrylion's at none, so NESER
+keeps the floored texel. n64brew names the two bits (`Reality Display Processor/Commands`, Set Other
+Modes) and does not say which texel the conversion reads. Why the references differ from the
+screenshot is not established.
 
 #### LOD_FRAC in one-cycle mode (nr-ed14)
 
