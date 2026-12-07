@@ -84,14 +84,18 @@ pub(super) fn z_decompress(code: u16) -> u32 {
 }
 
 /// Whether a new depth passes against the Z buffer's, by z_mode (0 opaque, 1 interpenetrating,
-/// 2 transparent, 3 decal). `dz` is the new pixel's depth step in 18-bit units.
+/// 2 transparent, 3 decal). `dz` is the new pixel's depth step in 15.3 units. A decal's tolerance is
+/// never below the step the buffer's own depth was truncated to.
 fn z_passes(mode: u32, new: i32, old: i32, dz: i32) -> bool {
     if old == 0x3FFFF {
         return true;
     }
     match mode {
         1 => new - dz <= old,
-        3 => (new - old).abs() <= dz,
+        3 => {
+            let step = 1 << Z_BANDS[(z_compress(old as u32) >> 11) as usize].0;
+            (new - old).abs() <= dz.max(step)
+        }
         _ => new <= old,
     }
 }
@@ -401,7 +405,7 @@ struct Source<'a> {
     /// The mip levels below `tile`.
     max_level: u32,
     shade: [i32; 4],
-    /// 18-bit depth and its step.
+    /// 18-bit (15.3) depth and its step.
     z: i32,
     dz: i32,
     /// The pixel's coverage: samples covered (0..=8) and the one sample AA_EN off uses.
@@ -435,9 +439,11 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
     if tg.color_image.size < 2 {
         return;
     }
-    let dz = tri.depth.as_ref().map_or(1, |d| {
-        let step = (d.dx[0].unsigned_abs() as u64 + d.dx[1].unsigned_abs() as u64) >> 14;
-        (step.max(1).next_power_of_two()).min(0x10000) as i32
+    // dzdx + dzdy in integer depth units as its highest set bit (the hardware's integer log2),
+    // then in the 15.3 units the depth is compared in.
+    let dz = tri.depth.as_ref().map_or(8, |d| {
+        let step = (d.dx[0].unsigned_abs() as u64 + d.dx[1].unsigned_abs() as u64) >> 16;
+        (1 << step.max(1).ilog2().min(15)) << 3
     });
     for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
         let Some((first, masks, major)) = tri.coverage(y) else {
@@ -475,7 +481,7 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
                 max_level: tri.max_level,
                 shade: [0, 1, 2, 3].map(|c| (chan(&tri.shade, c, x) >> 16).clamp(0, 255)),
                 z: if tri.depth.is_some() {
-                    (chan(&tri.depth, 0, x) >> 14).clamp(0, 0x3FFFF)
+                    (chan(&tri.depth, 0, x) >> 13).clamp(0, 0x3FFFF)
                 } else {
                     0
                 },
@@ -523,7 +529,7 @@ pub fn draw_rect(
                 max_level: 0,
                 shade: [0; 4],
                 z: 0,
-                dz: 1,
+                dz: 8,
                 cvg: 8,
                 cvbit: true,
                 st: texture.is_some().then_some(&st),
@@ -656,9 +662,12 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     };
     let overflow = (memcvg + cvg) & 8 != 0;
 
-    // Z buffer: 18-bit depth, stored compressed.
+    // Z buffer: 18-bit (15.3) depth, stored compressed.
     let (z, dz) = if bits(m, 2, 2) == 1 {
-        ((regs.prim_z as i32) << 2, regs.prim_dz.max(1) as i32)
+        (
+            (regs.prim_z as i32 & 0x7FFF) << 3,
+            (regs.prim_dz.max(1) as i32) << 3,
+        )
     } else {
         (src.z, src.dz)
     };
@@ -677,7 +686,8 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     if bits(m, 5, 5) == 1
         && let Some(slot) = rdram.get_mut(z_at..z_at + 2)
     {
-        let dz_code = dz.max(1).ilog2() as u16 & 3;
+        // The stored bits are the low two of log2 of the integer dz; `dz` is that in 15.3 units.
+        let dz_code = (dz >> 3).max(1).ilog2() as u16 & 3;
         slot.copy_from_slice(&((z_compress(z as u32) << 2) | dz_code).to_be_bytes());
     }
     let force_blend = bits(m, 14, 14) == 1;

@@ -104,12 +104,11 @@ a fully opaque pixel is no longer darkened 31/32 by the blender): `Cycle1FillTri
 the console screenshot's 132) and `AlphaCompare`.
 
 Gaps, left as they are:
-- the Z comparison is still the plain 16-bit one: `farther` in blend_en is `z >= old` and the
-  blender's dz-dependent shifters read as 0;
+- `farther` in blend_en is `z >= old` and the blender's dz-dependent shifters read as 0;
 - no attribute correction at partial coverage (angrylion's rgba_correct/z_correct), and no scissor
   clamping of the edge x, so coverage at a scissor edge is that of the unclipped triangle;
-- z_mode, dz and the max-Z exception are not modelled here, so equal-Z pixels pass as before and a
-  coverage overflow does not tighten the Z test (nr-qwhh.23's compressed Z and z_mode land separately);
+- a coverage overflow does not tighten the Z test (see "Z compression and z_mode" below for what the
+  Z test does);
 - the hidden coverage bits follow fill and copy writes (3 when the pixel's lowest bit is set) but are
   not cleared by a CPU write to RDRAM (hardware unverified);
 - rectangles carry full coverage; fill and copy triangles carry none; the VI's anti-aliasing filter is
@@ -126,8 +125,14 @@ already carry the result. No ares binary was available; angrylion is the only re
 
 The Z buffer now holds the console's format (18-bit depth compressed to a 3-bit exponent and
 11-bit mantissa, low two bits of dz beside it) and z_mode (opaque, interpenetrating, transparent, decal)
-is honoured. `Cycle1FillZBufferTriangle` moved by 128 pixels (compression rounding at one triangle's
-edge); both pictures were approved by eye against the console screenshot. **Gap, no ROM exists:** no
+is honoured. The depth is the triangle's z as 15.3 fixed point: with it `Cycle1FillZBufferTriangle`
+matches the console screenshot's colour classes in every compared pixel (frame buffer (x, y) at screenshot
+(x, y + 1), columns 4 to 315, rows 4 to 229; the 16-bit compare before differed in 42). **Gap, no ROM exists:** no
 vendored suite (Krom's RDP demos, nemu64-test) draws with interpenetrating or decal z_mode or reads a
 compressed Z buffer back with the CPU, so z_mode and the format are pinned by unit tests from the
 n64brew spec only.
+
+Unsettled against a reference (no local ares/angrylion source was available): whether a decal passes over
+a cleared (maximum-depth) buffer, whether transparent and opaque are strictly-in-front, and the size of
+the console's decal tolerance (here the pixel's dz, never below the stored depth's own step). They stay as
+built until a reference or a ROM decides them.

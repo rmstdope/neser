@@ -88,6 +88,7 @@ impl Triangle {
         let texture = take(8, op & 2 != 0).map(interp_texture);
         let depth = take(2, op & 1 != 0).map(|d| Interp {
             v: [(d[0] >> 32) as i32, 0, 0, 0],
+            // Channel 1 of `dx` carries dzdy: the Z words have no other use for it.
             dx: [d[0] as i32, d[1] as i32, 0, 0],
             de: [(d[1] >> 32) as i32, 0, 0, 0],
         });
