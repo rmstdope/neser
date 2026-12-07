@@ -5,10 +5,10 @@ Prebuilt ROMs from <https://github.com/PeterLemon/N64> (`SetScreen/NTSC`, `SetSc
 Unlicense (see `LICENSE`). They set the video interface's registers and draw into the frame buffer
 by CPU or by DMA; there is no pass/fail row, so the proof is the picture.
 `src/n64/integration_tests/golden.rs` runs each to its idle loop and compares the picture the VI
-presents with `../golden/<ROM>.png`. Those goldens are NESER's own captures and are not yet
-approved against ares: the recipe exists in `scripts/reference_capture/README.md`, but ares's
-frames differ in size and filtering (nr-qwhh.16; decision: nr-k2zh).
+outputs with `../golden/<ROM>.png`: captures from ares at frame 300, matched with 0 px difference
+(nr-k2zh; which golden is which and how each is made: `scripts/reference_capture/README.md`,
+"ares (N64)").
 
-The SetScreen goldens only prove the register setup and the picture size (both ROMs draw next to
+The SetScreen goldens only prove that no picture (ORIGIN 0) is a 1x1 black frame (both ROMs draw
 nothing; PAL differs from NTSC in timing, which a picture cannot show); the VI's timing is pinned
 by the `n64::vi` unit tests.

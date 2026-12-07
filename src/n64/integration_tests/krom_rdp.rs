@@ -2,15 +2,13 @@
 //!
 //! The ROMs (`roms/n64/automated_tests/krom_rdp`, Unlicense, from
 //! <https://github.com/PeterLemon/N64>) each send the RDP one command list and idle. The golden
-//! frames in `golden/` are the raw frame buffers NESER draws, pinned byte for byte. They are not
-//! the screenshots Krom took of his console (`<name>.png` beside each ROM): those are the video
-//! interface's output, which stretches the picture vertically by a line or two (the NTSC active
-//! area is 237 lines, not 240) and starts it a few lines down, so they cannot be compared before
-//! the video interface exists (nr-qwhh.9). Each golden was approved against its screenshot
-//! instead: the picture matches column for column, and row for row once the screenshot's lines
-//! are mapped back to the frame buffer's (see `roms/n64/automated_tests/krom_rdp/README.md`).
-//! nr-qwhh.8 adds the triangle, 1-cycle, combiner, blender, Z buffer and 1-cycle rectangle ROMs;
-//! each was approved by eye against Krom's screenshot (not pixel for pixel, for the same reason).
+//! frames in `golden/` are the raw frame buffers NESER draws, pinned byte for byte: the RDP's
+//! framebuffer goldens, before the video interface, so these tests stay independent of the VI
+//! (the VI-output goldens are in `golden.rs`). Krom's console screenshots (`<name>.png` beside
+//! each ROM) are VI output and are not compared. ares is: `scripts/reference_capture/
+//! compare_ares_n64.py` crops and scales an ares capture to these frames and counts the
+//! differing pixels (nr-k2zh; results in the capture README). nr-qwhh.8 adds the triangle,
+//! 1-cycle, combiner, blender, Z buffer and 1-cycle rectangle ROMs.
 //!
 //! `NESER_UPDATE_GOLDEN=1 cargo test krom_rdp` rewrites the goldens; review the diff before
 //! committing them.
@@ -54,7 +52,7 @@ fn raw_frame(n64: &crate::n64::system::N64, height: usize) -> Option<(usize, usi
 }
 
 /// Runs `name` until it idles and returns its frame buffer as RGB.
-fn frame_of(name: &str) -> (usize, usize, Vec<u8>) {
+fn frame_of_height(name: &str, height: usize) -> (usize, usize, Vec<u8>) {
     let rom = std::fs::read(dir().join(format!("{name}.N64"))).unwrap();
     let mut n64 = boot_rom(&rom);
     let (mut prev, mut prev2, mut same) = (0, 0, 0);
@@ -68,7 +66,7 @@ fn frame_of(name: &str) -> (usize, usize, Vec<u8>) {
         prev2 = prev;
         prev = pc;
     }
-    raw_frame(&n64, 240).expect("the ROM turned the screen on")
+    raw_frame(&n64, height).expect("the ROM turned the screen on")
 }
 
 fn read_png(path: &std::path::Path) -> (usize, usize, Vec<u8>) {
@@ -83,7 +81,11 @@ fn read_png(path: &std::path::Path) -> (usize, usize, Vec<u8>) {
 }
 
 fn check(name: &str) {
-    let (width, height, rgb) = frame_of(name);
+    check_height(name, 240);
+}
+
+fn check_height(name: &str, rows: usize) {
+    let (width, height, rgb) = frame_of_height(name, rows);
     let golden = dir().join("golden").join(format!("{name}.png"));
     if std::env::var_os("NESER_UPDATE_GOLDEN").is_some() {
         std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
@@ -173,4 +175,37 @@ fn the_combiner_and_alpha_compare_demos_match_the_golden_frames() {
 #[test]
 fn yuv16_textured_triangles_match_the_golden_frame() {
     check("Cycle1TextureTriangle16BPPYUV16B320X240");
+}
+
+/// 640x480 is shown 1:1, so the frame buffer is compared with the console's screenshot itself
+/// (nr-qwhh.27: Set Convert K4/K5 and Set Key R/GB read by the combiner; nr-cg9y: the pixel for
+/// pixel match).
+#[test]
+fn the_long_tail_constants_demo_matches_the_console_screenshot() {
+    let name = "CombinerLongTailConstants";
+    let (width, height, rgb) = frame_of_height(name, 480);
+    let (sw, sh, want) = read_png(&dir().join(format!("{name}.png")));
+    assert_eq!((width, height), (sw, sh));
+    let differing = rgb.chunks(3).zip(want.chunks(3)).filter(|(a, b)| a != b);
+    assert_eq!(differing.count(), 0, "pixels differ from the screenshot");
+}
+
+/// 2-cycle mode against the console (nr-qwhh.21, tightened by nr-qwhh.28): `RDPTex0And1` draws the
+/// same 8x8 texture through the 1-cycle, the 2-cycle and the 2-cycle-with-combined-colour paths,
+/// magnified 4 times with point sampling. The ROM's 640x480 mode is shown by the video interface
+/// 1:1, so Krom's screenshot is compared pixel for pixel: every byte must equal it, the 1-cycle
+/// row's pure black texels over the coloured background included (they stay black, undithered).
+/// The golden below holds the same picture today; this test is the one a regeneration cannot move.
+#[test]
+fn the_2_cycle_demo_matches_the_consoles_screenshot_exactly() {
+    let (width, height, rgb) = frame_of_height("RDPTex0And1", 480);
+    let (sw, sh, shot) = read_png(&dir().join("RDPTex0And1.png"));
+    assert_eq!((width, height), (sw, sh));
+    let differing = rgb.iter().zip(&shot).filter(|(a, b)| a != b).count();
+    assert_eq!(differing, 0, "channels that differ from the screenshot");
+}
+
+#[test]
+fn two_cycle_demos_match_the_golden_frames() {
+    check_height("RDPTex0And1", 480);
 }

@@ -9,6 +9,8 @@
 //! fetch, combiner, blender, Z buffer) are nr-qwhh.8's. Texture Rectangle Flip is fetched and
 //! ignored: no test pins its step axes down.
 
+mod coverage;
+mod lod;
 mod pipeline;
 mod raster;
 mod tmem;
@@ -77,6 +79,12 @@ pub struct Rdp {
     regs: pipeline::Regs,
     tiles: [Tile; 8],
     tmem: Tmem,
+    /// RDRAM's hidden ninth bits, which hold the low two coverage bits of 16-bit pixels, by
+    /// halfword. A CPU write does not clear them.
+    hidden: std::cell::RefCell<Vec<u8>>,
+    /// The blender's memory colour register (see `pipeline::Target::last_memory`); a primitive's
+    /// first pixel sees what the one before it left.
+    last_memory: std::cell::Cell<([u8; 3], u32)>,
 }
 
 impl Default for Rdp {
@@ -119,6 +127,8 @@ impl Rdp {
             regs: pipeline::Regs::default(),
             tiles: [Tile::default(); 8],
             tmem: Tmem::new(),
+            hidden: Default::default(),
+            last_memory: Default::default(),
         }
     }
 
@@ -242,15 +252,29 @@ impl Rdp {
                     ((v << 23) >> 23) * 2 + 1
                 };
                 self.regs.convert = [k(45), k(36), k(27), k(18)];
+                self.regs.k4 = field(17, 9) as i32;
+                self.regs.k5 = field(8, 0) as i32;
+            }
+            0x2B => {
+                self.regs.key_center[0] = field(15, 8) as i32;
+                self.regs.key_scale[0] = field(7, 0) as i32;
+            }
+            0x2A => {
+                self.regs.key_center[1] = field(31, 24) as i32;
+                self.regs.key_scale[1] = field(23, 16) as i32;
+                self.regs.key_center[2] = field(15, 8) as i32;
+                self.regs.key_scale[2] = field(7, 0) as i32;
             }
             0x2E => {
                 self.regs.prim_z = field(31, 16);
+                self.regs.prim_dz = field(15, 0);
             }
             0x38 => self.regs.fog = (w0 as u32).to_be_bytes(),
             0x39 => self.regs.blend = (w0 as u32).to_be_bytes(),
             0x3A => {
                 self.regs.prim = (w0 as u32).to_be_bytes();
                 self.regs.prim_lod_frac = field(39, 32) as u8;
+                self.regs.prim_min_level = field(44, 40) as u8;
             }
             0x3B => self.regs.env = (w0 as u32).to_be_bytes(),
             0x3C => self.regs.combine = w0,
@@ -364,6 +388,7 @@ impl Rdp {
             self.scissor,
             [xh, yh, xl, yl],
             rdram,
+            &self.hidden,
         );
     }
 
@@ -380,6 +405,7 @@ impl Rdp {
                 self.fill_color,
                 self.scissor,
                 rdram,
+                &self.hidden,
             );
             return;
         }
@@ -399,6 +425,7 @@ impl Rdp {
                     tlut: self.tlut_en,
                     alpha_compare: self.alpha_compare,
                     scissor: self.scissor,
+                    hidden: &self.hidden,
                     rect,
                     st: [(w1 >> 48) as i16, (w1 >> 32) as i16],
                     delta: [(w1 >> 16) as i16, w1 as i16],
@@ -427,6 +454,8 @@ impl Rdp {
             tiles: &self.tiles,
             tmem: &self.tmem,
             scissor: self.scissor,
+            hidden: &self.hidden,
+            last_memory: &self.last_memory,
         }
     }
 }

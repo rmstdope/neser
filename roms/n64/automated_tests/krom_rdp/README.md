@@ -16,6 +16,11 @@ nr-qwhh.20 added `Cycle1TextureTriangle16BPPYUV16B320X240` (same commit): YUV16 
 K0-K3 in the texture filter (bi_lerp_0 only, so 2-cycle's second filter cycle is not modelled; a point-sampled YUV tile reads its texel by flooring, as the pinned bilinear-flagged ROM does; no K4/K5 combiner inputs, no bilinear YUV; other tile formats are never converted); approved by eye against the
 screenshot.
 
+nr-qwhh.27 added `CombinerLongTailConstants` (`RDP/CombinerLongTailConstants`, same commit, 640x480 AA mode 2 so shown 1:1):
+Set Convert K4/K5 and Set Key R/GB (0x2B / 0x2A) are stored and read by the combiner (B: key centre, K4; C: key
+scale, K5). Its test compares the frame buffer with the console screenshot directly, and every pixel is
+identical (nr-cg9y). Key width and the chroma key's alpha are not modelled.
+
 nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `SetPrimColor16BPP`,
 `Cycle1ShadeTriangle16BPP320X240`, `Cycle1FillZBufferTriangle16BPP320X240`,
 `Cycle1TextureTriangle16BPP{RGBA16B,RGBA32B,I4B,I8B,IA4B,IA8B,IA16B}320X240`,
@@ -23,18 +28,42 @@ nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `
 
 Approved by eye against the console screenshots (the VI stretches those, so no pixel diff): flat,
 shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match.
-Known differences, left as NESER draws them: I4 and IA4 show a faint tint in the transparent box
-around each arrow (the console draws none); `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
+nr-qwhh.21 added `RDPTex0And1` (`RDP/RDPTex0And1`, same commit), which reaches 2-cycle mode: the same
+8x8 texture through the 1-cycle path, the 2-cycle path and the 2-cycle path with the combined
+colour, 4 times magnified with point sampling. Its 640x480 mode reaches the video interface 1:1, so
+`krom_rdp.rs` compares NESER's frame with the console screenshot pixel for pixel, and all 307200
+pixels are identical (nr-qwhh.28). The 1-cycle row's dither on near-black pixels went with
+nr-qwhh.26: without force blend only edge pixels blend, so an interior black texel is written as it
+is. The magnified rectangle also showed the half-texel offset that nr-qwhh.18 fixed.
+
+nr-qwhh.17 fixed the faint tint in the I4 and IA4 transparent boxes (and the same one-step
+green lift on every blended background): the blender read memory back with its 5-bit channels
+bit-replicated (green 28 as 231), which the dither carried up to 29. Memory is now read with the low
+three bits clear, as the console does (a blend over a 16-bit buffer is now up to 7/255 darker per
+channel than before, which is why the other blended goldens changed). Known differences, left as
+NESER draws them: `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
 (alpha compare against noise, which is random) are not the console's. Every alpha-compare row between them matches the
 screenshot texel for texel in the visible-pixel counts of both columns (nr-qwhh.19): alpha compare adds the
-alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No Z-buffer compression, no
-anti-aliasing coverage, no texture LOD, no lines and
+alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No Z-buffer compression, no texture LOD, no lines and
 `RDPTestRSP` (needs the RSP, nr-qwhh.6).
 
 Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour
 image (both ignored), 4 bit texture loads (an I4 or CI4 tile reads 16-bit loaded data).
 
+## Comparing a golden with the console screenshot
+
+`python -m scripts.compare_krom_screenshot <name>` (or `<golden.png> <screenshot.png>`) prints the number of
+pixels where a golden differs from Krom's console screenshot, row-aligned (one monotone vertical scale and
+offset for the whole frame, so the VI's stretch does not count; a console line the golden lacks counts, but a 0 is not
+proof of row-exactness: a picture moved by a row or so, a lone edge one scanline off, or an extra golden line in a
+frame with few edges can be absorbed) and dither-tolerant (a channel must be more than 20 levels off; `--tolerance N`).
+
 ## Goldens
+
+These are the framebuffer goldens: the RDP's frame buffer before the video interface, so the RDP tests
+stay independent of the VI. The VI-output goldens are in `../golden/`. ares is compared with these after a
+documented crop and scale (`scripts/reference_capture/compare_ares_n64.py`; result in
+`scripts/reference_capture/README.md`, "Which golden is which").
 
 `golden/<name>.png` is the raw frame buffer NESER draws (320x240 RGB), regenerated with
 `NESER_UPDATE_GOLDEN=1 cargo test --lib krom_rdp`. Krom's screenshot beside each ROM is the video
@@ -48,8 +77,9 @@ the screenshot once the video interface exists.
 ## Not proven
 
 The nemu64-test build in `roms/n64/automated_tests/nemu64_test` has no `experimental_rdp` triangle test, so
-the triangle paths are proven by these demos and the unit tests only. 2-cycle mode is reached by a
-unit test, no Krom ROM here uses it. The differences listed above are tracked in nr-g3gw; each pinned golden will change when one is fixed.
+the triangle paths are proven by these demos and the unit tests only. 2-cycle mode is proven by `RDPTex0And1` (see above) and unit tests.
+`CombinerLongTailConstants` (Krom, same commit) also reaches 2-cycle mode but is not here: it needs the
+convert K4/K5 and key constants, which are not modelled yet. The differences listed above are tracked in nr-g3gw; each pinned golden will change when one is fixed.
 
 nr-qwhh.18: `CombinerOverflow` now matches the console screenshot: the point-sampled texel is
 `s >> 5` (truncated), where it had been rounded half a texel early, so each magnified texel started
@@ -57,3 +87,59 @@ two pixels too soon. Checked by a monotone row alignment of the golden against t
 a 20-level tolerance for the VI's dither (not modelled): 0 differing pixels. (The alignment is
 what makes a pixel count meaningful here, unlike the by-eye approval above.) `AlphaCompare` also
 moved closer to its screenshot (2140 to 956 pixels differing by the same measure).
+
+## Anti-aliasing coverage (nr-qwhh.26)
+
+No vendored ROM sets AA_EN, so none exercises coverage; the unit tests in `src/n64/rdp/tests.rs` and
+`coverage.rs` pin it, with expected values worked by hand from angrylion-rdp-plus (`coverage.c`,
+`blender.c`, `fbuffer.c`, `combiner.c`, `zbuffer.c`'s blend_en/prewrap). n64brew's Set Other Modes text
+only names the bits. No ares capture of an AA frame exists, so nothing here is checked against ares or
+Gopher64 (parallel-rdp); where angrylion and the hardware could differ nothing was available to tell.
+
+Built: the 8-sample mask per triangle pixel (4 sub-scanlines x 2 samples, quarter-pixel edges with a
+sticky bit, crossed or out-of-range sub-scanlines losing their samples); a pixel is drawn by the one
+sample of sub-scanline 0 without AA_EN and by any sample with it; coverage stored with the pixel (32
+bpp alpha bits 7..5; 16 bpp the lowest bit plus two hidden bits kept in a side store, `Rdp::hidden`)
+and read back as the blender's memory alpha under image read; CVG_DEST (clamp, wrap, zap, save),
+COLOR_ON_CVG, CVG_TIMES_ALPHA, ALPHA_CVG_SELECT; edge-only blending without force blend, with the
+blender's divider; the plain blend of a fully opaque pixel (partial reject) is skipped.
+
+Goldens that moved (edge pixels the old any-sub-scanline rule over-drew now show the background, and
+a fully opaque pixel is no longer darkened 31/32 by the blender): `Cycle1FillTriangle`,
+`Cycle1ShadeTriangle`, `Cycle1FillZBufferTriangle`, `CombinerOverflow` (its greens 123 -> 132 now equal
+the console screenshot's 132) and `AlphaCompare`.
+
+Gaps, left as they are:
+- `farther` in blend_en is `z >= old` and the blender's dz-dependent shifters read as 0;
+- no attribute correction at partial coverage (angrylion's rgba_correct/z_correct), and no scissor
+  clamping of the edge x, so coverage at a scissor edge is that of the unclipped triangle;
+- a coverage overflow does not tighten the Z test (see "Z compression and z_mode" below for what the
+  Z test does);
+- the hidden coverage bits follow fill and copy writes (3 when the pixel's lowest bit is set) but are
+  not cleared by a CPU write to RDRAM (hardware unverified);
+- rectangles carry full coverage; fill and copy triangles carry none; the VI's anti-aliasing filter is
+  nr-qwhh.9's.
+
+## Seam coverage (nr-qwhh.22)
+
+Triangles sharing a slanted edge under force blend write the seam pixel once: without AA_EN a pixel is
+written on the first sample of the row only (nr-qwhh.26's coverage, after angrylion-rdp-plus `cvbit`), so
+the edge has one owner. Unit test `shared_edge_under_force_blend_is_blended_once` pins it; the goldens
+already carry the result. No ares binary was available; angrylion is the only reference.
+
+## Z compression and z_mode (nr-qwhh.23)
+
+The Z buffer now holds the console's format (18-bit depth compressed to a 3-bit exponent and
+11-bit mantissa, low two bits of dz beside it) and z_mode (opaque, interpenetrating, transparent, decal)
+is honoured. The depth is the triangle's z as 15.3 fixed point: with it `Cycle1FillZBufferTriangle`
+matches the console screenshot's colour classes in every compared pixel (frame buffer (x, y) at screenshot
+(x, y + 1), columns 4 to 315, rows 4 to 229; the 16-bit compare before differed in 42). **Gap, no ROM exists:** no
+vendored suite (Krom's RDP demos, nemu64-test) draws with interpenetrating or decal z_mode or reads a
+compressed Z buffer back with the CPU, so z_mode and the format are pinned by unit tests from the
+n64brew spec only.
+
+Unsettled against a reference (no local ares/angrylion source was available): whether a decal passes over
+a cleared (maximum-depth) buffer, whether transparent and opaque are strictly-in-front, and the size of
+the console's decal tolerance (here the pixel's dz, never below the stored depth's own step, on both sides: a stand-in for
+the buffer's stored dz, whose high bits are not modelled). They stay as
+built until a reference or a ROM decides them.

@@ -595,6 +595,27 @@ fn alpha_dither_select_inverts_or_removes_the_pattern() {
 }
 
 #[test]
+fn a_fully_transparent_pixel_leaves_a_16_bit_frame_buffer_untouched_by_the_magic_square_dither() {
+    // nr-qwhh.17: memory colour is read as the 5-bit value shifted up (the low three bits are 0),
+    // so a blend that returns memory unchanged survives the dither. Read back with the bits
+    // replicated, green 28 became 231 and the dither carried it to 29: a faint tint around every
+    // transparent texel.
+    let (mut rdp, mut rdram) = setup();
+    let background = 31u16 << 11 | 28 << 6 | 1;
+    put16(&mut rdram, FB as usize, &[background; 16 * 16]);
+    let modes = 1 << 14 | 1 << 6 | 1 << 22; // force blend, image read, M = memory
+    let mut list = colors(0, combine1(15, 15, 0, 3) | 3, modes);
+    list[1] = set_image(0x3F, 2, 16, FB as u64);
+    list.extend(triangle(0x08, 0, 56, 8, 8, 2, 0, 14, -1, 14, 0));
+    run(&mut rdp, &mut rdram, &list);
+    for y in 2..8 {
+        for x in 2..12 {
+            assert_eq!(pixel16(&rdram, x, y, 16), background, "({x}, {y})");
+        }
+    }
+}
+
+#[test]
 fn a_fill_mode_triangle_fills_both_major_directions() {
     for (flip, xl, xm) in [(0u64, 2i64, 2i64), (1, 6, 6)] {
         let (mut rdp, mut rdram) = setup();
@@ -636,13 +657,21 @@ fn shade_interpolates_across_a_scanline() {
 
 #[test]
 fn two_cycle_mode_feeds_the_first_combiner_and_blender_cycle_into_the_second() {
-    let (mut rdp, mut rdram) = setup();
     // Cycle 0 gives PRIM (rgb) and PRIM alpha (D = 3), cycle 1 passes COMBINED (D = 0); the
-    // blender (M = memory, 0) scales by alpha 255 -> 31/32 once per cycle: 200 -> 193 -> 186.
-    let mut list = colors(0xC8C8_C8FF, 3 << 15 | 3 << 9, 1 << 52 | 1 << 22 | 1 << 20);
-    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
-    run(&mut rdp, &mut rdram, &list);
-    assert_eq!(pixel32(&rdram, 2, 2)[0], 186);
+    // blender (M = memory, 0) scales by alpha 255 -> 31/32: 200 -> 193 in the first cycle. The
+    // second cycle's plain alpha blend of a fully opaque pixel is not done (angrylion's
+    // partial reject), with or without force blend, so its P passes: 193.
+    for force in [1u64 << 14, 0] {
+        let (mut rdp, mut rdram) = setup();
+        let mut list = colors(
+            0xC8C8_C8FF,
+            3 << 15 | 3 << 9,
+            1 << 52 | 1 << 22 | 1 << 20 | force,
+        );
+        list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+        run(&mut rdp, &mut rdram, &list);
+        assert_eq!(pixel32(&rdram, 2, 2)[0], 193, "force blend {force:#x}");
+    }
 }
 
 #[test]
@@ -759,4 +788,506 @@ fn yuv16_converts_only_while_the_first_cycles_bi_lerp_bit_is_clear() {
     let converted = draw(0);
     assert_eq!(draw(1 << 42), converted);
     assert_ne!(draw(1 << 43), converted);
+}
+
+// ---- texture LOD (nr-qwhh.25) ----
+
+/// A texture triangle (rows 2..5, x 2..5, s = 0 at x = 2, t = 0) stepping `dsdx` texels (s10.5)
+/// per pixel, with `max_level` mip levels; tile 0 holds red texels and tile 1 green ones.
+fn lod_triangle(other_modes: u64, max_level: u64, dsdx: i64) -> (Rdp, Vec<u8>) {
+    lod_triangle_with(
+        colors(0, combine1(6, 15, 1, 15), other_modes),
+        max_level,
+        dsdx,
+        None,
+    )
+}
+
+/// `lod_triangle` with its own register setup and an optional Set Prim Color word on top.
+fn lod_triangle_with(
+    mut list: Vec<u64>,
+    max_level: u64,
+    dsdx: i64,
+    prim: Option<u64>,
+) -> (Rdp, Vec<u8>) {
+    let (mut rdp, mut rdram) = setup();
+    put16(&mut rdram, TEX, &[0xF801; 4]);
+    put16(&mut rdram, TEX + 8, &[0x07C1; 4]);
+    put16(&mut rdram, TEX + 16, &[0x003F; 4]);
+    list.extend(prim.map(|p| 0x3A << 56 | p));
+    for (i, addr) in [TEX, TEX + 8, TEX + 16].into_iter().enumerate() {
+        list.extend([
+            set_image(0x3D, 2, 4, addr as u64),
+            set_tile(0, 2, 1, i as u64, i as u64, 0),
+            load(0x34, i as u64, 0, 0, 3 << 2, 0),
+        ]);
+    }
+    let mut words = triangle(0x0A, 0, 24, 8, 8, 2, 0, 6, 0, 6, 0);
+    words[0] |= max_level << 51;
+    // s at the major edge x = 6 is 4 pixels of steps, so s = 0 at x = 2.
+    words.extend([
+        ((4 * dsdx) as u64 & 0xFFFF) << 48 | 1 << 16,
+        (dsdx as u64 & 0xFFFF) << 48,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]);
+    list.extend(words);
+    run(&mut rdp, &mut rdram, &list);
+    (rdp, rdram)
+}
+
+const LOD_ON: u64 = 1 << 48;
+
+#[test]
+fn a_minified_triangle_samples_the_mip_tile_its_step_selects() {
+    // 2 texels per pixel is level 1: tile 1 (green) instead of tile 0 (red).
+    let (_, rdram) = lod_triangle(LOD_ON, 3, 64);
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [0, 255, 0]);
+    // 4 texels per pixel is level 2: tile 2 (blue).
+    let (_, rdram) = lod_triangle(LOD_ON, 3, 128);
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [0, 0, 255]);
+}
+
+#[test]
+fn without_texture_lod_the_base_tile_is_sampled_whatever_the_step() {
+    let (_, rdram) = lod_triangle(0, 3, 64);
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [255, 0, 0]);
+}
+
+#[test]
+fn a_distant_triangle_samples_the_last_level_tile() {
+    // 8 texels per pixel is level 3, past max level 1: tile 1.
+    let (_, rdram) = lod_triangle(LOD_ON, 1, 256);
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [0, 255, 0]);
+}
+
+/// RGB C = LOD fraction (13), A = 1.0: the pixel's red is the fraction itself.
+fn lod_fraction_pixel(other_modes: u64, dsdx: i64, prim: Option<u64>) -> u8 {
+    let list = colors(0, combine1(6, 15, 13, 15), other_modes);
+    let (_, rdram) = lod_triangle_with(list, 3, dsdx, prim);
+    pixel32(&rdram, 2, 2)[0]
+}
+
+#[test]
+fn a_combiner_that_reads_the_lod_fraction_gets_it_computed_even_without_texture_lod() {
+    // Detail (bit 50), tex_lod off: a magnified pixel (half a texel per pixel) has fraction
+    // lod * 8 = 128; without detail the fraction of a magnified pixel is 0 (max level 3).
+    assert_eq!(lod_fraction_pixel(1 << 50, 16, None), 128);
+    assert_eq!(lod_fraction_pixel(0, 16, None), 0);
+}
+
+#[test]
+fn sharpen_makes_the_fraction_negative_and_min_level_floors_it() {
+    // Sharpen (bit 49): 128 - 256 = -128, which the combiner's C input reads as -0.5.
+    assert_eq!(lod_fraction_pixel(1 << 49, 16, None), 0);
+    // Detail with a min level of 20 (Set Prim Color bits 44:40) floors a 4/32 texel step.
+    assert_eq!(lod_fraction_pixel(1 << 50, 4, Some(20 << 40)), 160);
+}
+
+/// Draws one 1-cycle flat triangle with the given extra commands and combine fields, returns the
+/// RGB of its pixel (2, 2).
+fn combined_pixel(extra: &[u64], combine: u64) -> [u8; 3] {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0x0000_00FF, combine, 0);
+    list.extend_from_slice(extra);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 2, 2)[..3].try_into().unwrap()
+}
+
+#[test]
+fn convert_k5_is_the_c_input_as_a_signed_9_bit_value() {
+    // (1.0 - 0) * K5 + 0: 200 stays, 300 saturates, 0x1E0 is -32 and wraps to black.
+    for (k5, want) in [(200u64, 200u8), (300, 255), (0x1E0, 0)] {
+        let got = combined_pixel(&[0x2C << 56 | k5], combine1(6, 15, 15, 7));
+        assert_eq!(got, [want; 3], "K5 {k5}");
+    }
+}
+
+#[test]
+fn convert_k4_is_the_b_input() {
+    // (1.0 - K4) * PRIM alpha (255) + 0 = (256 - 100) * 255 >> 8.
+    let got = combined_pixel(&[0x2C << 56 | 100 << 9], combine1(6, 7, 10, 7));
+    assert_eq!(got, [155; 3]);
+}
+
+#[test]
+fn key_scale_is_the_c_input_per_channel() {
+    // Set Key R (0x2B): scale R 77 | Set Key GB (0x2A): scale G 88, scale B 99; (1.0 - 0) * scale.
+    let keys = [0x2B << 56 | 77, 0x2A << 56 | 88 << 16 | 99];
+    assert_eq!(combined_pixel(&keys, combine1(6, 15, 6, 7)), [77, 88, 99]);
+}
+
+#[test]
+fn key_center_is_the_b_input_per_channel() {
+    // Set Key R (0x2B): centre R 100 | Set Key GB (0x2A): centre G 50, centre B 0; (1.0 - centre) * 255 >> 8.
+    let keys = [0x2B << 56 | 100 << 8, 0x2A << 56 | 50 << 24];
+    assert_eq!(
+        combined_pixel(&keys, combine1(6, 6, 10, 7)),
+        [155, 205, 255]
+    );
+}
+
+// ---- anti-aliasing coverage and edge blending (nr-qwhh.26) ----
+
+/// The 45-degree triangle of the tests below: left edge x = 2, right edge from (6, 2) down-left.
+/// On row 2 its right edge runs 6, 5.75, 5.5, 5.25 over the sub-scanlines, so pixel (5, 2) has 4 of
+/// its 8 samples covered (sub-scanline 0's both, 1's and 2's one each, 3's none) and pixels 2 to 4
+/// all 8.
+fn slanted() -> Vec<u64> {
+    triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0)
+}
+
+const RED: u32 = 0xFF00_00FF;
+
+#[test]
+fn a_triangle_stores_its_coverage_in_the_top_alpha_bits_of_a_32_bit_pixel() {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    // CVG_DEST clamp without blending stores the count minus one: 8 -> 7, 4 -> 3.
+    assert_eq!(pixel32(&rdram, 3, 2), [255, 0, 0, 7 << 5]);
+    assert_eq!(pixel32(&rdram, 5, 2), [255, 0, 0, 3 << 5]);
+}
+
+#[test]
+fn a_16_bit_pixel_keeps_its_coverage_in_its_lowest_bit_and_two_hidden_bits() {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list[1] = set_image(0x3F, 2, 16, FB as u64);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    let hidden = |x: usize, y: usize| rdp.hidden.borrow()[(FB as usize + (y * 16 + x) * 2) / 2];
+    assert_eq!((pixel16(&rdram, 3, 2, 16) & 1, hidden(3, 2)), (1, 3), "7");
+    assert_eq!((pixel16(&rdram, 5, 2, 16) & 1, hidden(5, 2)), (0, 3), "3");
+}
+
+#[test]
+fn an_edge_pixel_blends_with_memory_by_the_stored_coverage_under_aa_en() {
+    let (mut rdp, mut rdram) = setup();
+    // Memory is blue with coverage 1: coverage 4 + 1 does not overflow, so the edge blends. The
+    // blender takes P = combiner, A = combiner alpha, M = memory, B = memory alpha.
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 200, 1 << 5]);
+    }
+    let modes = 1 << 3 | 1 << 6 | 1 << 22 | 1 << 18; // AA_EN, image read, M = memory, B = memory a
+    let mut list = colors(RED, combine1(15, 15, 0, 3) | 3, modes);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    // The weights are 28 (pixel) and 8 (memory), divided by 36: red 255 -> 198, blue 200 -> 44.
+    let edge = pixel32(&rdram, 5, 2);
+    assert!((edge[0] as i32 - 198).abs() <= 3, "{edge:?}");
+    assert!((edge[2] as i32 - 44).abs() <= 3, "{edge:?}");
+    assert_eq!(edge[3], 5 << 5, "the sum of the two coverages is stored");
+    // An interior pixel overflows the stored coverage and replaces the memory.
+    assert_eq!(pixel32(&rdram, 3, 2), [255, 0, 0, 7 << 5]);
+}
+
+#[test]
+fn color_on_cvg_keeps_the_memory_colour_until_the_coverage_overflows() {
+    let (mut rdp, mut rdram) = setup();
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 200, 1 << 5]);
+    }
+    let modes = 1 << 3 | 1 << 6 | 1 << 7 | 1 << 22 | 1 << 18 | 2 << 8; // + COLOR_ON_CVG, CVG_DEST zap
+    let mut list = colors(RED, combine1(15, 15, 0, 3) | 3, modes);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(
+        pixel32(&rdram, 5, 2),
+        [0, 0, 200, 7 << 5],
+        "memory colour, coverage zapped"
+    );
+    assert_eq!(
+        pixel32(&rdram, 3, 2)[..3],
+        [255, 0, 0],
+        "overflowed: the new colour"
+    );
+}
+
+#[test]
+fn alpha_cvg_select_makes_the_coverage_the_alpha() {
+    let (mut rdp, mut rdram) = setup();
+    // Alpha compare against 200: the interior's alpha is 8 << 5 (255), the edge pixel's 4 << 5.
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 1 << 13 | 1);
+    list.push(0x39 << 56 | 0xC8);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 3, 2)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 5, 2), [0; 4], "alpha 128 fails the compare");
+}
+
+#[test]
+fn cvg_times_alpha_scales_the_stored_coverage_by_the_alpha() {
+    let (mut rdp, mut rdram) = setup();
+    // Alpha 128 of a full pixel: (128 * 8 + 4) >> 3 = 128, coverage 128 >> 5 = 4, stored 3.
+    let mut list = colors(0xFF00_0080, combine1(15, 15, 0, 3) | 3, 1 << 12);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 3, 2)[3], 3 << 5);
+}
+
+#[test]
+fn without_aa_en_a_pixel_is_drawn_by_one_sample_not_by_any() {
+    let (mut rdp, mut rdram) = setup();
+    // The right edge moves right going down: row 2's sub-scanlines end at 6, 6.25, 6.5, 6.75.
+    // Pixel 6 has samples covered by sub-scanlines 1 to 3 but not sub-scanline 0's, the one
+    // sample that decides without AA_EN: it stays empty, as does pixel 7 on row 3.
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list.extend(triangle(0x08, 0, 24, 24, 8, 2, 0, 6, 1, 2, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 5, 2)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 6, 2), [0; 4]);
+    assert_eq!(pixel32(&rdram, 6, 3)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 7, 3), [0; 4]);
+}
+
+#[test]
+fn a_fill_rectangle_rewrites_the_hidden_coverage_bits_of_16_bit_pixels() {
+    let (mut rdp, mut rdram) = setup();
+    let hidden =
+        |rdp: &Rdp, x: usize, y: usize| rdp.hidden.borrow()[(FB as usize + (y * 16 + x) * 2) / 2];
+    // Frame 1: an edge pixel stores coverage 3 (hidden bits 3 here, LSB 0); give it hidden 0 by
+    // storing coverage 4 instead through a second pass would need blending, so pin the fill: it
+    // clears the pixel to a colour whose lowest bit is set, and that means full coverage.
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
+    list[1] = set_image(0x3F, 2, 16, FB as u64);
+    list.extend(slanted());
+    run(&mut rdp, &mut rdram, &list);
+    rdp.hidden.borrow_mut()[(FB as usize + (2 * 16 + 5) * 2) / 2] = 0;
+    // Fill the whole image with 0x0001_0001 (lowest bit set), then 0 (clear).
+    let fill = |color: u64| {
+        vec![
+            modes(3, 0),
+            0x37 << 56 | color,
+            rect_word(0x36, 16 << 2, 16 << 2, 0, 0, 0),
+        ]
+    };
+    run(&mut rdp, &mut rdram, &fill(0x0001_0001));
+    assert_eq!(hidden(&rdp, 5, 2), 3);
+    run(&mut rdp, &mut rdram, &fill(0));
+    assert_eq!(hidden(&rdp, 5, 2), 0);
+}
+
+/// Two triangles sharing a slanted edge under force blend: the seam pixel of each row belongs to
+/// one triangle (without AA_EN a pixel is written on the row's first sample only, angrylion-rdp-plus
+/// `cvbit`), so it is blended once, not twice (nr-qwhh.22).
+#[test]
+fn shared_edge_under_force_blend_is_blended_once() {
+    let (mut rdp, mut rdram) = setup();
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 200, 0xE0]);
+    }
+    let modes = 1 << 14 | 1 << 6 | 1 << 22; // force blend, image read, M = memory
+    let mut list = colors(0xFC00_0080, combine1(15, 15, 0, 3) | 3, modes);
+    // The left triangle's right edge and the right triangle's left edge are the same line,
+    // x = 4 at row 2 sloping one pixel right per row.
+    list.extend(triangle(0x08, 0, 24, 24, 8, 2, 0, 4, 1, 2, 0));
+    list.extend(triangle(0x08, 1, 24, 24, 8, 10, 0, 4, 1, 10, 0));
+    run(&mut rdp, &mut rdram, &list);
+    for (x, y) in [(4, 2), (5, 3), (6, 4), (7, 5)] {
+        let px = pixel32(&rdram, x, y);
+        assert!((px[0] as i32 - 126).abs() <= 8, "seam ({x},{y}) {px:?}");
+    }
+}
+
+// ---- Z compression and z_mode (nr-qwhh.23) ----
+
+#[test]
+fn the_depth_format_compresses_18_bits_to_an_exponent_and_an_11_bit_mantissa() {
+    use super::pipeline::{z_compress, z_decompress};
+    // (18-bit z, 14-bit code): exponent bands 0x00000.., 0x20000.., 0x30000.., ..., 0x3F800...
+    for (z, code) in [
+        (0u32, 0u16),
+        (0x1FFFF, 0x7FF),
+        (0x20000, 1 << 11),
+        (0x2FFFF, 1 << 11 | 0x7FF),
+        (0x30000, 2 << 11),
+        (0x3F000, 6 << 11),
+        (0x3F800, 7 << 11),
+        (0x3FFFF, 7 << 11 | 0x7FF),
+    ] {
+        assert_eq!(z_compress(z), code, "compress {z:#x}");
+    }
+    assert_eq!(
+        z_decompress(0x7FF),
+        0x1FFC0,
+        "the lowest bits of the first band are lost"
+    );
+    assert_eq!(z_decompress(7 << 11 | 0x7FF), 0x3FFFF);
+    assert_eq!(z_decompress(1 << 11 | 5), 0x20000 + (5 << 5));
+}
+
+/// Draws a Z-buffered triangle of z (16-bit whole part) and dzdy `dzdy` (z32 units, flat in x so every pixel has depth `z`) over a Z buffer
+/// holding `old` (18-bit) with the given z_mode; true if it drew.
+fn z_mode_draws(mode: u64, old: u32, z: u64, dzdy: u64) -> bool {
+    let (mut rdp, mut rdram) = setup();
+    let word = (super::pipeline::z_compress(old) << 2).to_be_bytes();
+    for px in rdram[0x6000..0x6000 + 16 * 16 * 2].chunks_mut(2) {
+        px.copy_from_slice(&word);
+    }
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 4 | mode << 10);
+    list.push(0x3E << 56 | 0x6000);
+    list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend([z << 48, dzdy]);
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 2, 2)[0] == 255
+}
+
+#[test]
+fn opaque_and_transparent_surfaces_draw_when_not_farther_than_the_buffer() {
+    // The buffer holds z 100 in 15.3 (800), stored as 768.
+    for mode in [0, 2] {
+        assert!(z_mode_draws(mode, 800, 96, 0), "mode {mode}: nearer");
+        assert!(!z_mode_draws(mode, 800, 101, 0), "mode {mode}: farther");
+    }
+}
+
+#[test]
+fn an_interpenetrating_surface_draws_within_its_own_dz_of_the_buffer() {
+    // dzdy 16.0 per scanline is dz 128 in 15.3 units.
+    assert!(!z_mode_draws(0, 800, 101, 0x10_0000));
+    assert!(z_mode_draws(1, 800, 101, 0x10_0000));
+    assert!(!z_mode_draws(1, 800, 140, 0x10_0000));
+}
+
+#[test]
+fn a_decal_surface_draws_only_within_dz_of_the_buffer_either_side() {
+    assert!(z_mode_draws(3, 800, 100, 0x10_0000), "coplanar");
+    assert!(z_mode_draws(3, 800, 108, 0x10_0000), "slightly behind");
+    assert!(!z_mode_draws(3, 800, 140, 0x10_0000), "far behind");
+    assert!(
+        !z_mode_draws(3, 800, 60, 0x10_0000),
+        "in front: a decal does not cut through"
+    );
+}
+
+#[test]
+fn a_z_update_stores_the_compressed_depth_and_the_low_bits_of_log2_dz() {
+    let (mut rdp, mut rdram) = setup();
+    // z 100 is 800 in 15.3 (18 bits): band 0, mantissa 800 >> 6 = 12. dzdy 4.0 is dz 32 in 15.3,
+    // 4 in the integer unit the hardware logs: log2 = 2.
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5);
+    list.push(0x3E << 56 | 0x6000);
+    list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend([100u64 << 48, 0x4_0000]);
+    run(&mut rdp, &mut rdram, &list);
+    let at = 0x6000 + (2 * 16 + 2) * 2;
+    assert_eq!(u16::from_be_bytes([rdram[at], rdram[at + 1]]), 12 << 2 | 2);
+}
+
+#[test]
+fn a_primitive_depth_is_a_15_3_depth_with_its_dz_in_integer_units() {
+    let (mut rdp, mut rdram) = setup();
+    // Z source primitive (bit 2), Z update. Set Primitive Depth: z 100, dz 4.
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | 100 << 16 | 4);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    let at = 0x6000 + (2 * 16 + 2) * 2;
+    assert_eq!(u16::from_be_bytes([rdram[at], rdram[at + 1]]), 12 << 2 | 2);
+}
+
+#[test]
+fn a_flat_decal_at_the_depth_of_its_surface_survives_the_formats_truncation() {
+    // The surface at z 100 (800) is stored as 768: the band's step is 64.
+    assert!(z_mode_draws(3, 800, 100, 0));
+}
+
+#[test]
+fn a_primitive_dz_keeps_only_its_highest_bit_like_a_triangles() {
+    // Interpenetrating, buffer 768, primitive z 101 (808): dz 5 is 4 (32 in 15.3), so 40 behind fails.
+    let (mut rdp, mut rdram) = setup();
+    let word = (super::pipeline::z_compress(768) << 2).to_be_bytes();
+    for px in rdram[0x6000..0x6000 + 16 * 16 * 2].chunks_mut(2) {
+        px.copy_from_slice(&word);
+    }
+    let modes = 1 << 4 | 1 << 2 | 1 << 10;
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), modes);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | 101 << 16 | 5);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 2, 2)[0], 0);
+}
+
+/// One row, x 2..=5, of a 2-cycle triangle whose first blender cycle returns memory red / 32 and
+/// whose second passes it on, over a background whose red is 32 times the column.
+fn two_cycle_memory_row(flip: u64) -> [u8; 4] {
+    let (mut rdp, mut rdram) = setup();
+    for (i, px) in rdram[FB as usize..FB as usize + 16 * 16 * 4]
+        .chunks_mut(4)
+        .enumerate()
+    {
+        px.copy_from_slice(&[(i % 8) as u8 * 32, 0, 0, 0xE0]);
+    }
+    // 2-cycle, force blend, image read, first cycle M = memory.
+    let modes = 1 << 52 | 1 << 14 | 1 << 6 | 1 << 22;
+    let mut list = colors(0x0000_00FF, combine1(15, 15, 0, 3) | 3, modes);
+    let (major, minor) = if flip == 1 { (2, 6) } else { (6, 2) };
+    list.extend(triangle(
+        0x08, flip, 12, 12, 8, minor, 0, major, 0, minor, 0,
+    ));
+    run(&mut rdp, &mut rdram, &list);
+    [2, 3, 4, 5].map(|x| pixel32(&rdram, x, 2)[0])
+}
+
+#[test]
+fn the_first_blender_cycle_of_2_cycle_mode_reads_the_previous_pixels_memory_colour() {
+    // The console's blender gets the current pixel's memory colour only in its second cycle; the
+    // first still holds the one of the pixel processed before (angrylion-rdp-plus
+    // `pre_memory_color`). A span runs away from its major edge. Left to right, pixel 2 is the first
+    // ever read and sees the reset register.
+    assert_eq!(two_cycle_memory_row(1), [0, 2, 3, 4], "left to right");
+    // Right to left the span starts on the uncovered pixel 6 of the edge, which is read too.
+    assert_eq!(two_cycle_memory_row(0), [3, 4, 5, 6], "right to left");
+}
+
+/// 2-cycle, force blend: the first cycle returns the memory colour as it is (A = 0, B = 1), the
+/// second passes it on.
+const FIRST_CYCLE_IS_MEMORY: u64 = 1 << 52 | 1 << 14 | 3 << 26 | 1 << 22 | 2 << 18;
+
+/// Draws x 2..=5 of row 2 left to right with `modes` and `prim`, over a background whose red is 32
+/// times the column; `before` runs first in the same list.
+fn row_over_columns(before: &[u64], prim: u32, modes: u64) -> [u8; 4] {
+    let (mut rdp, mut rdram) = setup();
+    for (i, px) in rdram[FB as usize..FB as usize + 16 * 16 * 4]
+        .chunks_mut(4)
+        .enumerate()
+    {
+        px.copy_from_slice(&[(i % 8) as u8 * 32, 0, 0, 0xE0]);
+    }
+    let mut list = colors(prim, combine1(15, 15, 0, 3) | 3, modes);
+    list.push(0x39 << 56 | 132); // blend alpha, the alpha compare threshold
+    list.extend_from_slice(before);
+    list.push(0x2F << 56 | modes);
+    list.extend(triangle(0x08, 1, 12, 12, 8, 6, 0, 2, 0, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    [2, 3, 4, 5].map(|x| pixel32(&rdram, x, 2)[0])
+}
+
+#[test]
+fn a_pixel_alpha_compare_rejects_still_hands_its_memory_colour_on() {
+    // The magic dither of row 2 adds 2, 4, 3, 5 to alpha 128, so x 2 and 4 are rejected and keep
+    // their background; x 3 and 5 show the memory colour read for them.
+    let modes = FIRST_CYCLE_IS_MEMORY | 1 << 6 | 1;
+    assert_eq!(row_over_columns(&[], 0x80, modes), [64, 64, 128, 128]);
+}
+
+#[test]
+fn without_image_read_the_memory_colour_register_keeps_its_colour() {
+    // A first row with image read leaves the colour of column 6 (red 192, the uncovered pixel at
+    // the span's end) in the register; the same drawn again without image read does not overwrite it.
+    let mut before = vec![0x2F << 56 | FIRST_CYCLE_IS_MEMORY | 1 << 6];
+    before.extend(triangle(0x08, 1, 16, 16, 12, 6, 0, 2, 0, 6, 0));
+    assert_eq!(
+        row_over_columns(&before, 0xFF, FIRST_CYCLE_IS_MEMORY),
+        [192; 4]
+    );
 }
