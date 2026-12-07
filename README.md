@@ -161,8 +161,8 @@ boot or intro sequence needs a larger `--frames`.
 
 ### Nintendo 64 (work in progress)
 
-The Nintendo 64 core is being built a hardware block at a time (nr-qwhh) and cannot be played
-yet. What exists is a headless runner: `cargo run --release --bin n64_run -- game.z64 --until "Finished in"`
+The Nintendo 64 core is being built a hardware block at a time (nr-qwhh); its homebrew game reaches a minigame,
+not yet at full speed ([README-N64.md](README-N64.md)). Its headless runner, `cargo run --release --bin n64_run -- game.z64 --until "Finished in"`,
 loads a `.z64`, `.n64` or `.v64` image, boots it with no PIF boot file, runs it and prints
 what it wrote through ISViewer and where it stopped (`--steps N` bounds the run, 400 million by default, enough for n64-systemtest; a run that spends it without the `--until` text says so; `--screenshot out.png` saves the picture the video interface was showing). The test ROMs
 under `roms/n64/` run through `cargo test --lib`. The RDP draws fill and copy rectangles into the

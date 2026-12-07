@@ -2,7 +2,10 @@
 //! `scripts/fetch_n64_homebrew.sh` and never committed: every test here skips when it is absent.
 
 use crate::n64::cartridge::Cartridge;
+use crate::n64::console::{N64Console, button_id};
 use crate::n64::system::N64;
+use crate::platform::app_context::AppContext;
+use crate::platform::emulator::Emulator;
 
 fn game() -> Option<Vec<u8>> {
     let path =
@@ -29,5 +32,112 @@ fn the_game_jam_boots_through_its_lz4_segments_and_draws_its_first_picture() {
     assert!(
         frame.rgba.chunks(4).any(|pixel| pixel != first),
         "the picture is one flat colour"
+    );
+}
+
+/// A player at the console the desktop frontend runs: holds buttons for a while and listens.
+#[derive(Clone)]
+struct Player {
+    console: N64Console,
+    /// The loudest sample heard since it was last asked for.
+    peak: f32,
+}
+
+impl Player {
+    /// Holds `buttons` for `millions` million CPU steps, then lets go.
+    fn hold(&mut self, buttons: &[u8], millions: u64) {
+        for &button in buttons {
+            self.console.set_button(0, button, true);
+        }
+        for step in 0..millions * 1_000_000 {
+            self.console.run_tick();
+            if step % 1024 == 0 {
+                while let Some((left, right)) = self.console.get_stereo_sample() {
+                    self.peak = self.peak.max(left.abs()).max(right.abs());
+                }
+            }
+        }
+        for &button in buttons {
+            self.console.set_button(0, button, false);
+        }
+    }
+
+    fn wait(&mut self, millions: u64) {
+        self.hold(&[], millions);
+    }
+
+    /// The left quarter of the screen: in 64Beats, player one's lane and score.
+    fn first_lane(&self) -> Vec<u8> {
+        let picture = self.console.screen_snapshot();
+        picture
+            .chunks(320 * 3)
+            .flat_map(|row| row[..80 * 3].to_vec())
+            .collect()
+    }
+
+    /// The share of the picture that is black.
+    fn black(&self) -> f32 {
+        let picture = self.console.screen_snapshot();
+        let black = picture
+            .chunks(3)
+            .filter(|p| p.iter().all(|&c| c < 24))
+            .count();
+        black as f32 / (picture.len() / 3) as f32
+    }
+}
+
+/// Billions of instructions, so only an optimised build runs it:
+/// `cargo test --release --lib the_game_jam_plays_a_minigame`.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "needs --release: over 5 billion instructions"
+)]
+fn the_game_jam_plays_a_minigame_with_picture_sound_and_controls() {
+    let Some(rom) = game() else { return };
+    let mut console = N64Console::new(AppContext::new());
+    console.load_rom(&rom, "gamejam2024.z64").unwrap();
+    let mut player = Player { console, peak: 0.0 };
+
+    player.wait(1600); // the logos, to the title
+    player.hold(&[button_id::START], 50);
+    player.wait(400); // "I want to play": For fun!
+    player.hold(&[button_id::A], 30);
+    player.wait(500); // "Press START to join"
+    player.hold(&[button_id::START], 30);
+    player.wait(300);
+    player.hold(&[button_id::A], 300); // hold A when everyone is ready
+    player.wait(300); // AI difficulty: Medium
+    player.hold(&[button_id::A], 30);
+    player.wait(500); // Game Setup
+    player.hold(&[button_id::START], 300); // hold START to finish
+    player.wait(300); // the minigames, 64Beats first
+    assert!(player.black() < 0.5, "the list of minigames did not appear");
+    player.hold(&[button_id::A], 30);
+    player.wait(600);
+    assert!(
+        player.black() > 0.5,
+        "64Beats draws arrows on black, {} is black",
+        player.black()
+    );
+
+    player.peak = 0.0;
+    let mut idle = player.clone();
+    for _ in 0..10 {
+        for button in [
+            button_id::C_LEFT,
+            button_id::C_UP,
+            button_id::C_DOWN,
+            button_id::C_RIGHT,
+        ] {
+            player.hold(&[button], 8);
+            player.wait(5);
+        }
+    }
+    idle.wait(520);
+    assert!(player.peak > 0.1, "the minigame's music is heard");
+    assert!(
+        player.first_lane() != idle.first_lane(),
+        "player one's lane answers the C-buttons"
     );
 }

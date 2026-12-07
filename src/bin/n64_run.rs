@@ -1,8 +1,9 @@
-//! `n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png]`: loads a Nintendo 64 cartridge image (.z64, .n64
+//! `n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png] [--every N]`: loads a Nintendo 64 cartridge image (.z64, .n64
 //! or .v64), boots it without a PIF file, runs it with no window, and prints what it printed
-//! through ISViewer and where it stopped.
+//! through ISViewer and where it stopped. With `--every N` the picture is also written every N
+//! steps, beside the screenshot as `FILE-<step>.png`.
 
-use neser::n64::headless::{Press, RunOptions, run_image};
+use neser::n64::headless::{Press, RunOptions, run_image_watching};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -24,6 +25,10 @@ fn main() {
                 Some(Err(e)) => fail(&format!("--press: {e}")),
                 None => fail("--press needs BUTTONS@FROM-TO"),
             },
+            "--every" => match args.next().and_then(|n| n.parse().ok()) {
+                Some(n) if n > 0 => options.watch_every = Some(n),
+                _ => fail("--every needs a number of steps"),
+            },
             "--screenshot" => match args.next() {
                 Some(file) => screenshot = Some(file),
                 None => fail("--screenshot needs a file name"),
@@ -35,16 +40,24 @@ fn main() {
     }
     let Some(path) = path else {
         fail(
-            "usage: n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png]",
+            "usage: n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png] [--every N]",
         );
     };
     let image = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
-    match run_image(&image, &options) {
+    if options.watch_every.is_some() && screenshot.is_none() {
+        fail("--every needs --screenshot to name the files after");
+    }
+    let along = |steps: u64, frame: &neser::n64::vi::Frame| {
+        if let Some(file) = &screenshot {
+            write_png(&numbered(file, steps), frame);
+        }
+    };
+    match run_image_watching(&image, &options, along) {
         Ok(report) => {
             print!("{}{}", report.output, line_break_after(&report.output));
-            if let Some(file) = screenshot {
+            if let Some(file) = &screenshot {
                 match &report.frame {
-                    Some(frame) => write_png(&file, frame),
+                    Some(frame) => write_png(file, frame),
                     None => fail("the video interface showed no picture, nothing to capture"),
                 }
             }
@@ -88,6 +101,12 @@ fn write_png(file: &str, frame: &neser::n64::vi::Frame) {
         .unwrap_or_else(|e| fail(&format!("{file}: {e}")));
 }
 
+/// `shots/a.png` at step 100 is `shots/a-100.png`.
+fn numbered(file: &str, steps: u64) -> String {
+    let stem = file.strip_suffix(".png").unwrap_or(file);
+    format!("{stem}-{steps}.png")
+}
+
 /// What must be printed after the ROM's output so the status line starts a line of its own: a newline when the output
 /// stopped mid-line, nothing when it is empty or already ends in one.
 fn line_break_after(output: &str) -> &'static str {
@@ -100,7 +119,13 @@ fn line_break_after(output: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::line_break_after;
+    use super::{line_break_after, numbered};
+
+    #[test]
+    fn a_picture_along_the_run_is_named_after_its_step() {
+        assert_eq!(numbered("shots/a.png", 100), "shots/a-100.png");
+        assert_eq!(numbered("a", 5), "a-5.png");
+    }
 
     #[test]
     fn partial_output_gets_a_line_break_before_the_status_line() {

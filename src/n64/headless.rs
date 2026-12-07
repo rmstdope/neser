@@ -18,6 +18,8 @@ pub struct RunOptions {
     pub until: Option<String>,
     /// What the controller in port 1 is doing, and when.
     pub presses: Vec<Press>,
+    /// How often [`run_image_watching`] shows the picture, in steps; `None` never.
+    pub watch_every: Option<u64>,
 }
 
 impl Default for RunOptions {
@@ -26,6 +28,7 @@ impl Default for RunOptions {
             max_steps: 400_000_000,
             until: None,
             presses: Vec::new(),
+            watch_every: None,
         }
     }
 }
@@ -110,6 +113,16 @@ pub struct RunReport {
 
 /// Loads `image` (any byte order), boots it and runs it.
 pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, CartridgeError> {
+    run_image_watching(image, options, |_, _| {})
+}
+
+/// [`run_image`], calling `watch` with the step count and the picture every
+/// [`RunOptions::watch_every`] steps, so one run shows its whole way.
+pub fn run_image_watching(
+    image: &[u8],
+    options: &RunOptions,
+    mut watch: impl FnMut(u64, &Frame),
+) -> Result<RunReport, CartridgeError> {
     let cartridge = Cartridge::from_bytes(image)?;
     let title = cartridge.header().title.clone();
     let mut n64 = N64::new(cartridge);
@@ -135,6 +148,11 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
         }
         n64.step();
         steps += 1;
+        if options.watch_every.is_some_and(|n| n > 0 && steps % n == 0)
+            && let Some(frame) = n64.frame()
+        {
+            watch(steps, &frame);
+        }
         if let Some(text) = &options.until
             && steps % 1024 == 0
             && n64.bus.isviewer_output().contains(text.as_str())
@@ -259,6 +277,29 @@ mod tests {
     #[test]
     fn a_file_that_is_not_an_image_is_an_error() {
         assert!(run_image(&[0; 64], &RunOptions::default()).is_err());
+    }
+
+    #[test]
+    fn a_watched_run_is_shown_the_picture_at_every_interval() {
+        let mut rom = printing_rom();
+        let code: [u32; 5] = [
+            0x3C08_A440, // lui t0, 0xA440
+            0x2409_0002, // li  t1, 2
+            0xAD09_0000, // sw  t1, 0(t0)   (VI_CTRL: 16-bit pixels, the picture is on)
+            0x0800_0103, // j   0x8000040C
+            0,
+        ];
+        for (i, word) in code.iter().enumerate() {
+            rom[0x1000 + i * 4..0x1004 + i * 4].copy_from_slice(&word.to_be_bytes());
+        }
+        let options = RunOptions {
+            max_steps: 3500,
+            watch_every: Some(1000),
+            ..RunOptions::default()
+        };
+        let mut seen = Vec::new();
+        run_image_watching(&rom, &options, |steps, _| seen.push(steps)).unwrap();
+        assert_eq!(seen, [1000, 2000, 3000]);
     }
 
     #[test]
