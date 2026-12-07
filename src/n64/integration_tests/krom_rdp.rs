@@ -87,7 +87,11 @@ fn read_png(path: &std::path::Path) -> (usize, usize, Vec<u8>) {
 }
 
 fn check(name: &str) {
-    let (width, height, rgb) = frame_of(name);
+    check_height(name, 240);
+}
+
+fn check_height(name: &str, rows: usize) {
+    let (width, height, rgb) = frame_of_height(name, rows);
     let golden = dir().join("golden").join(format!("{name}.png"));
     if std::env::var_os("NESER_UPDATE_GOLDEN").is_some() {
         std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
@@ -206,4 +210,30 @@ fn the_long_tail_constants_demo_matches_the_console_screenshot() {
         steps.iter().all(|d| *d <= 9),
         "a pixel differs by more than one 5-bit step"
     );
+}
+
+/// 2-cycle mode against the console (nr-qwhh.21): `RDPTex0And1` draws the same 8x8 texture
+/// through the 1-cycle, the 2-cycle and the 2-cycle-with-combined-colour paths, magnified 4 times
+/// with point sampling. The ROM's 640x480 mode is shown by the video interface 1:1, so Krom's
+/// screenshot can be compared pixel for pixel. Every pixel must be within one step of the 16-bit colour (8 or 9 in 8 bits) of
+/// it; the console's picture carries no dither on this ROM, NESER's 1-cycle row does.
+#[test]
+fn the_2_cycle_demo_matches_the_consoles_screenshot_within_a_colour_step() {
+    let (width, height, rgb) = frame_of_height("RDPTex0And1", 480);
+    let (sw, sh, shot) = read_png(&dir().join("RDPTex0And1.png"));
+    assert_eq!((width, height), (sw, sh));
+    let far = rgb
+        .iter()
+        .zip(&shot)
+        .filter(|(a, b)| a.abs_diff(**b) > 9)
+        .count();
+    assert_eq!(
+        far, 0,
+        "channels further than a colour step from the screenshot"
+    );
+}
+
+#[test]
+fn two_cycle_demos_match_the_golden_frames() {
+    check_height("RDPTex0And1", 480);
 }
