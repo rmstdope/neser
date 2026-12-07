@@ -8,8 +8,8 @@
 //! The picture (`scan_out`) follows n64brew's active area and ares's reference (parallel-rdp):
 //! see its documentation. Not modelled: gamma and gamma dither, the "fetch bug" for a Y scale
 //! under 1.0, per-scanline register changes, weaving the previous frame's field into an
-//! interlaced picture, the line-buffer test registers, the leap pattern, the hardware errata, and latching of
-//! `V_VIDEO` per frame (the picture reads the live register).
+//! interlaced picture, the line-buffer test registers, the leap pattern, the hardware errata, and
+//! latching of `V_VIDEO` per frame (the picture reads the live register).
 
 const CPU_HZ: u64 = 93_750_000;
 const NTSC_VI_HZ: u64 = 48_681_812;
