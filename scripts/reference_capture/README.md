@@ -529,7 +529,7 @@ idle loop plus 4 retraces; the 640x480 ROMs alternate Y_SCALE's offset every ret
 frames alternate between two pictures (see "Which golden is which" below). For an animated
 ROM, align the two sides' frame counts first, as for mGBA above.
 
-### Which golden is which (nr-k2zh, 2026-12-07)
+### Which golden is which (nr-k2zh; framebuffer results nr-iyau, 2026-12-07)
 
 NESER keeps two kinds of N64 golden, and ares is compared with each in its own way.
 
