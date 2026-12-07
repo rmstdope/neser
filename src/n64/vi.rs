@@ -5,9 +5,12 @@
 //! The VI is clocked at 48.681812 MHz (NTSC) or 49.656530 MHz (PAL) against the CPU's 93.75 MHz;
 //! a video line is `H_TOTAL + 1` VI clocks. `V_CURRENT` counts half-lines and steps by two per line.
 //!
-//! Not modelled: the anti-alias/resample filter (every `AA_MODE` point-samples), dedither, divot,
-//! gamma and gamma dither, the line-buffer test registers, the leap pattern, the hardware errata,
-//! and latching of `V_VIDEO` per frame (the picture reads the live register).
+//! The picture (`scan_out`) follows n64brew's active area and ares's reference (parallel-rdp):
+//! see its documentation. Not modelled: gamma and gamma dither, the "fetch bug" for a Y scale
+//! under 1.0, per-scanline register changes, weaving the previous frame's field into an
+//! interlaced picture, the hidden coverage bits the RDP keeps for 16 bpp pixels (read as 0),
+//! the line-buffer test registers, the leap pattern, the hardware errata, and latching of
+//! `V_VIDEO` per frame (the picture reads the live register).
 
 const CPU_HZ: u64 = 93_750_000;
 const NTSC_VI_HZ: u64 = 48_681_812;
@@ -177,58 +180,254 @@ impl Vi {
             && ((cur & 1 == 1 && cur + 1 == intr) || (intr == 0 && cur == total))
     }
 
-    /// The picture the VI is set up to show, read from `rdram`: one field's lines at the programmed
-    /// horizontal size. `None` while the VI is off or its active area is empty.
+    /// The picture the console's video interface outputs, as one raster (n64brew `Video Interface`):
+    /// 640 pixels by 240 lines (NTSC) or 288 (PAL) with the programmed active area inside it and
+    /// black elsewhere; when SERRATE is set the raster is 480 (576) lines and only the current
+    /// field's rows are lit.
+    ///
+    /// The filters follow ares's reference (parallel-rdp `video_interface.cpp`, `vi_fetch`,
+    /// `vi_divot`, `vi_scale`): anti-alias blend where the coverage is under 7,
+    /// the dither filter (CTRL bit 16), divot (bit 4), then bilinear resampling for AA_MODE 0 to 2
+    /// and pixel repetition for 3. `None` while the VI is off or its active area is empty; a
+    /// 1x1 black frame when ORIGIN is 0 (ares's frame for no picture).
     pub fn scan_out(&self, rdram: &[u8]) -> Option<Frame> {
-        let bytes_per_pixel = match self.pixel_type() {
-            3 => 4,
-            2 => 2,
-            _ => return None,
-        };
-        let (h_start, h_end) = (self.regs[H_VIDEO] >> 16, self.regs[H_VIDEO] & 0x3FF);
-        let (v_start, v_end) = (self.regs[V_VIDEO] >> 16, self.regs[V_VIDEO] & 0x3FF);
-        if h_end <= h_start || v_end <= v_start {
+        let pixel_type = self.pixel_type();
+        if pixel_type < 2 {
             return None;
         }
-        let (width, height) = ((h_end - h_start) as usize, ((v_end - v_start) / 2) as usize);
-        let (x_scale, x_offset) = (
-            self.regs[X_SCALE] & 0xFFF,
-            (self.regs[X_SCALE] >> 16) & 0xFFF,
-        );
-        let (y_scale, y_offset) = (
-            self.regs[Y_SCALE] & 0xFFF,
-            (self.regs[Y_SCALE] >> 16) & 0xFFF,
-        );
-        let stride = self.regs[WIDTH] as usize;
-        let origin = self.regs[ORIGIN] as usize;
-        let mut rgba = vec![0u8; width * height * 4];
-        for row in 0..height {
-            let src_row = ((y_offset + row as u32 * y_scale) >> 10) as usize;
-            for col in 0..width {
-                let src_col = ((x_offset + col as u32 * x_scale) >> 10) as usize;
-                let at = origin + (src_row * stride + src_col) * bytes_per_pixel;
-                let pixel = match rdram.get(at..at + bytes_per_pixel) {
-                    Some(&[r, g, b, _]) => [r, g, b, 255],
-                    Some(&[hi, lo]) => {
-                        let v = u16::from_be_bytes([hi, lo]);
-                        let expand = |c: u16| ((c << 3) | (c >> 2)) as u8;
-                        [
-                            expand(v >> 11 & 31),
-                            expand(v >> 6 & 31),
-                            expand(v >> 1 & 31),
-                            255,
-                        ]
-                    }
-                    _ => [0, 0, 0, 255],
-                };
-                rgba[(row * width + col) * 4..][..4].copy_from_slice(&pixel);
+        let pal = (self.regs[V_TOTAL] & 0x3FF) > 525 + 25;
+        let (h_off, v_off, v_res, v_end_max) = if pal {
+            (128, 44, 576, (44 + 576) | 1)
+        } else {
+            (108, 34, 480, (34 + 480) | 1)
+        };
+        let lines = v_res / 2;
+        if self.regs[ORIGIN] == 0 {
+            return Some(Frame {
+                width: 1,
+                height: 1,
+                rgba: vec![0, 0, 0, 255],
+            });
+        }
+        let ctrl = self.regs[CTRL];
+        let mut y_start = ((self.regs[Y_SCALE] >> 16) & 0xFFF) as i32;
+        let y_add = (self.regs[Y_SCALE] & 0xFFF) as i32;
+        let v_end = ((self.regs[V_VIDEO] & 0x3FF) as i32).min(v_end_max);
+        let v_start_reg = (((self.regs[V_VIDEO] >> 16) & 0x3FF) as i32).min(v_end_max);
+        let mut v_res_active = (v_end - v_start_reg) >> 1;
+        let mut v_start = (v_start_reg - v_off) / 2;
+        if v_start < 0 {
+            y_start -= y_add * v_start;
+            v_start = 0;
+        }
+        v_res_active = v_res_active.min(lines - v_start);
+
+        let mut x_start = ((self.regs[X_SCALE] >> 16) & 0xFFF) as i32;
+        let x_add = (self.regs[X_SCALE] & 0xFFF) as i32;
+        let mut h_start = ((self.regs[H_VIDEO] >> 16) & 0x3FF) as i32 - h_off;
+        let mut h_end = (self.regs[H_VIDEO] & 0x3FF) as i32 - h_off;
+        let (mut left_clamp, mut right_clamp) = (false, false);
+        if h_start < 0 {
+            x_start -= x_add * h_start;
+            h_start = 0;
+            left_clamp = true;
+        }
+        if h_end > 640 {
+            h_end = 640;
+            right_clamp = true;
+        }
+        let h_start_clamp = h_start + if left_clamp { 0 } else { 8 };
+        let h_end_clamp = h_end - if right_clamp { 0 } else { 7 };
+        if h_end - h_start <= 0 || h_start >= 640 || v_res_active <= 0 {
+            return None;
+        }
+
+        let fetch = Fetch {
+            rdram,
+            wide: pixel_type == 3,
+            origin: self.regs[ORIGIN] as i64,
+            stride: self.regs[WIDTH] as i64,
+            aa: (ctrl >> 8) & 3 < 2,
+            dither: ctrl & (1 << 16) != 0,
+        };
+        let divot = ctrl & (1 << 4) != 0;
+        let bilinear = (ctrl >> 8) & 3 < 3;
+        let sample = |x: i32, y: i32| -> [u8; 3] {
+            if divot {
+                fetch.divot(x, y)
+            } else {
+                fetch.filtered(x, y).0
+            }
+        };
+
+        // A serrated picture is scanned on the 480 (576) line raster, the current field's rows
+        // only; the other rows stay black (ares weaves the previous frame's field into them
+        // when the timing is interlaced, which is not modelled).
+        let serrate = ctrl & (1 << 6) != 0;
+        let raster = if serrate { lines * 2 } else { lines };
+        let select = i32::from(self.current & 1 == 0);
+        let mut rgba = vec![0u8; 640 * raster as usize * 4];
+        for pixel in rgba.chunks_mut(4) {
+            pixel[3] = 255;
+        }
+        for row in 0..raster {
+            let line = if serrate { row >> 1 } else { row };
+            if line < v_start || line >= v_start + v_res_active || (serrate && row & 1 != select) {
+                continue;
+            }
+            let progressive = if serrate {
+                (row - 2 * v_start) >> 1
+            } else {
+                row - v_start
+            };
+            let y = progressive * y_add + y_start;
+            let (by, y_frac) = (y >> 10, (y >> 5) & 31);
+            for col in h_start_clamp..h_end_clamp {
+                let x = (col - h_start) * x_add + x_start;
+                let (bx, x_frac) = (x >> 10, (x >> 5) & 31);
+                let mut c = sample(bx, by);
+                if bilinear {
+                    let (c10, c01, c11) = (
+                        sample(bx + 1, by),
+                        sample(bx, by + 1),
+                        sample(bx + 1, by + 1),
+                    );
+                    let (top, bottom) = (lerp(c, c01, y_frac), lerp(c10, c11, y_frac));
+                    c = lerp(top, bottom, x_frac);
+                }
+                let at = (row as usize * 640 + col as usize) * 4;
+                rgba[at..at + 3].copy_from_slice(&c);
             }
         }
         Some(Frame {
-            width,
-            height,
+            width: 640,
+            height: raster as usize,
             rgba,
         })
+    }
+}
+
+/// `vi_lerp`: `a + ((b - a) * l + 16 >> 5)`, a weight of `l` in 32nds.
+fn lerp(a: [u8; 3], b: [u8; 3], l: i32) -> [u8; 3] {
+    let mut out = [0; 3];
+    for i in 0..3 {
+        out[i] = (a[i] as i32 + (((b[i] as i32 - a[i] as i32) * l + 16) >> 5)) as u8;
+    }
+    out
+}
+
+/// The frame buffer as the VI reads it, with the fetch-stage filters (parallel-rdp `vi_fetch`).
+struct Fetch<'a> {
+    rdram: &'a [u8],
+    wide: bool,
+    origin: i64,
+    stride: i64,
+    aa: bool,
+    dither: bool,
+}
+
+impl Fetch<'_> {
+    /// Colour and coverage of the buffer pixel at (`x`, `y`); the address wraps over RDRAM.
+    fn pixel(&self, x: i32, y: i32) -> ([u8; 3], u8) {
+        let size = self.rdram.len().max(1) as i64;
+        let (bytes, shift) = if self.wide { (4, 2) } else { (2, 1) };
+        let linear = y as i64 * self.stride + x as i64 + (self.origin >> shift);
+        let at = (linear * bytes).rem_euclid(size) as usize;
+        let get = |i: usize| {
+            self.rdram
+                .get((at + i) % self.rdram.len().max(1))
+                .copied()
+                .unwrap_or(0)
+        };
+        if self.rdram.is_empty() {
+            return ([0; 3], 7);
+        }
+        if self.wide {
+            let coverage = if self.aa { get(3) >> 5 } else { 7 };
+            ([get(0), get(1), get(2)], coverage)
+        } else {
+            let w = u16::from_be_bytes([get(0), get(1)]);
+            let coverage = if self.aa { ((w & 1) << 2) as u8 } else { 7 };
+            (
+                [
+                    (w >> 8) as u8 & 0xF8,
+                    (w >> 3) as u8 & 0xF8,
+                    (w << 2) as u8 & 0xF8,
+                ],
+                coverage,
+            )
+        }
+    }
+
+    /// The pixel after the anti-alias blend (coverage under 7) or the dither filter.
+    fn filtered(&self, x: i32, y: i32) -> ([u8; 3], u8) {
+        let (mid, coverage) = self.pixel(x, y);
+        if coverage != 7 {
+            let (mut lo, mut hi) = (mid, mid);
+            let (mut second_lo, mut second_hi) = (mid, mid);
+            for (dx, dy) in [(-1, -1), (1, -1), (-2, 0), (2, 0), (-1, 1), (1, 1)] {
+                let (c, a) = self.pixel(x + dx, y + dy);
+                if a == 7 {
+                    for i in 0..3 {
+                        second_lo[i] = second_lo[i].min(c[i].max(lo[i]));
+                        second_hi[i] = second_hi[i].max(c[i].min(hi[i]));
+                        lo[i] = lo[i].min(c[i]);
+                        hi[i] = hi[i].max(c[i]);
+                    }
+                }
+            }
+            let mut out = [0; 3];
+            for i in 0..3 {
+                let offset = second_lo[i] as i32 + second_hi[i] as i32 - 2 * mid[i] as i32;
+                let blended = mid[i] as i32 + ((offset * (7 - coverage as i32) + 4) >> 3);
+                out[i] = blended as u8;
+            }
+            (out, coverage)
+        } else if self.dither {
+            let mut out = [0; 3];
+            for (i, o) in out.iter_mut().enumerate() {
+                let centre = (mid[i] >> 3) as i32;
+                let mut accumulated = 0;
+                for (dx, dy) in [
+                    (-1, -1),
+                    (0, -1),
+                    (1, -1),
+                    (-1, 0),
+                    (0, 0),
+                    (1, 0),
+                    (-1, 1),
+                    (1, 1),
+                    (0, 1),
+                ] {
+                    let near = (self.pixel(x + dx, y + dy).0[i] >> 3) as i32;
+                    accumulated += (near - centre).clamp(-1, 1);
+                }
+                *o = ((mid[i] & 0xF8) as i32 + accumulated) as u8;
+            }
+            (out, coverage)
+        } else {
+            (mid, coverage)
+        }
+    }
+
+    /// The pixel after the divot filter (`vi_divot`): the median of three neighbours on a row
+    /// when any of them has partial coverage.
+    fn divot(&self, x: i32, y: i32) -> [u8; 3] {
+        let (left, mid, right) = (
+            self.filtered(x - 1, y),
+            self.filtered(x, y),
+            self.filtered(x + 1, y),
+        );
+        if left.1 & mid.1 & right.1 == 7 {
+            return mid.0;
+        }
+        let mut out = [0; 3];
+        for i in 0..3 {
+            let mut v = [left.0[i], mid.0[i], right.0[i]];
+            v.sort_unstable();
+            out[i] = v[1];
+        }
+        out
     }
 }
 
@@ -416,24 +615,21 @@ mod tests {
         assert!(!vi.write(REG_WIDTH, 0));
     }
 
-    #[test]
-    fn the_offsets_keep_their_integer_bits() {
-        let mut vi = Vi::new(Region::Ntsc);
-        picture_setup(&mut vi, 3);
-        vi.write(REG_WIDTH, 2);
-        vi.write(REG_X_SCALE, (0x400 << 16) | 0x400); // offset 1.0, scale 1.0
-        vi.write(REG_Y_SCALE, (0x400 << 16) | 0x400);
-        let mut ram = vec![0u8; 1 << 16];
-        ram[(2 + 1) * 4] = 77; // line 1, column 1
-        assert_eq!(vi.scan_out(&ram).unwrap().rgba[0], 77);
-    }
-
     fn picture_setup(vi: &mut Vi, bits: u32) {
         vi.write(REG_CTRL, bits);
-        vi.write(REG_ORIGIN, 0);
+        vi.write(REG_ORIGIN, 0x1000);
         vi.write(REG_H_VIDEO, (108 << 16) | 748);
         vi.write(REG_V_VIDEO, (0x25 << 16) | 0x1FF);
+        vi.write(REG_V_TOTAL, 525);
     }
+
+    fn px(frame: &Frame, x: usize, y: usize) -> [u8; 4] {
+        frame.rgba[(y * frame.width + x) * 4..][..4]
+            .try_into()
+            .unwrap()
+    }
+
+    const FB: usize = 0x1000;
 
     #[test]
     fn no_picture_while_off_or_with_an_empty_active_area() {
@@ -446,71 +642,166 @@ mod tests {
     }
 
     #[test]
-    fn the_picture_is_the_active_area_in_size() {
-        let mut vi = Vi::new(Region::Ntsc);
-        picture_setup(&mut vi, 3);
-        let frame = vi.scan_out(&vec![0; 1 << 20]).unwrap();
-        assert_eq!((frame.width, frame.height), (640, 237));
-    }
-
-    #[test]
-    fn a_32_bit_buffer_scaled_by_a_half_doubles_every_pixel() {
-        let mut vi = Vi::new(Region::Ntsc);
-        picture_setup(&mut vi, 3);
-        vi.write(REG_WIDTH, 2);
-        vi.write(REG_X_SCALE, 0x200);
-        vi.write(REG_Y_SCALE, 0x400);
-        let mut ram = vec![0u8; 1 << 16];
-        ram[0..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
-        let frame = vi.scan_out(&ram).unwrap();
-        assert_eq!(&frame.rgba[0..4], &[1, 2, 3, 255]);
-        assert_eq!(&frame.rgba[4..8], &[1, 2, 3, 255]);
-        assert_eq!(&frame.rgba[8..12], &[5, 6, 7, 255]);
-    }
-
-    #[test]
-    fn a_16_bit_buffer_expands_five_bits_to_eight() {
+    fn without_an_origin_the_picture_is_one_black_pixel() {
         let mut vi = Vi::new(Region::Ntsc);
         picture_setup(&mut vi, 2);
-        vi.write(REG_WIDTH, 4);
-        vi.write(REG_X_SCALE, 0x400);
-        vi.write(REG_Y_SCALE, 0x400);
-        let mut ram = vec![0u8; 1 << 16];
-        ram[0..2].copy_from_slice(&0xF801u16.to_be_bytes()); // red
-        ram[2..4].copy_from_slice(&0x07C1u16.to_be_bytes()); // green
-        ram[4..6].copy_from_slice(&0x003Fu16.to_be_bytes()); // blue
-        let frame = vi.scan_out(&ram).unwrap();
-        assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255]);
-        assert_eq!(&frame.rgba[4..8], &[0, 255, 0, 255]);
-        assert_eq!(&frame.rgba[8..12], &[0, 0, 255, 255]);
+        vi.write(REG_ORIGIN, 0);
+        let frame = vi.scan_out(&[0; 64]).unwrap();
+        assert_eq!((frame.width, frame.height), (1, 1));
+        assert_eq!(frame.rgba, [0, 0, 0, 255]);
     }
 
     #[test]
-    fn y_scale_and_origin_choose_which_buffer_lines_a_row_shows() {
-        let mut vi = Vi::new(Region::Ntsc);
-        picture_setup(&mut vi, 3);
-        vi.write(REG_WIDTH, 1);
-        vi.write(REG_X_SCALE, 0x400);
-        vi.write(REG_Y_SCALE, 0x800); // every other buffer line
-        let mut ram = vec![0u8; 1 << 16];
-        for line in 0..4 {
-            ram[line * 4] = line as u8 + 10;
-        }
-        let frame = vi.scan_out(&ram).unwrap();
-        assert_eq!(frame.rgba[0], 10);
-        assert_eq!(frame.rgba[640 * 4], 12);
-        vi.write(REG_ORIGIN, 4);
-        assert_eq!(vi.scan_out(&ram).unwrap().rgba[0], 11);
-    }
-
-    #[test]
-    fn pixels_beyond_the_end_of_ram_are_black() {
+    fn the_raster_is_the_whole_640_by_240_ntsc_field_with_the_active_area_inside_it() {
+        // n64brew Video Interface: the NTSC raster starts at H_START 108 and V_START 34.
         let mut vi = Vi::new(Region::Ntsc);
         picture_setup(&mut vi, 3);
         vi.write(REG_WIDTH, 640);
         vi.write(REG_X_SCALE, 0x400);
         vi.write(REG_Y_SCALE, 0x400);
-        let frame = vi.scan_out(&[9; 16]).unwrap();
-        assert_eq!(&frame.rgba[100 * 4..100 * 4 + 4], &[0, 0, 0, 255]);
+        let ram = vec![0xFFu8; 1 << 22];
+        let frame = vi.scan_out(&ram).unwrap();
+        assert_eq!((frame.width, frame.height), (640, 240));
+        // V_START 37 is one line below the raster's first; V_END 511 leaves two lines at the bottom.
+        assert_eq!(px(&frame, 100, 0), [0, 0, 0, 255], "above the active area");
+        assert_eq!(px(&frame, 100, 1)[0], 255);
+        assert_eq!(px(&frame, 100, 237)[0], 255);
+        assert_eq!(
+            px(&frame, 100, 238),
+            [0, 0, 0, 255],
+            "below the active area"
+        );
+        // The VI keeps an 8-pixel guard band on the left and 7 on the right (parallel-rdp).
+        assert_eq!(px(&frame, 7, 100), [0, 0, 0, 255]);
+        assert_eq!(px(&frame, 8, 100)[0], 255);
+        assert_eq!(px(&frame, 632, 100)[0], 255);
+        assert_eq!(px(&frame, 633, 100), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_pal_raster_has_288_lines() {
+        let mut vi = Vi::new(Region::Pal);
+        picture_setup(&mut vi, 3);
+        vi.write(REG_V_TOTAL, 625);
+        vi.write(REG_H_VIDEO, (128 << 16) | 768);
+        vi.write(REG_V_VIDEO, (0x2F << 16) | 0x26F);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let frame = vi.scan_out(&vec![0xFFu8; 1 << 22]).unwrap();
+        assert_eq!((frame.width, frame.height), (640, 288));
+        assert_eq!(px(&frame, 100, 100)[0], 255);
+    }
+
+    #[test]
+    fn a_32_bit_buffer_scaled_by_a_half_is_resampled_between_neighbours() {
+        // AA_MODE 2 (resample only): bilinear, lerp weight in 1/32 steps.
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 2 << 8);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x200);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        // Source pixels 16 and 17 sit at columns 32 and 34 (the first 8 columns are the guard band).
+        ram[FB + 16 * 4..][..8].copy_from_slice(&[0, 0, 0, 0, 200, 100, 50, 0]);
+        let frame = vi.scan_out(&ram).unwrap();
+        assert_eq!(px(&frame, 32, 1), [0, 0, 0, 255]);
+        assert_eq!(
+            px(&frame, 33, 1),
+            [100, 50, 25, 255],
+            "halfway: 0 + (200 * 16 + 16 >> 5)"
+        );
+        assert_eq!(px(&frame, 34, 1), [200, 100, 50, 255]);
+    }
+
+    #[test]
+    fn replicate_mode_repeats_pixels_without_blending() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 3 << 8);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x200);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        ram[FB + 16 * 4..][..8].copy_from_slice(&[0, 0, 0, 0, 200, 100, 50, 0]);
+        let frame = vi.scan_out(&ram).unwrap();
+        assert_eq!(px(&frame, 33, 1), [0, 0, 0, 255]);
+        assert_eq!(px(&frame, 34, 1), [200, 100, 50, 255]);
+        assert_eq!(px(&frame, 35, 1), [200, 100, 50, 255]);
+    }
+
+    #[test]
+    fn a_16_bit_buffer_keeps_its_five_bits_in_the_top_of_each_channel() {
+        // parallel-rdp extract_vram: r = (w >> 8) & 0xf8, no bit replication.
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 2 | 3 << 8);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        ram[FB + 16..][..2].copy_from_slice(&0xF800u16.to_be_bytes());
+        ram[FB + 18..][..2].copy_from_slice(&0x07C0u16.to_be_bytes());
+        ram[FB + 20..][..2].copy_from_slice(&0x003Eu16.to_be_bytes());
+        let frame = vi.scan_out(&ram).unwrap();
+        assert_eq!(px(&frame, 8, 1), [0xF8, 0, 0, 255]);
+        assert_eq!(px(&frame, 9, 1), [0, 0xF8, 0, 255]);
+        assert_eq!(px(&frame, 10, 1), [0, 0, 0xF8, 255]);
+    }
+
+    #[test]
+    fn a_pixel_with_partial_coverage_is_blended_toward_its_neighbours() {
+        // A 32 bit pixel with alpha 0x80 has coverage 4; its full-coverage neighbours are black.
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        for x in 0..640 {
+            ram[FB + x * 4 + 3] = 0xFF;
+        }
+        ram[FB + 10 * 4..][..4].copy_from_slice(&[200, 200, 200, 0x80]);
+        let blended = vi.scan_out(&ram).unwrap();
+        // second lowest 0, second highest 200: 200 + ((0 + 200 - 400) * (7 - 4) + 4 >> 3)
+        assert_eq!(px(&blended, 10, 1), [125, 125, 125, 255]);
+        vi.write(REG_CTRL, 3 | 3 << 8); // AA off: the pixel is shown as it is
+        assert_eq!(px(&vi.scan_out(&ram).unwrap(), 10, 1), [200, 200, 200, 255]);
+    }
+
+    #[test]
+    fn a_serrated_picture_lights_only_the_rows_of_the_current_field() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 3 << 8 | 1 << 6);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let ram = vec![0xFFu8; 1 << 22];
+        // V_TOTAL 525 is progressive timing: the field stays 0 and lights the odd rows
+        // (parallel-rdp: serrate_select is 1 while V_CURRENT's field bit is 0).
+        let frame = vi.scan_out(&ram).unwrap();
+        assert_eq!((frame.width, frame.height), (640, 480));
+        assert_eq!(px(&frame, 100, 3)[0], 255);
+        assert_eq!(px(&frame, 100, 4)[0], 0);
+        assert_eq!(px(&frame, 100, 5)[0], 255);
+        // The first lit row is the raster's second line pair: V_START 37 is line 1 of 240.
+        assert_eq!(px(&frame, 100, 1)[0], 0);
+    }
+
+    #[test]
+    fn divot_replaces_an_edge_pixel_by_the_median_of_its_row_neighbours() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 1 << 4);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        for x in 0..640 {
+            ram[FB + x * 4..][..4].copy_from_slice(&[30, 30, 30, 0xFF]);
+        }
+        // Partial coverage, but bright with neighbours of equal colour: the AA blend leaves it
+        // alone and the median of (30, 250, 30) takes it back to 30.
+        ram[FB + 10 * 4..][..4].copy_from_slice(&[250, 250, 250, 0x80]);
+        assert_eq!(px(&vi.scan_out(&ram).unwrap(), 10, 1)[0], 30);
+        vi.write(REG_CTRL, 3);
+        assert_ne!(px(&vi.scan_out(&ram).unwrap(), 10, 1)[0], 30);
     }
 }

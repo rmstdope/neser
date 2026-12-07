@@ -29,6 +29,11 @@ image (both ignored), 4 bit texture loads (an I4 or CI4 tile reads 16-bit loaded
 
 ## Goldens
 
+These are the framebuffer goldens: the RDP's frame buffer before the video interface, so the RDP tests
+stay independent of the VI. The VI-output goldens are in `../golden/`. ares is compared with these after a
+documented crop and scale (`scripts/reference_capture/compare_ares_n64.py`; result in
+`scripts/reference_capture/README.md`, "Which golden is which").
+
 `golden/<name>.png` is the raw frame buffer NESER draws (320x240 RGB), regenerated with
 `NESER_UPDATE_GOLDEN=1 cargo test --lib krom_rdp`. Krom's screenshot beside each ROM is the video
 interface's output, not the frame buffer: the NTSC picture is stretched by a few lines and starts
