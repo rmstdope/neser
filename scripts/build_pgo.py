@@ -57,7 +57,7 @@ def cargo_command(target: str, bins: list[str], flag: str, target_dir: Path) -> 
     command = ["cargo", "build", "--release", "--target", target, "--target-dir", str(target_dir)]
     for name in bins:
         command += ["--bin", name]
-    return command + ["--config", f"target.{target}.rustflags={json.dumps([flag])}"]
+    return [*command, "--config", f"target.{target}.rustflags={json.dumps([flag])}"]
 
 
 def find_profdata(host: str) -> str:
