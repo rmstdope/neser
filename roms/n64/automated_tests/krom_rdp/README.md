@@ -13,7 +13,7 @@ runs every ROM headless, requires 0 differing pixels against `golden/<name>.png`
 see Goldens below) (the six nr-qwhh.7 ROMs' frames were also approved row for row against the screenshot).
 
 nr-qwhh.20 added `Cycle1TextureTriangle16BPPYUV16B320X240` (same commit): YUV16 tiles are converted by Set Convert
-K0-K3 in the texture filter (bi_lerp_0 only, so 2-cycle's second filter cycle is not modelled; a point-sampled YUV tile reads its texel by flooring, as the pinned bilinear-flagged ROM does; no K4/K5 combiner inputs, no bilinear YUV; other tile formats are never converted); approved by eye against the
+K0-K3 in the texture filter (bi_lerp_0 only, so 2-cycle's second filter cycle is not modelled; a point-sampled YUV tile reads its texel by flooring, as the pinned bilinear-flagged ROM does; no bilinear YUV; other tile formats are never converted); approved by eye against the
 screenshot.
 
 nr-qwhh.27 added `CombinerLongTailConstants` (`RDP/CombinerLongTailConstants`, same commit, 640x480 AA mode 2 so shown 1:1):
@@ -44,8 +44,8 @@ channel than before, which is why the other blended goldens changed). Known diff
 NESER draws them: `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
 (alpha compare against noise, which is random) are not the console's. Every alpha-compare row between them matches the
 screenshot texel for texel in the visible-pixel counts of both columns (nr-qwhh.19): alpha compare adds the
-alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No Z-buffer compression, no texture LOD, no lines and
-`RDPTestRSP` (needs the RSP, nr-qwhh.6).
+alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No line demo and no
+`RDPTestRSP` are vendored here.
 
 Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour
 image (both ignored), 4 bit texture loads (an I4 or CI4 tile reads 16-bit loaded data).
@@ -77,9 +77,8 @@ the screenshot once the video interface exists.
 ## Not proven
 
 The nemu64-test build in `roms/n64/automated_tests/nemu64_test` has no `experimental_rdp` triangle test, so
-the triangle paths are proven by these demos and the unit tests only. 2-cycle mode is proven by `RDPTex0And1` (see above) and unit tests.
-`CombinerLongTailConstants` (Krom, same commit) also reaches 2-cycle mode but is not here: it needs the
-convert K4/K5 and key constants, which are not modelled yet. The differences listed above are tracked in nr-g3gw; each pinned golden will change when one is fixed.
+the triangle paths are proven by these demos and the unit tests only. 2-cycle mode is proven by `RDPTex0And1` and `CombinerLongTailConstants` (see above) and
+unit tests. The differences listed above are tracked in nr-g3gw; each pinned golden will change when one is fixed.
 
 nr-qwhh.18: `CombinerOverflow` now matches the console screenshot: the point-sampled texel is
 `s >> 5` (truncated), where it had been rounded half a texel early, so each magnified texel started
@@ -87,6 +86,12 @@ two pixels too soon. Checked by a monotone row alignment of the golden against t
 a 20-level tolerance for the VI's dither (not modelled): 0 differing pixels. (The alignment is
 what makes a pixel count meaningful here, unlike the by-eye approval above.) `AlphaCompare` also
 moved closer to its screenshot (2140 to 956 pixels differing by the same measure).
+
+## Texture LOD (nr-qwhh.25)
+
+Texture LOD is built (`src/n64/rdp/lod.rs`: mip tile selection, detail, sharpen and the LOD fraction). No
+vendored ROM enables it, so only unit tests pin it; its gaps are listed in the `src/n64/rdp/` row of
+`architecture.md`.
 
 ## Anti-aliasing coverage (nr-qwhh.26)
 
@@ -131,7 +136,7 @@ already carry the result. No ares binary was available; angrylion is the only re
 
 The Z buffer now holds the console's format (18-bit depth compressed to a 3-bit exponent and
 11-bit mantissa, low two bits of dz beside it) and z_mode (opaque, interpenetrating, transparent, decal)
-is honoured. The depth is the triangle's z as 15.3 fixed point: with it `Cycle1FillZBufferTriangle`
+is honoured (transparent compares as opaque does). The depth is the triangle's z as 15.3 fixed point: with it `Cycle1FillZBufferTriangle`
 matches the console screenshot's colour classes in every compared pixel (frame buffer (x, y) at screenshot
 (x, y + 1), columns 4 to 315, rows 4 to 229; the 16-bit compare before differed in 42). **Gap, no ROM exists:** no
 vendored suite (Krom's RDP demos, nemu64-test) draws with interpenetrating or decal z_mode or reads a
