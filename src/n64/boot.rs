@@ -123,8 +123,10 @@ const PF_N64_COMPRESSED: u32 = 0x1000;
 const DECOMP_RETURN: u64 = 0xFFFF_FFFF_A400_0FF0;
 /// Where the CPU lands on a general exception while BEV is clear.
 const EXCEPTION_VECTOR: u64 = 0xFFFF_FFFF_8000_0180;
-/// The most instructions a decompressor may take before the boot gives up on it.
-const DECOMP_STEP_BUDGET: u64 = 4_000_000_000;
+/// The most instructions a decompressor may take before the boot gives up on it: a base, and so
+/// many for each compressed byte (Shrinkler, the slowest, takes a few hundred).
+const DECOMP_STEPS_BASE: u64 = 10_000_000;
+const DECOMP_STEPS_PER_BYTE: u64 = 2_000;
 
 /// Where libdragon's IPL3 finds the ELF: the first 256-byte-aligned offset from 0x1000 holding its
 /// magic (libdragon `boot/loader.c`, stage 2).
@@ -197,12 +199,17 @@ fn boot_elf(n64: &mut N64, elf: usize) {
         if (kind != PT_LOAD && !is_decomp) || size == 0 {
             continue;
         }
+        // A segment larger than RDRAM is damage: nothing could load or run it.
+        if size as usize > RDRAM_SIZE - 0x2000 {
+            continue;
+        }
         if is_decomp && vaddr == 0 {
             // The decompressor goes where IPL3 puts it: on its own stack, below the program's.
             vaddr = 0x8000_0000 | (RDRAM_SIZE as u32 - 0x1000 - ((size + 7) & !7));
         }
         let (from, to) = (elf + offset as usize, (vaddr & 0x1FFF_FFFF) as usize);
-        // An odd size is loaded one byte longer, as IPL3 does for the compressed segments.
+        // An odd size is loaded one byte longer: IPL3 asks the PI for an even length for every
+        // segment (a compressed one may not be padded).
         let len = (size as usize + (size as usize & 1))
             .min(rom.len().saturating_sub(from))
             .min(RDRAM_SIZE.saturating_sub(to));
@@ -244,7 +251,7 @@ fn boot_elf(n64: &mut N64, elf: usize) {
 /// *out)`; it races the PI DMA IPL3 starts by reading the DMA's progress, which here has finished.
 fn decompress_segment(n64: &mut N64, function: u32, vaddr: u32, size: u32, paddr: u32) {
     let sign = |v: u32| v as i32 as i64 as u64;
-    let dma_end = (vaddr + size + (size & 1) + 7) & !7;
+    let dma_end = vaddr.wrapping_add(size + (size & 1) + 7) & !7;
     n64.bus.pi.write(0x0460_0000, dma_end);
     n64.cpu.reset_to(sign(function));
     n64.cpu.set_gpr(4, sign(vaddr));
@@ -255,12 +262,10 @@ fn decompress_segment(n64: &mut N64, function: u32, vaddr: u32, size: u32, paddr
     n64.cpu
         .cp0_mut()
         .write(crate::n64::cpu::cp0::STATUS, ELF_STATUS_AFTER_BOOT as u64);
+    let budget = DECOMP_STEPS_BASE + u64::from(size) * DECOMP_STEPS_PER_BYTE;
     let mut steps = 0;
     // A decompressor that faults has no result to wait for.
-    while n64.cpu.pc() != DECOMP_RETURN
-        && n64.cpu.pc() != EXCEPTION_VECTOR
-        && steps < DECOMP_STEP_BUDGET
-    {
+    while n64.cpu.pc() != DECOMP_RETURN && n64.cpu.pc() != EXCEPTION_VECTOR && steps < budget {
         n64.cpu.step(&mut n64.bus);
         steps += 1;
     }
@@ -269,7 +274,7 @@ fn decompress_segment(n64: &mut N64, function: u32, vaddr: u32, size: u32, paddr
     // compressed bytes are cleared.
     n64.cpu.flush_caches(&mut n64.bus);
 
-    let (paddr_end, vaddr_end) = (paddr.wrapping_add(dec_size), vaddr + size);
+    let (paddr_end, vaddr_end) = (paddr.wrapping_add(dec_size), vaddr.wrapping_add(size));
     let clear = if vaddr < paddr {
         Some((vaddr, vaddr_end.min(paddr)))
     } else if vaddr_end > paddr_end {

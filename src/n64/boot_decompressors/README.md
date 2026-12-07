@@ -15,4 +15,6 @@ in the ELF itself, as a `PT_N64_DECOMP` segment, and libdragon's IPL3 calls it. 
 hand, after the sources' `.func`/`.endfunc` lines were dropped and each pseudo-instruction LLVM
 expands differently from gcc was written out: `li` as `addiu`, `lui` or `lui` + `ori`, and `lw`
 from an absolute address as `lui $at` + `lw`, so that addresses stay sign-extended (KSEG1). They
-are checked by what they do: the tests compress a payload and expect the exact bytes back.
+are checked by what they do: the tests compress a payload and expect the exact bytes back. The
+aPLib stream the test builds uses only literals, the short (`110`) copy and the end marker, so the
+other copy forms of `aplib.bin` are not exercised.

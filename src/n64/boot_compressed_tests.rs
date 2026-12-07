@@ -448,3 +448,21 @@ fn a_decompressor_that_faults_does_not_stall_the_boot() {
     ));
     assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8000_1000);
 }
+
+#[test]
+fn sizes_and_addresses_no_rdram_holds_boot_without_panicking() {
+    let ops = payload();
+    let stream = lz4(&ops);
+    let good = compressed_rom(LZ4, &stream, expand(&ops).len(), 0x8000_1000);
+    // The decompressor's filesz, then the compressed segment's filesz and vaddr.
+    for (at, value) in [
+        (0x34 + 0x10, 0x0080_0000u32),
+        (0x34 + 0x10, 0xFFFF_FFFF),
+        (0x54 + 0x10, 0xFFFF_FFFF),
+        (0x54 + 0x08, 0xFFFF_FFFC),
+    ] {
+        let mut rom = good.clone();
+        rom[0x1000 + at..0x1000 + at + 4].copy_from_slice(&value.to_be_bytes());
+        assert_eq!(boot(&rom).cpu.pc(), 0xFFFF_FFFF_8000_1000);
+    }
+}

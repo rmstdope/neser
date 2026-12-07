@@ -26,7 +26,7 @@ The Nintendo 64 game NESER is built to play is [N64brew Game Jam 2024](https://g
 neser roms/n64/homebrew/gamejam2024.z64
 ```
 
-The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides (kept in memory: saves are not written to disk yet). Tests that need the ROM skip when it is absent.
+The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides (kept in memory: saves are not written to disk yet, and a reset or quit clears them). Tests that need the ROM skip when it is absent.
 
 ## N64 input
 
@@ -55,4 +55,4 @@ Top and right face buttons and the right trigger do nothing.
 cargo run --release --bin n64_run -- path/to/game.z64 --screenshot frame.png
 ```
 
-`--steps N` sets how many CPU cycles to run (the run reports the console time that is), and `--press BUTTONS@FROM-TO` holds the controller between two steps, for example `--press START@6000000000-6050000000` (buttons joined by `+`: `A`, `B`, `Z`, `START`, `L`, `R`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `C-UP`, `C-DOWN`, `C-LEFT`, `C-RIGHT`, and the stick as `X=-128..127`, `Y=-128..127`).
+`--steps N` sets how many CPU cycles to run (the run reports the console time that is), and `--press BUTTONS@FROM-TO` holds the controller between two steps, for example `--press START@6000000000-6050000000` (buttons joined by `+`: `A`, `B`, `Z`, `START`, `L`, `R`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `C-UP`, `C-DOWN`, `C-LEFT`, `C-RIGHT`, and the stick as `X=-128..127`, `Y=-128..127`). The controller is changed every 1024 steps.

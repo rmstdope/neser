@@ -41,7 +41,8 @@ pub struct Press {
 impl Press {
     /// Reads `BUTTONS@FROM-TO`: BUTTONS are names joined by `+` (A, B, Z, START, L, R, UP, DOWN,
     /// LEFT, RIGHT, C-UP, C-DOWN, C-LEFT, C-RIGHT) and the analog stick as `X=-128..127` and
-    /// `Y=-128..127`, e.g. `START@6000000000-6030000000` or `A+X=127@100-200`.
+    /// `Y=-128..127`, e.g. `START@6000000000-6030000000` or `A+X=127@100000-200000`. The controller is
+    /// changed every 1024 steps, so a window shorter than that can be missed.
     pub fn parse(text: &str) -> Result<Self, String> {
         let (what, when) = text.split_once('@').ok_or("a press is BUTTONS@FROM-TO")?;
         let (from, to) = when.split_once('-').ok_or("a press is BUTTONS@FROM-TO")?;
@@ -114,6 +115,8 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
     let mut n64 = N64::new(cartridge);
     simulate_boot(&mut n64);
     let entry = n64.cpu.pc();
+    // The boot's own work (decompression) is not part of the run.
+    let booted_at = n64.cpu.cycles();
     let mut steps = 0;
     let mut stopped_on_text = false;
     let mut held = ControllerState::default();
@@ -149,7 +152,7 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
         title,
         entry,
         steps,
-        cycles: n64.cpu.cycles(),
+        cycles: n64.cpu.cycles() - booted_at,
         final_pc: n64.cpu.pc(),
         output: n64.bus.isviewer_output().to_string(),
         stopped_on_text,
