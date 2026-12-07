@@ -549,6 +549,32 @@ fn force_blend_mixes_the_pixel_with_memory_by_alpha() {
 }
 
 #[test]
+fn alpha_compare_adds_the_magic_dither_to_the_alpha_before_comparing() {
+    // Krom's AlphaCompare on the console: a texel of alpha 0 against a threshold of 4 survives
+    // in the pixels whose magic dither value is at least 4, which is a checkerboard, not all or
+    // nothing (alpha dither select 0 = magic matrix, the same table as the RGB dither).
+    let magic = [0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0];
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0xFF00_0000, combine1(15, 15, 0, 3) | 3, 1);
+    list.push(0x39 << 56 | 4);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    for (x, y) in [
+        (2, 2),
+        (3, 2),
+        (4, 2),
+        (5, 2),
+        (2, 3),
+        (3, 3),
+        (4, 3),
+        (2, 4),
+    ] {
+        let drawn = pixel32(&rdram, x, y)[0] != 0;
+        assert_eq!(drawn, magic[(y & 3) * 4 + (x & 3)] >= 4, "pixel ({x}, {y})");
+    }
+}
+
+#[test]
 fn a_fill_mode_triangle_fills_both_major_directions() {
     for (flip, xl, xm) in [(0u64, 2i64, 2i64), (1, 6, 6)] {
         let (mut rdp, mut rdram) = setup();

@@ -24,8 +24,11 @@ nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `
 Approved by eye against the console screenshots (the VI stretches those, so no pixel diff): flat,
 shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match.
 Known differences, left as NESER draws them: I4 and IA4 show a faint tint in the transparent box
-around each arrow (the console draws none); `AlphaCompare`'s first column of rows is not the
-console's. No Z-buffer compression, no anti-aliasing coverage, no texture LOD, no lines and
+around each arrow (the console draws none); `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
+(alpha compare against noise, which is random) are not the console's. Every alpha-compare row between them matches the
+screenshot texel for texel in the visible-pixel counts of both columns (nr-qwhh.19): alpha compare adds the
+alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No Z-buffer compression, no
+anti-aliasing coverage, no texture LOD, no lines and
 `RDPTestRSP` (needs the RSP, nr-qwhh.6).
 
 Not built here, since no test pins them: Texture Rectangle Flip and COPY into an 8 bit colour

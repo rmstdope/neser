@@ -398,8 +398,19 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     };
     let cc = combined.map(clamp9);
 
-    if bits(m, 0, 0) == 1 && cc[3] < regs.blend[3] as i32 {
-        return;
+    // Alpha compare: on the console the alpha dither value (select 0 = magic matrix, 1 = bayer,
+    // 2 and 3 add nothing here) is added to the combined alpha before the comparison, so alpha
+    // just under the threshold survives in some pixels (Krom's AlphaCompare).
+    if bits(m, 0, 0) == 1 {
+        let at = ((y & 3) * 4 + (x & 3)) as usize;
+        let d = match bits(m, 37, 36) {
+            0 => MAGIC[at],
+            1 => BAYER[at],
+            _ => 0,
+        };
+        if cc[3] + (d as i32) < regs.blend[3] as i32 {
+            return;
+        }
     }
 
     // Z buffer.
