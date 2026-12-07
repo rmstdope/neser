@@ -1,14 +1,15 @@
-//! `n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png]`: loads a Nintendo 64 cartridge image (.z64, .n64
+//! `n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png] [--speed SECONDS]`: loads a Nintendo 64 cartridge image (.z64, .n64
 //! or .v64), boots it without a PIF file, runs it with no window, and prints what it printed
 //! through ISViewer and where it stopped.
 
-use neser::n64::headless::{Press, RunOptions, run_image};
+use neser::n64::headless::{Press, RunOptions, measure_speed, run_image};
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut path = None;
     let mut options = RunOptions::default();
     let mut screenshot = None;
+    let mut speed = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--steps" => match args.next().and_then(|n| n.parse().ok()) {
@@ -28,6 +29,10 @@ fn main() {
                 Some(file) => screenshot = Some(file),
                 None => fail("--screenshot needs a file name"),
             },
+            "--speed" => match args.next().and_then(|n| n.parse().ok()) {
+                Some(n) if n > 0 => speed = Some(n),
+                _ => fail("--speed needs a number of seconds of console time"),
+            },
             flag if flag.starts_with("--") => fail(&format!("unknown option {flag}")),
             _ if path.is_some() => fail("only one image can be run"),
             _ => path = Some(arg),
@@ -35,10 +40,23 @@ fn main() {
     }
     let Some(path) = path else {
         fail(
-            "usage: n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png]",
+            "usage: n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png] [--speed SECONDS]",
         );
     };
     let image = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
+    if let Some(seconds) = speed {
+        let report = measure_speed(&image, seconds, &options.presses)
+            .unwrap_or_else(|e| fail(&format!("{path}: {e}")));
+        println!(
+            "{:.1} s of console time in {:.1} s: {:.0}% of real time (slowest second {:.0}%), {} fields",
+            report.console_seconds,
+            report.wall_seconds,
+            report.percent(),
+            report.slowest_percent,
+            report.fields
+        );
+        return;
+    }
     match run_image(&image, &options) {
         Ok(report) => {
             print!("{}{}", report.output, line_break_after(&report.output));
