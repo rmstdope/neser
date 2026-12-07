@@ -94,15 +94,28 @@ def comparable_names(rdp_dir: Path) -> list[str]:
 
 
 def capture(ares: Path, settings: Path, rom: Path, frame: int, out: Path) -> None:
-    """Run the recipe's patched ares on ``rom`` and save its ``frame``-th frame to ``out``."""
+    """Run the recipe's patched ares on ``rom`` and save its ``frame``-th frame to ``out``.
+
+    ares shows no window and does not take focus. An ares built without that part of the patch
+    would do both, so it is refused before it starts.
+    """
+    if b"ARES_CAPTURE_HIDDEN" not in ares.read_bytes():
+        raise RuntimeError(
+            f'{ares} cannot run hidden (macOS only): rebuild it with the recipe "ares (N64)" in the README'
+        )
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / (rom.stem + ".n64")
         copy.write_bytes(rom.read_bytes())
-        env = {**os.environ, "ARES_CAPTURE_FRAME": str(frame), "ARES_CAPTURE_OUT": str(out)}
+        env = {
+            **os.environ,
+            "ARES_CAPTURE_HIDDEN": "1",
+            "ARES_CAPTURE_FRAME": str(frame),
+            "ARES_CAPTURE_OUT": str(out),
+        }
         done = subprocess.run(
             [str(ares), "--settings-file", str(settings), "--setting", "Input/Defocus=Allow",
-             "--no-file-prompt", "--system", "Nintendo 64", str(copy)],
-            env=env, check=False, capture_output=True, timeout=120,
+             "--setting", "Video/Driver=None", "--no-file-prompt", "--system", "Nintendo 64", str(copy)],
+            env=env, check=False, capture_output=True, timeout=600,
         )  # fmt: skip
     if done.returncode != 0:
         raise RuntimeError(f"ares failed on {rom.name}: {done.stderr.decode(errors='replace')[-500:]}")
