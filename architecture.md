@@ -811,7 +811,7 @@ IRQ timing and S-DSP refinements remain incremental; HDMA scanline scheduling is
 | `src/nes/integration_tests/miscellaneous_tests.rs` | Miscellaneous integration tests. |
 | `build.rs` | Build script that scans `roms/games/mappers/` for `.autorun` files and generates per-ROM regression tests at compile time. It watches that gitignored directory only when it exists, since Cargo counts a missing watched path as changed and would rebuild the crate on every call; `scripts/sort_roms.py` touches `build.rs` when it creates the directory, and anyone creating it by hand runs `touch build.rs`. |
 
-### `src/n64/` — Nintendo 64 (in progress, nr-qwhh)
+### `src/n64/` — Nintendo 64 (plays on the desktop, nr-qwhh)
 
 | Path | Description |
 | ---- | ----------- |
