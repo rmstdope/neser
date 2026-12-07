@@ -77,7 +77,8 @@ fn bit_of(id: u8) -> Option<u16> {
 }
 
 /// The Nintendo 64 behind the platform's console interface.
-#[derive(Clone)]
+// Only the tests fork a console; a clone shares its app context.
+#[cfg_attr(test, derive(Clone))]
 pub struct N64Console {
     app_context: SharedAppContext,
     machine: Option<N64>,

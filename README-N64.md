@@ -28,7 +28,7 @@ neser roms/n64/homebrew/gamejam2024.z64
 
 The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides (kept in memory: saves are not written to disk yet, and a reset or quit clears them). Tests that need the ROM skip when it is absent.
 
-The game plays: its minigames have picture, sound and controls. NESER does not run it at full speed yet. From the title to a minigame, with the default keys:
+The game plays: its first minigame, 64Beats, has picture, sound and controls (the others have not been tried). NESER does not run it at full speed yet. From the title to a minigame, with the default keys:
 
 1. `5` (Start) on "Press START".
 2. `T` (A) on "For fun!".

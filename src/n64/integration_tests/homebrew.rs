@@ -112,7 +112,7 @@ fn the_game_jam_plays_a_minigame_with_picture_sound_and_controls() {
     player.wait(500); // Game Setup
     player.hold(&[button_id::START], 300); // hold START to finish
     player.wait(300); // the minigames, 64Beats first
-    assert!(player.black() < 0.5, "not yet in a minigame");
+    assert!(player.black() < 0.5, "the list of minigames did not appear");
     player.hold(&[button_id::A], 30);
     player.wait(600);
     assert!(
