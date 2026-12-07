@@ -43,7 +43,7 @@ bit-replicated (green 28 as 231), which the dither carried up to 29. Memory is n
 three bits clear, as the console does (a blend over a 16-bit buffer is now up to 7/255 darker per
 channel than before, which is why the other blended goldens changed). Known differences, left as
 NESER draws them: `AlphaCompare`'s last row (alpha compare against noise, which is random) is not the console's.
-Its second row (the blended 32-bit and 16-bit transparency draw) is since nr-no02, which adds the alpha dither to the
+Its second row (the blended 32-bit and 16-bit transparency draw) is the console's since nr-no02, which adds the alpha dither to the
 blender's alpha. Every alpha-compare row between them matches the
 screenshot texel for texel in the visible-pixel counts of both columns (nr-qwhh.19): alpha compare adds the
 alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No line demo and no

@@ -646,11 +646,11 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     // unless the coverage is that alpha, and always to the shade alpha the blender can read
     // (n64brew `Reality Display Processor/Pipeline`, Dither Shade Alpha; angrylion-rdp-plus
     // `combiner_1cycle`).
-    let d = alpha_dither(bits(m, 39, 38), bits(m, 37, 36), x, y);
+    let alpha_d = alpha_dither(bits(m, 39, 38), bits(m, 37, 36), x, y);
     if bits(m, 13, 13) == 0 {
-        cc[3] = (cc[3] + d).min(255);
+        cc[3] = (cc[3] + alpha_d).min(255);
     }
-    let shade_alpha = (shade[3] + d).min(255);
+    let shade_alpha = (shade[3] + alpha_d).min(255);
 
     // The stored coverage of the pixel being drawn over, and its colour for the blender. The
     // console reads them for every pixel of a span, those rejected below included.
