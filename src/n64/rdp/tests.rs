@@ -1199,3 +1199,20 @@ fn a_flat_decal_at_the_depth_of_its_surface_survives_the_formats_truncation() {
     // The surface at z 100 (800) is stored as 768: the band's step is 64.
     assert!(z_mode_draws(3, 800, 100, 0));
 }
+
+#[test]
+fn a_primitive_dz_keeps_only_its_highest_bit_like_a_triangles() {
+    // Interpenetrating, buffer 768, primitive z 101 (808): dz 5 is 4 (32 in 15.3), so 40 behind fails.
+    let (mut rdp, mut rdram) = setup();
+    let word = (super::pipeline::z_compress(768) << 2).to_be_bytes();
+    for px in rdram[0x6000..0x6000 + 16 * 16 * 2].chunks_mut(2) {
+        px.copy_from_slice(&word);
+    }
+    let modes = 1 << 4 | 1 << 2 | 1 << 10;
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), modes);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | 101 << 16 | 5);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 2, 2)[0], 0);
+}

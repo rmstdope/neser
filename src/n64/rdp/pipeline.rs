@@ -666,7 +666,7 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     let (z, dz) = if bits(m, 2, 2) == 1 {
         (
             (regs.prim_z as i32 & 0x7FFF) << 3,
-            (regs.prim_dz.max(1) as i32) << 3,
+            (1 << regs.prim_dz.max(1).ilog2()) << 3,
         )
     } else {
         (src.z, src.dz)

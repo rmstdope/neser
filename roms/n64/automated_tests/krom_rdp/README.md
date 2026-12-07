@@ -134,5 +134,6 @@ n64brew spec only.
 
 Unsettled against a reference (no local ares/angrylion source was available): whether a decal passes over
 a cleared (maximum-depth) buffer, whether transparent and opaque are strictly-in-front, and the size of
-the console's decal tolerance (here the pixel's dz, never below the stored depth's own step). They stay as
+the console's decal tolerance (here the pixel's dz, never below the stored depth's own step, on both sides: a stand-in for
+the buffer's stored dz, whose high bits are not modelled). They stay as
 built until a reference or a ROM decides them.
