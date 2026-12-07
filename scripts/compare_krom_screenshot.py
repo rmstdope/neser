@@ -6,9 +6,10 @@ The RDP beads judge NESER's goldens against the console screenshots beside Krom'
 * row-aligned: the screenshot's row ``y`` is compared with the golden's row
   ``floor(y * scale + offset)``, one monotone mapping for the whole frame, fitted over the
   small range the video interface's vertical stretch needs (:data:`LINES_DROPPED`,
-  :data:`OFFSETS`). A line missing altogether counts. A 0 is not proof of row-exactness:
+  :data:`OFFSETS`). A console line the golden lacks counts. A 0 is not proof of row-exactness:
   a picture moved by a row or so does not count, nor does an edge a scanline off when
-  nothing else in the frame pins the mapping;
+  nothing else in the frame pins the mapping, nor can an extra golden line the console lacks
+  in a frame with few edges (the scaled mapping skips it);
 * dither-tolerant: a pixel differs only when some channel is more than ``--tolerance``
   (default 20) levels apart.
 
