@@ -1090,3 +1090,219 @@ fn grid_height_accounts_for_strip_height() {
     app.launch_strip_height = 60.0;
     assert_eq!(app.grid_height(720.0), 720.0 - theme::HEADER_HEIGHT - 60.0);
 }
+
+/// Every shape painted by one headless egui frame, in painting order.
+fn painted_shapes(mut draw: impl FnMut(&mut egui::Ui)) -> Vec<egui::Shape> {
+    fn flatten(shape: egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.into_iter().for_each(|s| flatten(s, out)),
+            other => out.push(other),
+        }
+    }
+
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 1600.0),
+        )),
+        ..Default::default()
+    };
+    // A window is sized on its first frame and painted from the next one.
+    let _ = ctx.run_ui(input.clone(), &mut draw);
+    let output = ctx.run_ui(input, &mut draw);
+    let mut out = Vec::new();
+    for clipped in output.shapes {
+        flatten(clipped.shape, &mut out);
+    }
+    out
+}
+
+/// Every string painted by one headless egui frame.
+fn painted_text(draw: impl FnMut(&mut egui::Ui)) -> String {
+    painted_shapes(draw)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) => Some(format!("{}\n", text.galley.text())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn sidebar_text(entry: &RomEntry) -> String {
+    painted_text(|ui| RomBrowserApp::render_sidebar_egui(ui, entry, &Default::default()))
+}
+
+fn detail_text(entry: &RomEntry) -> String {
+    painted_text(|ui| {
+        let tex_map = Default::default();
+        let ctx = ui.ctx();
+        RomBrowserApp::render_detail_view_egui(ctx, entry, &tex_map, &[], 0, 1280.0, 1600.0, false)
+    })
+}
+
+#[test]
+fn games_without_mappers_show_no_mapper_line() {
+    for platform in [
+        Platform::N64,
+        Platform::Gb,
+        Platform::Gbc,
+        Platform::Gba,
+        Platform::Snes,
+    ] {
+        let mut entry = make_entry("Game");
+        entry.platform = platform;
+        for text in [sidebar_text(&entry), detail_text(&entry)] {
+            assert!(text.contains("File: Game.nes"), "{platform:?}: {text}");
+            assert!(!text.contains("Mapper:"), "{platform:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn nes_games_keep_their_mapper_line() {
+    let mut entry = make_entry("Game");
+    entry.mapper = Some(4);
+    entry.mapper_label = "4".to_string();
+    assert!(sidebar_text(&entry).contains("Mapper: 4"));
+    assert!(detail_text(&entry).contains("Mapper: 4"));
+}
+
+#[test]
+fn an_unparsed_nes_file_keeps_its_mapper_line() {
+    let entry = make_entry("Game");
+    assert!(sidebar_text(&entry).contains("Mapper: -"));
+    assert!(detail_text(&entry).contains("Mapper: -"));
+}
+
+#[test]
+fn sidebar_and_details_start_the_information_box_with_the_console() {
+    for (platform, line) in [
+        (Platform::Nes, "Console: Nintendo Entertainment System"),
+        (Platform::Gb, "Console: Game Boy"),
+        (Platform::Gbc, "Console: Game Boy Color"),
+        (Platform::Gba, "Console: Game Boy Advance"),
+        (
+            Platform::Snes,
+            "Console: Super Nintendo Entertainment System",
+        ),
+        (Platform::N64, "Console: Nintendo 64"),
+    ] {
+        let mut entry = make_entry_with_genres("Game", vec!["Action"]);
+        entry.platform = platform;
+        for text in [sidebar_text(&entry), detail_text(&entry)] {
+            let lines: Vec<&str> = text.lines().collect();
+            let genre = lines.iter().position(|l| *l == "Genre: Action");
+            let genre = genre.unwrap_or_else(|| panic!("{platform:?}: {text}"));
+            assert_eq!(lines[genre - 1], line, "{platform:?}: {text}");
+        }
+    }
+}
+
+const CARD_W: f32 = 200.0;
+const CARD_H: f32 = 280.0;
+
+fn grid_shapes(
+    entries: &[RomEntry],
+    tex_map: &HashMap<i64, (egui::TextureId, u32, u32)>,
+) -> Vec<egui::Shape> {
+    painted_shapes(|ui| {
+        RomBrowserApp::render_grid_egui(
+            ui, entries, tex_map, 3, CARD_W, CARD_H, CARD_H, 0, 0.0, "", "",
+        )
+    })
+}
+
+/// The bounds of every painted `label`, in card order.
+fn text_rects(shapes: &[egui::Shape], label: &str) -> Vec<egui::Rect> {
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.galley.rect.translate(text.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The filled tag behind a label.
+fn pill_behind(shapes: &[egui::Shape], label: egui::Rect) -> egui::Rect {
+    shapes
+        .iter()
+        .find_map(|shape| match shape {
+            egui::Shape::Rect(r) if r.fill == theme::CONSOLE_TAG_BG => {
+                r.rect.contains_rect(label).then_some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("a tag behind the label")
+}
+
+fn assert_in_bottom_left(pill: egui::Rect, art: egui::Rect) {
+    assert!(
+        (pill.left() - art.left() - 6.0).abs() < 0.6,
+        "{pill:?} {art:?}"
+    );
+    assert!(
+        (art.bottom() - pill.bottom() - 6.0).abs() < 0.6,
+        "{pill:?} {art:?}"
+    );
+}
+
+#[test]
+fn every_card_carries_its_console_tag_in_the_bottom_left_of_its_cover() {
+    let platforms = [
+        Platform::Nes,
+        Platform::Gb,
+        Platform::Gbc,
+        Platform::Gba,
+        Platform::Snes,
+        Platform::N64,
+    ];
+    let entries: Vec<RomEntry> = platforms
+        .iter()
+        .map(|&platform| {
+            let mut entry = make_entry("Game");
+            entry.platform = platform;
+            entry.is_favorite = true;
+            entry
+        })
+        .collect();
+    let shapes = grid_shapes(&entries, &Default::default());
+
+    let covers: Vec<egui::Rect> = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(r) if r.fill == theme::PLACEHOLDER_BG => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(covers.len(), platforms.len());
+    for (i, platform) in platforms.iter().enumerate() {
+        let labels = text_rects(&shapes, platform.label());
+        assert_eq!(labels.len(), 1, "{platform:?}");
+        assert_in_bottom_left(pill_behind(&shapes, labels[0]), covers[i]);
+    }
+    assert_eq!(text_rects(&shapes, "\u{2665}").len(), platforms.len());
+}
+
+#[test]
+fn the_tag_sits_on_the_art_not_the_letterbox_around_it() {
+    for (tex_w, tex_h) in [(100, 100), (50, 200)] {
+        let mut entry = make_entry("Game");
+        entry.metadata_game_id = Some(1);
+        let tex_map = HashMap::from([(1, (egui::TextureId::User(1), tex_w, tex_h))]);
+        let shapes = grid_shapes(&[entry], &tex_map);
+
+        let art = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Rect(r) if r.brush.is_some() => Some(r.rect),
+                _ => None,
+            })
+            .expect("the cover art");
+        let label = text_rects(&shapes, "NES")[0];
+        assert_in_bottom_left(pill_behind(&shapes, label), art);
+    }
+}

@@ -416,7 +416,7 @@ impl Emulator for Snes {
     }
 
     fn load_rom(&mut self, bytes: &[u8], name: &str) -> Result<(), String> {
-        let cartridge = Cartridge::from_bytes(bytes).map_err(|e| format!("{e:?}"))?;
+        let cartridge = Cartridge::from_bytes(bytes).map_err(|e| e.player_message(bytes.len()))?;
         // SA-1 (epic #2956), CX4 (nr-t7d), OBC1 (nr-ufb), the Super FX (nr-hab.1), the S-DD1
         // (nr-10g), the S-RTC (nr-06s), the SPC7110 (nr-vhd) and the DSP-1/2/3/4 (nr-auv, nr-608, nr-72o, nr-tfq) are emulated; other
         // enhancement chips remain header-detection-only. The header cannot tell a GSU-1 from a

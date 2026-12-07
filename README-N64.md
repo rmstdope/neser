@@ -28,7 +28,15 @@ neser roms/n64/homebrew/gamejam2024.z64
 
 The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides (kept in memory: saves are not written to disk yet, and a reset or quit clears them). Tests that need the ROM skip when it is absent.
 
-Today the game boots and reaches its menus (title, play-mode menu, player join, AI difficulty, Game Setup list). Playing a minigame with sound on the desktop is not verified yet, and the emulator does not run at full speed.
+The game plays: its first minigame, 64Beats, has picture, sound and controls (the others have not been tried). NESER does not run it at full speed yet. From the title to a minigame, with the default keys:
+
+1. `5` (Start) on "Press START".
+2. `T` (A) on "For fun!".
+3. `5` to join, then hold `T` until the AI difficulty appears; `T` picks it.
+4. On "Game Setup", hold `5` until the list of minigames appears.
+5. `T` starts the highlighted minigame. The first, 64Beats, is played with the C-buttons (`I`/`J`/`K`/`L`).
+
+A test walks the same way and plays 64Beats. It runs only in a release build and skips without the ROM: `cargo test --release --lib the_game_jam_plays_a_minigame`.
 
 ## N64 input
 
@@ -57,4 +65,4 @@ Top and right face buttons and the right trigger do nothing.
 cargo run --release --bin n64_run -- path/to/game.z64 --screenshot frame.png
 ```
 
-`--steps N` sets how many CPU cycles to run (the run reports the console time that is), and `--press BUTTONS@FROM-TO` holds the controller between two steps, for example `--press START@6000000000-6050000000` (buttons joined by `+`: `A`, `B`, `Z`, `START`, `L`, `R`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `C-UP`, `C-DOWN`, `C-LEFT`, `C-RIGHT`, and the stick as `X=-128..127`, `Y=-128..127`). The controller is changed every 1024 steps.
+`--steps N` sets how many CPU cycles to run (the run reports the console time that is), and `--press BUTTONS@FROM-TO` holds the controller between two steps, for example `--press START@6000000000-6050000000` (buttons joined by `+`: `A`, `B`, `Z`, `START`, `L`, `R`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `C-UP`, `C-DOWN`, `C-LEFT`, `C-RIGHT`, and the stick as `X=-128..127`, `Y=-128..127`). The controller is changed every 1024 steps. `--every N` also writes the picture every N steps, beside `--screenshot frame.png` as `frame-<step>.png`.

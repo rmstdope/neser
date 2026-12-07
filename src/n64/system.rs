@@ -36,6 +36,7 @@ struct IsViewer {
 /// 3 instructions at one cycle each, an assumption.
 const CART_LATCH_CYCLES: u64 = 70 * 3;
 
+#[derive(Clone)]
 pub struct SystemBus {
     pub rdram: Vec<u8>,
     /// DMEM then IMEM (0x04000000..0x04002000).
@@ -500,6 +501,7 @@ impl SystemBus {
 }
 
 /// The console: CPU and bus, stepped together.
+#[derive(Clone)]
 pub struct N64 {
     pub cpu: Vr4300,
     pub bus: SystemBus,
@@ -516,7 +518,9 @@ impl N64 {
 
     /// The picture the video interface is showing now, if it shows one.
     pub fn frame(&self) -> Option<Frame> {
-        self.bus.vi.scan_out(&self.bus.rdram)
+        self.bus
+            .vi
+            .scan_out(&self.bus.rdram, &self.bus.rdp.hidden_bits())
     }
 
     /// Plugs a standard controller into `port` (0..4) in the given state, or unplugs it. A game

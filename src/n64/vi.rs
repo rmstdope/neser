@@ -8,9 +8,8 @@
 //! The picture (`scan_out`) follows n64brew's active area and ares's reference (parallel-rdp):
 //! see its documentation. Not modelled: gamma and gamma dither, the "fetch bug" for a Y scale
 //! under 1.0, per-scanline register changes, weaving the previous frame's field into an
-//! interlaced picture, the hidden coverage bits the RDP keeps for 16 bpp pixels (read as 0),
-//! the line-buffer test registers, the leap pattern, the hardware errata, and latching of
-//! `V_VIDEO` per frame (the picture reads the live register).
+//! interlaced picture, the line-buffer test registers, the leap pattern, the hardware errata, and
+//! latching of `V_VIDEO` per frame (the picture reads the live register).
 
 const CPU_HZ: u64 = 93_750_000;
 const NTSC_VI_HZ: u64 = 48_681_812;
@@ -197,9 +196,16 @@ impl Vi {
     /// The filters follow ares's reference (parallel-rdp `video_interface.cpp`, `vi_fetch`,
     /// `vi_divot`, `vi_scale`): anti-alias blend where the coverage is under 7,
     /// the dither filter (CTRL bit 16), divot (bit 4), then bilinear resampling for AA_MODE 0 to 2
-    /// and pixel repetition for 3. `None` while the VI is off or its active area is empty; a
+    /// and pixel repetition for 3.
+    ///
+    /// A 16 bpp pixel's coverage is its lowest bit over the two low bits that sit in RDRAM's
+    /// hidden ninth bits (n64brew `RDRAM`: the RDP and VI use them for coverage; parallel-rdp
+    /// `extract_vram.comp`). `hidden` holds them by halfword; one past its end reads 3, as
+    /// parallel-rdp's hidden RDRAM starts out.
+    ///
+    /// `None` while the VI is off or its active area is empty; a
     /// 1x1 black frame when ORIGIN is 0 (ares's frame for no picture).
-    pub fn scan_out(&self, rdram: &[u8]) -> Option<Frame> {
+    pub fn scan_out(&self, rdram: &[u8], hidden: &[u8]) -> Option<Frame> {
         let pixel_type = self.pixel_type();
         if pixel_type < 2 {
             return None;
@@ -253,6 +259,7 @@ impl Vi {
 
         let fetch = Fetch {
             rdram,
+            hidden,
             wide: pixel_type == 3,
             origin: self.regs[ORIGIN] as i64,
             stride: self.regs[WIDTH] as i64,
@@ -328,6 +335,7 @@ fn lerp(a: [u8; 3], b: [u8; 3], l: i32) -> [u8; 3] {
 /// The frame buffer as the VI reads it, with the fetch-stage filters (parallel-rdp `vi_fetch`).
 struct Fetch<'a> {
     rdram: &'a [u8],
+    hidden: &'a [u8],
     wide: bool,
     origin: i64,
     stride: i64,
@@ -356,7 +364,12 @@ impl Fetch<'_> {
             ([get(0), get(1), get(2)], coverage)
         } else {
             let w = u16::from_be_bytes([get(0), get(1)]);
-            let coverage = if self.aa { ((w & 1) << 2) as u8 } else { 7 };
+            let coverage = if self.aa {
+                let low = self.hidden.get(at >> 1).map_or(3, |h| h & 3);
+                (((w & 1) << 2) as u8) | low
+            } else {
+                7
+            };
             (
                 [
                     (w >> 8) as u8 & 0xF8,
@@ -644,10 +657,10 @@ mod tests {
     fn no_picture_while_off_or_with_an_empty_active_area() {
         let mut vi = Vi::new(Region::Ntsc);
         picture_setup(&mut vi, 0);
-        assert_eq!(vi.scan_out(&[0; 64]), None);
+        assert_eq!(vi.scan_out(&[0; 64], &[]), None);
         picture_setup(&mut vi, 3);
         vi.write(REG_H_VIDEO, 0);
-        assert_eq!(vi.scan_out(&[0; 64]), None);
+        assert_eq!(vi.scan_out(&[0; 64], &[]), None);
     }
 
     #[test]
@@ -655,7 +668,7 @@ mod tests {
         let mut vi = Vi::new(Region::Ntsc);
         picture_setup(&mut vi, 2);
         vi.write(REG_ORIGIN, 0);
-        let frame = vi.scan_out(&[0; 64]).unwrap();
+        let frame = vi.scan_out(&[0; 64], &[]).unwrap();
         assert_eq!((frame.width, frame.height), (1, 1));
         assert_eq!(frame.rgba, [0, 0, 0, 255]);
     }
@@ -669,7 +682,7 @@ mod tests {
         vi.write(REG_X_SCALE, 0x400);
         vi.write(REG_Y_SCALE, 0x400);
         let ram = vec![0xFFu8; 1 << 22];
-        let frame = vi.scan_out(&ram).unwrap();
+        let frame = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!((frame.width, frame.height), (640, 240));
         // V_START 37 is one line below the raster's first; V_END 511 leaves two lines at the bottom.
         assert_eq!(px(&frame, 100, 0), [0, 0, 0, 255], "above the active area");
@@ -697,7 +710,7 @@ mod tests {
         vi.write(REG_WIDTH, 640);
         vi.write(REG_X_SCALE, 0x400);
         vi.write(REG_Y_SCALE, 0x400);
-        let frame = vi.scan_out(&vec![0xFFu8; 1 << 22]).unwrap();
+        let frame = vi.scan_out(&vec![0xFFu8; 1 << 22], &[]).unwrap();
         assert_eq!((frame.width, frame.height), (640, 288));
         assert_eq!(px(&frame, 100, 100)[0], 255);
     }
@@ -713,7 +726,7 @@ mod tests {
         let mut ram = vec![0u8; 1 << 22];
         // Source pixels 16 and 17 sit at columns 32 and 34 (the first 8 columns are the guard band).
         ram[FB + 16 * 4..][..8].copy_from_slice(&[0, 0, 0, 0, 200, 100, 50, 0]);
-        let frame = vi.scan_out(&ram).unwrap();
+        let frame = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!(px(&frame, 32, 1), [0, 0, 0, 255]);
         assert_eq!(
             px(&frame, 33, 1),
@@ -732,7 +745,7 @@ mod tests {
         vi.write(REG_Y_SCALE, 0x400);
         let mut ram = vec![0u8; 1 << 22];
         ram[FB + 16 * 4..][..8].copy_from_slice(&[0, 0, 0, 0, 200, 100, 50, 0]);
-        let frame = vi.scan_out(&ram).unwrap();
+        let frame = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!(px(&frame, 33, 1), [0, 0, 0, 255]);
         assert_eq!(px(&frame, 34, 1), [200, 100, 50, 255]);
         assert_eq!(px(&frame, 35, 1), [200, 100, 50, 255]);
@@ -750,7 +763,7 @@ mod tests {
         ram[FB + 16..][..2].copy_from_slice(&0xF800u16.to_be_bytes());
         ram[FB + 18..][..2].copy_from_slice(&0x07C0u16.to_be_bytes());
         ram[FB + 20..][..2].copy_from_slice(&0x003Eu16.to_be_bytes());
-        let frame = vi.scan_out(&ram).unwrap();
+        let frame = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!(px(&frame, 8, 1), [0xF8, 0, 0, 255]);
         assert_eq!(px(&frame, 9, 1), [0, 0xF8, 0, 255]);
         assert_eq!(px(&frame, 10, 1), [0, 0, 0xF8, 255]);
@@ -769,11 +782,45 @@ mod tests {
             ram[FB + x * 4 + 3] = 0xFF;
         }
         ram[FB + 10 * 4..][..4].copy_from_slice(&[200, 200, 200, 0x80]);
-        let blended = vi.scan_out(&ram).unwrap();
+        let blended = vi.scan_out(&ram, &[]).unwrap();
         // second lowest 0, second highest 200: 200 + ((0 + 200 - 400) * (7 - 4) + 4 >> 3)
         assert_eq!(px(&blended, 10, 1), [125, 125, 125, 255]);
         vi.write(REG_CTRL, 3 | 3 << 8); // AA off: the pixel is shown as it is
-        assert_eq!(px(&vi.scan_out(&ram).unwrap(), 10, 1), [200, 200, 200, 255]);
+        assert_eq!(
+            px(&vi.scan_out(&ram, &[]).unwrap(), 10, 1),
+            [200, 200, 200, 255]
+        );
+    }
+
+    #[test]
+    fn a_16_bit_pixels_coverage_is_its_low_bit_over_the_two_hidden_bits() {
+        // Pixel 10 is white among black full-coverage pixels; the AA blend takes it
+        // 248 + ((0 + 248 - 496) * (7 - coverage) + 4 >> 3) wide, in 8 bits.
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 2);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        for x in 0..640 {
+            ram[FB + x * 2 + 1] = 1;
+        }
+        let at = FB + 10 * 2;
+        let shown = |ram: &[u8], hidden: &[u8]| px(&vi.scan_out(ram, hidden).unwrap(), 10, 1)[0];
+        let mut hidden = vec![3u8; (FB + 640 * 2) / 2];
+        ram[at..at + 2].copy_from_slice(&0xFFFFu16.to_be_bytes());
+        assert_eq!(shown(&ram, &hidden), 248, "1 over 3: full coverage");
+        assert_eq!(
+            shown(&ram, &[]),
+            248,
+            "never written: the hidden bits are 3"
+        );
+        hidden[at / 2] = 0;
+        assert_eq!(shown(&ram, &hidden), 155, "1 over 0: coverage 4");
+        ram[at..at + 2].copy_from_slice(&0xFFFEu16.to_be_bytes());
+        assert_eq!(shown(&ram, &hidden), 31, "0 over 0: coverage 0");
+        hidden[at / 2] = 3;
+        assert_eq!(shown(&ram, &hidden), 124, "0 over 3: coverage 3");
     }
 
     #[test]
@@ -786,7 +833,7 @@ mod tests {
         let ram = vec![0xFFu8; 1 << 22];
         // V_TOTAL 525 is progressive timing: the field stays 0 and lights the odd rows
         // (parallel-rdp: serrate_select is 1 while V_CURRENT's field bit is 0).
-        let frame = vi.scan_out(&ram).unwrap();
+        let frame = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!((frame.width, frame.height), (640, 480));
         assert_eq!(px(&frame, 100, 3)[0], 255);
         assert_eq!(px(&frame, 100, 4)[0], 0);
@@ -809,9 +856,9 @@ mod tests {
         // Partial coverage, but bright with neighbours of equal colour: the AA blend leaves it
         // alone and the median of (30, 250, 30) takes it back to 30.
         ram[FB + 10 * 4..][..4].copy_from_slice(&[250, 250, 250, 0x80]);
-        assert_eq!(px(&vi.scan_out(&ram).unwrap(), 10, 1)[0], 30);
+        assert_eq!(px(&vi.scan_out(&ram, &[]).unwrap(), 10, 1)[0], 30);
         vi.write(REG_CTRL, 3);
-        assert_ne!(px(&vi.scan_out(&ram).unwrap(), 10, 1)[0], 30);
+        assert_ne!(px(&vi.scan_out(&ram, &[]).unwrap(), 10, 1)[0], 30);
     }
 
     #[test]
@@ -829,7 +876,7 @@ mod tests {
         }
         // One brighter neighbour (5-bit 10 against 8) on the row, at x = 11.
         ram[FB + 11 * 4..][..3].copy_from_slice(&[0x50, 0x50, 0x50]);
-        let frame = vi.scan_out(&ram).unwrap();
+        let frame = vi.scan_out(&ram, &[]).unwrap();
         // Pixel 10 sees the bright one once: 0x40 + 1.
         assert_eq!(px(&frame, 10, 1)[0], 0x41);
         // Pixel 11 sees only darker neighbours, eight of them: 0x50 - 8.
@@ -846,13 +893,13 @@ mod tests {
         vi.write(REG_X_SCALE, 0x400);
         vi.write(REG_Y_SCALE, 0x400);
         let ram = vec![0xFFu8; 1 << 22];
-        let even = vi.scan_out(&ram).unwrap();
+        let even = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!(px(&even, 100, 3)[0], 255, "field 0: odd rows");
         for _ in 0..264 {
             vi.tick(NTSC_LINE);
         }
         assert_eq!(vi.v_current() & 1, 1);
-        let odd = vi.scan_out(&ram).unwrap();
+        let odd = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!(px(&odd, 100, 4)[0], 255, "field 1: even rows");
         assert_eq!(px(&odd, 100, 3)[0], 0);
     }
@@ -869,7 +916,7 @@ mod tests {
         for x in 0..640 {
             ram[FB + x * 4..][..3].copy_from_slice(&[200, 200, 200]);
         }
-        let frame = vi.scan_out(&ram).unwrap();
+        let frame = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!(px(&frame, 100, 1)[0], 100, "line 0 (200) and line 1 (0)");
     }
 
@@ -885,7 +932,7 @@ mod tests {
         vi.write(REG_Y_SCALE, 0x400);
         let mut ram = vec![0u8; 1 << 22];
         ram[FB + 8 * 4..][..4].copy_from_slice(&[9, 9, 9, 0xFF]);
-        let frame = vi.scan_out(&ram).unwrap();
+        let frame = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!(
             px(&frame, 0, 1)[0],
             9,

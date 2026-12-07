@@ -41,6 +41,18 @@ impl LaunchError {
             Self::Runtime(_) => None,
         }
     }
+
+    /// What the command line prints for `game` when it could not start, or `None` when it did
+    /// start.
+    pub fn cli_message(&self, game: &str) -> Option<String> {
+        match self {
+            Self::Firmware(problem) => Some(problem.cli_message(game)),
+            Self::Load(_) => self
+                .strip_lines(game)
+                .map(|(heading, reason)| format!("{heading}\n{reason}")),
+            Self::Runtime(_) => None,
+        }
+    }
 }
 
 /// The firmware problem that stops `rom_bytes` from starting, if it is a DSP-1 game whose
@@ -59,6 +71,18 @@ pub fn firmware_problem(
         .filter(|model| model.chip().is_emulated(dsp::FIRMWARE_FILES))?;
     let dir = app_context.borrow().config().snes.resolved_firmware_dir();
     dsp::load_from_dir(&dir, model, dsp::FIRMWARE_FILES).err()
+}
+
+/// Refuse `rom_path` before anything else is set up when [`firmware_problem`] stops it. A file
+/// that cannot be read passes: loading it reports why.
+pub fn check_firmware(app_context: &SharedAppContext, rom_path: &str) -> Result<(), LaunchError> {
+    match std::fs::read(rom_path)
+        .ok()
+        .and_then(|rom_bytes| firmware_problem(app_context, rom_path, &rom_bytes))
+    {
+        Some(problem) => Err(LaunchError::Firmware(problem)),
+        None => Ok(()),
+    }
 }
 
 /// The name a message uses for a game: its ROM file name without the extension.
@@ -686,6 +710,65 @@ mod tests {
             toasts_of(&app_context),
             [cartridge_load_toast_message(&rom_path, true)]
         );
+    }
+
+    #[test]
+    fn a_broken_game_of_every_console_prints_cant_start_and_the_reason_on_the_command_line() {
+        for extension in ["nes", "gb", "gbc", "gba", "sfc", "z64"] {
+            let dir = TempDir::new().expect("create temp dir");
+            let rom_path = write_rom(&dir, extension, b"broken");
+            let reason = load_console(&make_app_context(), &rom_path)
+                .err()
+                .expect("a six byte ROM cannot load");
+
+            let message = LaunchError::Load(reason.clone()).cli_message("Broken Game");
+
+            assert_eq!(
+                message,
+                Some(format!("Broken Game can't start.\n{reason}")),
+                ".{extension}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_broken_game_boy_gba_or_snes_game_says_why_in_words() {
+        for (extension, reason) in [
+            (
+                "gb",
+                "The file is 6 bytes; a Game Boy game is at least 32 KB.",
+            ),
+            (
+                "gbc",
+                "The file is 6 bytes; a Game Boy Color game is at least 32 KB.",
+            ),
+            (
+                "CGB",
+                "The file is 6 bytes; a Game Boy Color game is at least 32 KB.",
+            ),
+            (
+                "gba",
+                "The file is 6 bytes; a Game Boy Advance game is at least 192 bytes.",
+            ),
+            (
+                "sfc",
+                "The file is 6 bytes; a Super Nintendo game is at least 32 KB.",
+            ),
+        ] {
+            let dir = TempDir::new().expect("create temp dir");
+            let rom_path = write_rom(&dir, extension, b"broken");
+
+            let error = load_console(&make_app_context(), &rom_path).err();
+
+            assert_eq!(error.as_deref(), Some(reason), ".{extension}");
+        }
+    }
+
+    #[test]
+    fn a_game_that_started_prints_no_cant_start_message() {
+        let error = LaunchError::Runtime("the window closed".to_string());
+
+        assert_eq!(error.cli_message("Broken Game"), None);
     }
 
     #[test]

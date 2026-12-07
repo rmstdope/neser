@@ -42,6 +42,15 @@ FIRST_ROW, END_ROW = 0, 237
 HORIZONTAL_SCALE, ROW_OFFSET = 2, 1
 
 
+#: The ROMs whose frame buffer is 32 bpp.
+THIRTY_TWO_BIT = frozenset({"FillRectangle32BPP320X240", "RDPTestCPU"})
+
+
+def is_five_bit(name: str) -> bool:
+    """Whether ``name``'s frame buffer is 16 bpp, so its golden is reduced to five bits."""
+    return name not in THIRTY_TWO_BIT
+
+
 class Comparison(NamedTuple):
     """The result for one ROM: pixels compared and pixels that differ."""
 
@@ -69,16 +78,44 @@ def compare_region(ares: Image.Image, golden: Image.Image, *, five_bit: bool) ->
     return Comparison(compared, differing, first)
 
 
+def comparable_names(rdp_dir: Path) -> list[str]:
+    """The ROMs that have a 320x240 frame buffer golden, which is what the crop and scale fits.
+
+    The 640x480 ROMs are checked against Krom's console screenshot directly (``krom_rdp.rs``).
+    """
+    names = []
+    for rom in sorted(rdp_dir.glob("*.N64")):
+        golden = rdp_dir / "golden" / f"{rom.stem}.png"
+        if golden.exists():
+            with Image.open(golden) as image:
+                if image.size == (320, 240):
+                    names.append(rom.stem)
+    return names
+
+
 def capture(ares: Path, settings: Path, rom: Path, frame: int, out: Path) -> None:
-    """Run the recipe's patched ares on ``rom`` and save its ``frame``-th frame to ``out``."""
+    """Run the recipe's patched ares on ``rom`` and save its ``frame``-th frame to ``out``.
+
+    ares shows no window and does not take focus. An ares built without that part of the patch
+    would do both, so it is refused before it starts.
+    """
+    if b"ARES_CAPTURE_HIDDEN" not in ares.read_bytes():
+        raise RuntimeError(
+            f'{ares} cannot run hidden (macOS only): rebuild it with the recipe "ares (N64)" in the README'
+        )
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / (rom.stem + ".n64")
         copy.write_bytes(rom.read_bytes())
-        env = {**os.environ, "ARES_CAPTURE_FRAME": str(frame), "ARES_CAPTURE_OUT": str(out)}
+        env = {
+            **os.environ,
+            "ARES_CAPTURE_HIDDEN": "1",
+            "ARES_CAPTURE_FRAME": str(frame),
+            "ARES_CAPTURE_OUT": str(out),
+        }
         done = subprocess.run(
             [str(ares), "--settings-file", str(settings), "--setting", "Input/Defocus=Allow",
-             "--no-file-prompt", "--system", "Nintendo 64", str(copy)],
-            env=env, check=False, capture_output=True, timeout=120,
+             "--setting", "Video/Driver=None", "--no-file-prompt", "--system", "Nintendo 64", str(copy)],
+            env=env, check=False, capture_output=True, timeout=600,
         )  # fmt: skip
     if done.returncode != 0:
         raise RuntimeError(f"ares failed on {rom.name}: {done.stderr.decode(errors='replace')[-500:]}")
@@ -91,14 +128,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--frame", type=int, default=300)
     parser.add_argument("names", nargs="*")
     args = parser.parse_args(argv)
-    names = args.names or sorted(p.stem for p in RDP_DIR.glob("*.N64"))
+    names = args.names or comparable_names(RDP_DIR)
     status = 0
     with tempfile.TemporaryDirectory() as tmp:
         for name in names:
             out = Path(tmp) / f"{name}.png"
             capture(args.ares, args.settings, RDP_DIR / f"{name}.N64", args.frame, out)
-            five_bit = "32BPP" not in name
-            result = compare_region(Image.open(out), Image.open(RDP_DIR / "golden" / f"{name}.png"), five_bit=five_bit)
+            result = compare_region(
+                Image.open(out), Image.open(RDP_DIR / "golden" / f"{name}.png"), five_bit=is_five_bit(name)
+            )
             print(f"{name}: {result.differing} of {result.compared} differ, first {result.first}")
             status |= result.differing > 0
     return status

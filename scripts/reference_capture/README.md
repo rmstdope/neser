@@ -508,16 +508,27 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARES_CORES="n64" -DCMAKE_OS
 ninja -C build desktop-ui        # first run downloads the prebuilt dependencies
 ```
 
-The patch writes the n-th frame ares presents (post-VI, as ares draws it) to a PNG and exits.
-ares starts a GUI, so give it its own settings file and tell it to keep running unfocused
+The patch does three things. It writes the n-th frame ares presents (post-VI, as ares draws it) to a
+PNG and exits. With `ARES_CAPTURE_HIDDEN` set, ares shows no window and never takes keyboard focus,
+so a capture run does not disturb whoever is using the computer, and an error it would show in a
+dialog is printed instead, with exit status 1 (nr-8hs0). The hidden mode exists on macOS only, so
+`compare_ares_n64` runs only there. And the patch fixes one bug in the RDP renderer ares bundles,
+parallel-rdp (nr-ed14, see "LOD_FRAC in one-cycle mode" below); an ares built without that hunk
+draws only the background on SetPrimColor and seven of the textured triangle ROMs. An ares already built with the older patch
+needs `git checkout .`, the `git apply` above and the `ninja` run again; `compare_ares_n64` refuses
+a build without the hidden mode.
+ares is a GUI program, so give it its own settings file and tell it to keep running unfocused
 (`Input/Defocus=Allow`: otherwise ares pauses while its window is in the background and no
-frame ever arrives). The PIF boot code is built into ares; no firmware file is needed. The
+frame ever arrives). Run it hidden with `ARES_CAPTURE_HIDDEN=1` and `Video/Driver=None`: the frame
+is taken before the video driver, so nothing is presented and the pixels are those of a windowed
+run. The PIF boot code is built into ares; no firmware file is needed. The
 ROM must end in `.n64`, `.z64` or `.v64` in lower case (copy a `.N64` first):
 
 ```bash
-ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
+ARES_CAPTURE_HIDDEN=1 ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
   ~/repos/ares/build/desktop-ui/ares.app/Contents/MacOS/ares \
     --settings-file "$PWD/ares-settings.bml" --setting Input/Defocus=Allow \
+    --setting Video/Driver=None \
     --no-file-prompt --system "Nintendo 64" rom.n64
 ```
 
@@ -529,7 +540,7 @@ idle loop plus 4 retraces; the 640x480 ROMs alternate Y_SCALE's offset every ret
 frames alternate between two pictures (see "Which golden is which" below). For an animated
 ROM, align the two sides' frame counts first, as for mGBA above.
 
-### Which golden is which (nr-k2zh, 2026-12-07)
+### Which golden is which (nr-k2zh; framebuffer results nr-iyau, 2026-12-07)
 
 NESER keeps two kinds of N64 golden, and ares is compared with each in its own way.
 
@@ -539,15 +550,16 @@ frame is the whole 640-pixel raster of one NTSC field (640x240; PAL 640x288) wit
 active area inside it, or the 480 (576) line raster with only the current field's rows lit when
 SERRATE is set, and 1x1 black when ORIGIN is 0. The geometry (active area from H_START 108 and
 V_START 34 on NTSC, 128 and 44 on PAL) is n64brew's `Video Interface`; the filters (anti-alias
-blend, dither filter, divot, the bilinear resample in 1/32 steps, 16 bpp read as the top five
-bits per channel with no bit replication, and the 8-pixel left and 7-pixel right guard band) are
-parallel-rdp's, the renderer ares uses. Eight are captures from ares at frame 300, made with the
+blend by coverage, which for 16 bpp includes the RDP's two hidden bits, dither filter, divot, the bilinear resample in 1/32
+steps, 16 bpp read as the top five bits per channel with no bit replication, and the 8-pixel left
+and 7-pixel right guard band) are
+parallel-rdp's, the renderer ares uses. Eleven are captures from ares at frame 300, made with the
 recipe above (`ARES_CAPTURE_FRAME=300`), and NESER matches each with **0 px difference**.
 Unmodelled VI features are listed at the top of `src/n64/vi.rs`.
-The ninth, `ExceptionSyscall.png`, is NESER's own capture: the ROM prints the CP0 registers and
+The twelfth, `ExceptionSyscall.png`, is NESER's own capture: the ROM prints the CP0 registers and
 ares starts them at other values than the ROM's PASS rows expect (ErrorEPC 0 and Status
 0x34000000 against 0xFFFFFFFF and 0x241000E0, so ares shows FAIL rows), so the text differs; its
-VI geometry is the same code as the other eight. The 640x480 ROMs flip Y_SCALE's offset on every
+VI geometry is the same code as the other eleven. The 640x480 ROMs flip Y_SCALE's offset on every
 retrace, so which of two pictures ares shows at frame 300 differs per ROM; the golden tests
 settle one retrace less for CPUADD, CP1ADD and FrameBufferCPU32 (`ODD_STATE`). That is a fitted
 parity: NESER counts retraces from its idle detection, ares from power-on, so a change that
@@ -565,28 +577,69 @@ python -m scripts.reference_capture.compare_ares_n64 --ares <ares binary> --sett
 The Krom RDP ROMs show the buffer with X_SCALE 0x200, so frame buffer pixel (x, y) is at ares
 pixel (2x, y + 1) (the first line of the raster is above V_START), frame buffer columns 4 to
 316 and rows 0 to 236 are visible (guard band and V_END), and a 16 bpp golden is reduced to its
-top five bits per channel. Result, 2026-12-07, frame 300 (pixels differing of 74,181):
+top five bits per channel (the two 32 bpp buffers, FillRectangle32BPP and RDPTestCPU, are
+compared in full). The script compares the 22 ROMs with a 320x240 golden; RDPTex0And1 and
+CombinerLongTailConstants are 640x480 and are checked against Krom's console screenshot instead.
 
-| ROM | differing |
-|---|---|
-| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP | 0 |
-| CopyTextureTriangle16BPPRGBA16B | 33 |
-| FillTriangle16BPP | 400 |
-| Cycle1FillTriangle16BPP | 450 |
-| Cycle1FillZBufferTriangle16BPP | 976 |
-| FillRectangle16BPP | 1,024 |
-| AlphaCompare | 1,183 |
-| SetPrimColor16BPP | 3,852 |
-| Cycle1ShadeTriangle16BPP | 4,463 |
-| Cycle1TextureTriangle16BPP I8B, IA8B, IA16B, RGBA16B, RGBA32B | 7,670 each |
-| CombinerOverflow | 11,396 |
-| Cycle1TextureTriangle16BPP I4B, IA4B | 14,936 each |
-| RDPTestCPU | 16,499 |
+Re-run 2026-12-07 (nr-h1l7, ares `99a40a4` with the LOD_FRAC hunk, frame 300, pixels differing of
+74,181). angrylion-rdp-plus (`9c8b9ed`) is the tie-break ("The tie-break" below). "Console's" says
+whose picture is the console's.
 
-The exact ones are the ROMs without partial-coverage pixels. The others differ where the ares
-RDP leaves partial coverage in the buffer's hidden bits (shape edges, shaded and textured
-fills), which the VI's anti-alias filter blends and which NESER's RDP does not track ("no
-anti-aliasing coverage" in `krom_rdp/README.md`); the FillRectangle16 differences are the
-rectangle's edge pixels. Whether the interiors of the textured triangles also differ (RGBA16B
-differs by 7,670 pixels, more than edges explain) is not settled: it is taken to the navigator
-as an RDP question, not a VI one.
+| ROM | differing | why | console's |
+|---|---|---|---|
+| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP; FillTriangle16BPP; CopyTextureTriangle16BPPRGBA16B; SetPrimColor16BPP; CombinerOverflow; the seven non-YUV Cycle1TextureTriangle16BPP | 0 | | both (but see `krom_rdp/README.md`, "Triangle edges against the console") |
+| Cycle1FillTriangle16BPP, Cycle1ShadeTriangle16BPP | 300 each | VI filter on edges | NESER's golden |
+| Cycle1FillZBufferTriangle16BPP | 586 | VI filter on edges | NESER's golden |
+| FillRectangle16BPP | 1,024 | VI filter on the rectangle's edges | NESER's golden |
+| RDPTestCPU | 75-99 | the DPC CLOCK value the ROM prints, a running counter that differs from run to run | neither value can be held to the console |
+| Cycle1TextureTriangle16BPPYUV16B | 209 | ares and angrylion convert the diagonal texel where the fraction passes one texel; NESER the floored one (below) | NESER's golden |
+| AlphaCompare | 27 | rows 128-131: alpha compare against noise (`dither_alpha_en`), a random threshold that NESER does not model | neither can be held to it pixel for pixel |
+
+**The one-step pixels (nr-no02).** CombinerOverflow (6,426) and AlphaCompare's second row (66) were
+one 5-bit step off: the console adds the alpha dither value to the alpha the blender multiplies by,
+not only to the one alpha compare tests (n64brew `Reality Display Processor/Pipeline`, "Dither
+Shade Alpha"; angrylion `combiner_1cycle`). Krom's console screenshot has NESER's new value, to the
+level, at all 6,492 of them.
+
+**YUV16B (nr-no02).** The ROM samples with `sample_type` 1 and `bi_lerp_0` 0. There angrylion (and
+ares) take luma and chroma from the first or the diagonal texel by the fractions. Krom's console
+screenshot has NESER's value, to the level, at all 209 pixels and angrylion's at none, so NESER
+keeps the floored texel. n64brew names the two bits (`Reality Display Processor/Commands`, Set Other
+Modes) and does not say which texel the conversion reads. Why the references differ from the
+screenshot is not established.
+
+#### LOD_FRAC in one-cycle mode (nr-ed14)
+
+The cause of the empty captures was ares itself, not the capture hunk or the settings. SetPrimColor
+and the seven non-YUV Cycle1TextureTriangle ROMs draw in one-cycle mode with an alpha of
+`texel0 alpha * LOD_FRAC` and blend by that alpha. parallel-rdp (`combiner_uses_lod_frac` in
+`rdp_renderer.cpp`, the same on its own master on 2026-12-07) asks for LOD_FRAC only in two-cycle
+mode, so in one-cycle mode it was never computed, the alpha came out 0 and every shape blended
+into the background. Replacing that multiplier with the primitive alpha in SetPrimColor's commands, inside ares,
+brought the shapes back. The patch's hunk makes one-cycle mode look at the second combiner, the one
+that mode runs; angrylion (`rdp.c`) does the same. With it, the eight captures are usable: nr-ed14's
+pixel counts were exactly the ones nr-iyau measured between NESER and angrylion, and the other
+ROMs' counts did not change (RDPTestCPU's varies from run to run).
+
+**The VI.** On the three "VI filter" ROMs (Cycle1FillTriangle, Cycle1FillZBufferTriangle,
+FillRectangle16BPP) what differs is the VI's anti-aliasing, which the raw frame buffer golden does
+not have. NESER's 640x240 VI output equals the ares capture with 0 differing pixels (nr-l6u1; the
+three VI-output goldens above pin it). Before nr-l6u1 it differed on 849, 1,665 and 2,490 pixels
+because `src/n64/vi.rs` read a 16 bpp pixel's two hidden coverage bits as 0.
+
+A halfword the RDP never wrote has hidden bits 3, and a CPU write leaves them as they are, in
+NESER as in ares's renderer. n64brew does not say what a CPU write does to them on the console.
+
+#### The tie-break
+
+angrylion has no command-line mode, so nr-iyau replayed each ROM through its core with a
+throwaway harness that is not in the tree. To redo it: dump from NESER the RDRAM as it is at the
+first RDP command, every command up to the first Sync Full, and the VI registers; build
+`src/core/n64video.c` and `parallel.cpp` with a `main` that byte-swaps RDRAM to host-order 32-bit
+words, feeds the commands one at a time from DMEM (DPC_STATUS XBUS, so RDRAM is untouched), then
+reads the colour image back and calls `n64video_update_screen` (`parallel = false`,
+`VI_MODE_NORMAL`). Its VI output equals the ares capture with 0 differing pixels on the three
+copy rectangles, both fill rectangles, CombinerOverflow, CopyTextureTriangle, FillTriangle, the
+Cycle1 fill, Z buffer and shade triangles and YUV16B, which is the check that the replay is sound.
+RDPTestCPU's text is written by the CPU after the dump, so the replay cannot judge it; there NESER's
+VI output differs from ares only in the CLOCK value.

@@ -2,7 +2,7 @@ use super::super::*;
 
 impl RomBrowserApp {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_grid_egui(
+    pub(in super::super) fn render_grid_egui(
         ui: &mut egui::Ui,
         entries: &[RomEntry],
         tex_map: &HashMap<i64, (egui::TextureId, u32, u32)>,
@@ -65,7 +65,9 @@ impl RomBrowserApp {
                 );
             }
 
-            // Cover art or placeholder with rounded corners.
+            // Cover art or placeholder with rounded corners. The console tag
+            // goes on whatever was drawn: letterboxed art is smaller than the cell.
+            let mut drawn_rect = cover_rect;
             if let Some(game_id) = entry.metadata_game_id {
                 if let Some(&(tex_id, tex_w, tex_h)) = tex_map.get(&game_id) {
                     // Preserve the image's actual aspect ratio within the cell.
@@ -82,6 +84,7 @@ impl RomBrowserApp {
                         egui::vec2(draw_w, draw_h),
                     );
                     let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    drawn_rect = img_rect;
                     painter.add(
                         egui::epaint::RectShape::filled(img_rect, rounding, egui::Color32::WHITE)
                             .with_texture(tex_id, uv),
@@ -111,6 +114,8 @@ impl RomBrowserApp {
                 );
             }
 
+            Self::paint_console_tag(&painter, drawn_rect, entry.platform);
+
             // Favourite heart badge.
             if entry.is_favorite {
                 painter.text(
@@ -124,7 +129,32 @@ impl RomBrowserApp {
         }
     }
 
-    pub(super) fn render_sidebar_egui(
+    /// The pill naming the console, in the bottom-left corner of `cover`.
+    fn paint_console_tag(painter: &egui::Painter, cover: egui::Rect, platform: Platform) {
+        // The monospace family is the bundled bold face (see `egui_theme`).
+        let letters = painter.layout_no_wrap(
+            platform.label().to_owned(),
+            egui::FontId::monospace(theme::CONSOLE_TAG_FONT_SIZE),
+            egui::Color32::WHITE,
+        );
+        let size = letters.size() + theme::CONSOLE_TAG_PADDING * 2.0;
+        let min = egui::pos2(
+            cover.left() + theme::CONSOLE_TAG_INSET,
+            cover.bottom() - theme::CONSOLE_TAG_INSET - size.y,
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_size(min, size),
+            egui::CornerRadius::same(theme::CONSOLE_TAG_CORNER_RADIUS),
+            theme::CONSOLE_TAG_BG,
+        );
+        painter.galley(
+            min + theme::CONSOLE_TAG_PADDING,
+            letters,
+            egui::Color32::WHITE,
+        );
+    }
+
+    pub(in super::super) fn render_sidebar_egui(
         ui: &mut egui::Ui,
         entry: &RomEntry,
         tex_map: &HashMap<i64, (egui::TextureId, u32, u32)>,
@@ -171,6 +201,11 @@ impl RomBrowserApp {
             .corner_radius(egui::CornerRadius::same(theme::CORNER_RADIUS as u8))
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("Console: {}", entry.platform.full_name()))
+                        .color(theme::DIM_TEXT)
+                        .size(15.0),
+                );
                 if !entry.genres.is_empty() {
                     ui.label(
                         egui::RichText::new(format!("Genre: {}", entry.genres.join(", ")))
@@ -199,11 +234,13 @@ impl RomBrowserApp {
                             .size(15.0),
                     );
                 }
-                ui.label(
-                    egui::RichText::new(format!("Mapper: {}", entry.mapper_label))
-                        .color(theme::DIM_TEXT)
-                        .size(15.0),
-                );
+                if let Some(mapper) = entry.browser_mapper_label() {
+                    ui.label(
+                        egui::RichText::new(format!("Mapper: {mapper}"))
+                            .color(theme::DIM_TEXT)
+                            .size(15.0),
+                    );
+                }
                 if let Some(ref crc) = entry.crc {
                     ui.label(
                         egui::RichText::new(format!("CRC: {crc}"))

@@ -2,7 +2,7 @@ use super::super::*;
 
 impl RomBrowserApp {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_detail_view_egui(
+    pub(in super::super) fn render_detail_view_egui(
         ctx: &egui::Context,
         entry: &RomEntry,
         tex_map: &HashMap<i64, (egui::TextureId, u32, u32)>,
@@ -106,6 +106,14 @@ impl RomBrowserApp {
 
                             // Metadata below cover art.
                             let meta_font = egui::FontId::proportional(17.0);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Console: {}",
+                                    entry.platform.full_name()
+                                ))
+                                .color(theme::DIM_TEXT)
+                                .font(meta_font.clone()),
+                            );
                             if !entry.genres.is_empty() {
                                 ui.label(
                                     egui::RichText::new(format!(
@@ -137,11 +145,13 @@ impl RomBrowserApp {
                                         .font(meta_font.clone()),
                                 );
                             }
-                            ui.label(
-                                egui::RichText::new(format!("Mapper: {}", entry.mapper_label))
-                                    .color(theme::DIM_TEXT)
-                                    .font(meta_font.clone()),
-                            );
+                            if let Some(mapper) = entry.browser_mapper_label() {
+                                ui.label(
+                                    egui::RichText::new(format!("Mapper: {mapper}"))
+                                        .color(theme::DIM_TEXT)
+                                        .font(meta_font.clone()),
+                                );
+                            }
                             if let Some(ref crc) = entry.crc {
                                 ui.label(
                                     egui::RichText::new(format!("CRC: {crc}"))

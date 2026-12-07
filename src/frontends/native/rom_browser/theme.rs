@@ -31,6 +31,21 @@ pub const HEADER_TEXT: Color32 = Color32::WHITE;
 /// Favourite heart colour.
 pub const FAVORITE_COLOR: Color32 = Color32::from_rgb(242, 64, 64);
 
+/// Background of the console tag on a card: dark, slightly see-through.
+pub const CONSOLE_TAG_BG: Color32 = Color32::from_rgba_unmultiplied_const(20, 20, 28, 209);
+
+/// Distance of the console tag from the cover's left and bottom edges.
+pub const CONSOLE_TAG_INSET: f32 = 6.0;
+
+/// Space between the console tag's letters and its edges.
+pub const CONSOLE_TAG_PADDING: egui::Vec2 = egui::vec2(7.0, 2.0);
+
+/// Font size of the console tag.
+pub const CONSOLE_TAG_FONT_SIZE: f32 = 11.0;
+
+/// Corner radius of the console tag.
+pub const CONSOLE_TAG_CORNER_RADIUS: u8 = 9;
+
 /// Placeholder cover art background.
 pub const PLACEHOLDER_BG: Color32 = Color32::from_rgb(38, 38, 56);
 
