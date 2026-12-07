@@ -848,8 +848,10 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
         if first >= right || last < x0c {
             continue;
         }
+        let (first, last) = (first.max(x0c), last.min(right));
+        // The texture starts at the clipped span's pixel on the major side.
         let (origin, end) = (tri.origin(y), if tri.flip { first } else { last });
-        for x in first.max(x0c)..=last.min(right) {
+        for x in first..=last {
             let (s, t) = (
                 tex.copy_at(0, x, end, &origin) >> 16,
                 tex.copy_at(1, x, end, &origin) >> 16,

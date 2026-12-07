@@ -658,6 +658,31 @@ fn a_fill_mode_triangle_includes_the_scissors_right_column() {
 }
 
 #[test]
+fn a_copy_triangle_starts_its_texture_at_the_scissor_and_draws_its_right_column() {
+    // Major edge at x = 0, left of the scissor (2..6): the console starts s at the clipped
+    // column, not at the edge (angrylion-rdp-plus `render_spans_copy`).
+    let (mut rdp, mut rdram) = setup();
+    let texels = [
+        0x0801u16, 0x1001, 0x1801, 0x2001, 0x2801, 0x3001, 0x3801, 0x4001,
+    ];
+    put16(&mut rdram, TEX, &texels);
+    let mut list = vec![
+        scissor(2 << 2, 0, 6 << 2, 16 << 2),
+        modes(2, 0),
+        set_image(0x3F, 2, 16, FB as u64),
+        set_image(0x3D, 2, 8, TEX as u64),
+        set_tile(0, 2, 2, 0, 0, 0),
+        load(0x34, 0, 0, 0, 7 << 2, 0),
+    ];
+    list.extend(triangle(0x0A, 1, 24, 24, 8, 12, 0, 0, 0, 12, 0));
+    // s = 0, four texels per four pixels across; t constant.
+    list.extend([0, 128 << 48, 0, 0, 0, 0, 0, 0]);
+    run(&mut rdp, &mut rdram, &list);
+    let row: Vec<u16> = (1..8).map(|x| pixel16(&rdram, x, 2, 16)).collect();
+    assert_eq!(row, [0, 0x0801, 0x1001, 0x1801, 0x2001, 0x2801, 0]);
+}
+
+#[test]
 fn attributes_are_offset_by_the_edge_when_the_major_edge_leans_with_flip() {
     // Left-major (flip) triangle whose major edge moves left going down: the console takes the
     // attributes at the fourth sub-scanline, adding 3/4 of (de - dy) (nr-h1l7: Krom's textured

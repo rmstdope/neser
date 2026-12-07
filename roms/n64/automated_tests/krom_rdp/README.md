@@ -61,7 +61,7 @@ frame with few edges can be absorbed) and dither-tolerant (a channel must be mor
 
 ## Triangle edges against the console (nr-h1l7)
 
-`compare_krom_screenshot` on FillTriangle and the seven textured triangle goldens, before and after:
+`compare_krom_screenshot` on FillTriangle and the textured triangle goldens, before and after:
 
 | golden | before | now |
 |---|---|---|
@@ -71,6 +71,7 @@ frame with few edges can be absorbed) and dither-tolerant (a channel must be mor
 | Cycle1TextureTriangle16BPP I8B | 1,472 | 1,210 |
 | Cycle1TextureTriangle16BPP IA4B | 1,239 | 535 |
 | Cycle1TextureTriangle16BPP IA8B, IA16B | 1,001 | 482 |
+| Cycle1TextureTriangle16BPP YUV16B | 592 | 0 |
 
 Three rasterizer faults, not the video interface (these ROMs run it with AA off: VI_CTRL 0x202, no
 gamma, no dedither filter):
