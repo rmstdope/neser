@@ -106,6 +106,14 @@ impl RomBrowserApp {
 
                             // Metadata below cover art.
                             let meta_font = egui::FontId::proportional(17.0);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Console: {}",
+                                    entry.platform.full_name()
+                                ))
+                                .color(theme::DIM_TEXT)
+                                .font(meta_font.clone()),
+                            );
                             if !entry.genres.is_empty() {
                                 ui.label(
                                     egui::RichText::new(format!(

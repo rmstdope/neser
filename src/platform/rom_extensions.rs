@@ -33,6 +33,18 @@ impl Platform {
         }
     }
 
+    /// Full console name, as the game browser spells it out.
+    pub fn full_name(self) -> &'static str {
+        match self {
+            Platform::Nes => "Nintendo Entertainment System",
+            Platform::Gb => "Game Boy",
+            Platform::Gbc => "Game Boy Color",
+            Platform::Gba => "Game Boy Advance",
+            Platform::Snes => "Super Nintendo Entertainment System",
+            Platform::N64 => "Nintendo 64",
+        }
+    }
+
     /// TheGamesDB platform ID for metadata matching.
     /// Must stay in sync with PLATFORMS in scripts/metadata_scraper/main.py.
     pub fn thegamesdb_id(self) -> i64 {
@@ -104,6 +116,19 @@ pub fn console_key(system: SystemType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_name_is_the_readme_name_for_every_platform() {
+        assert_eq!(Platform::Nes.full_name(), "Nintendo Entertainment System");
+        assert_eq!(Platform::Gb.full_name(), "Game Boy");
+        assert_eq!(Platform::Gbc.full_name(), "Game Boy Color");
+        assert_eq!(Platform::Gba.full_name(), "Game Boy Advance");
+        assert_eq!(
+            Platform::Snes.full_name(),
+            "Super Nintendo Entertainment System"
+        );
+        assert_eq!(Platform::N64.full_name(), "Nintendo 64");
+    }
 
     #[test]
     fn table_lists_every_extension_in_reading_order() {
