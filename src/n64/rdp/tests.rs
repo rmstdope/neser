@@ -595,6 +595,27 @@ fn alpha_dither_select_inverts_or_removes_the_pattern() {
 }
 
 #[test]
+fn a_fully_transparent_pixel_leaves_a_16_bit_frame_buffer_untouched_by_the_magic_square_dither() {
+    // nr-qwhh.17: memory colour is read as the 5-bit value shifted up (the low three bits are 0),
+    // so a blend that returns memory unchanged survives the dither. Read back with the bits
+    // replicated, green 28 became 231 and the dither carried it to 29: a faint tint around every
+    // transparent texel.
+    let (mut rdp, mut rdram) = setup();
+    let background = 31u16 << 11 | 28 << 6 | 1;
+    put16(&mut rdram, FB as usize, &[background; 16 * 16]);
+    let modes = 1 << 14 | 1 << 6 | 1 << 22; // force blend, image read, M = memory
+    let mut list = colors(0, combine1(15, 15, 0, 3) | 3, modes);
+    list[1] = set_image(0x3F, 2, 16, FB as u64);
+    list.extend(triangle(0x08, 0, 56, 8, 8, 2, 0, 14, -1, 14, 0));
+    run(&mut rdp, &mut rdram, &list);
+    for y in 2..8 {
+        for x in 2..12 {
+            assert_eq!(pixel16(&rdram, x, y, 16), background, "({x}, {y})");
+        }
+    }
+}
+
+#[test]
 fn a_fill_mode_triangle_fills_both_major_directions() {
     for (flip, xl, xm) in [(0u64, 2i64, 2i64), (1, 6, 6)] {
         let (mut rdp, mut rdram) = setup();
