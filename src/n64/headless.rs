@@ -216,7 +216,7 @@ pub fn measure_speed(image: &[u8], seconds: u64, presses: &[Press]) -> Result<Sp
         let began = Instant::now();
         let from = cycles;
         while cycles < second * CPU_HZ {
-            if steps % 1024 == 0 && !presses.is_empty() {
+            if steps.is_multiple_of(1024) && !presses.is_empty() {
                 let wanted = held_at(presses, steps);
                 if wanted != held {
                     held = wanted;

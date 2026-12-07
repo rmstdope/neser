@@ -313,12 +313,12 @@ impl Vi {
             for col in h_start_clamp..h_end_clamp {
                 let x = (col - h_start) * x_add + x_start;
                 let (bx, x_frac) = (x >> 10, (x >> 5) & 31);
-                let mut c = upper.get(bx, &sample);
+                let mut c = upper.get(bx, sample);
                 if bilinear {
                     let (c10, c01, c11) = (
-                        upper.get(bx + 1, &sample),
-                        lower.get(bx, &sample),
-                        lower.get(bx + 1, &sample),
+                        upper.get(bx + 1, sample),
+                        lower.get(bx, sample),
+                        lower.get(bx + 1, sample),
                     );
                     let (top, bottom) = (lerp(c, c01, y_frac), lerp(c10, c11, y_frac));
                     c = lerp(top, bottom, x_frac);
