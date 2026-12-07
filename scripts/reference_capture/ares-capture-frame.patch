@@ -33,3 +33,73 @@ index 4f49c5ae..01ba854a 100644
    if(requestScreenshot) {
      requestScreenshot = false;
      captureScreenshot(data, pitch, width, height);
+diff --git a/hiro/cocoa/application.cpp b/hiro/cocoa/application.cpp
+index 0c0572de..504cf574 100644
+--- a/hiro/cocoa/application.cpp
++++ b/hiro/cocoa/application.cpp
+@@ -132,6 +132,7 @@ NSTimer* applicationTimer = nullptr;
+ namespace hiro {
+ 
+ auto pApplication::_activateApplication() -> void {
++  if(captureHidden()) return;
+   @autoreleasepool {
+     // Promote to regular GUI application to gain focus when launched from a frontend
+     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+@@ -216,6 +217,7 @@ auto pApplication::setScreenSaver(bool screenSaver) -> void {
+ auto pApplication::initialize() -> void {
+   @autoreleasepool {
+     [NSApplication sharedApplication];
++    if(captureHidden()) [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+     cocoaDelegate = [[CocoaDelegate alloc] init];
+     [NSApp setDelegate:cocoaDelegate];
+     [cocoaDelegate constructMenu];
+diff --git a/hiro/cocoa/utility.cpp b/hiro/cocoa/utility.cpp
+index adcc1d74..ec38905e 100644
+--- a/hiro/cocoa/utility.cpp
++++ b/hiro/cocoa/utility.cpp
+@@ -1,3 +1,9 @@
++//NESER capture patch: with ARES_CAPTURE_HIDDEN set, ares shows no window and never takes focus.
++static auto captureHidden() -> bool {
++  static const bool hidden = getenv("ARES_CAPTURE_HIDDEN") != nullptr;
++  return hidden;
++}
++
+ auto NSMakeColor(const hiro::Color& color) -> NSColor* {
+   return [NSColor colorWithRed:(color.red() / 255.0) green:(color.green() / 255.0) blue:(color.blue() / 255.0) alpha:(color.alpha() / 255.0)];
+ }
+diff --git a/hiro/cocoa/window.cpp b/hiro/cocoa/window.cpp
+index c1aa9c0c..485d3107 100644
+--- a/hiro/cocoa/window.cpp
++++ b/hiro/cocoa/window.cpp
+@@ -167,6 +167,7 @@ auto pWindow::setDroppable(bool droppable) -> void {
+ }
+ 
+ auto pWindow::setFocused() -> void {
++  if(captureHidden()) return;  //NESER capture patch
+   [cocoaWindow makeKeyAndOrderFront:nil];
+   pApplication::_activateApplication();
+ }
+@@ -249,6 +250,7 @@ auto pWindow::setAssociatedFile(const string& filename) -> void {
+ }
+ 
+ auto pWindow::setVisible(bool visible) -> void {
++  if(visible && captureHidden()) return;  //NESER capture patch
+   if(visible) {
+     [cocoaWindow makeKeyAndOrderFront:nil];
+     pApplication::_activateApplication();
+diff --git a/hiro/extension/message-dialog.cpp b/hiro/extension/message-dialog.cpp
+index 2e37e90e..c5b30c30 100644
+--- a/hiro/extension/message-dialog.cpp
++++ b/hiro/extension/message-dialog.cpp
+@@ -66,6 +66,11 @@ auto MessageDialog::warning(const std::vector<string>& buttons) -> string {
+ 
+ auto MessageDialog::_run() -> string {
+   if(state.buttons.empty()) return {};  //nothing to do
++  //NESER capture patch: nobody can answer a hidden dialog, so print its text and fail.
++  if(getenv("ARES_CAPTURE_HIDDEN")) {
++    fprintf(stderr, "ares: %s\n", (const char*)state.text);
++    _exit(1);
++  }
+   Application::Namespace tr{"MessageDialog"};
+ 
+   Window window;

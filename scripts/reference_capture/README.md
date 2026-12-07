@@ -508,20 +508,27 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARES_CORES="n64" -DCMAKE_OS
 ninja -C build desktop-ui        # first run downloads the prebuilt dependencies
 ```
 
-The patch does two things. It writes the n-th frame ares presents (post-VI, as ares draws it) to a
-PNG and exits. And it fixes one bug in the RDP renderer ares bundles, parallel-rdp (nr-ed14, see
-"LOD_FRAC in one-cycle mode" below); an ares built without that hunk draws only the background on
-SetPrimColor and seven of the textured triangle ROMs. An ares already built with the older patch
-needs `git checkout .`, the `git apply` above and the `ninja` run again.
-ares starts a GUI, so give it its own settings file and tell it to keep running unfocused
+The patch does three things. It writes the n-th frame ares presents (post-VI, as ares draws it) to a
+PNG and exits. With `ARES_CAPTURE_HIDDEN` set, ares shows no window and never takes keyboard focus,
+so a capture run does not disturb whoever is using the computer, and an error it would show in a
+dialog is printed instead, with exit status 1 (nr-8hs0). The hidden mode exists on macOS only, so
+`compare_ares_n64` runs only there. And the patch fixes one bug in the RDP renderer ares bundles,
+parallel-rdp (nr-ed14, see "LOD_FRAC in one-cycle mode" below); an ares built without that hunk
+draws only the background on SetPrimColor and seven of the textured triangle ROMs. An ares already built with the older patch
+needs `git checkout .`, the `git apply` above and the `ninja` run again; `compare_ares_n64` refuses
+a build without the hidden mode.
+ares is a GUI program, so give it its own settings file and tell it to keep running unfocused
 (`Input/Defocus=Allow`: otherwise ares pauses while its window is in the background and no
-frame ever arrives). The PIF boot code is built into ares; no firmware file is needed. The
+frame ever arrives). Run it hidden with `ARES_CAPTURE_HIDDEN=1` and `Video/Driver=None`: the frame
+is taken before the video driver, so nothing is presented and the pixels are those of a windowed
+run. The PIF boot code is built into ares; no firmware file is needed. The
 ROM must end in `.n64`, `.z64` or `.v64` in lower case (copy a `.N64` first):
 
 ```bash
-ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
+ARES_CAPTURE_HIDDEN=1 ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
   ~/repos/ares/build/desktop-ui/ares.app/Contents/MacOS/ares \
     --settings-file "$PWD/ares-settings.bml" --setting Input/Defocus=Allow \
+    --setting Video/Driver=None \
     --no-file-prompt --system "Nintendo 64" rom.n64
 ```
 
@@ -546,13 +553,13 @@ V_START 34 on NTSC, 128 and 44 on PAL) is n64brew's `Video Interface`; the filte
 blend by coverage, which for 16 bpp includes the RDP's two hidden bits, dither filter, divot, the bilinear resample in 1/32
 steps, 16 bpp read as the top five bits per channel with no bit replication, and the 8-pixel left
 and 7-pixel right guard band) are
-parallel-rdp's, the renderer ares uses. Eleven are captures from ares at frame 300, made with the
+parallel-rdp's, the renderer ares uses. Twelve are captures from ares at frame 300, made with the
 recipe above (`ARES_CAPTURE_FRAME=300`), and NESER matches each with **0 px difference**.
 Unmodelled VI features are listed at the top of `src/n64/vi.rs`.
-The twelfth, `ExceptionSyscall.png`, is NESER's own capture: the ROM prints the CP0 registers and
+The thirteenth, `ExceptionSyscall.png`, is NESER's own capture: the ROM prints the CP0 registers and
 ares starts them at other values than the ROM's PASS rows expect (ErrorEPC 0 and Status
 0x34000000 against 0xFFFFFFFF and 0x241000E0, so ares shows FAIL rows), so the text differs; its
-VI geometry is the same code as the other eleven. The 640x480 ROMs flip Y_SCALE's offset on every
+VI geometry is the same code as the other twelve. The 640x480 ROMs flip Y_SCALE's offset on every
 retrace, so which of two pictures ares shows at frame 300 differs per ROM; the golden tests
 settle one retrace less for CPUADD, CP1ADD and FrameBufferCPU32 (`ODD_STATE`). That is a fitted
 parity: NESER counts retraces from its idle detection, ares from power-on, so a change that
@@ -574,30 +581,20 @@ top five bits per channel (the two 32 bpp buffers, FillRectangle32BPP and RDPTes
 compared in full). The script compares the 22 ROMs with a 320x240 golden; RDPTex0And1 and
 CombinerLongTailConstants are 640x480 and are checked against Krom's console screenshot instead.
 
-Re-run 2026-12-07 (nr-iyau, NESER at `8f9186f9`, ares `99a40a4`, frame 300, pixels differing of
-74,181; SetPrimColor and the seven non-YUV Cycle1TextureTriangle rows re-measured the same day
-with the LOD_FRAC hunk, NESER at `5cdf8f68`, nr-ed14). angrylion-rdp-plus (`9c8b9ed`) is the tie-break ("The tie-break" below). "Console's" says
+Re-run 2026-12-07 (nr-h1l7, ares `99a40a4` with the LOD_FRAC hunk, frame 300, pixels differing of
+74,181). angrylion-rdp-plus (`9c8b9ed`) is the tie-break ("The tie-break" below). "Console's" says
 whose picture is the console's.
 
 | ROM | differing | why | console's |
 |---|---|---|---|
-| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP | 0 | | both |
-| SetPrimColor16BPP | 0 | | both |
-| Cycle1FillTriangle16BPP | 300 | VI filter on edges | NESER's golden |
+| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP; FillTriangle16BPP; CopyTextureTriangle16BPPRGBA16B; SetPrimColor16BPP; the seven non-YUV Cycle1TextureTriangle16BPP | 0 | | both (but see `krom_rdp/README.md`, "Triangle edges against the console") |
+| Cycle1FillTriangle16BPP, Cycle1ShadeTriangle16BPP | 300 each | VI filter on edges | NESER's golden |
 | Cycle1FillZBufferTriangle16BPP | 586 | VI filter on edges | NESER's golden |
 | FillRectangle16BPP | 1,024 | VI filter on the rectangle's edges | NESER's golden |
-| RDPTestCPU | 75-98 | the DPC CLOCK value the ROM prints, a running counter that differs from run to run | neither value can be held to the console |
+| RDPTestCPU | 75-99 | the DPC CLOCK value the ROM prints, a running counter that differs from run to run | neither value can be held to the console |
 | CombinerOverflow | 6,426 | every one is a NESER and angrylion difference of one 5-bit step | ares |
-| FillTriangle16BPP | 400 | NESER draws these pixels differently | ares |
-| CopyTextureTriangle16BPPRGBA16B | 33 | NESER draws these pixels differently | ares |
-| Cycle1TextureTriangle16BPPYUV16B | 839 | NESER draws these pixels differently | ares |
-| Cycle1ShadeTriangle16BPP | 4,313 | 4,071 are NESER one 5-bit step off; 242 are VI filter on edges | ares on the 4,071; NESER's golden on the 242 (at VI output: see nr-8rpx below) |
+| Cycle1TextureTriangle16BPPYUV16B | 209 | NESER differs from angrylion on 209 too; Krom's screenshot is within tolerance of NESER's | not settled |
 | AlphaCompare | 93 | rows 16-31: NESER one 5-bit step off (66 pixels); rows 128-143: alpha compare against noise, random | ares on the 66; neither on the noise |
-| Cycle1TextureTriangle16BPP I8B | 598 | NESER differs from angrylion on 598 | ares |
-| Cycle1TextureTriangle16BPP IA8B, IA16B | 691 each | the same, 691 | ares |
-| Cycle1TextureTriangle16BPP RGBA16B, RGBA32B | 689 each | the same, 689 | ares |
-| Cycle1TextureTriangle16BPP I4B | 760 | the same, 760 | ares |
-| Cycle1TextureTriangle16BPP IA4B | 833 | the same, 833 | ares |
 
 #### LOD_FRAC in one-cycle mode (nr-ed14)
 
@@ -608,34 +605,19 @@ and the seven non-YUV Cycle1TextureTriangle ROMs draw in one-cycle mode with an 
 mode, so in one-cycle mode it was never computed, the alpha came out 0 and every shape blended
 into the background. Replacing that multiplier with the primitive alpha in SetPrimColor's commands, inside ares,
 brought the shapes back. The patch's hunk makes one-cycle mode look at the second combiner, the one
-that mode runs; angrylion (`rdp.c`) does the same. With it, the eight captures are usable: the
-pixel counts above are exactly the ones nr-iyau measured between NESER and angrylion, and the other
+that mode runs; angrylion (`rdp.c`) does the same. With it, the eight captures are usable: nr-ed14's
+pixel counts were exactly the ones nr-iyau measured between NESER and angrylion, and the other
 ROMs' counts did not change (RDPTestCPU's varies from run to run).
 
-**The VI.** On the three "VI filter" ROMs (Cycle1FillTriangle, Cycle1FillZBufferTriangle,
-FillRectangle16BPP) what differs is the VI's anti-aliasing, which the raw frame buffer golden does
-not have. NESER's 640x240 VI output equals the ares capture with 0 differing pixels (nr-l6u1; the
-three VI-output goldens above pin it). Before nr-l6u1 it differed on 849, 1,665 and 2,490 pixels
+**The VI.** On the four "VI filter" ROMs (Cycle1FillTriangle, Cycle1ShadeTriangle,
+Cycle1FillZBufferTriangle, FillRectangle16BPP) what differs is the VI's anti-aliasing, which the
+raw frame buffer golden does not have. NESER's 640x240 VI output equals the ares capture with 0 differing pixels (nr-l6u1; the
+four VI-output goldens above pin it; Cycle1ShadeTriangle's since nr-8rpx, once nr-h1l7 had its
+frame buffer right). Before nr-l6u1 the other three differed on 849, 1,665 and 2,490 pixels
 because `src/n64/vi.rs` read a 16 bpp pixel's two hidden coverage bits as 0.
 
 A halfword the RDP never wrote has hidden bits 3, and a CPU write leaves them as they are, in
 NESER as in ares's renderer. n64brew does not say what a CPU write does to them on the console.
-
-**Cycle1ShadeTriangle16BPP has no VI-output golden yet** (nr-8rpx, 2026-12-07, NESER at
-`92614fe9`, ares `99a40a4`, frame 300, two identical captures). NESER's 640x240 VI output differs
-from ares on 9,577 pixels, all of them attributable to the RDP, none to the VI:
-
-- Of the 242 "VI filter on edges" pixels in the table above, NESER's VI output equals ares on 240
-  at the sample point (2x, y + 1). The other 2 match too after the substitution below.
-- 4,071 frame buffer pixels are one 5-bit step off. Giving NESER's frame buffer ares's values
-  there, and running NESER's VI again, leaves 0 differing pixels: 4,013 values read straight off
-  the capture, and 58 on anti-aliased edges, where the capture shows a filtered value, so each was
-  found by trying one step either way per channel until the VI output matched. The 0 therefore
-  says that such values exist, not that they were read from ares. The other pixels of the 9,577
-  are the VI resampling those into their neighbours.
-
-When the rounding is fixed (nr-no02), add the ares capture to `golden/` with its test in
-`golden.rs`; it should match with 0 px.
 
 #### The tie-break
 
