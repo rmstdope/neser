@@ -240,7 +240,7 @@ test.describe("the library over a running game", () => {
         await page.locator("#rom").setInputFiles({ name: "junk.sfc", mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
 
         await expect(page.locator("#status")).toContainText("Failed to load ROM");
-        await expect(page.locator("#library-error-title")).toContainText("junk.sfc");
+        await expect(page.locator("#library-error-title")).toHaveText("Couldn’t open “junk.sfc”");
         await page.locator("#library-back").click();
         await expect(page.locator("#library")).toBeHidden();
         await waitForRunningState(page);
