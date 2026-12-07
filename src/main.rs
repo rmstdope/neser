@@ -264,9 +264,10 @@ fn run_native_frontend(
             Err(LaunchError::Runtime(e)) => Err(e.into()),
             Err(error) => {
                 let game = neser::platform::rom_loader::game_name(&rom_path);
-                if let Some(message) = error.cli_message(&game) {
-                    eprintln!("{message}");
-                }
+                let message = error
+                    .cli_message(&game)
+                    .expect("a game that did not start has a message");
+                eprintln!("{message}");
                 std::process::exit(1);
             }
         }
