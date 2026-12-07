@@ -22,7 +22,7 @@ jobs:
     needs: ci
     runs-on: ${{ matrix.os }}
     # Worst green build 18 min (x86_64-apple-darwin); stops a stalled apt mirror or runner holding the release (nr-nts2).
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       matrix:
         include:
@@ -66,6 +66,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add ${{ matrix.target }}
+          rustup component add llvm-tools
 
       - name: Cache
         uses: Swatinem/rust-cache@v2
@@ -82,8 +83,13 @@ jobs:
         if: matrix.target == 'x86_64-apple-darwin'
         run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license
 
+      # Profile-guided: builds twice and runs a training pass in between (nr-qwhh.30). The pass
+      # includes the N64 homebrew game, fetched at its pinned hash and never packaged.
       - name: Build
-        run: cargo build --release --features native --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          scripts/fetch_n64_homebrew.sh
+          python scripts/build_pgo.py --target ${{ matrix.target }}
 
       - name: Package release archive
         run: >

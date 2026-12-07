@@ -118,6 +118,12 @@ required-features = ["frontend"]
 name = "n64_run"
 path = "src/bin/n64_run.rs"
 
+# Not shipped: the run scripts/build_pgo.py records to optimise the release build.
+[[bin]]
+name = "pgo_train"
+path = "src/bin/pgo_train.rs"
+required-features = ["native"]
+
 [[bin]]
 name = "frame_bench"
 path = "src/bin/frame_bench.rs"
