@@ -14,8 +14,7 @@ fn main() {
             .parse()
             .unwrap_or_else(|_| fail(&format!("{} is not a frame count", run[0])));
         let app_context = AppContext::new().into_shared();
-        let mut console =
-            load_console(&app_context, &run[1]).unwrap_or_else(|e| fail(&format!("{e}")));
+        let mut console = load_console(&app_context, &run[1]).unwrap_or_else(|e| fail(&e));
         for _ in 0..frames {
             console.run_one_frame_discarding_audio();
         }
