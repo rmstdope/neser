@@ -591,7 +591,7 @@ whose picture is the console's.
 | FillTriangle16BPP | 400 | NESER draws these pixels differently | ares |
 | CopyTextureTriangle16BPPRGBA16B | 33 | NESER draws these pixels differently | ares |
 | Cycle1TextureTriangle16BPPYUV16B | 839 | NESER draws these pixels differently | ares |
-| Cycle1ShadeTriangle16BPP | 4,313 | 4,071 are NESER one 5-bit step off; 242 are VI filter on edges | ares on the 4,071; NESER's golden on the 242 |
+| Cycle1ShadeTriangle16BPP | 4,313 | 4,071 are NESER one 5-bit step off; 242 are VI filter on edges | ares on the 4,071; NESER's golden on the 242 (at VI output: see nr-8rpx below) |
 | AlphaCompare | 93 | rows 16-31: NESER one 5-bit step off (66 pixels); rows 128-143: alpha compare against noise, random | ares on the 66; neither on the noise |
 | Cycle1TextureTriangle16BPP I8B | 598 | NESER differs from angrylion on 598 | ares |
 | Cycle1TextureTriangle16BPP IA8B, IA16B | 691 each | the same, 691 | ares |
@@ -623,10 +623,10 @@ NESER as in ares's renderer. n64brew does not say what a CPU write does to them 
 
 **Cycle1ShadeTriangle16BPP has no VI-output golden yet** (nr-8rpx, 2026-12-07, NESER at
 `92614fe9`, ares `99a40a4`, frame 300, two identical captures). NESER's 640x240 VI output differs
-from ares on 9,577 pixels, all of them from the RDP and none from the VI:
+from ares on 9,577 pixels, all of them attributable to the RDP, none to the VI:
 
 - Of the 242 "VI filter on edges" pixels in the table above, NESER's VI output equals ares on 240
-  at the sample point (2x, y + 1). The other 2 are among the pixels below.
+  at the sample point (2x, y + 1). The other 2 match too after the substitution below.
 - 4,071 frame buffer pixels are one 5-bit step off. Giving NESER's frame buffer ares's values
   there, and running NESER's VI again, leaves 0 differing pixels: 4,013 values read straight off
   the capture, and 58 on anti-aliased edges, where the capture shows a filtered value, so each was
