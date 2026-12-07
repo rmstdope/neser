@@ -100,7 +100,9 @@ def capture(ares: Path, settings: Path, rom: Path, frame: int, out: Path) -> Non
     would do both, so it is refused before it starts.
     """
     if b"ARES_CAPTURE_HIDDEN" not in ares.read_bytes():
-        raise RuntimeError(f'{ares} cannot run hidden: rebuild it with the recipe "ares (N64)" in the README')
+        raise RuntimeError(
+            f'{ares} cannot run hidden (macOS only): rebuild it with the recipe "ares (N64)" in the README'
+        )
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / (rom.stem + ".n64")
         copy.write_bytes(rom.read_bytes())

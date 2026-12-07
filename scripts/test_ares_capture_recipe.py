@@ -22,6 +22,12 @@ class TestAresCaptureRecipe(unittest.TestCase):
         for hidden in ("ARES_CAPTURE_HIDDEN=1", "Video/Driver=None"):
             self.assertIn(hidden, readme)
 
+    def test_a_hidden_ares_fails_instead_of_waiting_on_a_dialog(self) -> None:
+        patch = (DIR / "ares-capture-frame.patch").read_text(encoding="utf-8")
+        dialog = patch.split("b/hiro/extension/message-dialog.cpp")[-1]
+        self.assertIn('\n+  if(getenv("ARES_CAPTURE_HIDDEN")) {\n', dialog)
+        self.assertIn("\n+    _exit(1);\n", dialog)
+
     def test_patch_computes_lod_frac_in_one_cycle_mode(self) -> None:
         """Without it ares draws nothing where one-cycle alpha is scaled by LOD_FRAC (nr-ed14)."""
         patch = (DIR / "ares-capture-frame.patch").read_text(encoding="utf-8")

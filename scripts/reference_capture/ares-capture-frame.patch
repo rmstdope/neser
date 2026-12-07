@@ -87,3 +87,19 @@ index c1aa9c0c..485d3107 100644
    if(visible) {
      [cocoaWindow makeKeyAndOrderFront:nil];
      pApplication::_activateApplication();
+diff --git a/hiro/extension/message-dialog.cpp b/hiro/extension/message-dialog.cpp
+index 2e37e90e..c5b30c30 100644
+--- a/hiro/extension/message-dialog.cpp
++++ b/hiro/extension/message-dialog.cpp
+@@ -66,6 +66,11 @@ auto MessageDialog::warning(const std::vector<string>& buttons) -> string {
+ 
+ auto MessageDialog::_run() -> string {
+   if(state.buttons.empty()) return {};  //nothing to do
++  //NESER capture patch: nobody can answer a hidden dialog, so print its text and fail.
++  if(getenv("ARES_CAPTURE_HIDDEN")) {
++    fprintf(stderr, "ares: %s\n", (const char*)state.text);
++    _exit(1);
++  }
+   Application::Namespace tr{"MessageDialog"};
+ 
+   Window window;

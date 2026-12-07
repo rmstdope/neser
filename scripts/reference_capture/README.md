@@ -509,10 +509,12 @@ ninja -C build desktop-ui        # first run downloads the prebuilt dependencies
 ```
 
 The patch does three things. It writes the n-th frame ares presents (post-VI, as ares draws it) to a
-PNG and exits. With `ARES_CAPTURE_HIDDEN` set (macOS), ares shows no window and never takes
-keyboard focus, so a capture run does not disturb whoever is using the computer (nr-8hs0). And it fixes one bug in the RDP renderer ares bundles, parallel-rdp (nr-ed14, see
-"LOD_FRAC in one-cycle mode" below); an ares built without that hunk draws only the background on
-SetPrimColor and seven of the textured triangle ROMs. An ares already built with the older patch
+PNG and exits. With `ARES_CAPTURE_HIDDEN` set, ares shows no window and never takes keyboard focus,
+so a capture run does not disturb whoever is using the computer, and an error it would show in a
+dialog is printed instead, with exit status 1 (nr-8hs0). The hidden mode exists on macOS only, so
+`compare_ares_n64` runs only there. And the patch fixes one bug in the RDP renderer ares bundles,
+parallel-rdp (nr-ed14, see "LOD_FRAC in one-cycle mode" below); an ares built without that hunk
+draws only the background on SetPrimColor and seven of the textured triangle ROMs. An ares already built with the older patch
 needs `git checkout .`, the `git apply` above and the `ninja` run again; `compare_ares_n64` refuses
 a build without the hidden mode.
 ares is a GUI program, so give it its own settings file and tell it to keep running unfocused
