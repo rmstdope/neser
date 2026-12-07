@@ -5,7 +5,6 @@ use neser::nes::console::{
 use neser::platform::app_context::AppContext;
 use neser::platform::autorun::AutorunFormat;
 use neser::platform::debugging::log_info;
-#[cfg(feature = "native")]
 use neser::platform::rom_loader::LaunchError;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -229,8 +228,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `native` (so without winit/glutin/egui/cpal) still captures, while the
     // same binary run without --headless exits with "No frontend feature
     // enabled". Moving this into the native cfg would silently remove that.
-    if neser::platform::headless_capture::run_if_requested(&app_context)? {
-        return Ok(());
+    match neser::platform::headless_capture::run_if_requested(&app_context) {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(error) => {
+            let rom_path = app_context.borrow().config().frontend.rom_path.clone();
+            return report_launch_error(error, rom_path.as_deref().unwrap_or_default());
+        }
     }
 
     // Exactly one of these is compiled, and each is the function's tail.
@@ -249,6 +253,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+/// How a game given on the command line failed: one that could not start prints why and exits 1;
+/// a failure after it started is handed back for `main` to report.
+fn report_launch_error(
+    error: LaunchError,
+    rom_path: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let LaunchError::Runtime(e) = error {
+        return Err(e.into());
+    }
+    let game = neser::platform::rom_loader::game_name(rom_path);
+    let message = error
+        .cli_message(&game)
+        .expect("a game that did not start has a message");
+    eprintln!("{message}");
+    std::process::exit(1);
+}
+
 #[cfg(feature = "native")]
 fn run_native_frontend(
     app_context: Rc<RefCell<AppContext>>,
@@ -261,15 +282,7 @@ fn run_native_frontend(
         // ROM path provided via CLI — go straight to emulation (no return to browser).
         match run_native_emulator(app_context, &rom_path, None) {
             Ok(()) => Ok(()),
-            Err(LaunchError::Runtime(e)) => Err(e.into()),
-            Err(error) => {
-                let game = neser::platform::rom_loader::game_name(&rom_path);
-                let message = error
-                    .cli_message(&game)
-                    .expect("a game that did not start has a message");
-                eprintln!("{message}");
-                std::process::exit(1);
-            }
+            Err(error) => report_launch_error(error, &rom_path),
         }
     } else {
         // No ROM path — launch the ROM browser in a loop.
@@ -313,12 +326,7 @@ fn run_native_emulator(
     // A DSP game without its genuine firmware (missing, wrong size or not genuine) is refused
     // before anything else (no audio device, no window), so the frontend can word the refusal
     // for where the player is.
-    if let Ok(rom_bytes) = std::fs::read(rom_path)
-        && let Some(problem) =
-            neser::platform::rom_loader::firmware_problem(&app_context, rom_path, &rom_bytes)
-    {
-        return Err(LaunchError::Firmware(problem));
-    }
+    neser::platform::rom_loader::check_firmware(&app_context, rom_path)?;
 
     // Read autorun config up front
     let (
