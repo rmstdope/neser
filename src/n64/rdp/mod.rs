@@ -132,6 +132,12 @@ impl Rdp {
         }
     }
 
+    /// The hidden coverage bits by halfword, which the video interface scans out with the frame
+    /// buffer; a halfword past the end holds 3.
+    pub(crate) fn hidden_bits(&self) -> std::cell::Ref<'_, Vec<u8>> {
+        self.hidden.borrow()
+    }
+
     /// A DPC register read; the window mirrors every 0x20 bytes.
     pub fn read(&self, addr: u32) -> u32 {
         match (addr >> 2) & 7 {

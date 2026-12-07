@@ -1,14 +1,14 @@
-//! Golden frames: what the video interface outputs for Krom's test ROMs (nr-qwhh.9, nr-k2zh).
+//! Golden frames: what the video interface outputs for Krom's test ROMs (nr-qwhh.9, nr-k2zh, nr-l6u1).
 //!
 //! These are the VI-output goldens: each ROM is run to its idle loop and the picture the VI
 //! presents (the whole 640-pixel raster with the VI's filters applied, `Vi::scan_out`) is compared,
-//! pixel for pixel, with a PNG in `roms/n64/automated_tests/golden/`. Eight of the nine PNGs are
+//! pixel for pixel, with a PNG in `roms/n64/automated_tests/golden/`. Eleven of the twelve PNGs are
 //! captures from ares at frame 300 (recipe: `scripts/reference_capture/README.md`, "ares (N64)")
-//! and match NESER with 0 px difference. The ninth, ExceptionSyscall, is NESER's own capture: the
+//! and match NESER with 0 px difference. The twelfth, ExceptionSyscall, is NESER's own capture: the
 //! ROM prints the CP0 registers, and ares starts them at other values than the ROM's PASS rows
 //! expect (ErrorEPC 0 and Status 0x34000000 against 0xFFFFFFFF and 0x241000E0), so its picture
-//! differs in the text, not in the VI (nr-k2zh notes). The RDP's goldens are not these: they pin
-//! the raw frame buffer, before the VI (`krom_rdp.rs`).
+//! differs in the text, not in the VI (nr-k2zh notes). The RDP's own goldens are not these: they
+//! pin the raw frame buffer, before the VI (`krom_rdp.rs`).
 //!
 //! The CPUTest ROMs' PASS rows (checked by the Krom suites beside this one) vouch for their
 //! content. The FrameBuffer ROMs' 32 bpp picture is four copies of one image because the ROM's
@@ -181,6 +181,36 @@ fn frame_buffer_dma_32bpp_matches_its_golden_frame() {
     check(
         "krom_video/FrameBufferDMA32BPP640X480.N64",
         "FrameBufferDMA32BPP640X480.png",
+        SETTLE_FRAMES,
+    );
+}
+
+// Krom RDP ROMs whose 16 bpp edges the VI anti-aliases from the RDP's hidden coverage bits
+// (nr-l6u1). The goldens are ares captures at frame 300.
+
+#[test]
+fn cycle1_fill_triangle_edges_match_ares() {
+    check(
+        "krom_rdp/Cycle1FillTriangle16BPP320X240.N64",
+        "Cycle1FillTriangle16BPP320X240.png",
+        SETTLE_FRAMES,
+    );
+}
+
+#[test]
+fn cycle1_fill_z_buffer_triangle_edges_match_ares() {
+    check(
+        "krom_rdp/Cycle1FillZBufferTriangle16BPP320X240.N64",
+        "Cycle1FillZBufferTriangle16BPP320X240.png",
+        SETTLE_FRAMES,
+    );
+}
+
+#[test]
+fn fill_rectangle_16bpp_edges_match_ares() {
+    check(
+        "krom_rdp/FillRectangle16BPP320X240.N64",
+        "FillRectangle16BPP320X240.png",
         SETTLE_FRAMES,
     );
 }
