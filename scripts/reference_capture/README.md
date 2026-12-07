@@ -508,20 +508,25 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARES_CORES="n64" -DCMAKE_OS
 ninja -C build desktop-ui        # first run downloads the prebuilt dependencies
 ```
 
-The patch does two things. It writes the n-th frame ares presents (post-VI, as ares draws it) to a
-PNG and exits. And it fixes one bug in the RDP renderer ares bundles, parallel-rdp (nr-ed14, see
+The patch does three things. It writes the n-th frame ares presents (post-VI, as ares draws it) to a
+PNG and exits. With `ARES_CAPTURE_HIDDEN` set (macOS), ares shows no window and never takes
+keyboard focus, so a capture run does not disturb whoever is using the computer (nr-8hs0). And it fixes one bug in the RDP renderer ares bundles, parallel-rdp (nr-ed14, see
 "LOD_FRAC in one-cycle mode" below); an ares built without that hunk draws only the background on
 SetPrimColor and seven of the textured triangle ROMs. An ares already built with the older patch
-needs `git checkout .`, the `git apply` above and the `ninja` run again.
-ares starts a GUI, so give it its own settings file and tell it to keep running unfocused
+needs `git checkout .`, the `git apply` above and the `ninja` run again; `compare_ares_n64` refuses
+a build without the hidden mode.
+ares is a GUI program, so give it its own settings file and tell it to keep running unfocused
 (`Input/Defocus=Allow`: otherwise ares pauses while its window is in the background and no
-frame ever arrives). The PIF boot code is built into ares; no firmware file is needed. The
+frame ever arrives). Run it hidden with `ARES_CAPTURE_HIDDEN=1` and `Video/Driver=None`: the frame
+is taken before the video driver, so nothing is presented and the pixels are those of a windowed
+run. The PIF boot code is built into ares; no firmware file is needed. The
 ROM must end in `.n64`, `.z64` or `.v64` in lower case (copy a `.N64` first):
 
 ```bash
-ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
+ARES_CAPTURE_HIDDEN=1 ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
   ~/repos/ares/build/desktop-ui/ares.app/Contents/MacOS/ares \
     --settings-file "$PWD/ares-settings.bml" --setting Input/Defocus=Allow \
+    --setting Video/Driver=None \
     --no-file-prompt --system "Nintendo 64" rom.n64
 ```
 

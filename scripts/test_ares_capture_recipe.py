@@ -15,6 +15,13 @@ class TestAresCaptureRecipe(unittest.TestCase):
             self.assertIn(var, patch)
             self.assertIn(var, readme)
 
+    def test_the_patch_can_keep_ares_hidden_and_the_readme_says_so(self) -> None:
+        readme = (DIR / "README.md").read_text(encoding="utf-8")
+        patch = (DIR / "ares-capture-frame.patch").read_text(encoding="utf-8")
+        self.assertIn('\n+  static const bool hidden = getenv("ARES_CAPTURE_HIDDEN") != nullptr;\n', patch)
+        for hidden in ("ARES_CAPTURE_HIDDEN=1", "Video/Driver=None"):
+            self.assertIn(hidden, readme)
+
     def test_patch_computes_lod_frac_in_one_cycle_mode(self) -> None:
         """Without it ares draws nothing where one-cycle alpha is scaled by LOD_FRAC (nr-ed14)."""
         patch = (DIR / "ares-capture-frame.patch").read_text(encoding="utf-8")
