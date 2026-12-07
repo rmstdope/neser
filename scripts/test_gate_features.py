@@ -60,6 +60,16 @@ class GateCompilesWhatCiCompilesTest(unittest.TestCase):
             with self.subTest(line=line.strip()):
                 self.assertEqual(feature_flags(line.split()), ci_archive_flags())
 
+    def test_gate_and_ci_run_bin_unit_tests(self) -> None:
+        """src/bin/*.rs carry #[cfg(test)] modules that --lib alone never runs (nr-alt4)."""
+
+        match = re.search(r"cargo nextest archive (.*)$", CI_YML.read_text(encoding="utf-8"), re.MULTILINE)
+        assert match is not None
+        self.assertIn("--bins", match.group(1).split())
+        for line in gate_unit_test_lines():
+            with self.subTest(line=line.strip()):
+                self.assertIn("--bins", line.split())
+
     def test_test_dir_default_uses_ci_features(self) -> None:
         match = re.search(r'CARGO_FLAGS="\$\{CARGO_TEST_ARGS:-([^}]*)\}"', TEST_DIR.read_text(encoding="utf-8"))
         self.assertIsNotNone(match, "test-dir.sh's CARGO_TEST_ARGS default not found")
