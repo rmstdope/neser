@@ -595,7 +595,7 @@ fn alpha_dither_select_inverts_or_removes_the_pattern() {
 }
 
 #[test]
-fn a_fully_transparent_pixel_leaves_a_16_bit_frame_buffer_untouched_whatever_the_dither() {
+fn a_fully_transparent_pixel_leaves_a_16_bit_frame_buffer_untouched_by_the_magic_square_dither() {
     // nr-qwhh.17: memory colour is read as the 5-bit value shifted up (the low three bits are 0),
     // so a blend that returns memory unchanged survives the dither. Read back with the bits
     // replicated, green 28 became 231 and the dither carried it to 29: a faint tint around every
@@ -611,7 +611,6 @@ fn a_fully_transparent_pixel_leaves_a_16_bit_frame_buffer_untouched_whatever_the
     for y in 2..8 {
         for x in 2..12 {
             assert_eq!(pixel16(&rdram, x, y, 16), background, "({x}, {y})");
->>>>>>> 817c8f52 (fix(nr-qwhh.17): the RDP reads 16-bit memory colour with its low bits clear, so I4 and IA4 transparent boxes draw no tint)
         }
     }
 }
