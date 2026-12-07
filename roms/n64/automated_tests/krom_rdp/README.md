@@ -32,11 +32,10 @@ shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy
 nr-qwhh.21 added `RDPTex0And1` (`RDP/RDPTex0And1`, same commit), which reaches 2-cycle mode: the same
 8x8 texture through the 1-cycle path, the 2-cycle path and the 2-cycle path with the combined
 colour, 4 times magnified with point sampling. Its 640x480 mode reaches the video interface 1:1, so
-`krom_rdp.rs` compares NESER's frame with the console screenshot pixel for pixel: every channel is
-within one 16-bit colour step (8 or 9), 299216 of 307200 pixels identical. What is left is
-dither: the 1-cycle row carries NESER's dither on near-black pixels that the console does not
-show (the 1-cycle blender, see nr-qwhh.21's follow-ups), plus a few pixels one step off in the 2-cycle
-rows. The magnified rectangle also showed the half-texel offset that nr-qwhh.18 fixed.
+`krom_rdp.rs` compares NESER's frame with the console screenshot pixel for pixel, and all 307200
+pixels are identical (nr-qwhh.28). The 1-cycle row's dither on near-black pixels went with
+nr-qwhh.26: without force blend only edge pixels blend, so an interior black texel is written as it
+is. The magnified rectangle also showed the half-texel offset that nr-qwhh.18 fixed.
 
 nr-qwhh.17 fixed the faint tint in the I4 and IA4 transparent boxes (and the same one-step
 green lift on every blended background): the blender read memory back with its 5-bit channels
