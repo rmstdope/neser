@@ -442,6 +442,9 @@ impl GamepadManager {
                 }
             } else if console.as_snes().is_some() {
                 release_snes_buttons_for_player(console, player_num);
+            } else if console.as_n64().is_some() && player_num == 1 {
+                // The one controller follows player 1: let go of whatever it held.
+                console.set_joypad_button_states(0, 0);
             }
 
             self.player_map.remove(&id);
@@ -781,6 +784,18 @@ mod tests {
         );
         handle_n64_axis(&mut state, &mut console, Axis::RightStickX, 0.0);
         assert_eq!(console.as_n64().unwrap().controller().buttons, 0);
+    }
+
+    #[test]
+    fn a_nintendo_64_lets_go_when_player_ones_pad_is_unplugged() {
+        use crate::n64::si::button;
+        let mut console = Console::new_n64(AppContext::new());
+        console.set_button(0, crate::n64::console::button_id::A, true);
+        let mut state = GamepadState::default();
+        handle_n64_axis(&mut state, &mut console, Axis::LeftStickX, 1.0);
+        console.set_joypad_button_states(0, 0);
+        let c = console.as_n64().unwrap().controller();
+        assert_eq!((c.buttons & button::A, c.x), (0, 0));
     }
 
     #[test]

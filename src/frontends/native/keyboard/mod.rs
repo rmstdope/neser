@@ -380,6 +380,52 @@ pub(crate) mod test_support {
 mod tests {
 
     use super::*;
+    use crate::platform::app_context::AppContext;
+
+    // ── Nintendo 64 ───────────────────────────────────────────────────────────
+
+    fn n64_press(console: &mut Console, key: KeyCode) -> KeyOutcome {
+        let mut app_state = NativeAppState::default();
+        handle_key_pressed(console, key, &mut app_state, None)
+    }
+
+    #[test]
+    fn n64_f5_f6_f7_show_their_notice_and_f8_asks_for_the_palette() {
+        for (key, text) in [
+            (KeyCode::F5, "The debugger isn't available for the N64 yet."),
+            (KeyCode::F6, "Save states aren't available for the N64 yet."),
+            (KeyCode::F7, "Save states aren't available for the N64 yet."),
+        ] {
+            let mut console = Console::new_n64(AppContext::new());
+            assert!(matches!(n64_press(&mut console, key), KeyOutcome::Continue));
+            let toasts = console.app_context().borrow_mut().take_toasts();
+            assert_eq!(toasts, vec![text.to_string()], "{key:?}");
+        }
+        let mut console = Console::new_n64(AppContext::new());
+        assert!(matches!(
+            n64_press(&mut console, KeyCode::F8),
+            KeyOutcome::CyclePalette
+        ));
+    }
+
+    #[test]
+    fn n64_common_hotkeys_work_and_controller_keys_press_and_release() {
+        use crate::n64::si::button;
+        let mut console = Console::new_n64(AppContext::new());
+        assert!(matches!(
+            n64_press(&mut console, KeyCode::F1),
+            KeyOutcome::ToggleFps
+        ));
+        n64_press(&mut console, KeyCode::KeyT);
+        n64_press(&mut console, KeyCode::KeyW);
+        let c = console.as_n64().unwrap().controller();
+        assert_eq!(c.buttons, button::A);
+        assert_eq!(c.y, 80);
+        handle_key_released(&mut console, KeyCode::KeyT, 0, false);
+        handle_key_released(&mut console, KeyCode::KeyW, 0, false);
+        let c = console.as_n64().unwrap().controller();
+        assert_eq!((c.buttons, c.y), (0, 0));
+    }
 
     // ── Four Score: keyboard_target_ports ─────────────────────────────────────
 

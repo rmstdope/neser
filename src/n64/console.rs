@@ -27,6 +27,9 @@ pub const STICK_RANGE: i8 = 80;
 
 /// How many CPU cycles (93.75 MHz) a frame may take before the picture is shown regardless: two
 /// frames' worth at 60 Hz, for as long as the video interface draws none.
+/// The most host-rate samples waiting for the audio device; without one (audio off, a headless
+/// run) nothing drains the queue, so the oldest are dropped, as the GBA's are.
+const MAX_PENDING_SAMPLES: usize = 16_384;
 const MAX_CYCLES_PER_FRAME: u64 = 93_750_000 / 30;
 
 /// The ids of the controller's buttons for [`Emulator::set_button`].
@@ -171,6 +174,9 @@ impl N64Console {
             self.resample_phase += step;
             while self.resample_phase >= 1.0 {
                 self.resample_phase -= 1.0;
+                if self.audio.len() >= MAX_PENDING_SAMPLES {
+                    self.audio.pop_front();
+                }
                 self.audio
                     .push_back((f32::from(left) / 32768.0, f32::from(right) / 32768.0));
             }
@@ -181,6 +187,10 @@ impl N64Console {
 /// `frame` at the fixed screen size, nearest pixel, as RGB.
 fn scale_to_screen(frame: &Frame, out: &mut [u8]) {
     let (w, h) = (SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize);
+    if frame.width == 0 || frame.height == 0 {
+        out.fill(0);
+        return;
+    }
     for y in 0..h {
         let sy = y * frame.height / h;
         for x in 0..w {
@@ -211,6 +221,8 @@ impl Emulator for N64Console {
         self.frames_seen = 0;
         self.frame_ready = false;
         self.audio.clear();
+        self.cycles_since_frame = 0;
+        self.resample_phase = 0.0;
         self.picture.fill(0);
         Ok(())
     }
@@ -338,6 +350,8 @@ impl Emulator for N64Console {
         self.frames_seen = 0;
         self.frame_ready = false;
         self.audio.clear();
+        self.cycles_since_frame = 0;
+        self.resample_phase = 0.0;
     }
 
     fn save_ram(&self) -> Result<(), String> {
@@ -531,6 +545,27 @@ mod tests {
         assert_eq!(&out[(319) * 3..(319) * 3 + 3], &[0, 255, 0]);
         let last = (239 * 320 + 319) * 3;
         assert_eq!(&out[last..last + 3], &[9, 9, 9]);
+    }
+
+    #[test]
+    fn an_empty_picture_shows_black_instead_of_panicking() {
+        let frame = Frame {
+            width: 320,
+            height: 0,
+            rgba: vec![],
+        };
+        let mut out = vec![7u8; 320 * 240 * 3];
+        scale_to_screen(&frame, &mut out);
+        assert!(out.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn audio_nobody_plays_does_not_pile_up_without_end() {
+        let mut c = console();
+        c.set_audio_sample_rate(48_000.0);
+        let burst = vec![(1000i16, -1000i16); 100_000];
+        c.resample_into_queue(&burst, 48_000.0);
+        assert_eq!(c.audio.len(), MAX_PENDING_SAMPLES);
     }
 
     #[test]

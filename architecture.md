@@ -30,7 +30,7 @@ Optional capability accessors on `Console` expose mouse input, debugger-facing P
 │  │  (src/platform/emulator.rs)                     │  │
 │  │  Hardware-agnostic interface: run_tick, render, │  │
 │  │  audio, input, save/load state, reset           │  │
-│  │  Variants: Nes, GameBoy, GameBoyAdvance, Snes, N64│  │
+│  │  Variants: Nes, GB, GBA, Snes, N64              │  │
 │  └──────────────────────┬─────────────────────────-┘  │
 │                         │                             │
 │                         ▼                             │
