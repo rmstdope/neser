@@ -286,6 +286,13 @@ impl Vi {
         for pixel in rgba.chunks_mut(4) {
             pixel[3] = 255;
         }
+        // Scaled up, neighbouring output pixels read the same buffer pixels: each is filtered
+        // once for the two buffer lines an output row lies between.
+        let source_x = |col: i32| ((col - h_start) * x_add + x_start) >> 10;
+        let first = source_x(h_start_clamp);
+        let span = (source_x(h_end_clamp) + 2 - first).max(0) as usize;
+        let mut upper = SampledLine::new(first, span);
+        let mut lower = SampledLine::new(first, span);
         for row in 0..raster {
             let line = if serrate { row >> 1 } else { row };
             if line < v_start || line >= v_start + v_res_active || (serrate && row & 1 != select) {
@@ -298,15 +305,20 @@ impl Vi {
             };
             let y = progressive * y_add + y_start;
             let (by, y_frac) = (y >> 10, (y >> 5) & 31);
+            if lower.y == Some(by) {
+                std::mem::swap(&mut upper, &mut lower);
+            }
+            upper.move_to(by);
+            lower.move_to(by + 1);
             for col in h_start_clamp..h_end_clamp {
                 let x = (col - h_start) * x_add + x_start;
                 let (bx, x_frac) = (x >> 10, (x >> 5) & 31);
-                let mut c = sample(bx, by);
+                let mut c = upper.get(bx, &sample);
                 if bilinear {
                     let (c10, c01, c11) = (
-                        sample(bx + 1, by),
-                        sample(bx, by + 1),
-                        sample(bx + 1, by + 1),
+                        upper.get(bx + 1, &sample),
+                        lower.get(bx, &sample),
+                        lower.get(bx + 1, &sample),
                     );
                     let (top, bottom) = (lerp(c, c01, y_frac), lerp(c10, c11, y_frac));
                     c = lerp(top, bottom, x_frac);
@@ -320,6 +332,35 @@ impl Vi {
             height: raster as usize,
             rgba,
         })
+    }
+}
+
+/// The filtered pixels of one buffer line, from column `first` on, as far as they were asked for.
+struct SampledLine {
+    y: Option<i32>,
+    first: i32,
+    pixels: Vec<Option<[u8; 3]>>,
+}
+
+impl SampledLine {
+    fn new(first: i32, span: usize) -> Self {
+        Self {
+            y: None,
+            first,
+            pixels: vec![None; span],
+        }
+    }
+
+    fn move_to(&mut self, y: i32) {
+        if self.y != Some(y) {
+            self.y = Some(y);
+            self.pixels.fill(None);
+        }
+    }
+
+    fn get(&mut self, x: i32, sample: impl Fn(i32, i32) -> [u8; 3]) -> [u8; 3] {
+        let y = self.y.unwrap_or(0);
+        *self.pixels[(x - self.first) as usize].get_or_insert_with(|| sample(x, y))
     }
 }
 
@@ -349,12 +390,20 @@ impl Fetch<'_> {
         let size = self.rdram.len().max(1) as i64;
         let (bytes, shift) = if self.wide { (4, 2) } else { (2, 1) };
         let linear = y as i64 * self.stride + x as i64 + (self.origin >> shift);
-        let at = (linear * bytes).rem_euclid(size) as usize;
-        let get = |i: usize| {
-            self.rdram
+        // Divide only for an address outside RDRAM: this runs for every pixel read.
+        let byte = linear * bytes;
+        let at = if (0..size).contains(&byte) {
+            byte as usize
+        } else {
+            byte.rem_euclid(size) as usize
+        };
+        let get = |i: usize| match self.rdram.get(at + i) {
+            Some(&byte) => byte,
+            None => self
+                .rdram
                 .get((at + i) % self.rdram.len().max(1))
                 .copied()
-                .unwrap_or(0)
+                .unwrap_or(0),
         };
         if self.rdram.is_empty() {
             return ([0; 3], 7);
@@ -938,6 +987,23 @@ mod tests {
             9,
             "raster column 0 shows source pixel 8, no guard band"
         );
+    }
+
+    #[test]
+    fn a_buffer_running_past_the_end_of_rdram_wraps_to_its_start() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 3 << 8);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 16];
+        // Source pixel 8 of the first line is the last word of RDRAM, pixel 9 the first.
+        vi.write(REG_ORIGIN, (1 << 16) - 4 - 8 * 4);
+        ram[(1 << 16) - 4..].copy_from_slice(&[10, 20, 30, 0]);
+        ram[..4].copy_from_slice(&[40, 50, 60, 0]);
+        let frame = vi.scan_out(&ram, &[]).unwrap();
+        assert_eq!(px(&frame, 8, 1), [10, 20, 30, 255]);
+        assert_eq!(px(&frame, 9, 1), [40, 50, 60, 255]);
     }
 
     #[test]
