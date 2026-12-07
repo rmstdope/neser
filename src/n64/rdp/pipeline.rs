@@ -260,6 +260,23 @@ fn dither(v: i32, d: u8) -> i32 {
     }
 }
 
+/// The alpha dither value 0..=7 at a pixel: the pattern the RGB dither select names (magic for
+/// selects 0 and 2, bayer for 1 and 3), then the alpha select: 0 the pattern, 1 its inverse, 3
+/// nothing. Select 2 is random on the console; here it adds nothing, as the noise is not modelled.
+fn alpha_dither(rgb_sel: u32, alpha_sel: u32, x: i32, y: i32) -> i32 {
+    let at = ((y & 3) * 4 + (x & 3)) as usize;
+    let pattern = if rgb_sel & 1 == 0 {
+        MAGIC[at]
+    } else {
+        BAYER[at]
+    } as i32;
+    match alpha_sel {
+        0 => pattern,
+        1 => !pattern & 7,
+        _ => 0,
+    }
+}
+
 /// What one pixel's inputs come from: a triangle's interpolators or a rectangle's steps.
 struct Source<'a> {
     tile: usize,
@@ -398,17 +415,12 @@ fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
     };
     let cc = combined.map(clamp9);
 
-    // Alpha compare: on the console the alpha dither value (select 0 = magic matrix, 1 = bayer,
-    // 2 and 3 add nothing here) is added to the combined alpha before the comparison, so alpha
-    // just under the threshold survives in some pixels (Krom's AlphaCompare).
+    // Alpha compare: on the console the alpha dither value is added to the combined alpha before
+    // the comparison, so alpha just under the threshold survives in some pixels (Krom's
+    // AlphaCompare; angrylion-rdp-plus `get_dither_noise`).
     if bits(m, 0, 0) == 1 {
-        let at = ((y & 3) * 4 + (x & 3)) as usize;
-        let d = match bits(m, 37, 36) {
-            0 => MAGIC[at],
-            1 => BAYER[at],
-            _ => 0,
-        };
-        if cc[3] + (d as i32) < regs.blend[3] as i32 {
+        let d = alpha_dither(bits(m, 39, 38), bits(m, 37, 36), x, y);
+        if cc[3] + d < regs.blend[3] as i32 {
             return;
         }
     }
