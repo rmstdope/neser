@@ -243,7 +243,7 @@ test.describe("the library over a running game", () => {
         await page.locator("#library-back").click();
         await expect(page.locator("#library")).toBeHidden();
         await waitForRunningState(page);
-        await expect(page.locator("#game-name")).not.toHaveText("junk");
+        await expect(page.locator("#game-name")).toHaveText("cpu");
     });
 
     test("Given a game the player paused, when the library opens and Back is pressed, then it is still paused", async ({ page }) => {

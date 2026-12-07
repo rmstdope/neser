@@ -1848,6 +1848,13 @@ async function refreshSaveStateController() {
 
 /** Loads a game file the player chose or dropped, and starts it. */
 async function loadRomFile(file: File) {
+    // Before anything is given up for the new file (a sending host, a recording): a file that
+    // will not load costs the player nothing (nr-h9m3).
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (refusesToLoad(bytes, file.name)) {
+        lastPickedName = file.name;
+        return;
+    }
     if (!mayLeaveGameForNetplay()) return;
     if (!(await mayLeaveRecording(file.name))) return;
     lastPickedName = file.name;
@@ -1862,8 +1869,6 @@ async function loadRomFile(file: File) {
         refuseFile(file.name);
         return;
     }
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (refusesToLoad(bytes, file.name)) return;
     // Only now, with the new game in hand, is the one under the library left behind.
     romFromFile = true;
     leaveLibraryForNewGame();
