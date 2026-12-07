@@ -1073,3 +1073,25 @@ fn a_fill_rectangle_rewrites_the_hidden_coverage_bits_of_16_bit_pixels() {
     run(&mut rdp, &mut rdram, &fill(0));
     assert_eq!(hidden(&rdp, 5, 2), 0);
 }
+
+/// Two triangles sharing a slanted edge under force blend: the seam pixel of each row belongs to
+/// one triangle (without AA_EN a pixel is written on the row's first sample only, angrylion-rdp-plus
+/// `cvbit`), so it is blended once, not twice (nr-qwhh.22).
+#[test]
+fn shared_edge_under_force_blend_is_blended_once() {
+    let (mut rdp, mut rdram) = setup();
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 200, 0xE0]);
+    }
+    let modes = 1 << 14 | 1 << 6 | 1 << 22; // force blend, image read, M = memory
+    let mut list = colors(0xFC00_0080, combine1(15, 15, 0, 3) | 3, modes);
+    // The left triangle's right edge and the right triangle's left edge are the same line,
+    // x = 4 at row 2 sloping one pixel right per row.
+    list.extend(triangle(0x08, 0, 24, 24, 8, 2, 0, 4, 1, 2, 0));
+    list.extend(triangle(0x08, 1, 24, 24, 8, 10, 0, 4, 1, 10, 0));
+    run(&mut rdp, &mut rdram, &list);
+    for (x, y) in [(4, 2), (5, 3), (6, 4), (7, 5)] {
+        let px = pixel32(&rdram, x, y);
+        assert!((px[0] as i32 - 126).abs() <= 8, "seam ({x},{y}) {px:?}");
+    }
+}
