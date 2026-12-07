@@ -1160,3 +1160,10 @@ fn nes_games_keep_their_mapper_line() {
     assert!(sidebar_text(&entry).contains("Mapper: 4"));
     assert!(detail_text(&entry).contains("Mapper: 4"));
 }
+
+#[test]
+fn an_unparsed_nes_file_keeps_its_mapper_line() {
+    let entry = make_entry("Game");
+    assert!(sidebar_text(&entry).contains("Mapper: -"));
+    assert!(detail_text(&entry).contains("Mapper: -"));
+}
