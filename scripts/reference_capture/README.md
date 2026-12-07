@@ -539,8 +539,9 @@ frame is the whole 640-pixel raster of one NTSC field (640x240; PAL 640x288) wit
 active area inside it, or the 480 (576) line raster with only the current field's rows lit when
 SERRATE is set, and 1x1 black when ORIGIN is 0. The geometry (active area from H_START 108 and
 V_START 34 on NTSC, 128 and 44 on PAL) is n64brew's `Video Interface`; the filters (anti-alias
-blend by coverage, which for 16 bpp includes the RDP's two hidden bits, dither filter, divot, the bilinear resample in 1/32 steps, 16 bpp read as the top five
-bits per channel with no bit replication, and the 8-pixel left and 7-pixel right guard band) are
+blend by coverage, which for 16 bpp includes the RDP's two hidden bits, dither filter, divot, the bilinear resample in 1/32
+steps, 16 bpp read as the top five bits per channel with no bit replication, and the 8-pixel left
+and 7-pixel right guard band) are
 parallel-rdp's, the renderer ares uses. Eleven are captures from ares at frame 300, made with the
 recipe above (`ARES_CAPTURE_FRAME=300`), and NESER matches each with **0 px difference**.
 Unmodelled VI features are listed at the top of `src/n64/vi.rs`.
