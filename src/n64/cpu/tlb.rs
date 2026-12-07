@@ -78,6 +78,15 @@ impl Cp0 {
     /// with their TLB side effects not yet applied: the
     /// CPU does that when it delivers the exception (it needs `&mut`).
     pub fn translate(&self, vaddr: u64, store: bool) -> Result<(u32, bool), Exception> {
+        // The segment every program but a TLB test spends its time in: kseg0 and kseg1 (also
+        // ckseg0/1 in 64-bit mode), unmapped, the physical address its low 29 bits.
+        let low = vaddr as u32;
+        if (0x8000_0000..0xC000_0000).contains(&low)
+            && vaddr as i32 as i64 as u64 == vaddr
+            && self.kernel_mode()
+        {
+            return Ok((low & 0x1FFF_FFFF, low < 0xA000_0000));
+        }
         let address_error = Exception::AddressError { vaddr, store };
         let kernel = self.kernel_mode();
         let supervisor = self.supervisor_mode();

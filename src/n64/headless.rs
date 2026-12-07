@@ -5,6 +5,7 @@
 
 use crate::n64::boot::simulate_boot;
 use crate::n64::cartridge::{Cartridge, CartridgeError};
+use crate::n64::si::{ControllerState, button};
 use crate::n64::system::N64;
 use crate::n64::vi::Frame;
 
@@ -15,6 +16,8 @@ pub struct RunOptions {
     pub max_steps: u64,
     /// Stop as soon as the program has printed this text.
     pub until: Option<String>,
+    /// What the controller in port 1 is doing, and when.
+    pub presses: Vec<Press>,
 }
 
 impl Default for RunOptions {
@@ -22,7 +25,66 @@ impl Default for RunOptions {
         Self {
             max_steps: 400_000_000,
             until: None,
+            presses: Vec::new(),
         }
+    }
+}
+
+/// The controller held in a state from step `from` up to (not including) step `to`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Press {
+    pub from: u64,
+    pub to: u64,
+    pub state: ControllerState,
+}
+
+impl Press {
+    /// Reads `BUTTONS@FROM-TO`: BUTTONS are names joined by `+` (A, B, Z, START, L, R, UP, DOWN,
+    /// LEFT, RIGHT, C-UP, C-DOWN, C-LEFT, C-RIGHT) and the analog stick as `X=-128..127` and
+    /// `Y=-128..127`, e.g. `START@6000000000-6030000000` or `A+X=127@100000-200000`. The controller is
+    /// changed every 1024 steps, so a window shorter than that can be missed.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let (what, when) = text.split_once('@').ok_or("a press is BUTTONS@FROM-TO")?;
+        let (from, to) = when.split_once('-').ok_or("a press is BUTTONS@FROM-TO")?;
+        let number = |n: &str| {
+            n.parse::<u64>()
+                .map_err(|_| format!("{n} is not a step count"))
+        };
+        let mut state = ControllerState::default();
+        for part in what.split('+') {
+            let axis = |v: &str| {
+                v.parse::<i8>()
+                    .map_err(|_| format!("{v} is not a stick position (-128..127)"))
+            };
+            if let Some(v) = part.strip_prefix("X=") {
+                state.x = axis(v)?;
+            } else if let Some(v) = part.strip_prefix("Y=") {
+                state.y = axis(v)?;
+            } else {
+                state.buttons |= match part.to_ascii_uppercase().as_str() {
+                    "A" => button::A,
+                    "B" => button::B,
+                    "Z" => button::Z,
+                    "START" => button::START,
+                    "L" => button::L,
+                    "R" => button::R,
+                    "UP" => button::UP,
+                    "DOWN" => button::DOWN,
+                    "LEFT" => button::LEFT,
+                    "RIGHT" => button::RIGHT,
+                    "C-UP" => button::C_UP,
+                    "C-DOWN" => button::C_DOWN,
+                    "C-LEFT" => button::C_LEFT,
+                    "C-RIGHT" => button::C_RIGHT,
+                    other => return Err(format!("{other} is not an N64 button")),
+                };
+            }
+        }
+        Ok(Self {
+            from: number(from)?,
+            to: number(to)?,
+            state,
+        })
     }
 }
 
@@ -33,6 +95,8 @@ pub struct RunReport {
     /// The program counter the boot jumped to.
     pub entry: u64,
     pub steps: u64,
+    /// CPU cycles the run took: 93,750,000 are a second of console time.
+    pub cycles: u64,
     pub final_pc: u64,
     /// Everything the program printed through ISViewer.
     pub output: String,
@@ -51,9 +115,24 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
     let mut n64 = N64::new(cartridge);
     simulate_boot(&mut n64);
     let entry = n64.cpu.pc();
+    // The boot's own work (decompression) is not part of the run.
+    let booted_at = n64.cpu.cycles();
     let mut steps = 0;
     let mut stopped_on_text = false;
+    let mut held = ControllerState::default();
     while steps < options.max_steps {
+        // The controller is set only when the press changes, once per 1024 steps (a poll is far rarer).
+        if steps % 1024 == 0 && !options.presses.is_empty() {
+            let wanted = options
+                .presses
+                .iter()
+                .find(|p| (p.from..p.to).contains(&steps))
+                .map_or_else(ControllerState::default, |p| p.state);
+            if wanted != held {
+                held = wanted;
+                n64.set_controller(0, Some(held));
+            }
+        }
         n64.step();
         steps += 1;
         if let Some(text) = &options.until
@@ -73,6 +152,7 @@ pub fn run_image(image: &[u8], options: &RunOptions) -> Result<RunReport, Cartri
         title,
         entry,
         steps,
+        cycles: n64.cpu.cycles() - booted_at,
         final_pc: n64.cpu.pc(),
         output: n64.bus.isviewer_output().to_string(),
         stopped_on_text,
@@ -119,7 +199,7 @@ mod tests {
     fn run_image_reports_the_entry_reached_and_the_text_printed_through_isviewer() {
         let options = RunOptions {
             max_steps: 10_000,
-            until: None,
+            ..RunOptions::default()
         };
         let report = run_image(&printing_rom(), &options).unwrap();
         assert_eq!(report.title, "PRINTS");
@@ -133,7 +213,7 @@ mod tests {
         let z = printing_rom();
         let options = RunOptions {
             max_steps: 1000,
-            until: None,
+            ..RunOptions::default()
         };
         let want = run_image(&z, &options).unwrap();
         assert_eq!(run_image(&v64(&z), &options).unwrap(), want);
@@ -145,6 +225,7 @@ mod tests {
         let options = RunOptions {
             max_steps: 1_000_000,
             until: Some("ok".into()),
+            ..RunOptions::default()
         };
         let report = run_image(&printing_rom(), &options).unwrap();
         assert!(report.stopped_on_text);
@@ -157,6 +238,7 @@ mod tests {
             let options = RunOptions {
                 max_steps,
                 until: until.map(str::to_string),
+                ..RunOptions::default()
             };
             run_image(&printing_rom(), &options)
                 .unwrap()
@@ -177,5 +259,16 @@ mod tests {
     #[test]
     fn a_file_that_is_not_an_image_is_an_error() {
         assert!(run_image(&[0; 64], &RunOptions::default()).is_err());
+    }
+
+    #[test]
+    fn a_press_names_buttons_the_stick_and_when() {
+        let press = Press::parse("A+start+X=127+Y=-128@100-200").unwrap();
+        assert_eq!((press.from, press.to), (100, 200));
+        assert_eq!(press.state.buttons, button::A | button::START);
+        assert_eq!((press.state.x, press.state.y), (127, -128));
+        assert!(Press::parse("JUMP@1-2").is_err());
+        assert!(Press::parse("A@1").is_err());
+        assert!(Press::parse("X=200@1-2").is_err());
     }
 }

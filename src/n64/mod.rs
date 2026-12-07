@@ -7,6 +7,8 @@
 
 pub mod ai;
 pub mod boot;
+#[cfg(test)]
+mod boot_compressed_tests;
 pub mod bus;
 pub mod cartridge;
 pub mod console;

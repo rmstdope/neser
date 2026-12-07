@@ -137,6 +137,21 @@ impl Cartridge {
         &self.rom
     }
 
+    /// The EEPROM libdragon's `n64tool` declares in the header (cartridge id "ED", the save type in
+    /// the high nibble of the last byte: 1 is 4 Kbit, 2 is 16 Kbit), which a game finds by asking the
+    /// PIF. Commercial images carry no such declaration.
+    pub fn eeprom_size(&self) -> Option<crate::n64::si::EepromSize> {
+        use crate::n64::si::EepromSize;
+        if self.rom.get(0x3C..0x3E)? != b"ED" {
+            return None;
+        }
+        match self.rom.get(0x3F)? >> 4 {
+            1 => Some(EepromSize::Kbit4),
+            2 => Some(EepromSize::Kbit16),
+            _ => None,
+        }
+    }
+
     pub fn header(&self) -> &Header {
         &self.header
     }
@@ -340,5 +355,22 @@ mod tests {
         let mut rom = z64();
         rom.push(1);
         assert_eq!(Cartridge::from_bytes(&rom).unwrap().rom().len() % 4, 0);
+    }
+
+    #[test]
+    fn a_libdragon_header_declares_the_eeprom() {
+        use crate::n64::si::EepromSize;
+        let mut rom = z64();
+        assert_eq!(Cartridge::from_bytes(&rom).unwrap().eeprom_size(), None);
+        rom[0x3C..0x3E].copy_from_slice(b"ED");
+        for (byte, size) in [
+            (0x10, Some(EepromSize::Kbit4)),
+            (0x20, Some(EepromSize::Kbit16)),
+            (0x30, None),
+            (0x00, None),
+        ] {
+            rom[0x3F] = byte;
+            assert_eq!(Cartridge::from_bytes(&rom).unwrap().eeprom_size(), size);
+        }
     }
 }

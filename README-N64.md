@@ -17,6 +17,19 @@ If a game cannot start, the game browser shows **\<game\> can't start.** and the
 
 Save states (`F6`/`F7`), the debugger (`F5`) and palettes (`F8`) are not available for the N64 yet: their keys show a short notice in the game window. Every other common hotkey (pause, reset, fullscreen, FPS, volume, shader, quit) works as on every other console.
 
+## The homebrew game
+
+The Nintendo 64 game NESER is built to play is [N64brew Game Jam 2024](https://github.com/n64brew/N64brew-GameJam2024) (release 1.2.1, MIT, built with libdragon). Its ROM is not in the repository (11.9 MB, minigame assets under mixed licences); fetch it, with its hash checked, into `roms/n64/homebrew/`:
+
+```bash
+./scripts/fetch_n64_homebrew.sh
+neser roms/n64/homebrew/gamejam2024.z64
+```
+
+The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides (kept in memory: saves are not written to disk yet, and a reset or quit clears them). Tests that need the ROM skip when it is absent.
+
+Today the game boots and reaches its menus (title, play-mode menu, player join, AI difficulty, Game Setup list). Playing a minigame with sound on the desktop is not verified yet, and the emulator does not run at full speed.
+
 ## N64 input
 
 Default keyboard and gamepad mapping (native frontend):
@@ -43,3 +56,5 @@ Top and right face buttons and the right trigger do nothing.
 ```bash
 cargo run --release --bin n64_run -- path/to/game.z64 --screenshot frame.png
 ```
+
+`--steps N` sets how many CPU cycles to run (the run reports the console time that is), and `--press BUTTONS@FROM-TO` holds the controller between two steps, for example `--press START@6000000000-6050000000` (buttons joined by `+`: `A`, `B`, `Z`, `START`, `L`, `R`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `C-UP`, `C-DOWN`, `C-LEFT`, `C-RIGHT`, and the stick as `X=-128..127`, `Y=-128..127`). The controller is changed every 1024 steps.
