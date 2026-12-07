@@ -1095,3 +1095,124 @@ fn shared_edge_under_force_blend_is_blended_once() {
         assert!((px[0] as i32 - 126).abs() <= 8, "seam ({x},{y}) {px:?}");
     }
 }
+
+// ---- Z compression and z_mode (nr-qwhh.23) ----
+
+#[test]
+fn the_depth_format_compresses_18_bits_to_an_exponent_and_an_11_bit_mantissa() {
+    use super::pipeline::{z_compress, z_decompress};
+    // (18-bit z, 14-bit code): exponent bands 0x00000.., 0x20000.., 0x30000.., ..., 0x3F800...
+    for (z, code) in [
+        (0u32, 0u16),
+        (0x1FFFF, 0x7FF),
+        (0x20000, 1 << 11),
+        (0x2FFFF, 1 << 11 | 0x7FF),
+        (0x30000, 2 << 11),
+        (0x3F000, 6 << 11),
+        (0x3F800, 7 << 11),
+        (0x3FFFF, 7 << 11 | 0x7FF),
+    ] {
+        assert_eq!(z_compress(z), code, "compress {z:#x}");
+    }
+    assert_eq!(
+        z_decompress(0x7FF),
+        0x1FFC0,
+        "the lowest bits of the first band are lost"
+    );
+    assert_eq!(z_decompress(7 << 11 | 0x7FF), 0x3FFFF);
+    assert_eq!(z_decompress(1 << 11 | 5), 0x20000 + (5 << 5));
+}
+
+/// Draws a Z-buffered triangle of z (16-bit whole part) and dzdy `dzdy` (z32 units, flat in x so every pixel has depth `z`) over a Z buffer
+/// holding `old` (18-bit) with the given z_mode; true if it drew.
+fn z_mode_draws(mode: u64, old: u32, z: u64, dzdy: u64) -> bool {
+    let (mut rdp, mut rdram) = setup();
+    let word = (super::pipeline::z_compress(old) << 2).to_be_bytes();
+    for px in rdram[0x6000..0x6000 + 16 * 16 * 2].chunks_mut(2) {
+        px.copy_from_slice(&word);
+    }
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 4 | mode << 10);
+    list.push(0x3E << 56 | 0x6000);
+    list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend([z << 48, dzdy]);
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 2, 2)[0] == 255
+}
+
+#[test]
+fn opaque_and_transparent_surfaces_draw_when_not_farther_than_the_buffer() {
+    // The buffer holds z 100 in 15.3 (800), stored as 768.
+    for mode in [0, 2] {
+        assert!(z_mode_draws(mode, 800, 96, 0), "mode {mode}: nearer");
+        assert!(!z_mode_draws(mode, 800, 101, 0), "mode {mode}: farther");
+    }
+}
+
+#[test]
+fn an_interpenetrating_surface_draws_within_its_own_dz_of_the_buffer() {
+    // dzdy 16.0 per scanline is dz 128 in 15.3 units.
+    assert!(!z_mode_draws(0, 800, 101, 0x10_0000));
+    assert!(z_mode_draws(1, 800, 101, 0x10_0000));
+    assert!(!z_mode_draws(1, 800, 140, 0x10_0000));
+}
+
+#[test]
+fn a_decal_surface_draws_only_within_dz_of_the_buffer_either_side() {
+    assert!(z_mode_draws(3, 800, 100, 0x10_0000), "coplanar");
+    assert!(z_mode_draws(3, 800, 108, 0x10_0000), "slightly behind");
+    assert!(!z_mode_draws(3, 800, 140, 0x10_0000), "far behind");
+    assert!(
+        !z_mode_draws(3, 800, 60, 0x10_0000),
+        "in front: a decal does not cut through"
+    );
+}
+
+#[test]
+fn a_z_update_stores_the_compressed_depth_and_the_low_bits_of_log2_dz() {
+    let (mut rdp, mut rdram) = setup();
+    // z 100 is 800 in 15.3 (18 bits): band 0, mantissa 800 >> 6 = 12. dzdy 4.0 is dz 32 in 15.3,
+    // 4 in the integer unit the hardware logs: log2 = 2.
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5);
+    list.push(0x3E << 56 | 0x6000);
+    list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend([100u64 << 48, 0x4_0000]);
+    run(&mut rdp, &mut rdram, &list);
+    let at = 0x6000 + (2 * 16 + 2) * 2;
+    assert_eq!(u16::from_be_bytes([rdram[at], rdram[at + 1]]), 12 << 2 | 2);
+}
+
+#[test]
+fn a_primitive_depth_is_a_15_3_depth_with_its_dz_in_integer_units() {
+    let (mut rdp, mut rdram) = setup();
+    // Z source primitive (bit 2), Z update. Set Primitive Depth: z 100, dz 4.
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | 100 << 16 | 4);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    let at = 0x6000 + (2 * 16 + 2) * 2;
+    assert_eq!(u16::from_be_bytes([rdram[at], rdram[at + 1]]), 12 << 2 | 2);
+}
+
+#[test]
+fn a_flat_decal_at_the_depth_of_its_surface_survives_the_formats_truncation() {
+    // The surface at z 100 (800) is stored as 768: the band's step is 64.
+    assert!(z_mode_draws(3, 800, 100, 0));
+}
+
+#[test]
+fn a_primitive_dz_keeps_only_its_highest_bit_like_a_triangles() {
+    // Interpenetrating, buffer 768, primitive z 101 (808): dz 5 is 4 (32 in 15.3), so 40 behind fails.
+    let (mut rdp, mut rdram) = setup();
+    let word = (super::pipeline::z_compress(768) << 2).to_be_bytes();
+    for px in rdram[0x6000..0x6000 + 16 * 16 * 2].chunks_mut(2) {
+        px.copy_from_slice(&word);
+    }
+    let modes = 1 << 4 | 1 << 2 | 1 << 10;
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), modes);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | 101 << 16 | 5);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 2, 2)[0], 0);
+}

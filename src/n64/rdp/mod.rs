@@ -263,6 +263,7 @@ impl Rdp {
             }
             0x2E => {
                 self.regs.prim_z = field(31, 16);
+                self.regs.prim_dz = field(15, 0);
             }
             0x38 => self.regs.fog = (w0 as u32).to_be_bytes(),
             0x39 => self.regs.blend = (w0 as u32).to_be_bytes(),
