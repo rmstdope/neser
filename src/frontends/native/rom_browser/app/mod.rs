@@ -330,12 +330,13 @@ impl RomBrowserApp {
     const MAX_CACHED_TEXTURES: usize = 200;
 
     /// Available platform options shown in the filter panel (Platform column).
-    const PLATFORMS: [Platform; 5] = [
+    const PLATFORMS: [Platform; 6] = [
         Platform::Nes,
         Platform::Gb,
         Platform::Gbc,
         Platform::Gba,
         Platform::Snes,
+        Platform::N64,
     ];
 
     const PLAYER_OPTIONS: [(Option<u32>, &'static str); 3] =

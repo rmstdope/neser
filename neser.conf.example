@@ -34,6 +34,8 @@
 # Game Boy-specific settings are prefixed with gb- (e.g., gb-hardware, gb-dmg-variant).
 # GBA-specific settings are prefixed with gba- (e.g., gba-hardware, gba-bios-path).
 # SNES-specific settings are prefixed with snes- (e.g., snes-spc-ipl-path).
+# The Nintendo 64 (native frontend; .z64, .n64 and .v64 files) has no settings of its own yet:
+# its keys and gamepad layout are fixed and listed in README-N64.md.
 # Generic platform settings have no prefix (e.g., audio, ram_init_mode).
 #
 # CLI boolean flags:

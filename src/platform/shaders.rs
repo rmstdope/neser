@@ -15,8 +15,10 @@ pub const GB: u8 = 1 << 1;
 pub const GBA: u8 = 1 << 2;
 /// Console bit for the Super Nintendo.
 pub const SNES: u8 = 1 << 3;
+/// Console bit for the Nintendo 64.
+pub const N64: u8 = 1 << 4;
 /// Every console.
-pub const ALL: u8 = NES | GB | GBA | SNES;
+pub const ALL: u8 = NES | GB | GBA | SNES | N64;
 
 /// Every available shader preset, as `(short_name, path, consoles)`.
 ///

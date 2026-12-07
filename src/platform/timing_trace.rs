@@ -253,7 +253,7 @@ pub fn run_trace(
             Err("the io and ram traces support the NES only".to_string())
         }
         Console::Snes(snes) => trace(snes.as_mut(), mode, out),
-        Console::GameBoy(_) | Console::GameBoyAdvance(_) => {
+        Console::GameBoy(_) | Console::GameBoyAdvance(_) | Console::N64(_) => {
             Err("timing traces support NES and SNES only".to_string())
         }
     }

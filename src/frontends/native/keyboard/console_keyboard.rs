@@ -47,6 +47,36 @@ pub(super) fn handle_snes_key_pressed(
     handle_single_joypad_key_pressed(console, key_code, app_state, audio)
 }
 
+/// A key press on a Nintendo 64: the common hotkeys work as on every console, F5, F6/F7 show
+/// the family's notice instead of acting (F8's is the console's own, through the palette
+/// outcome), and the controller keys press the controller's buttons.
+pub(super) fn handle_n64_key_pressed(
+    console: &mut Console,
+    key_code: KeyCode,
+    app_state: &mut NativeAppState,
+    audio: Option<&dyn EmulatorAudio>,
+) -> KeyOutcome {
+    if app_state.modifiers.control_key() {
+        return handle_single_joypad_key_pressed(console, key_code, app_state, audio);
+    }
+    if let Some(outcome) = hotkeys::handle_common_hotkey(key_code, app_state, audio) {
+        return outcome;
+    }
+    match key_code {
+        KeyCode::F5 | KeyCode::F6 | KeyCode::F7 => {
+            let notice = super::n64_keys::notice(key_code).unwrap_or_default();
+            console.app_context().borrow_mut().add_toast(notice);
+        }
+        KeyCode::F8 => return KeyOutcome::CyclePalette,
+        _ => {
+            if let Some(btn_id) = super::n64_keys::button_id(key_code) {
+                console.set_button(0, btn_id, true);
+            }
+        }
+    }
+    KeyOutcome::Continue
+}
+
 /// With a Super Scope connected, the Select key (4) flips its Turbo switch and the Start
 /// key (5) is its Pause button; neither then reaches port 1's Select/Start, so one press
 /// never pauses twice. Returns `true` when the key was the scope's.

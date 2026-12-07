@@ -1,0 +1,581 @@
+//! The Nintendo 64 as a console of the platform layer: the core ([`N64`]) behind the
+//! hardware-agnostic [`Emulator`] interface the frontends program against.
+//!
+//! The wrapper owns what a frontend needs and the core does not: the picture at a fixed size, the
+//! audio at the host's rate, the controller the player holds, and the notice F8 shows. Only the
+//! first controller port is plugged in.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use crate::n64::boot::simulate_boot;
+use crate::n64::cartridge::Cartridge;
+use crate::n64::si::{ControllerState, button};
+use crate::n64::system::N64;
+use crate::n64::vi::Frame;
+use crate::platform::app_context::{IntoSharedAppContext, SharedAppContext};
+use crate::platform::emulator::{Emulator, SystemType};
+
+/// The picture's fixed size: what a game shows on a standard television, whatever the video
+/// interface is set to, so the window does not change size under the player.
+pub const SCREEN_WIDTH: u32 = 320;
+pub const SCREEN_HEIGHT: u32 = 240;
+
+/// How far the analog stick moves the controller's axes at full deflection: the range a real
+/// stick reaches in practice (the byte allows -128..=127).
+pub const STICK_RANGE: i8 = 80;
+
+/// How many CPU cycles (93.75 MHz) a frame may take before the picture is shown regardless: two
+/// frames' worth at 60 Hz, for as long as the video interface draws none.
+/// The most host-rate samples waiting for the audio device; without one (audio off, a headless
+/// run) nothing drains the queue, so the oldest are dropped, as the GBA's are.
+const MAX_PENDING_SAMPLES: usize = 16_384;
+const MAX_CYCLES_PER_FRAME: u64 = 93_750_000 / 30;
+
+/// The ids of the controller's buttons for [`Emulator::set_button`].
+pub mod button_id {
+    pub const A: u8 = 0;
+    pub const B: u8 = 1;
+    pub const Z: u8 = 2;
+    pub const START: u8 = 3;
+    pub const D_UP: u8 = 4;
+    pub const D_DOWN: u8 = 5;
+    pub const D_LEFT: u8 = 6;
+    pub const D_RIGHT: u8 = 7;
+    pub const L: u8 = 8;
+    pub const R: u8 = 9;
+    pub const C_UP: u8 = 10;
+    pub const C_DOWN: u8 = 11;
+    pub const C_LEFT: u8 = 12;
+    pub const C_RIGHT: u8 = 13;
+    /// The analog stick pushed all the way in a direction: what a keyboard key does.
+    pub const STICK_UP: u8 = 14;
+    pub const STICK_DOWN: u8 = 15;
+    pub const STICK_LEFT: u8 = 16;
+    pub const STICK_RIGHT: u8 = 17;
+}
+
+/// The controller bit each button id sets.
+fn bit_of(id: u8) -> Option<u16> {
+    Some(match id {
+        button_id::A => button::A,
+        button_id::B => button::B,
+        button_id::Z => button::Z,
+        button_id::START => button::START,
+        button_id::D_UP => button::UP,
+        button_id::D_DOWN => button::DOWN,
+        button_id::D_LEFT => button::LEFT,
+        button_id::D_RIGHT => button::RIGHT,
+        button_id::L => button::L,
+        button_id::R => button::R,
+        button_id::C_UP => button::C_UP,
+        button_id::C_DOWN => button::C_DOWN,
+        button_id::C_LEFT => button::C_LEFT,
+        button_id::C_RIGHT => button::C_RIGHT,
+        _ => return None,
+    })
+}
+
+/// The Nintendo 64 behind the platform's console interface.
+pub struct N64Console {
+    app_context: SharedAppContext,
+    machine: Option<N64>,
+    pal: bool,
+    controller: ControllerState,
+    /// The stick keys held (up, down, left, right) and where a gamepad's stick is.
+    stick_keys: [bool; 4],
+    stick_pad: (f32, f32),
+    /// VI frames seen so far, to notice a new one.
+    frames_seen: u64,
+    frame_ready: bool,
+    /// CPU cycles run since the last frame was ready.
+    cycles_since_frame: u64,
+    /// The picture at [`SCREEN_WIDTH`] x [`SCREEN_HEIGHT`], RGB.
+    picture: Vec<u8>,
+    host_rate: f32,
+    /// How far into the next host sample the conversion from the console's rate is.
+    resample_phase: f32,
+    audio: VecDeque<(f32, f32)>,
+}
+
+impl N64Console {
+    pub fn new(app_context: impl IntoSharedAppContext) -> Self {
+        Self {
+            app_context: app_context.into_shared(),
+            machine: None,
+            pal: false,
+            controller: ControllerState::default(),
+            stick_keys: [false; 4],
+            stick_pad: (0.0, 0.0),
+            frames_seen: 0,
+            frame_ready: false,
+            cycles_since_frame: 0,
+            picture: vec![0; (SCREEN_WIDTH * SCREEN_HEIGHT * 3) as usize],
+            host_rate: 48_000.0,
+            resample_phase: 0.0,
+            audio: VecDeque::new(),
+        }
+    }
+
+    /// The controller as the game will read it.
+    pub fn controller(&self) -> ControllerState {
+        self.controller
+    }
+
+    /// Moves the analog stick with a gamepad: each axis -1.0..=1.0, up and right positive, so
+    /// it moves by any amount. A stick key held overrides its axis (the keyboard moves the stick
+    /// all the way).
+    pub fn set_stick(&mut self, x: f32, y: f32) {
+        self.stick_pad = (x, y);
+        self.update_stick();
+    }
+
+    fn update_stick(&mut self) {
+        let scale = |v: f32| (v.clamp(-1.0, 1.0) * f32::from(STICK_RANGE)).round() as i8;
+        let [up, down, left, right] = self.stick_keys;
+        let axis = |negative: bool, positive: bool, pad: f32| match (negative, positive) {
+            (true, false) => -1.0,
+            (false, true) => 1.0,
+            _ => pad,
+        };
+        self.controller.x = scale(axis(left, right, self.stick_pad.0));
+        self.controller.y = scale(axis(down, up, self.stick_pad.1));
+        self.plug_in();
+    }
+
+    fn plug_in(&mut self) {
+        if let Some(machine) = self.machine.as_mut() {
+            machine.set_controller(0, Some(self.controller));
+        }
+    }
+
+    fn capture_picture(&mut self) {
+        let Some(frame) = self.machine.as_ref().and_then(N64::frame) else {
+            self.picture.fill(0);
+            return;
+        };
+        scale_to_screen(&frame, &mut self.picture);
+    }
+
+    fn queue_audio(&mut self) {
+        let Some(machine) = self.machine.as_mut() else {
+            return;
+        };
+        let frames = machine.take_audio();
+        let source_rate = machine.audio_sample_rate() as f32;
+        self.resample_into_queue(&frames, source_rate);
+    }
+
+    /// Queues `frames`, played at `source_rate`, as host-rate samples: each frame is repeated or
+    /// dropped as often as the ratio of the two rates asks.
+    fn resample_into_queue(&mut self, frames: &[(i16, i16)], source_rate: f32) {
+        let step = self.host_rate / source_rate.max(1.0);
+        for &(left, right) in frames {
+            self.resample_phase += step;
+            while self.resample_phase >= 1.0 {
+                self.resample_phase -= 1.0;
+                if self.audio.len() >= MAX_PENDING_SAMPLES {
+                    self.audio.pop_front();
+                }
+                self.audio
+                    .push_back((f32::from(left) / 32768.0, f32::from(right) / 32768.0));
+            }
+        }
+    }
+}
+
+/// `frame` at the fixed screen size, nearest pixel, as RGB.
+fn scale_to_screen(frame: &Frame, out: &mut [u8]) {
+    let (w, h) = (SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize);
+    if frame.width == 0 || frame.height == 0 {
+        out.fill(0);
+        return;
+    }
+    for y in 0..h {
+        let sy = y * frame.height / h;
+        for x in 0..w {
+            let sx = x * frame.width / w;
+            let src = (sy * frame.width + sx) * 4;
+            let dst = (y * w + x) * 3;
+            out[dst..dst + 3].copy_from_slice(&frame.rgba[src..src + 3]);
+        }
+    }
+}
+
+impl Emulator for N64Console {
+    fn system_type(&self) -> SystemType {
+        SystemType::N64
+    }
+
+    fn allowed_shaders(&self) -> &'static [&'static str] {
+        crate::filter_names!(crate::platform::shaders::N64)
+    }
+
+    fn load_rom(&mut self, bytes: &[u8], _name: &str) -> Result<(), String> {
+        let cartridge = Cartridge::from_bytes(bytes).map_err(|e| e.to_string())?;
+        self.pal = cartridge.is_pal();
+        let mut machine = N64::new(cartridge);
+        simulate_boot(&mut machine);
+        machine.set_controller(0, Some(self.controller));
+        self.machine = Some(machine);
+        self.frames_seen = 0;
+        self.frame_ready = false;
+        self.audio.clear();
+        self.cycles_since_frame = 0;
+        self.resample_phase = 0.0;
+        self.picture.fill(0);
+        Ok(())
+    }
+
+    fn run_tick(&mut self) -> u8 {
+        let Some(machine) = self.machine.as_mut() else {
+            return 0;
+        };
+        let before = machine.cpu.cycles();
+        machine.step();
+        let ran = machine.cpu.cycles() - before;
+        let cycles = ran.clamp(1, 255) as u8;
+        let frames = machine.bus.vi.frames();
+        self.cycles_since_frame += ran;
+        if frames != self.frames_seen {
+            self.frames_seen = frames;
+            self.frame_ready = true;
+            self.cycles_since_frame = 0;
+            self.capture_picture();
+        } else if self.cycles_since_frame >= MAX_CYCLES_PER_FRAME {
+            // The video interface is off (a game still starting up) and draws no frames: show
+            // what it shows, a black screen, so the window stays alive and the game's input is
+            // read.
+            self.frame_ready = true;
+            self.cycles_since_frame = 0;
+            self.capture_picture();
+        }
+        self.queue_audio();
+        cycles
+    }
+
+    fn is_ready_to_render(&self) -> bool {
+        self.frame_ready
+    }
+
+    fn clear_ready_to_render(&mut self) {
+        self.frame_ready = false;
+    }
+
+    fn screen_width(&self) -> u32 {
+        SCREEN_WIDTH
+    }
+
+    fn screen_height(&self) -> u32 {
+        SCREEN_HEIGHT
+    }
+
+    fn screen_snapshot(&self) -> Vec<u8> {
+        self.picture.clone()
+    }
+
+    fn screen_crc32(&self) -> u32 {
+        crate::platform::crc32::crc32(&[&self.picture])
+    }
+
+    fn sample_ready(&self) -> bool {
+        !self.audio.is_empty()
+    }
+
+    fn get_sample(&mut self) -> Option<f32> {
+        self.audio.pop_front().map(|(l, r)| (l + r) / 2.0)
+    }
+
+    fn get_stereo_sample(&mut self) -> Option<(f32, f32)> {
+        self.audio.pop_front()
+    }
+
+    fn set_audio_sample_rate(&mut self, rate: f32) {
+        self.host_rate = rate;
+    }
+
+    fn set_button(&mut self, port: u8, button_id: u8, pressed: bool) {
+        // One controller: the first port.
+        if port > 1 {
+            return;
+        }
+        if let button_id::STICK_UP..=button_id::STICK_RIGHT = button_id {
+            self.stick_keys[usize::from(button_id - button_id::STICK_UP)] = pressed;
+            self.update_stick();
+            return;
+        }
+        let Some(bit) = bit_of(button_id) else {
+            return;
+        };
+        if pressed {
+            self.controller.buttons |= bit;
+        } else {
+            self.controller.buttons &= !bit;
+        }
+        self.plug_in();
+    }
+
+    /// The frontends' "release everything" (`0`), as when the last gamepad is unplugged; the
+    /// controller has more buttons than a byte, so no other state means anything here.
+    fn set_joypad_button_states(&mut self, _port: u8, state: u8) {
+        if state == 0 {
+            self.controller.buttons = 0;
+            self.stick_keys = [false; 4];
+            self.stick_pad = (0.0, 0.0);
+            self.update_stick();
+        }
+    }
+
+    fn get_joypad_button_states(&self, _port: u8) -> u8 {
+        0
+    }
+
+    fn save_state_bytes(&self) -> Result<Vec<u8>, String> {
+        Err("Save states aren't available for the N64 yet.".to_string())
+    }
+
+    fn load_state_bytes(&mut self, _data: &[u8]) -> Result<(), String> {
+        Err("Save states aren't available for the N64 yet.".to_string())
+    }
+
+    fn reset(&mut self, _soft_reset: bool) {
+        // The console boots again from its cartridge, as on a power cycle.
+        if let Some(machine) = self.machine.as_mut() {
+            let cartridge = machine.bus.cartridge.clone();
+            let mut fresh = N64::new(cartridge);
+            simulate_boot(&mut fresh);
+            fresh.set_controller(0, Some(self.controller));
+            *machine = fresh;
+        }
+        self.frames_seen = 0;
+        self.frame_ready = false;
+        self.audio.clear();
+        self.cycles_since_frame = 0;
+        self.resample_phase = 0.0;
+    }
+
+    fn save_ram(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn app_context(&self) -> &SharedAppContext {
+        &self.app_context
+    }
+
+    fn target_frame_duration(&self) -> Duration {
+        if self.pal {
+            Duration::from_secs_f64(1.0 / 50.0)
+        } else {
+            Duration::from_secs_f64(1.001 / 60.0)
+        }
+    }
+
+    fn f8_action(&mut self) -> Option<String> {
+        Some("Palettes aren't available for the N64 yet.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::app_context::AppContext;
+
+    /// A cartridge image whose boot code loops forever (`j .`), in the z64 byte order.
+    fn looping_rom() -> Vec<u8> {
+        let mut rom = vec![0u8; 0x2000];
+        rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        rom[8..12].copy_from_slice(&0x8000_0400u32.to_be_bytes());
+        rom[0x20..0x24].copy_from_slice(b"LOOP");
+        // j 0x80000400; nop
+        rom[0x1000..0x1004].copy_from_slice(&0x0800_0100u32.to_be_bytes());
+        rom
+    }
+
+    fn console() -> N64Console {
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&looping_rom(), "loop.z64").unwrap();
+        c
+    }
+
+    #[test]
+    fn it_is_the_nintendo_64_with_a_fixed_320_by_240_picture() {
+        let c = console();
+        assert_eq!(c.system_type(), SystemType::N64);
+        assert_eq!((c.screen_width(), c.screen_height()), (320, 240));
+        assert_eq!(c.screen_snapshot().len(), 320 * 240 * 3);
+    }
+
+    #[test]
+    fn a_file_that_is_not_an_image_does_not_load() {
+        let mut c = N64Console::new(AppContext::new());
+        assert!(c.load_rom(&[0; 64], "x.z64").is_err());
+    }
+
+    #[test]
+    fn running_long_enough_makes_a_frame_ready_until_it_is_cleared() {
+        let mut c = console();
+        assert!(!c.is_ready_to_render());
+        for _ in 0..6_000_000 {
+            assert!(c.run_tick() >= 1);
+            if c.is_ready_to_render() {
+                break;
+            }
+        }
+        assert!(c.is_ready_to_render());
+        c.clear_ready_to_render();
+        assert!(!c.is_ready_to_render());
+    }
+
+    #[test]
+    fn a_console_with_no_game_makes_no_progress() {
+        let mut c = N64Console::new(AppContext::new());
+        assert_eq!(c.run_tick(), 0);
+    }
+
+    #[test]
+    fn buttons_reach_the_controller_the_game_reads() {
+        let mut c = console();
+        c.set_button(0, button_id::A, true);
+        c.set_button(0, button_id::C_LEFT, true);
+        c.set_button(0, button_id::D_UP, true);
+        assert_eq!(
+            c.controller().buttons,
+            button::A | button::C_LEFT | button::UP
+        );
+        c.set_button(0, button_id::A, false);
+        assert_eq!(c.controller().buttons, button::C_LEFT | button::UP);
+        c.set_button(0, 99, true);
+        assert_eq!(c.controller().buttons, button::C_LEFT | button::UP);
+    }
+
+    #[test]
+    fn stick_keys_move_the_stick_all_the_way_and_a_pad_by_any_amount() {
+        let mut c = console();
+        c.set_button(0, button_id::STICK_RIGHT, true);
+        c.set_button(0, button_id::STICK_UP, true);
+        assert_eq!((c.controller().x, c.controller().y), (80, 80));
+        c.set_button(0, button_id::STICK_RIGHT, false);
+        c.set_button(0, button_id::STICK_UP, false);
+        c.set_stick(0.5, -0.25);
+        assert_eq!((c.controller().x, c.controller().y), (40, -20));
+        // A held key wins over the pad on its axis.
+        c.set_button(0, button_id::STICK_LEFT, true);
+        assert_eq!((c.controller().x, c.controller().y), (-80, -20));
+    }
+
+    #[test]
+    fn opposite_stick_keys_cancel_to_the_pad() {
+        let mut c = console();
+        c.set_button(0, button_id::STICK_LEFT, true);
+        c.set_button(0, button_id::STICK_RIGHT, true);
+        assert_eq!(c.controller().x, 0);
+    }
+
+    #[test]
+    fn releasing_everything_lets_go_of_buttons_and_stick() {
+        let mut c = console();
+        c.set_button(0, button_id::Z, true);
+        c.set_stick(1.0, 1.0);
+        c.set_joypad_button_states(0, 0);
+        assert_eq!(c.controller(), ControllerState::default());
+    }
+
+    #[test]
+    fn only_the_first_port_is_a_controller() {
+        let mut c = console();
+        c.set_button(2, button_id::A, true);
+        assert_eq!(c.controller().buttons, 0);
+    }
+
+    #[test]
+    fn audio_is_resampled_to_the_hosts_rate() {
+        let mut c = console();
+        c.set_audio_sample_rate(48_000.0);
+        let frames: Vec<(i16, i16)> = (0..1000).map(|i| (i, -i)).collect();
+        c.resample_into_queue(&frames, 32_000.0);
+        let mut out = Vec::new();
+        while let Some(sample) = c.get_stereo_sample() {
+            out.push(sample);
+        }
+        assert_eq!(out.len(), 1500);
+        assert_eq!(out[0], (0.0, 0.0));
+        let (l, r) = out[out.len() - 1];
+        assert!((l - 999.0 / 32768.0).abs() < 1e-6 && (r + 999.0 / 32768.0).abs() < 1e-6);
+        // Down to a lower rate drops frames instead.
+        c.set_audio_sample_rate(16_000.0);
+        c.resample_into_queue(&frames, 32_000.0);
+        assert_eq!(c.audio.len(), 500);
+        assert!(c.sample_ready());
+    }
+
+    #[test]
+    fn f8_shows_the_notice_and_save_states_are_refused() {
+        let mut c = console();
+        assert_eq!(
+            c.f8_action().as_deref(),
+            Some("Palettes aren't available for the N64 yet.")
+        );
+        assert!(c.save_state_bytes().is_err());
+    }
+
+    #[test]
+    fn a_pal_cartridge_runs_at_50_hz_and_an_ntsc_one_at_59_94() {
+        let ntsc = console();
+        assert!((ntsc.target_frame_duration().as_secs_f64() - 1.001 / 60.0).abs() < 1e-9);
+        let mut rom = looping_rom();
+        rom[0x3E] = b'P';
+        let mut pal = N64Console::new(AppContext::new());
+        pal.load_rom(&rom, "pal.z64").unwrap();
+        assert_eq!(pal.target_frame_duration(), Duration::from_secs_f64(0.02));
+    }
+
+    #[test]
+    fn a_picture_of_another_size_is_scaled_to_the_screen() {
+        let frame = Frame {
+            width: 2,
+            height: 2,
+            rgba: vec![
+                255, 0, 0, 255, 0, 255, 0, 255, //
+                0, 0, 255, 255, 9, 9, 9, 255,
+            ],
+        };
+        let mut out = vec![0u8; 320 * 240 * 3];
+        scale_to_screen(&frame, &mut out);
+        assert_eq!(&out[0..3], &[255, 0, 0]);
+        assert_eq!(&out[(319) * 3..(319) * 3 + 3], &[0, 255, 0]);
+        let last = (239 * 320 + 319) * 3;
+        assert_eq!(&out[last..last + 3], &[9, 9, 9]);
+    }
+
+    #[test]
+    fn an_empty_picture_shows_black_instead_of_panicking() {
+        let frame = Frame {
+            width: 320,
+            height: 0,
+            rgba: vec![],
+        };
+        let mut out = vec![7u8; 320 * 240 * 3];
+        scale_to_screen(&frame, &mut out);
+        assert!(out.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn audio_nobody_plays_does_not_pile_up_without_end() {
+        let mut c = console();
+        c.set_audio_sample_rate(48_000.0);
+        let burst = vec![(1000i16, -1000i16); 100_000];
+        c.resample_into_queue(&burst, 48_000.0);
+        assert_eq!(c.audio.len(), MAX_PENDING_SAMPLES);
+    }
+
+    #[test]
+    fn reset_boots_the_game_again() {
+        let mut c = console();
+        for _ in 0..1000 {
+            c.run_tick();
+        }
+        c.reset(false);
+        assert!(!c.is_ready_to_render());
+        assert_eq!(c.machine.as_ref().unwrap().cpu.pc(), 0xFFFF_FFFF_8000_0400);
+    }
+}

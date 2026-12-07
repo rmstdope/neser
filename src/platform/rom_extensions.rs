@@ -17,6 +17,7 @@ pub enum Platform {
     Gbc,
     Gba,
     Snes,
+    N64,
 }
 
 impl Platform {
@@ -28,6 +29,7 @@ impl Platform {
             Platform::Gbc => "GBC",
             Platform::Gba => "GBA",
             Platform::Snes => "SNES",
+            Platform::N64 => "N64",
         }
     }
 
@@ -40,6 +42,7 @@ impl Platform {
             Platform::Gbc => 41,
             Platform::Gba => 5,
             Platform::Snes => 6,
+            Platform::N64 => 3,
         }
     }
 }
@@ -54,6 +57,9 @@ pub const ROM_EXTENSIONS: &[(&str, Platform)] = &[
     ("gba", Platform::Gba),
     ("sfc", Platform::Snes),
     ("smc", Platform::Snes),
+    ("z64", Platform::N64),
+    ("n64", Platform::N64),
+    ("v64", Platform::N64),
 ];
 
 /// The platform whose ROMs carry `extension` (any case, no dot).
@@ -79,6 +85,7 @@ impl Platform {
             Platform::Gb | Platform::Gbc => SystemType::GameBoy,
             Platform::Gba => SystemType::Gba,
             Platform::Snes => SystemType::Snes,
+            Platform::N64 => SystemType::N64,
         }
     }
 }
@@ -90,6 +97,7 @@ pub fn console_key(system: SystemType) -> &'static str {
         SystemType::GameBoy => "gb",
         SystemType::Gba => "gba",
         SystemType::Snes => "snes",
+        SystemType::N64 => "n64",
     }
 }
 
@@ -100,7 +108,12 @@ mod tests {
     #[test]
     fn table_lists_every_extension_in_reading_order() {
         let extensions: Vec<&str> = ROM_EXTENSIONS.iter().map(|(ext, _)| *ext).collect();
-        assert_eq!(extensions, ["nes", "gb", "gbc", "cgb", "gba", "sfc", "smc"]);
+        assert_eq!(
+            extensions,
+            [
+                "nes", "gb", "gbc", "cgb", "gba", "sfc", "smc", "z64", "n64", "v64"
+            ]
+        );
     }
 
     #[test]
@@ -111,6 +124,10 @@ mod tests {
         assert_eq!(platform_for_extension("gba"), Some(Platform::Gba));
         assert_eq!(platform_for_extension("sfc"), Some(Platform::Snes));
         assert_eq!(platform_for_extension("smc"), Some(Platform::Snes));
+        for extension in ["z64", "n64", "v64"] {
+            assert_eq!(platform_for_extension(extension), Some(Platform::N64));
+        }
+        assert_eq!(Platform::N64.label(), "N64");
     }
 
     #[test]
@@ -146,6 +163,7 @@ mod tests {
         assert_eq!(Platform::Gbc.system_type(), SystemType::GameBoy);
         assert_eq!(Platform::Gba.system_type(), SystemType::Gba);
         assert_eq!(Platform::Snes.system_type(), SystemType::Snes);
+        assert_eq!(Platform::N64.system_type(), SystemType::N64);
     }
 
     #[test]

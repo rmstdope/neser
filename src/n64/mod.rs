@@ -9,6 +9,7 @@ pub mod ai;
 pub mod boot;
 pub mod bus;
 pub mod cartridge;
+pub mod console;
 pub mod cpu;
 pub mod headless;
 #[cfg(test)]

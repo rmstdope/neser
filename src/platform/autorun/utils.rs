@@ -191,7 +191,7 @@ pub fn packs_checkpoint_states(system: crate::platform::emulator::SystemType) ->
     use crate::platform::emulator::SystemType;
     match system {
         SystemType::Gba | SystemType::Snes => true,
-        SystemType::Nes | SystemType::GameBoy => false,
+        SystemType::Nes | SystemType::GameBoy | SystemType::N64 => false,
     }
 }
 
