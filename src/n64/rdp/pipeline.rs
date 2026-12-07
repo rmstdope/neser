@@ -496,7 +496,9 @@ fn read_pixel(rdram: &[u8], at: usize, bytes: usize) -> [u8; 3] {
     };
     if bytes == 2 {
         let v = u16::from_be_bytes([px[0], px[1]]);
-        let e = |c: u16| ((c << 3) | (c >> 2)) as u8;
+        // The 5-bit channels sit in the top bits with the low three clear, not bit-replicated:
+        // the dither then cannot carry an unchanged colour up a step (nr-qwhh.17).
+        let e = |c: u16| (c << 3) as u8;
         [e(v >> 11 & 31), e(v >> 6 & 31), e(v >> 1 & 31)]
     } else {
         [px[0], px[1], px[2]]

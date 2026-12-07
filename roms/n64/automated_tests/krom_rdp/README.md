@@ -23,8 +23,10 @@ nr-qwhh.8 added: `FillTriangle16BPP320X240`, `Cycle1FillTriangle16BPP320X240`, `
 
 Approved by eye against the console screenshots (the VI stretches those, so no pixel diff): flat,
 shaded and Z-buffered triangles, RGBA16/RGBA32/I8/IA8/IA16 textures and the copy triangle match.
-Known differences, left as NESER draws them: I4 and IA4 show a faint tint in the transparent box
-around each arrow (the console draws none); `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
+nr-qwhh.17 fixed the faint tint in the I4 and IA4 transparent boxes (and the same one-step
+green lift on every blended background): the blender read memory back with its 5-bit channels
+bit-replicated (green 28 as 231), which the dither carried up to 29. Memory is now read with the low
+three bits clear, as the console does. Known differences, left as NESER draws them: `AlphaCompare`'s second row (the blended 32-bit and 16-bit transparency draw) and its last row
 (alpha compare against noise, which is random) are not the console's. Every alpha-compare row between them matches the
 screenshot texel for texel in the visible-pixel counts of both columns (nr-qwhh.19): alpha compare adds the
 alpha-dither value to the combined alpha before comparing (point sampling takes texel `s >> 5`, nr-qwhh.18). No Z-buffer compression, no
