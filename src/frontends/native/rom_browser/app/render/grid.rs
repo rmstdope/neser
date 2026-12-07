@@ -124,7 +124,7 @@ impl RomBrowserApp {
         }
     }
 
-    pub(super) fn render_sidebar_egui(
+    pub(in super::super) fn render_sidebar_egui(
         ui: &mut egui::Ui,
         entry: &RomEntry,
         tex_map: &HashMap<i64, (egui::TextureId, u32, u32)>,
@@ -199,11 +199,13 @@ impl RomBrowserApp {
                             .size(15.0),
                     );
                 }
-                ui.label(
-                    egui::RichText::new(format!("Mapper: {}", entry.mapper_label))
-                        .color(theme::DIM_TEXT)
-                        .size(15.0),
-                );
+                if let Some(mapper) = entry.browser_mapper_label() {
+                    ui.label(
+                        egui::RichText::new(format!("Mapper: {mapper}"))
+                            .color(theme::DIM_TEXT)
+                            .size(15.0),
+                    );
+                }
                 if let Some(ref crc) = entry.crc {
                     ui.label(
                         egui::RichText::new(format!("CRC: {crc}"))
