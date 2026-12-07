@@ -789,6 +789,18 @@ mod tests {
     }
 
     #[test]
+    fn test_build_rom_entry_nintendo_64_files_have_the_n64_platform() {
+        for suffix in [".z64", ".n64", ".v64"] {
+            let tmp = NamedTempFile::with_suffix(suffix).unwrap();
+            std::fs::write(tmp.path(), [0u8; 256]).unwrap();
+            let db = RomDb::from_csv_content("");
+
+            let entry = build_rom_entry(tmp.path(), &db);
+            assert_eq!(entry.platform, Platform::N64, "{suffix}");
+        }
+    }
+
+    #[test]
     fn test_build_rom_entry_sfc_file_has_snes_platform() {
         let tmp = NamedTempFile::with_suffix(".sfc").unwrap();
         std::fs::write(tmp.path(), [0u8; 256]).unwrap();

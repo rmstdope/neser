@@ -654,7 +654,8 @@ fn filter_panel_offers_all_supported_platforms() {
             Platform::Gb,
             Platform::Gbc,
             Platform::Gba,
-            Platform::Snes
+            Platform::Snes,
+            Platform::N64
         ]
     );
 }
@@ -704,15 +705,15 @@ fn filter_panel_cursor_bounded_within_column() {
     app.available_genres = vec!["Action".to_string(), "RPG".to_string()];
     app.filter_panel_active = true;
 
-    // Platform column has 5 items (NES, GB, GBC, GBA, SNES)
+    // Platform column has 6 items (NES, GB, GBC, GBA, SNES, N64)
     app.filter_panel_column = 0;
     app.filter_panel_cursor = 0;
-    for _ in 0..4 {
+    for _ in 0..5 {
         app.filter_panel_move_cursor_down();
     }
-    assert_eq!(app.filter_panel_cursor, 4); // last platform
+    assert_eq!(app.filter_panel_cursor, 5); // last platform
     app.filter_panel_move_cursor_down();
-    assert_eq!(app.filter_panel_cursor, 4); // bounded
+    assert_eq!(app.filter_panel_cursor, 5); // bounded
 
     // Genre column has 2 items (now column 2)
     app.filter_panel_column = 2;
@@ -807,10 +808,10 @@ fn filter_panel_move_cursor_up_down() {
     app.filter_panel_move_cursor_up();
     assert_eq!(app.filter_panel_cursor, 0);
 
-    // Should not go above max (4 for platforms: NES, GB, GBC, GBA, SNES)
-    app.filter_panel_cursor = 4;
+    // Should not go above max (5 for platforms: NES, GB, GBC, GBA, SNES, N64)
+    app.filter_panel_cursor = 5;
     app.filter_panel_move_cursor_down();
-    assert_eq!(app.filter_panel_cursor, 4);
+    assert_eq!(app.filter_panel_cursor, 5);
 }
 
 #[test]

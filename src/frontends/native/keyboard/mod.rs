@@ -14,6 +14,7 @@ use winit::keyboard::KeyCode;
 mod console_keyboard;
 mod controller_mapping;
 mod hotkeys;
+mod n64_keys;
 
 /// The result of processing a key-press event.
 #[derive(Debug, PartialEq, Eq)]
@@ -78,6 +79,9 @@ pub fn handle_key_pressed(
         SystemType::Snes => {
             console_keyboard::handle_snes_key_pressed(console, key_code, app_state, audio)
         }
+        SystemType::N64 => {
+            console_keyboard::handle_n64_key_pressed(console, key_code, app_state, audio)
+        }
     }
 }
 
@@ -115,6 +119,11 @@ pub fn handle_key_released(
                 return;
             }
             if let Some(btn_id) = controller_mapping::pad_button_id(SystemType::Snes, key_code) {
+                console.set_button(0, btn_id, false);
+            }
+        }
+        SystemType::N64 => {
+            if let Some(btn_id) = n64_keys::button_id(key_code) {
                 console.set_button(0, btn_id, false);
             }
         }

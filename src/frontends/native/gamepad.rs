@@ -95,6 +95,51 @@ pub fn map_button_to_snes(button: gilrs::Button) -> Option<SnesButton> {
     }
 }
 
+/// The Nintendo 64 controller button id a gamepad button presses, as the N64 controller is
+/// laid out on a modern pad: A on the bottom face button, B on the left one, Z on the left
+/// trigger, L and R on the bumpers. The top and right face buttons and the right trigger do
+/// nothing; the C-buttons are the right stick's (see [`c_buttons_for_stick`]).
+pub fn map_button_to_n64(button: gilrs::Button) -> Option<u8> {
+    use crate::n64::console::button_id as n64;
+    match button {
+        gilrs::Button::South => Some(n64::A),
+        gilrs::Button::West => Some(n64::B),
+        gilrs::Button::LeftTrigger2 => Some(n64::Z),
+        gilrs::Button::LeftTrigger => Some(n64::L),
+        gilrs::Button::RightTrigger => Some(n64::R),
+        gilrs::Button::Start => Some(n64::START),
+        gilrs::Button::DPadUp => Some(n64::D_UP),
+        gilrs::Button::DPadDown => Some(n64::D_DOWN),
+        gilrs::Button::DPadLeft => Some(n64::D_LEFT),
+        gilrs::Button::DPadRight => Some(n64::D_RIGHT),
+        _ => None,
+    }
+}
+
+/// The C-buttons (up, down, left, right) the right stick at (`x`, `y`) holds: each is held
+/// while the stick is pushed past the dead zone that way.
+pub fn c_buttons_for_stick(x: f32, y: f32) -> [bool; 4] {
+    [
+        y > AXIS_DEAD_ZONE,
+        y < -AXIS_DEAD_ZONE,
+        x < -AXIS_DEAD_ZONE,
+        x > AXIS_DEAD_ZONE,
+    ]
+}
+
+/// A left-stick axis as the Nintendo 64's analog stick takes it: not at all inside a small
+/// dead zone, otherwise by the amount it is pushed.
+pub fn n64_stick_axis(value: f32) -> f32 {
+    if value.abs() < N64_STICK_DEAD_ZONE {
+        0.0
+    } else {
+        value
+    }
+}
+
+/// Where a gamepad's stick rests: smaller pushes are noise.
+const N64_STICK_DEAD_ZONE: f32 = 0.1;
+
 /// Converts a physical [`SnesButton`] to the SNES console platform button id.
 ///
 /// Ids match [`crate::snes::input::button_from_id`]:
@@ -206,6 +251,10 @@ impl AxisState {
 #[derive(Default)]
 struct GamepadState {
     axis: AxisState,
+    /// The left stick as the Nintendo 64's analog stick, and the C-buttons the right stick holds.
+    n64_left: (f32, f32),
+    n64_right: (f32, f32),
+    n64_c: [bool; 4],
 }
 
 /// Manages gamepad input via gilrs for the native frontend.
@@ -491,6 +540,12 @@ impl GamepadManager {
             if let Some(nes_btn) = map_button_to_nes(button) {
                 nes.set_button(port, nes_btn, pressed);
             }
+        } else if console.as_n64().is_some() {
+            if self.player_map.get(&id) == Some(&1)
+                && let Some(n64_btn) = map_button_to_n64(button)
+            {
+                console.set_button(0, n64_btn, pressed);
+            }
         } else if console.as_snes().is_some() {
             let Some(&player_num) = self.player_map.get(&id) else {
                 return;
@@ -511,6 +566,13 @@ impl GamepadManager {
     /// For NES: uses port routing and tries SNES D-pad mapping first.
     /// For other systems: dispatches via [`Console::set_button`] on port 0.
     fn handle_axis(&mut self, console: &mut Console, id: GamepadId, axis: Axis, value: f32) {
+        if console.as_n64().is_some() {
+            if self.player_map.get(&id) == Some(&1) {
+                let state = self.gamepad_states.entry(id).or_default();
+                handle_n64_axis(state, console, axis, value);
+            }
+            return;
+        }
         let state = self.gamepad_states.entry(id).or_default();
         let changes = match axis {
             Axis::LeftStickX => state.axis.update_x(value),
@@ -551,6 +613,32 @@ impl GamepadManager {
                 console.set_button(0, btn as u8, pressed);
             }
         }
+    }
+}
+
+/// A stick moved on a pad playing the Nintendo 64: the left stick moves the analog stick by
+/// any amount, the right stick presses the C-buttons.
+fn handle_n64_axis(state: &mut GamepadState, console: &mut Console, axis: Axis, value: f32) {
+    use crate::n64::console::button_id as n64;
+    match axis {
+        Axis::LeftStickX => state.n64_left.0 = n64_stick_axis(value),
+        Axis::LeftStickY => state.n64_left.1 = n64_stick_axis(value),
+        Axis::RightStickX => state.n64_right.0 = value,
+        Axis::RightStickY => state.n64_right.1 = value,
+        _ => return,
+    }
+    let c = c_buttons_for_stick(state.n64_right.0, state.n64_right.1);
+    for (i, id) in [n64::C_UP, n64::C_DOWN, n64::C_LEFT, n64::C_RIGHT]
+        .into_iter()
+        .enumerate()
+    {
+        if c[i] != state.n64_c[i] {
+            console.set_button(0, id, c[i]);
+        }
+    }
+    state.n64_c = c;
+    if let Some(n64) = console.as_n64_mut() {
+        n64.set_stick(state.n64_left.0, state.n64_left.1);
     }
 }
 
@@ -633,6 +721,67 @@ mod tests {
     }
 
     // ── nes_dpad_to_snes ──────────────────────────────────────────────────
+
+    #[test]
+    fn n64_gamepad_buttons_follow_the_agreed_layout() {
+        use crate::n64::console::button_id as n64;
+        let rows = [
+            (gilrs::Button::South, Some(n64::A)),
+            (gilrs::Button::West, Some(n64::B)),
+            (gilrs::Button::LeftTrigger2, Some(n64::Z)),
+            (gilrs::Button::LeftTrigger, Some(n64::L)),
+            (gilrs::Button::RightTrigger, Some(n64::R)),
+            (gilrs::Button::Start, Some(n64::START)),
+            (gilrs::Button::DPadUp, Some(n64::D_UP)),
+            (gilrs::Button::DPadDown, Some(n64::D_DOWN)),
+            (gilrs::Button::DPadLeft, Some(n64::D_LEFT)),
+            (gilrs::Button::DPadRight, Some(n64::D_RIGHT)),
+            // The top and right face buttons and the right trigger do nothing.
+            (gilrs::Button::North, None),
+            (gilrs::Button::East, None),
+            (gilrs::Button::RightTrigger2, None),
+        ];
+        for (button, id) in rows {
+            assert_eq!(map_button_to_n64(button), id, "{button:?}");
+        }
+    }
+
+    #[test]
+    fn the_right_stick_holds_the_c_buttons_it_is_pushed_towards() {
+        // up, down, left, right
+        assert_eq!(c_buttons_for_stick(0.0, 0.0), [false; 4]);
+        assert_eq!(c_buttons_for_stick(0.0, 0.9), [true, false, false, false]);
+        assert_eq!(c_buttons_for_stick(0.0, -0.9), [false, true, false, false]);
+        assert_eq!(c_buttons_for_stick(-0.9, 0.0), [false, false, true, false]);
+        assert_eq!(c_buttons_for_stick(0.9, 0.0), [false, false, false, true]);
+        assert_eq!(c_buttons_for_stick(0.4, 0.4), [false; 4]);
+    }
+
+    #[test]
+    fn the_left_stick_moves_the_n64_stick_by_any_amount_past_a_small_dead_zone() {
+        assert_eq!(n64_stick_axis(0.05), 0.0);
+        assert_eq!(n64_stick_axis(-0.05), 0.0);
+        assert_eq!(n64_stick_axis(0.3), 0.3);
+        assert_eq!(n64_stick_axis(-1.0), -1.0);
+    }
+
+    #[test]
+    fn the_sticks_of_a_pad_on_a_nintendo_64_drive_the_stick_and_the_c_buttons() {
+        use crate::n64::si::button;
+        let mut console = Console::new_n64(AppContext::new());
+        let mut state = GamepadState::default();
+        handle_n64_axis(&mut state, &mut console, Axis::LeftStickX, 0.5);
+        handle_n64_axis(&mut state, &mut console, Axis::LeftStickY, -1.0);
+        let c = console.as_n64().unwrap().controller();
+        assert_eq!((c.x, c.y), (40, -80));
+        handle_n64_axis(&mut state, &mut console, Axis::RightStickX, 0.9);
+        assert_eq!(
+            console.as_n64().unwrap().controller().buttons,
+            button::C_RIGHT
+        );
+        handle_n64_axis(&mut state, &mut console, Axis::RightStickX, 0.0);
+        assert_eq!(console.as_n64().unwrap().controller().buttons, 0);
+    }
 
     #[test]
     fn nes_dpad_to_snes_maps_directions() {

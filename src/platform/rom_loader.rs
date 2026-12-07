@@ -112,6 +112,7 @@ fn build_console(app_context: &SharedAppContext, rom_path: &str) -> Result<Conso
         SystemType::Snes => {
             insert_rom(Console::new_snes(app_context.clone()), &rom_bytes, rom_path)
         }
+        SystemType::N64 => insert_rom(Console::new_n64(app_context.clone()), &rom_bytes, rom_path),
     }
 }
 
@@ -516,6 +517,31 @@ mod tests {
         let console = load_console(&app_context, &rom_path).expect("SNES ROM should load");
 
         assert_eq!(console.system_type(), SystemType::Snes);
+    }
+
+    #[test]
+    fn load_console_builds_a_nintendo_64_console_for_each_image_extension() {
+        for extension in ["z64", "n64", "v64"] {
+            let dir = TempDir::new().expect("create temp dir");
+            let rom_path = write_rom(
+                &dir,
+                extension,
+                &crate::platform::test_roms::minimal_n64_rom(),
+            );
+            let app_context = make_app_context();
+
+            let console = load_console(&app_context, &rom_path)
+                .unwrap_or_else(|e| panic!("{extension} should load: {e}"));
+
+            assert_eq!(console.system_type(), SystemType::N64, "{extension}");
+        }
+    }
+
+    #[test]
+    fn a_nintendo_64_file_that_is_not_an_image_does_not_load() {
+        let dir = TempDir::new().expect("create temp dir");
+        let rom_path = write_rom(&dir, "z64", &[0u8; 64]);
+        assert!(load_console(&make_app_context(), &rom_path).is_err());
     }
 
     #[test]

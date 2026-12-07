@@ -41,6 +41,8 @@ impl NativeFrameRunner {
             Console::GameBoy(_) => controllers.gb.is_paused(),
             Console::GameBoyAdvance(_) => controllers.gba.is_paused(),
             Console::Snes(_) => controllers.snes.is_paused(),
+            // The N64 has no debugger: nothing pauses it.
+            Console::N64(_) => false,
         }
     }
 
@@ -54,6 +56,7 @@ impl NativeFrameRunner {
             Console::GameBoy(_) => controllers.gb.is_debugger_open(),
             Console::GameBoyAdvance(_) => controllers.gba.is_debugger_open(),
             Console::Snes(_) => controllers.snes.is_debugger_open(),
+            Console::N64(_) => false,
         }
     }
 
@@ -92,6 +95,17 @@ impl NativeFrameRunner {
                     }
                 }
             });
+        } else if let Some(n64) = console.as_n64_mut() {
+            while !n64.is_ready_to_render() {
+                if n64.run_tick() == 0 {
+                    break;
+                }
+                if let Some(ref mut audio) = *audio_cell.borrow_mut() {
+                    while let Some((left, right)) = n64.get_stereo_sample() {
+                        audio.queue_stereo_sample(left, right);
+                    }
+                }
+            }
         } else if let Some(snes) = console.as_snes_mut() {
             snes_debugger_controller.run_frame(snes, &mut |snes| {
                 if let Some(ref mut audio) = *audio_cell.borrow_mut() {

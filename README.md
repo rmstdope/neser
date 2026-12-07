@@ -8,6 +8,7 @@ Supported emulation targets:
 - Game Boy and Game Boy Color
 - Game Boy Advance
 - Super Nintendo Entertainment System (SNES)
+- Nintendo 64 (native desktop frontend)
 
 For emulator-specific options and notes, see:
 
@@ -15,6 +16,7 @@ For emulator-specific options and notes, see:
 - [Game Boy-specific documentation](README-GB.md)
 - [Game Boy Advance-specific documentation](README-GBA.md)
 - [SNES-specific documentation](README-SNES.md)
+- [Nintendo 64-specific documentation](README-N64.md)
 
 ## Installation
 
@@ -266,7 +268,7 @@ Common hotkeys:
 | `F1` | Toggle FPS overlay |
 | `F2` / `F3` | Volume up/down |
 | `F4` | Cycle shader preset |
-| `F5` | Toggle debugger (NES, Game Boy, Game Boy Color, GBA, SNES) |
+| `F5` | Toggle debugger (NES, Game Boy, Game Boy Color, GBA, SNES; the Nintendo 64 shows a notice) |
 | `F6` / `F7` | Save/load state |
 | `F8` | Cycle the palette (NES system palette, or the original Game Boy's shade palette or Game Boy Color tints), or switch Game Boy Color or Game Boy Advance colour correction |
 | `F10` / `F11` | Debugger step over/into |
@@ -277,6 +279,7 @@ System-specific controls and controller options are documented in:
 - [README-GB.md](README-GB.md)
 - [README-GBA.md](README-GBA.md)
 - [README-SNES.md](README-SNES.md)
+- [README-N64.md](README-N64.md)
 
 ## Development
 

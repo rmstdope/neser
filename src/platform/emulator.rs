@@ -16,6 +16,7 @@ use crate::gb::GameBoy;
 #[cfg(feature = "native")]
 use crate::gb::debugging::ppu_viewer::GbPpuViewerSnapshot;
 use crate::gba::Gba;
+use crate::n64::console::N64Console;
 use crate::nes::console::Nes;
 #[cfg(feature = "native")]
 use crate::nes::debugging::ppu_viewer::PpuViewerSnapshot as NesPpuViewerSnapshot;
@@ -295,6 +296,7 @@ pub enum SystemType {
     GameBoy,
     Gba,
     Snes,
+    N64,
 }
 
 /// Hardware-agnostic wrapper around system-specific emulators.
@@ -313,6 +315,7 @@ pub enum Console {
     GameBoy(Box<GameBoy>),
     GameBoyAdvance(Box<Gba>),
     Snes(Box<Snes>),
+    N64(Box<N64Console>),
 }
 
 impl Console {
@@ -336,6 +339,11 @@ impl Console {
         Console::Snes(Box::new(Snes::new(app_context)))
     }
 
+    /// Create a new Nintendo 64 emulator instance.
+    pub fn new_n64(app_context: impl IntoSharedAppContext) -> Self {
+        Console::N64(Box::new(N64Console::new(app_context)))
+    }
+
     /// Access the common emulator interface (immutable).
     pub fn as_core(&self) -> &dyn Emulator {
         match self {
@@ -343,6 +351,7 @@ impl Console {
             Console::GameBoy(gb) => gb.as_ref(),
             Console::GameBoyAdvance(gba) => gba.as_ref(),
             Console::Snes(snes) => snes.as_ref(),
+            Console::N64(n64) => n64.as_ref(),
         }
     }
 
@@ -353,6 +362,7 @@ impl Console {
             Console::GameBoy(gb) => gb.as_mut(),
             Console::GameBoyAdvance(gba) => gba.as_mut(),
             Console::Snes(snes) => snes.as_mut(),
+            Console::N64(n64) => n64.as_mut(),
         }
     }
 
@@ -361,7 +371,7 @@ impl Console {
         match self {
             Console::Nes(nes) => Some(nes.as_ref()),
             Console::Snes(snes) => Some(snes.as_ref()),
-            Console::GameBoy(_) | Console::GameBoyAdvance(_) => None,
+            Console::GameBoy(_) | Console::GameBoyAdvance(_) | Console::N64(_) => None,
         }
     }
 
@@ -370,7 +380,7 @@ impl Console {
         match self {
             Console::Nes(nes) => Some(nes.as_mut()),
             Console::Snes(snes) => Some(snes.as_mut()),
-            Console::GameBoy(_) | Console::GameBoyAdvance(_) => None,
+            Console::GameBoy(_) | Console::GameBoyAdvance(_) | Console::N64(_) => None,
         }
     }
 
@@ -446,13 +456,29 @@ impl Console {
         }
     }
 
+    /// Access the Nintendo 64 emulator, if this console is running Nintendo 64 hardware.
+    pub fn as_n64(&self) -> Option<&N64Console> {
+        match self {
+            Console::N64(n64) => Some(n64.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Mutable access to the Nintendo 64 emulator, if present.
+    pub fn as_n64_mut(&mut self) -> Option<&mut N64Console> {
+        match self {
+            Console::N64(n64) => Some(n64.as_mut()),
+            _ => None,
+        }
+    }
+
     #[cfg(feature = "native")]
     /// Access PPU viewer capability for consoles that support it.
     pub fn as_ppu_viewer(&self) -> Option<&dyn PpuViewerCapability> {
         match self {
             Console::Nes(nes) => Some(nes.as_ref()),
             Console::GameBoy(gb) => Some(gb.as_ref()),
-            Console::GameBoyAdvance(_) | Console::Snes(_) => None,
+            Console::GameBoyAdvance(_) | Console::Snes(_) | Console::N64(_) => None,
         }
     }
 
@@ -638,6 +664,7 @@ impl Console {
             Console::GameBoy(gb) => gb.state_path(),
             Console::GameBoyAdvance(gba) => gba.state_path(),
             Console::Snes(snes) => snes.state_path(),
+            Console::N64(_) => None,
         }
     }
 
@@ -678,7 +705,10 @@ impl Console {
                     cfg.nes.vertical_overscan as u32,
                 )
             }
-            Console::GameBoy(_) | Console::GameBoyAdvance(_) | Console::Snes(_) => (0, 0),
+            Console::GameBoy(_)
+            | Console::GameBoyAdvance(_)
+            | Console::Snes(_)
+            | Console::N64(_) => (0, 0),
         }
     }
 
@@ -724,9 +754,10 @@ impl Console {
                     screen_height - 2 * v_overscan,
                 )
             }
-            Console::GameBoy(_) | Console::GameBoyAdvance(_) | Console::Snes(_) => {
-                (self.screen_width(), self.screen_height())
-            }
+            Console::GameBoy(_)
+            | Console::GameBoyAdvance(_)
+            | Console::Snes(_)
+            | Console::N64(_) => (self.screen_width(), self.screen_height()),
         }
     }
 
@@ -739,7 +770,7 @@ impl Console {
     pub fn pixel_aspect(&self) -> f32 {
         match self {
             Console::Nes(_) | Console::Snes(_) => 8.0 / 7.0,
-            Console::GameBoy(_) | Console::GameBoyAdvance(_) => 1.0,
+            Console::GameBoy(_) | Console::GameBoyAdvance(_) | Console::N64(_) => 1.0,
         }
     }
 
@@ -783,6 +814,11 @@ impl SystemType {
                 // GBA: 240×160 with square pixels (1:1)
                 let aspect = Gba::SCREEN_WIDTH as f32 / Gba::SCREEN_HEIGHT as f32;
                 let width = (clamped_height as f32 * aspect).round() as u32;
+                (width.max(1), clamped_height)
+            }
+            SystemType::N64 => {
+                // Nintendo 64: a 320×240 picture shown at 4:3
+                let width = (clamped_height as f32 * 4.0 / 3.0).round() as u32;
                 (width.max(1), clamped_height)
             }
             SystemType::Snes => {

@@ -57,6 +57,17 @@ pub fn minimal_gba_rom() -> Vec<u8> {
     rom
 }
 
+/// An 8 KB Nintendo 64 image (z64 byte order) whose boot code loops forever.
+pub fn minimal_n64_rom() -> Vec<u8> {
+    let mut rom = vec![0u8; 0x2000];
+    rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    rom[8..12].copy_from_slice(&0x8000_0400u32.to_be_bytes());
+    rom[0x20..0x30].copy_from_slice(b"NESER PLATFORM  ");
+    // j 0x80000400; nop
+    rom[0x1000..0x1004].copy_from_slice(&0x0800_0100u32.to_be_bytes());
+    rom
+}
+
 /// A 64 KB LoROM image with an infinite loop at the reset vector.
 pub fn minimal_snes_rom() -> Vec<u8> {
     let mut rom = vec![0u8; 0x10000];
