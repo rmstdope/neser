@@ -3,8 +3,8 @@
 //! Layout (n64brew `Reality Display Processor/Commands`, Load Block and Load Tile): rows are
 //! `line` 64-bit words long; on odd rows the two 32-bit halves of every word are swapped. A
 //! palette (Load TLUT) lives in the upper half, each 16-bit entry quadrupled into 8 bytes.
-//! RGBA32 textures use a split layout that only 1-cycle mode samples (nr-qwhh.8): loading one is
-//! left out here.
+//! RGBA32 textures use a split layout: red and green in the low half of TMEM, blue and alpha 0x800
+//! above, at the same offsets.
 
 use super::{Image, Tile};
 
@@ -44,7 +44,7 @@ impl Tmem {
         tile: Tile,
         [sl, tl, sh, th]: [u32; 4],
     ) {
-        let Some(bpp) = texel_bytes(image.size).filter(|&b| b < 4) else {
+        let Some(bpp) = texel_bytes(image.size) else {
             return;
         };
         for t in tl..=th {
@@ -54,8 +54,14 @@ impl Tmem {
                 return;
             };
             for (i, &b) in row.iter().enumerate() {
-                let at = Self::address(&tile, (t - tl) as usize, i);
-                self.bytes[at] = b;
+                if bpp == 4 {
+                    // RGBA32 splits: red and green in the low half, blue and alpha 0x800 above.
+                    let at = Self::address(&tile, (t - tl) as usize, (i / 4) * 2 + (i & 1));
+                    self.bytes[(at + if i & 2 == 0 { 0 } else { 0x800 }) & (SIZE - 1)] = b;
+                } else {
+                    let at = Self::address(&tile, (t - tl) as usize, i);
+                    self.bytes[at] = b;
+                }
             }
         }
     }
@@ -70,7 +76,7 @@ impl Tmem {
         (sl, tl, sh): (u32, u32, u32),
         dxt: u32,
     ) {
-        let Some(bpp) = texel_bytes(image.size).filter(|&b| b < 4) else {
+        let Some(bpp) = texel_bytes(image.size) else {
             return;
         };
         let texels = (sh + 1).saturating_sub(sl) as usize;
@@ -84,10 +90,21 @@ impl Tmem {
             if let Some(chunk) = rdram.get(src + word * 8..src + word * 8 + 8) {
                 w.copy_from_slice(chunk);
             }
-            if (counter >> 11) & 1 == 1 {
+            let odd = (counter >> 11) & 1 == 1;
+            counter += dxt;
+            if bpp == 4 {
+                // Two RGBA32 texels per word: red and green low, blue and alpha 0x800 above. The
+                // odd-row swap exchanges the 32-bit halves of the TMEM word, as `address` does.
+                let at = (tile.tmem as usize * 8 + word * 4) ^ if odd { 4 } else { 0 };
+                for (i, src) in [0, 1, 4, 5].into_iter().enumerate() {
+                    self.bytes[(at + i) & (SIZE - 1)] = w[src];
+                    self.bytes[(at + i + 0x800) & (SIZE - 1)] = w[src + 2];
+                }
+                continue;
+            }
+            if odd {
                 w.rotate_left(4);
             }
-            counter += dxt;
             let at = (tile.tmem as usize * 8 + word * 8) & (SIZE - 1);
             for (i, &b) in w.iter().enumerate() {
                 self.bytes[(at + i) & (SIZE - 1)] = b;
@@ -118,30 +135,47 @@ impl Tmem {
         }
     }
 
+    /// A texture coordinate (s10.5) after the tile's shift, relative to the tile's upper-left
+    /// corner: texel units of 1/32.
+    pub fn shifted(tile: &Tile, axis: usize, v: i32) -> i32 {
+        let v = match tile.shift[axis] {
+            0 => v,
+            n @ 1..=10 => v >> n,
+            n => v << (16 - n),
+        };
+        v - ((if axis == 0 { tile.sl } else { tile.tl } as i32) << 3)
+    }
+
+    /// The texel a whole-texel coordinate names after the tile's clamp, mask and mirror.
+    pub fn wrap(tile: &Tile, axis: usize, mut c: i32, implicit_clamp: bool) -> usize {
+        let (low, high) = if axis == 0 {
+            (tile.sl, tile.sh)
+        } else {
+            (tile.tl, tile.th)
+        };
+        let max = ((high >> 2) as i32 - (low >> 2) as i32).max(0);
+        // In the pixel pipeline a coordinate with no mask has nothing to wrap on and clamps to the
+        // tile's size; COPY mode reads past it (Krom's palette demos depend on that).
+        if tile.clamp[axis] || (implicit_clamp && tile.mask[axis] == 0) {
+            c = c.clamp(0, max);
+        } else if tile.mask[axis] != 0 {
+            let mask = (1i32 << tile.mask[axis]) - 1;
+            if tile.mirror[axis] && c & (mask + 1) != 0 {
+                c = !c;
+            }
+            c &= mask;
+        }
+        c.max(0) as usize
+    }
+
     /// The 16-bit value COPY mode writes for texel (s, t) (s10.5) of a tile: the TMEM word as it
     /// is, or the palette entry a colour-index texel names when TLUT is on. None where COPY has
     /// no such texel (8 and 32 bit tiles, indexes without a palette).
     pub fn texel16(&self, tile: &Tile, s: i32, t: i32, tlut: bool) -> Option<u16> {
-        let coord = |v: i32, axis: usize, low: u32, high: u32| -> usize {
-            let v = match tile.shift[axis] {
-                0 => v,
-                n @ 1..=10 => v >> n,
-                n => v << (16 - n),
-            };
-            let mut c = (v - ((low as i32) << 3)) >> 5;
-            let max = ((high >> 2) as i32 - (low >> 2) as i32).max(0);
-            if tile.clamp[axis] {
-                c = c.clamp(0, max);
-            } else if tile.mask[axis] != 0 {
-                let mask = (1i32 << tile.mask[axis]) - 1;
-                if tile.mirror[axis] && c & (mask + 1) != 0 {
-                    c = !c;
-                }
-                c &= mask;
-            }
-            c.max(0) as usize
-        };
-        let (s, t) = (coord(s, 0, tile.sl, tile.sh), coord(t, 1, tile.tl, tile.th));
+        let (s, t) = (
+            Self::wrap(tile, 0, Self::shifted(tile, 0, s) >> 5, false),
+            Self::wrap(tile, 1, Self::shifted(tile, 1, t) >> 5, false),
+        );
         let word = |offset| u16::from_be_bytes([self.bytes[offset], self.bytes[offset + 1]]);
         let indexed = tile.format == 2;
         match (tile.size, indexed) {
@@ -156,6 +190,78 @@ impl Tmem {
                 Some(word(0x800 + index * 8))
             }
             _ => None,
+        }
+    }
+
+    /// The RGBA texel (s, t) of a tile, both already wrapped. `tlut` turns colour indexes into
+    /// palette entries (`tlut_ia` says they hold IA16 rather than RGBA16); a texel the formats
+    /// leave undefined reads as zero.
+    pub fn texel(&self, tile: &Tile, tlut: bool, tlut_ia: bool, s: usize, t: usize) -> [u8; 4] {
+        let byte = |offset: usize| self.bytes[offset & (SIZE - 1)];
+        let word = |offset: usize| u16::from_be_bytes([byte(offset), byte(offset + 1)]);
+        let c5 = |c: u16| ((c << 3) | (c >> 2)) as u8;
+        let rgba16 = |v: u16| {
+            [
+                c5(v >> 11 & 31),
+                c5(v >> 6 & 31),
+                c5(v >> 1 & 31),
+                if v & 1 == 1 { 255 } else { 0 },
+            ]
+        };
+        let palette = |index: usize, base: usize| {
+            let v = word(base + index * 8);
+            if tlut_ia {
+                [(v >> 8) as u8, (v >> 8) as u8, (v >> 8) as u8, v as u8]
+            } else {
+                rgba16(v)
+            }
+        };
+        let nibble = |row: usize| {
+            let b = byte(Self::address(tile, row, s >> 1));
+            (b >> (4 * (1 - (s & 1)))) & 15
+        };
+        match (tile.format, tile.size) {
+            (0, 2) => rgba16(word(Self::address(tile, t, s * 2))),
+            (0, 3) => {
+                let at = Self::address(tile, t, s * 2);
+                [byte(at), byte(at + 1), byte(at + 0x800), byte(at + 0x801)]
+            }
+            (2, 0) if tlut => palette(nibble(t) as usize, 0x800 + tile.palette as usize * 128),
+            (2, 1) if tlut => palette(byte(Self::address(tile, t, s)) as usize, 0x800),
+            (2, 0) => {
+                let i = nibble(t) * 17;
+                [i, i, i, i]
+            }
+            (2, 1) => {
+                let i = byte(Self::address(tile, t, s));
+                [i, i, i, i]
+            }
+            (3, 0) => {
+                let v = nibble(t);
+                let i = ((v >> 1) << 5) | ((v >> 1) << 2) | (v >> 2);
+                [i, i, i, if v & 1 == 1 { 255 } else { 0 }]
+            }
+            (3, 1) => {
+                let v = byte(Self::address(tile, t, s));
+                [(v >> 4) * 17, (v >> 4) * 17, (v >> 4) * 17, (v & 15) * 17]
+            }
+            (3, 2) => {
+                let at = Self::address(tile, t, s * 2);
+                [byte(at), byte(at), byte(at), byte(at + 1)]
+            }
+            (4, 0) => {
+                let i = nibble(t) * 17;
+                [i, i, i, i]
+            }
+            (4, 1) => {
+                let i = byte(Self::address(tile, t, s));
+                [i, i, i, i]
+            }
+            (4, 2) => {
+                let at = Self::address(tile, t, s * 2);
+                [byte(at), byte(at), byte(at), byte(at + 1)]
+            }
+            _ => [0; 4],
         }
     }
 }

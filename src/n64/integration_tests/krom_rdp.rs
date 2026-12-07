@@ -9,7 +9,8 @@
 //! the video interface exists (nr-qwhh.9). Each golden was approved against its screenshot
 //! instead: the picture matches column for column, and row for row once the screenshot's lines
 //! are mapped back to the frame buffer's (see `roms/n64/automated_tests/krom_rdp/README.md`).
-//! Only the Cycle1* ROMs (1-cycle mode) are left for nr-qwhh.8.
+//! nr-qwhh.8 adds the triangle, 1-cycle, combiner, blender, Z buffer and 1-cycle rectangle ROMs;
+//! each was approved by eye against Krom's screenshot (not pixel for pixel, for the same reason).
 //!
 //! `NESER_UPDATE_GOLDEN=1 cargo test krom_rdp` rewrites the goldens; review the diff before
 //! committing them.
@@ -136,4 +137,35 @@ fn copied_texture_rectangles_through_a_palette_match_the_golden_frames() {
 #[test]
 fn the_cpu_drawn_rdp_test_matches_the_golden_frame() {
     check("RDPTestCPU");
+}
+
+#[test]
+fn fill_mode_and_1_cycle_flat_triangles_match_the_golden_frames() {
+    check("FillTriangle16BPP320X240");
+    check("Cycle1FillTriangle16BPP320X240");
+    check("SetPrimColor16BPP");
+}
+
+#[test]
+fn shaded_triangles_match_the_golden_frame() {
+    check("Cycle1ShadeTriangle16BPP320X240");
+}
+
+#[test]
+fn z_buffered_triangles_match_the_golden_frame() {
+    check("Cycle1FillZBufferTriangle16BPP320X240");
+}
+
+#[test]
+fn textured_triangles_of_every_format_match_the_golden_frames() {
+    for format in ["RGBA16B", "RGBA32B", "I4B", "I8B", "IA4B", "IA8B", "IA16B"] {
+        check(&format!("Cycle1TextureTriangle16BPP{format}320X240"));
+    }
+    check("CopyTextureTriangle16BPPRGBA16B320X240");
+}
+
+#[test]
+fn the_combiner_and_alpha_compare_demos_match_the_golden_frames() {
+    check("CombinerOverflow");
+    check("AlphaCompare");
 }

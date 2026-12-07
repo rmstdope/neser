@@ -232,14 +232,14 @@ fn fill_stops_at_the_scissor_and_ignores_other_cycle_types() {
     let px = |x: usize, y: usize| rdram[FB as usize + (y * 8 + x) * 4 + 3];
     assert_eq!((px(1, 1), px(2, 1), px(4, 1), px(5, 1)), (0, 1, 1, 0));
     assert_eq!((px(2, 0), px(2, 2), px(2, 3)), (0, 1, 0));
-    // 1-cycle mode is nr-qwhh.8's: the same rectangle draws nothing.
+    // COPY mode has no Fill Rectangle: nothing is drawn.
     let (mut rdp, mut rdram) = setup();
     run(
         &mut rdp,
         &mut rdram,
         &[
             scissor(0, 0, 32, 32),
-            modes(0, 0),
+            modes(2, 0),
             set_image(0x3F, 3, 8, FB as u64),
             0x37 << 56 | 1,
             rect_word(0x36, 28, 28, 0, 0, 0),
@@ -423,4 +423,223 @@ fn copy_through_a_palette_looks_the_index_up_in_upper_tmem() {
             0x1001, 0x1003, 0x1005, 0x1007, 0x1009, 0x100B, 0x100D, 0x100F
         ]
     );
+}
+
+// ---- triangles, the combiner, the blender and the Z buffer (nr-qwhh.8) ----
+
+/// A Fill Triangle's four base words: right-major flag `flip`, the edges in whole pixels.
+#[allow(clippy::too_many_arguments)]
+fn triangle(
+    op: u64,
+    flip: u64,
+    yl: u64,
+    ym: u64,
+    yh: u64,
+    xl: i64,
+    dxl: i64,
+    xh: i64,
+    dxh: i64,
+    xm: i64,
+    dxm: i64,
+) -> Vec<u64> {
+    let edge =
+        |x: i64, dx: i64| ((x << 16) as u64 & 0x0FFF_FFFF) << 32 | (dx << 16) as u64 & 0x3FFF_FFFF;
+    vec![
+        op << 56 | flip << 55 | yl << 32 | ym << 16 | yh,
+        edge(xl, dxl),
+        edge(xh, dxh),
+        edge(xm, dxm),
+    ]
+}
+
+fn pixel32(rdram: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let at = FB as usize + (y * 16 + x) * 4;
+    rdram[at..at + 4].try_into().unwrap()
+}
+
+fn colors(prim: u32, combine: u64, modes: u64) -> Vec<u64> {
+    vec![
+        scissor(0, 0, 16 << 2, 16 << 2),
+        set_image(0x3F, 3, 16, FB as u64),
+        0x2F << 56 | modes,
+        0x3C << 56 | combine,
+        0x3A << 56 | prim as u64,
+    ]
+}
+
+/// Set Combine Mode for cycle 1 only: `(A - B) * C + D` of RGB and alpha, given as field values.
+fn combine1(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    // RGB A_1 40:37, C_1 36:32, B_1 27:24, D_1 8:6; alpha is zero (A=B=C=D=COMBINED -> 0 - 0).
+    a << 37 | c << 32 | b << 24 | d << 6
+}
+
+#[test]
+fn a_flat_triangle_covers_the_pixels_between_its_edges_and_not_those_outside() {
+    // Left edge x = 2 (vertical), right edge from (6, 2) to (2, 6): pixel rows 2..5, a pixel
+    // covered when its left edge is on or inside both edges.
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) /* PRIM */, 0);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    // Row 2 spans x 2..5, row 5 only x 2.
+    assert_eq!(pixel32(&rdram, 2, 2)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 5, 2)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 6, 2), [0; 4]);
+    assert_eq!(pixel32(&rdram, 1, 2), [0; 4]);
+    assert_eq!(pixel32(&rdram, 2, 5)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 3, 5), [0; 4]);
+    assert_eq!(pixel32(&rdram, 2, 6), [0; 4]);
+}
+
+#[test]
+fn the_combiner_saturates_between_256_and_383_and_wraps_above() {
+    // (A - B) * C + D with A = 1 (0x100), B = 0, C = PRIM alpha 255, D = PRIM: 0x100 * 255 >> 8
+    // + 100 = 355 saturates to 255; with D = 200 the sum is 455 and wraps to 0.
+    for (prim, want) in [(0x6464_64FFu32, 255u8), (0xC8C8_C8FF, 0)] {
+        let (mut rdp, mut rdram) = setup();
+        let mut list = colors(prim, combine1(6, 15, 10, 3), 0);
+        list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+        run(&mut rdp, &mut rdram, &list);
+        assert_eq!(pixel32(&rdram, 2, 2)[0], want, "prim {prim:#x}");
+    }
+}
+
+#[test]
+fn a_nearer_triangle_wins_the_z_buffer_whatever_order_they_are_drawn_in() {
+    let (mut rdp, mut rdram) = setup();
+    // Z buffer at 0x6000 cleared to 0xFFFF.
+    for b in &mut rdram[0x6000..0x6000 + 16 * 16 * 2] {
+        *b = 0xFF;
+    }
+    let modes = 1 << 4 | 1 << 5; // z compare and update
+    let zwords = |z: u64| [z << 48, 0];
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), modes);
+    list.push(0x3E << 56 | 0x6000);
+    for (prim, z) in [
+        (0xFF00_00FFu64, 100u64),
+        (0x00FF_00FF, 50),
+        (0x0000_FFFF, 200),
+    ] {
+        list.push(0x3A << 56 | prim);
+        list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+        list.extend(zwords(z));
+    }
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(
+        pixel32(&rdram, 2, 2)[..3],
+        [0, 255, 0],
+        "the nearest, z 50, stays"
+    );
+}
+
+#[test]
+fn force_blend_mixes_the_pixel_with_memory_by_alpha() {
+    let (mut rdp, mut rdram) = setup();
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 200, 0xE0]);
+    }
+    // P = combiner, A = combiner alpha, M = memory, B = 1 - A: half alpha mixes half and half.
+    let modes = 1 << 14 | 1 << 6 | 1 << 22; // force blend, image read, M = memory
+    let mut list = colors(0xFC00_0080, combine1(15, 15, 0, 3) | 3, modes);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    let px = pixel32(&rdram, 2, 2);
+    assert!((px[0] as i32 - 126).abs() <= 8, "{px:?}");
+    assert!((px[2] as i32 - 100).abs() <= 8, "{px:?}");
+}
+
+#[test]
+fn a_fill_mode_triangle_fills_both_major_directions() {
+    for (flip, xl, xm) in [(0u64, 2i64, 2i64), (1, 6, 6)] {
+        let (mut rdp, mut rdram) = setup();
+        let mut list = vec![
+            scissor(0, 0, 16 << 2, 16 << 2),
+            modes(3, 0),
+            set_image(0x3F, 3, 16, FB as u64),
+            0x37 << 56 | 0x1122_3344,
+        ];
+        // A flat-sided triangle: the right edge slants in, the left edge x = 2 (or the reverse).
+        let (xh, dxh) = if flip == 0 { (6, -1) } else { (2, 1) };
+        list.extend(triangle(0x08, flip, 24, 24, 8, xl, 0, xh, dxh, xm, 0));
+        run(&mut rdp, &mut rdram, &list);
+        let covered = |x: usize, y: usize| pixel32(&rdram, x, y) != [0; 4];
+        if flip == 0 {
+            assert!(
+                covered(2, 2) && covered(5, 2) && !covered(6, 2) && covered(2, 5) && !covered(3, 5)
+            );
+        } else {
+            assert!(
+                covered(5, 2) && covered(2, 2) && !covered(1, 2) && covered(5, 5) && !covered(4, 5)
+            );
+        }
+    }
+}
+
+#[test]
+fn shade_interpolates_across_a_scanline() {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0, combine1(15, 15, 0, 4), 0);
+    let mut words = triangle(0x0C, 0, 24, 8, 8, 2, 0, 6, 0, 6, 0);
+    // r = 96 at the major edge x = 6, +16 per pixel across; alpha unused.
+    words.extend([96 << 48, 16 << 48, 0, 0, 0, 0, 0, 0]);
+    list.extend(words);
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 2, 2)[0], 32);
+    assert_eq!(pixel32(&rdram, 5, 2)[0], 80);
+}
+
+#[test]
+fn two_cycle_mode_feeds_the_first_combiner_and_blender_cycle_into_the_second() {
+    let (mut rdp, mut rdram) = setup();
+    // Cycle 0 gives PRIM (rgb) and PRIM alpha (D = 3), cycle 1 passes COMBINED (D = 0); the
+    // blender (M = memory, 0) scales by alpha 255 -> 31/32 once per cycle: 200 -> 193 -> 186.
+    let mut list = colors(0xC8C8_C8FF, 3 << 15 | 3 << 9, 1 << 52 | 1 << 22 | 1 << 20);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 2, 2)[0], 186);
+}
+
+#[test]
+fn a_one_cycle_texture_rectangle_samples_the_tile() {
+    let (mut rdp, mut rdram) = setup();
+    put16(&mut rdram, TEX, &[0xF801, 0x07C1, 0x003F, 0xFFFF]);
+    let mut list = colors(0, combine1(6, 15, 1, 15), 0);
+    // 1 cycle, TEX0 as colour (A = 1.0, C = TEX0): the colour image is 16x16 32 bit.
+    list.extend([
+        set_image(0x3D, 2, 4, TEX as u64),
+        set_tile(0, 2, 1, 0, 0, 0),
+        load(0x34, 0, 0, 0, 3 << 2, 0),
+        rect_word(0x24, 4 << 2, 1 << 2, 0, 0, 0),
+        (1 << 10) << 16, // s = t = 0, dsdx = 1 texel per pixel, dtdy 0
+    ]);
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 0, 0)[..3], [255, 0, 0]);
+    assert_eq!(pixel32(&rdram, 1, 0)[..3], [0, 255, 0]);
+}
+
+#[test]
+fn an_rgba32_load_block_reads_back_with_the_odd_row_swap() {
+    let mut tmem = tmem::Tmem::new();
+    let mut rdram = vec![0u8; 0x100];
+    for (i, b) in rdram.iter_mut().enumerate().take(64) {
+        *b = i as u8;
+    }
+    let image = Image {
+        size: 3,
+        width: 1,
+        addr: 0,
+    };
+    let tile = Tile {
+        format: 0,
+        size: 3,
+        line: 1,
+        ..Tile::default()
+    };
+    // Rows of 4 texels (2 source words); dxt 0x400 swaps from the second row on.
+    tmem.load_block(&image, &rdram, tile, (0, 0, 7), 0x400);
+    assert_eq!(tmem.texel(&tile, false, false, 0, 0), [0, 1, 2, 3]);
+    assert_eq!(tmem.texel(&tile, false, false, 3, 0), [12, 13, 14, 15]);
+    // Row 1 holds source texels 4..7, read back unscrambled.
+    assert_eq!(tmem.texel(&tile, false, false, 0, 1), [16, 17, 18, 19]);
+    assert_eq!(tmem.texel(&tile, false, false, 3, 1), [28, 29, 30, 31]);
 }
