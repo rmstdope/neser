@@ -74,6 +74,12 @@ Native desktop build:
 cargo build --release --bin neser
 ```
 
+Released binaries are profile-guided (PGO), and so is the build to use for Nintendo 64 games: a
+plain release build runs them well below full speed. `python3 scripts/build_pgo.py` builds `neser`
+and `n64_run` that way into `target/<host triple>/release/`. It needs `llvm-profdata`
+(`rustup component add llvm-tools`) and trains on test ROMs from `roms/`, plus the N64 homebrew
+game if `scripts/fetch_n64_homebrew.sh` has fetched it.
+
 Native desktop run from source:
 
 ```bash
@@ -171,6 +177,8 @@ A headless runner, `cargo run --release --bin n64_run -- game.z64 --until "Finis
 image with no window and prints what it wrote through ISViewer and where it stopped (`--steps N`
 bounds the run, 400 million by default, enough for n64-systemtest; a run that spends it without the
 `--until` text says so; `--screenshot out.png` saves the picture the video interface was showing).
+`--speed SECONDS` instead runs that much console time and prints the speed against the real console,
+average and slowest second.
 The test ROMs under `roms/n64/` run through `cargo test --lib`.
 
 ### Timing traces against Mesen2
