@@ -2,15 +2,13 @@
 //!
 //! The ROMs (`roms/n64/automated_tests/krom_rdp`, Unlicense, from
 //! <https://github.com/PeterLemon/N64>) each send the RDP one command list and idle. The golden
-//! frames in `golden/` are the raw frame buffers NESER draws, pinned byte for byte. They are not
-//! the screenshots Krom took of his console (`<name>.png` beside each ROM): those are the video
-//! interface's output, which stretches the picture vertically by a line or two (the NTSC active
-//! area is 237 lines, not 240) and starts it a few lines down, so they cannot be compared before
-//! the video interface exists (nr-qwhh.9). Each golden was approved against its screenshot
-//! instead: the picture matches column for column, and row for row once the screenshot's lines
-//! are mapped back to the frame buffer's (see `roms/n64/automated_tests/krom_rdp/README.md`).
-//! nr-qwhh.8 adds the triangle, 1-cycle, combiner, blender, Z buffer and 1-cycle rectangle ROMs;
-//! each was approved by eye against Krom's screenshot (not pixel for pixel, for the same reason).
+//! frames in `golden/` are the raw frame buffers NESER draws, pinned byte for byte: the RDP's
+//! framebuffer goldens, before the video interface, so these tests stay independent of the VI
+//! (the VI-output goldens are in `golden.rs`). Krom's console screenshots (`<name>.png` beside
+//! each ROM) are VI output and are not compared. ares is: `scripts/reference_capture/
+//! compare_ares_n64.py` crops and scales an ares capture to these frames and counts the
+//! differing pixels (nr-k2zh; results in the capture README). nr-qwhh.8 adds the triangle,
+//! 1-cycle, combiner, blender, Z buffer and 1-cycle rectangle ROMs.
 //!
 //! `NESER_UPDATE_GOLDEN=1 cargo test krom_rdp` rewrites the goldens; review the diff before
 //! committing them.

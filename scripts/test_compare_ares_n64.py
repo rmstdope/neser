@@ -1,0 +1,46 @@
+"""The N64 ares comparison's crop and scale (nr-k2zh)."""
+
+import unittest
+
+from PIL import Image
+
+from scripts.reference_capture.compare_ares_n64 import compare_region
+
+
+def raster(fill: tuple[int, int, int]) -> Image.Image:
+    return Image.new("RGB", (640, 240), fill)
+
+
+class TestCompareRegion(unittest.TestCase):
+    def test_a_frame_buffer_pixel_is_found_at_double_x_and_one_row_down(self) -> None:
+        golden = Image.new("RGB", (320, 240), (0, 0, 0))
+        golden.putpixel((50, 20), (255, 0, 0))
+        ares = raster((0, 0, 0))
+        ares.putpixel((100, 21), (248, 0, 0))
+        result = compare_region(ares, golden, five_bit=True)
+        self.assertEqual(result.differing, 0)
+
+    def test_a_difference_is_counted_and_located(self) -> None:
+        golden = Image.new("RGB", (320, 240), (0, 0, 0))
+        golden.putpixel((50, 20), (255, 0, 0))
+        result = compare_region(raster((0, 0, 0)), golden, five_bit=True)
+        self.assertEqual((result.differing, result.first), (1, (50, 20)))
+
+    def test_the_guard_band_and_the_rows_below_the_picture_are_not_compared(self) -> None:
+        golden = Image.new("RGB", (320, 240), (0, 0, 0))
+        golden.putpixel((2, 20), (255, 0, 0))
+        golden.putpixel((50, 238), (255, 0, 0))
+        result = compare_region(raster((0, 0, 0)), golden, five_bit=True)
+        self.assertEqual(result.differing, 0)
+
+    def test_a_32_bit_golden_is_not_reduced_to_five_bits(self) -> None:
+        golden = Image.new("RGB", (320, 240), (0, 0, 0))
+        golden.putpixel((50, 20), (255, 7, 0))
+        ares = raster((0, 0, 0))
+        ares.putpixel((100, 21), (248, 0, 0))
+        self.assertEqual(compare_region(ares, golden, five_bit=False).differing, 1)
+        self.assertEqual(compare_region(ares, golden, five_bit=True).differing, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

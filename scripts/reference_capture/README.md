@@ -523,31 +523,70 @@ ARES_CAPTURE_FRAME=300 ARES_CAPTURE_OUT="$PWD/ares.png" \
 
 It prints `SAVED <path> <w>x<h>` and exits 0 (1 if the PNG could not be written).
 
-Frame 300 was used for all nine ROMs: each draws its picture once, goes idle within a few
-frames and then shows a static screen, so any later frame equals the one NESER captures at its
-idle loop plus 4 retraces. For an animated ROM, align the two sides' frame counts first, as
-for mGBA above.
+Frame 300 was used for all nine ROMs: each draws its picture once and goes idle within a few
+frames. Most then show a static screen, so any later frame equals the one NESER captures at its
+idle loop plus 4 retraces; the 640x480 ROMs alternate Y_SCALE's offset every retrace, so their
+frames alternate between two pictures (see "Which golden is which" below). For an animated
+ROM, align the two sides' frame counts first, as for mGBA above.
 
-### What the diff shows: the goldens are not pixel-comparable (2026-12-07)
+### Which golden is which (nr-k2zh, 2026-12-07)
 
-ares's picture is not the picture NESER's golden holds, so `python -m scripts.diff_screenshots`
-stops at `image sizes differ` for all nine goldens, and a 0-px diff is not reachable by this
-recipe alone:
+NESER keeps two kinds of N64 golden, and ares is compared with each in its own way.
 
-| Golden | NESER | ares |
-|---|---|---|
-| CPUADD, CP1ADD | 640x237 | 640x480 |
-| ExceptionSyscall | 640x237 | 640x240 |
-| FrameBuffer CPU/DMA 16 bpp | 640x237 | 640x240 |
-| FrameBuffer CPU/DMA 32 bpp | 640x237 | 640x480 |
-| SetScreenNTSC, SetScreenPAL | 640x237 | 1x1 (blank, at frames 2, 10, 60 and 300) |
+**VI-output goldens**, `roms/n64/automated_tests/golden/*.png`, checked by
+`src/n64/integration_tests/golden.rs`: what the video interface outputs, as ares shows it. The
+frame is the whole 640-pixel raster of one NTSC field (640x240; PAL 640x288) with the programmed
+active area inside it, or the 480 (576) line raster with only the current field's rows lit when
+SERRATE is set, and 1x1 black when ORIGIN is 0. The geometry (active area from H_START 108 and
+V_START 34 on NTSC, 128 and 44 on PAL) is n64brew's `Video Interface`; the filters (anti-alias
+blend, dither filter, divot, the bilinear resample in 1/32 steps, 16 bpp read as the top five
+bits per channel with no bit replication, and the 8-pixel left and 7-pixel right guard band) are
+parallel-rdp's, the renderer ares uses. Eight are captures from ares at frame 300, made with the
+recipe above (`ARES_CAPTURE_FRAME=300`), and NESER matches each with **0 px difference**.
+Unmodelled VI features are listed at the top of `src/n64/vi.rs`.
+The ninth, `ExceptionSyscall.png`, is NESER's own capture: the ROM prints the CP0 registers and
+ares starts them at other values than the ROM's PASS rows expect (ErrorEPC 0 and Status
+0x34000000 against 0xFFFFFFFF and 0x241000E0, so ares shows FAIL rows), so the text differs; its
+VI geometry is the same code as the other eight. The 640x480 ROMs flip Y_SCALE's offset on every
+retrace, so which of two pictures ares shows at frame 300 differs per ROM; the golden tests
+settle one retrace less for CPUADD, CP1ADD and FrameBufferCPU32 (`ODD_STATE`). That is a fitted
+parity: NESER counts retraces from its idle detection, ares from power-on, so a change that
+moves a ROM's idle point by one retrace flips it.  Aligning by counting
+retraces from power-on, as ares does, was not tried.
 
-NESER takes the picture height from the ROM's own `V_VIDEO` register (`(v_end - v_start) / 2`,
-`src/n64/vi.rs`); every Krom ROM here uses the standard NTSC or PAL values, which give 237 rows.
-ares shows the frame buffer's height (240, or 480 for the interlaced ROMs), filtered by its VI
-emulation: keeping rows 0, 2, 4 ... 472 of the 480-row CPUADD frame (237 rows), 9445
-pixels still differ from the golden, and `Nintendo64/Quality=SD` and
-`Nintendo64/DisableVideoInterfaceProcessing=true` change neither the size nor that count.
-Compared by eye, CPUADD shows the same table with the same PASS rows. The SetScreen ROMs draw
-nothing, which ares reports as a 1x1 frame. Which side's geometry and filtering is the
-console's is a decision for the navigator, filed as nr-k2zh, not for this recipe.
+**Framebuffer goldens**, `roms/n64/automated_tests/krom_rdp/golden/*.png`: the raw RDP frame
+buffer before the VI (320x240), so the RDP tests do not depend on the VI. ares has no such
+capture; compare it after a defined crop and scale with
+
+```bash
+python -m scripts.reference_capture.compare_ares_n64 --ares <ares binary> --settings <ares-settings.bml>
+```
+
+The Krom RDP ROMs show the buffer with X_SCALE 0x200, so frame buffer pixel (x, y) is at ares
+pixel (2x, y + 1) (the first line of the raster is above V_START), frame buffer columns 4 to
+316 and rows 0 to 236 are visible (guard band and V_END), and a 16 bpp golden is reduced to its
+top five bits per channel. Result, 2026-12-07, frame 300 (pixels differing of 74,181):
+
+| ROM | differing |
+|---|---|
+| CopyTextureRectangle16BPP RGBA16B, TLUT RGBA4B, TLUT RGBA8B; FillRectangle32BPP | 0 |
+| CopyTextureTriangle16BPPRGBA16B | 33 |
+| FillTriangle16BPP | 400 |
+| Cycle1FillTriangle16BPP | 450 |
+| Cycle1FillZBufferTriangle16BPP | 976 |
+| FillRectangle16BPP | 1,024 |
+| AlphaCompare | 1,183 |
+| SetPrimColor16BPP | 3,852 |
+| Cycle1ShadeTriangle16BPP | 4,463 |
+| Cycle1TextureTriangle16BPP I8B, IA8B, IA16B, RGBA16B, RGBA32B | 7,670 each |
+| CombinerOverflow | 11,396 |
+| Cycle1TextureTriangle16BPP I4B, IA4B | 14,936 each |
+| RDPTestCPU | 16,499 |
+
+The exact ones are the ROMs without partial-coverage pixels. The others differ where the ares
+RDP leaves partial coverage in the buffer's hidden bits (shape edges, shaded and textured
+fills), which the VI's anti-alias filter blends and which NESER's RDP does not track ("no
+anti-aliasing coverage" in `krom_rdp/README.md`); the FillRectangle16 differences are the
+rectangle's edge pixels. Whether the interiors of the textured triangles also differ (RGBA16B
+differs by 7,670 pixels, more than edges explain) is not settled: it is taken to the navigator
+as an RDP question, not a VI one.
