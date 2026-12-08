@@ -452,12 +452,18 @@ mod tests {
     }
 
     #[test]
-    fn a_halted_or_interrupting_rsp_banks_nothing() {
+    fn a_halted_interrupting_or_transferring_rsp_banks_nothing() {
         let mut r = Rsp::new();
         assert!(!r.bank(1), "halted");
         r.write_status(1);
         r.write_status(1 << 4);
         assert!(!r.bank(1), "its interrupt is up");
+
+        let mut rig = Rig::new();
+        rig.write(4, 1);
+        assert!(rig.rsp.bank(1), "running with nothing else to do");
+        rig.write(2, 7);
+        assert!(!rig.rsp.bank(0), "a DMA is in flight");
     }
 
     #[test]
