@@ -1,0 +1,145 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The states — one message, as the NES already does · A broken Game Boy, GBA or SNES file shows one message in the browser, not two</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.c-lib{background:#0b1320;color:#dbe6f3;font:14px system-ui,sans-serif;padding:20px;border-radius:14px;max-width:640px;box-sizing:border-box}
+.c-err{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid rgba(242,113,138,.45);background:rgba(242,113,138,.08);color:#ffd6de;margin-bottom:10px}
+.c-ico{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid #f2718a;box-sizing:border-box;color:#f2718a;font:bold 11px/14px system-ui;text-align:center}
+.c-words{flex:1;min-width:180px;display:flex;flex-direction:column;gap:2px;font-size:13px}
+.c-title{color:#fff;font-weight:600}
+.c-text{color:#f2718a}
+.c-btn{background:#1d2c42;border:1px solid #3a5070;color:#dbe6f3;border-radius:8px;padding:6px 12px;font-size:13px}
+.c-cap{font-size:12px;color:#7f93ad;margin:14px 0 6px}
+.c-cap:first-child{margin-top:0}
+.c-stage{position:relative;padding-bottom:64px}
+.c-old{position:absolute;left:12px;right:12px;bottom:6px;display:flex;justify-content:center}
+.t-pic{position:relative;height:230px;max-width:560px;border-radius:12px;background:linear-gradient(#3b6fd1 0 55%,#2f9e44 55% 70%,#8a5a2b 70%);overflow:hidden;font:14px system-ui,sans-serif}
+.t-pic::after{content:"the game you were playing keeps running";position:absolute;top:14px;left:14px;color:#fff;opacity:.8;font-size:12px}
+.t-wrap{position:absolute;left:12px;right:12px;bottom:20px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.t-toast{max-width:min(420px,100%);box-sizing:border-box;padding:10px 14px;border-radius:12px;background:rgba(16,26,40,.94);border:1px solid #3a5070;color:#dbe6f3;font-size:.85rem;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+.t-toast b{color:#fff;display:block}
+.t-gone{outline:2px dashed #f2718a;opacity:.7;text-decoration:line-through}
+.t-cap{font:12px system-ui;color:#7f93ad;margin:14px 0 6px}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">A broken Game Boy, GBA or SNES file shows one message in the browser, not two</div>
+<h1 class="ux-heading">The states — one message, as the NES already does</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="1" id="ux-tab-1" aria-controls="ux-panel-1" aria-selected="true" tabindex="0">On the start screen</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="2" id="ux-tab-2" aria-controls="ux-panel-2" aria-selected="false" tabindex="-1">Over a running game</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-1" aria-labelledby="ux-tab-1">
+<div class="ux-intro">
+<h2 class="ux-name">On the start screen</h2>
+<p class="ux-cost">A broken file opened before any game is running. Only the card; no second message pops up.</p>
+</div>
+<div class="ux-draw">
+<div class="c-lib">
+<div class="c-cap">A Super Nintendo file with no header, “Broken Game.sfc”</div>
+<div class="c-err"><span class="c-ico">!</span><div class="c-words"><b class="c-title">Broken Game can't start.</b><span class="c-text">No Super Nintendo game header was found; the file may be damaged or not a Super Nintendo game.</span></div><span class="c-btn">Choose another…</span></div>
+<div class="c-cap">A Game Boy Advance file that is too small, “tiny.gba”</div>
+<div class="c-err"><span class="c-ico">!</span><div class="c-words"><b class="c-title">tiny can't start.</b><span class="c-text">The file is 100 bytes; a Game Boy Advance game is at least 192 bytes.</span></div><span class="c-btn">Choose another…</span></div>
+<div class="c-cap">An empty Game Boy file, “empty.gb” (Game Boy Color files read the same way)</div>
+<div class="c-err"><span class="c-ico">!</span><div class="c-words"><b class="c-title">empty can't start.</b><span class="c-text">The file is 0 bytes; a Game Boy game is at least 32 KB.</span></div><span class="c-btn">Choose another…</span></div>
+<div class="c-cap">Today, for comparison: the older message also pops up at the bottom, and goes away after 3 seconds</div>
+<div class="c-stage">
+<div class="c-err"><span class="c-ico">!</span><div class="c-words"><b class="c-title">Broken Game can't start.</b><span class="c-text">No Super Nintendo game header was found; the file may be damaged or not a Super Nintendo game.</span></div><span class="c-btn">Choose another…</span></div>
+<div class="c-old"><div class="t-toast t-gone">Cartridge load failed: Broken Game.sfc</div></div>
+</div>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-2" aria-labelledby="ux-tab-2" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Over a running game</h2>
+<p class="ux-cost">A broken file dropped while another game is playing. One two-line message; the game keeps running.</p>
+</div>
+<div class="ux-draw">
+<div>
+<div class="t-cap">Opening “Broken Game.sfc” while another game is playing</div>
+<div class="t-pic"><div class="t-wrap"><div class="t-toast"><b>Broken Game can't start.</b>No Super Nintendo game header was found; the file may be damaged or not a Super Nintendo game.</div></div></div>
+<div class="t-cap">Today, for comparison: two messages, one under the other</div>
+<div class="t-pic"><div class="t-wrap"><div class="t-toast"><b>Broken Game can't start.</b>No Super Nintendo game header was found; the file may be damaged or not a Super Nintendo game.</div><div class="t-toast t-gone">Cartridge load failed: Broken Game.sfc</div></div></div>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
