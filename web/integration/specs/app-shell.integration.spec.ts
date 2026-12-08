@@ -497,7 +497,8 @@ test.describe("errors where you are", () => {
             await after(page);
             await expect(page.locator("#library")).toBeHidden();
             await expect(page.locator("#game-title")).toHaveText(title!);
-            // The same file can be picked again.
+            // The same file can be picked again: a browser says nothing of a value left in place.
+            await expect(page.locator("#rom")).toHaveValue("");
             await pick();
             await expect(modal).toBeVisible();
         });

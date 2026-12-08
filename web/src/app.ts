@@ -1856,6 +1856,9 @@ async function refreshSaveStateController() {
     void refreshLoadPreview();
 }
 
+/** firmwareBeforeLeaving holds a question: from the pick, before its dialog has opened. */
+let askingFirmware = false;
+
 /**
  * Asks for a DSP game's firmware while the game under way still is there (nr-if7p): that game
  * waits, paused, and Cancel puts the player back in it, out of the library too, as it was.
@@ -1866,12 +1869,13 @@ async function firmwareBeforeLeaving(bytes: Uint8Array, name: string): Promise<U
     if (!running || !emulator || webRomConsoleKindForName(name) !== "snes") return undefined;
     const chip = chipByKey(snes_rom_dsp_chip(bytes) ?? "");
     if (!chip) return undefined;
-    // The dialog already holds the question; another game chosen meanwhile is not opened.
-    if ((document.getElementById("snes-firmware-modal") as HTMLDialogElement).open) return null;
+    // The question is already being asked; another game chosen meanwhile is not opened.
+    if (askingFirmware) return null;
     if (refusedWhilePlaying() || netplayCounting || joinStarting) return null;
     const resume = !shownPaused();
     if (resume) pauseResume();
-    const firmware = await obtainFirmwareForChip(chip);
+    askingFirmware = true;
+    const firmware = await obtainFirmwareForChip(chip).finally(() => (askingFirmware = false));
     // Playing together that began meanwhile holds its own pause.
     if (resume && !play && running && paused) pauseResume();
     if (!firmware) {
