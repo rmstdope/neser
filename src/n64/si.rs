@@ -311,6 +311,11 @@ impl Si {
         true
     }
 
+    /// CPU cycles until the pending transfer completes; `u64::MAX` with none.
+    pub fn cycles_to_event(&self) -> u64 {
+        self.pending.as_ref().map_or(u64::MAX, |(_, left)| *left)
+    }
+
     /// Advances the transfer by `cycles`; returns it when it ends.
     pub fn tick(&mut self, cycles: u64) -> Option<Completed> {
         let (kind, left) = self.pending.as_mut()?;
@@ -335,6 +340,18 @@ impl Si {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cycles_to_event_is_the_cycle_the_transfer_completes_on() {
+        let mut si = Si::default();
+        assert_eq!(si.cycles_to_event(), u64::MAX);
+        si.start(Kind::Direct, 100);
+        assert_eq!(si.cycles_to_event(), 100);
+        assert!(si.tick(99).is_none());
+        assert_eq!(si.cycles_to_event(), 1);
+        assert!(si.tick(1).is_some());
+        assert_eq!(si.cycles_to_event(), u64::MAX);
+    }
 
     /// A PIF RAM holding one controller poll on channel 0 (Krom's InputCPU frame) and the
     /// command byte asking for a parse.

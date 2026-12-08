@@ -118,6 +118,12 @@ required-features = ["frontend"]
 name = "n64_run"
 path = "src/bin/n64_run.rs"
 
+# Not shipped: the run scripts/build_pgo.py records to optimise the release build.
+[[bin]]
+name = "pgo_train"
+path = "src/bin/pgo_train.rs"
+required-features = ["native"]
+
 [[bin]]
 name = "frame_bench"
 path = "src/bin/frame_bench.rs"
@@ -154,8 +160,12 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 opt-level = 1
 incremental = false
 
+# LTO and one codegen unit let the emulators' per-instruction loops inline across modules: the
+# N64 core runs about 30% faster with them (nr-qwhh.30).
 [profile.release]
 incremental = false
+lto = "fat"
+codegen-units = 1
 
 # Dedicated profile for the WASM web build.
 # LTO + codegen-units=1 enable cross-crate inlining, which is critical for

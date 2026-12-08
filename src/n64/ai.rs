@@ -101,9 +101,26 @@ impl Ai {
         VI_CLOCK_NTSC as f64 / (self.dac_rate + 1) as f64
     }
 
+    pub fn has_samples(&self) -> bool {
+        !self.samples.is_empty()
+    }
+
     /// Hands over the stereo frames played since the last call.
     pub fn take_samples(&mut self) -> Vec<(i16, i16)> {
         std::mem::take(&mut self.samples)
+    }
+
+    /// How many CPU cycles until [`Self::tick`] next raises the interrupt or plays a frame;
+    /// `u64::MAX` while nothing plays.
+    pub fn cycles_to_event(&self) -> u64 {
+        if self.irq {
+            return 0;
+        }
+        if self.current.is_none() || !self.dma_enable {
+            return u64::MAX;
+        }
+        let period = (self.dac_rate as u64 + 1) * CPU_CLOCK;
+        period.saturating_sub(self.phase).div_ceil(VI_CLOCK_NTSC)
     }
 
     /// Advances the DAC by `cycles` CPU cycles, taking frames from `rdram`; returns whether the AI
@@ -289,5 +306,22 @@ mod tests {
         let mut ai = Ai::new();
         ai.write(0x04, 0);
         assert_eq!(ai.read(0x0C) >> 30 & 1, 0);
+    }
+
+    #[test]
+    fn cycles_to_event_is_now_for_a_pending_interrupt_then_the_next_frame() {
+        let ram = rdram();
+        assert_eq!(Ai::new().cycles_to_event(), u64::MAX);
+        let mut ai = started(0, 64);
+        assert_eq!(ai.cycles_to_event(), 0);
+        ai.tick(1, &ram);
+        for _ in 0..5 {
+            let due = ai.cycles_to_event();
+            ai.take_samples();
+            ai.tick(due - 1, &ram);
+            assert!(ai.take_samples().is_empty());
+            ai.tick(1, &ram);
+            assert_eq!(ai.take_samples().len(), 1);
+        }
     }
 }

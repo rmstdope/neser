@@ -283,6 +283,7 @@ impl Vr4300 {
     }
 
     /// Virtual to physical through the segments and the TLB.
+    #[inline]
     pub(crate) fn translate(&self, vaddr: u64, store: bool) -> Result<(u32, bool), Exception> {
         self.cp0.translate(vaddr, store)
     }

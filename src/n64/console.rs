@@ -132,6 +132,17 @@ impl N64Console {
         self.update_stick();
     }
 
+    /// Puts the whole controller in `state`, for a scripted headless run.
+    pub(crate) fn set_controller_state(&mut self, state: ControllerState) {
+        self.controller = state;
+        self.plug_in();
+    }
+
+    /// Fields the video interface has drawn.
+    pub(crate) fn fields(&self) -> u64 {
+        self.machine.as_ref().map_or(0, |m| m.bus.vi.frames())
+    }
+
     fn update_stick(&mut self) {
         let scale = |v: f32| (v.clamp(-1.0, 1.0) * f32::from(STICK_RANGE)).round() as i8;
         let [up, down, left, right] = self.stick_keys;
@@ -163,6 +174,10 @@ impl N64Console {
         let Some(machine) = self.machine.as_mut() else {
             return;
         };
+        // Most instructions play no sample.
+        if !machine.has_audio() {
+            return;
+        }
         let frames = machine.take_audio();
         let source_rate = machine.audio_sample_rate() as f32;
         self.resample_into_queue(&frames, source_rate);

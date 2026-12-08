@@ -221,6 +221,13 @@ impl Pi {
         Some(done)
     }
 
+    /// CPU cycles until the running transfer completes; `u64::MAX` with none.
+    pub fn cycles_to_event(&self) -> u64 {
+        self.transfer
+            .as_ref()
+            .map_or(u64::MAX, |t| t.remaining_cycles)
+    }
+
     /// Whether the PI is busy with a write to the cartridge bus (PI_STATUS bit 1).
     pub fn set_io_busy(&mut self, busy: bool) {
         self.io_busy = busy;
@@ -407,6 +414,18 @@ mod tests {
         assert_eq!(pi.read(BASE + 0x14), 0xFF);
         assert_eq!(pi.read(BASE + 0x1C), 0xF);
         assert_eq!(pi.read(BASE + 0x20), 3);
+    }
+
+    #[test]
+    fn cycles_to_event_is_the_cycle_the_transfer_completes_on() {
+        let mut pi = Pi::new();
+        assert_eq!(pi.cycles_to_event(), u64::MAX);
+        pi.write(BASE + 12, 0x7F);
+        let due = pi.cycles_to_event();
+        assert!(pi.tick(due - 1).is_none());
+        assert_eq!(pi.cycles_to_event(), 1);
+        assert!(pi.tick(1).is_some());
+        assert_eq!(pi.cycles_to_event(), u64::MAX);
     }
 
     #[test]

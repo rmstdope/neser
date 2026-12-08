@@ -4,10 +4,15 @@
 //! and the picture the video interface was showing when it stopped.
 
 use crate::n64::boot::simulate_boot;
+use std::time::Instant;
+
 use crate::n64::cartridge::{Cartridge, CartridgeError};
+use crate::n64::console::N64Console;
 use crate::n64::si::{ControllerState, button};
 use crate::n64::system::N64;
 use crate::n64::vi::Frame;
+use crate::platform::app_context::AppContext;
+use crate::platform::emulator::Emulator;
 
 /// How long to run, and when to stop early.
 #[derive(Debug, Clone)]
@@ -136,11 +141,7 @@ pub fn run_image_watching(
     while steps < options.max_steps {
         // The controller is set only when the press changes, once per 1024 steps (a poll is far rarer).
         if steps % 1024 == 0 && !options.presses.is_empty() {
-            let wanted = options
-                .presses
-                .iter()
-                .find(|p| (p.from..p.to).contains(&steps))
-                .map_or_else(ControllerState::default, |p| p.state);
+            let wanted = held_at(&options.presses, steps);
             if wanted != held {
                 held = wanted;
                 n64.set_controller(0, Some(held));
@@ -177,6 +178,76 @@ pub fn run_image_watching(
         frame: n64.frame(),
         hit_step_budget: options.until.is_some() && !stopped_on_text,
     })
+}
+
+/// CPU cycles in a second of console time.
+const CPU_HZ: u64 = 93_750_000;
+
+/// How fast the host ran the console.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeedReport {
+    pub console_seconds: f64,
+    pub wall_seconds: f64,
+    /// The speed over the slowest whole second of console time, in percent.
+    pub slowest_percent: f64,
+    /// Fields the video interface drew.
+    pub fields: u64,
+}
+
+impl SpeedReport {
+    /// Console time over host time: 100 is the real console's pace.
+    pub fn percent(&self) -> f64 {
+        100.0 * self.console_seconds / self.wall_seconds
+    }
+}
+
+/// Boots `image` and runs `seconds` of console time as the desktop does (one [`Emulator::run_tick`]
+/// per instruction, the picture captured each frame and the audio drained), timing it against the
+/// host's clock. The boot is not timed. Presses count run ticks, which are steps.
+pub fn measure_speed(image: &[u8], seconds: u64, presses: &[Press]) -> Result<SpeedReport, String> {
+    let mut console = N64Console::new(AppContext::new());
+    console.load_rom(image, "speed")?;
+    let mut steps = 0u64;
+    let mut cycles = 0u64;
+    let mut slowest = f64::INFINITY;
+    let mut held = ControllerState::default();
+    let start = Instant::now();
+    for second in 1..=seconds {
+        let began = Instant::now();
+        let from = cycles;
+        while cycles < second * CPU_HZ {
+            if steps.is_multiple_of(1024) && !presses.is_empty() {
+                let wanted = held_at(presses, steps);
+                if wanted != held {
+                    held = wanted;
+                    console.set_controller_state(held);
+                }
+            }
+            cycles += u64::from(console.run_tick());
+            steps += 1;
+            if console.is_ready_to_render() {
+                console.clear_ready_to_render();
+                while console.get_stereo_sample().is_some() {}
+            }
+        }
+        let ran = (cycles - from) as f64 / CPU_HZ as f64;
+        slowest = slowest.min(100.0 * ran / began.elapsed().as_secs_f64());
+    }
+    let wall_seconds = start.elapsed().as_secs_f64();
+    Ok(SpeedReport {
+        console_seconds: cycles as f64 / CPU_HZ as f64,
+        wall_seconds,
+        slowest_percent: slowest,
+        fields: console.fields(),
+    })
+}
+
+/// What the controller is doing at `step`.
+fn held_at(presses: &[Press], step: u64) -> ControllerState {
+    presses
+        .iter()
+        .find(|p| (p.from..p.to).contains(&step))
+        .map_or_else(ControllerState::default, |p| p.state)
 }
 
 #[cfg(test)]
@@ -277,6 +348,20 @@ mod tests {
     #[test]
     fn a_file_that_is_not_an_image_is_an_error() {
         assert!(run_image(&[0; 64], &RunOptions::default()).is_err());
+    }
+
+    #[test]
+    fn a_speed_measurement_covers_the_console_time_asked_for_and_compares_it_with_the_clock() {
+        let speed = measure_speed(&printing_rom(), 2, &[]).unwrap();
+        assert!(speed.console_seconds >= 2.0 && speed.console_seconds < 2.1);
+        assert!(speed.wall_seconds > 0.0);
+        assert_eq!(
+            speed.percent(),
+            100.0 * speed.console_seconds / speed.wall_seconds
+        );
+        assert!(speed.slowest_percent > 0.0 && speed.slowest_percent <= speed.percent() * 1.0001);
+        // The video interface is off in this ROM, so it draws no fields.
+        assert_eq!(speed.fields, 0);
     }
 
     #[test]

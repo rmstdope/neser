@@ -81,7 +81,8 @@ impl Vr4300 {
 
     /// Runs the instruction `i`, which sits at `pc`. `pc`/`next_pc` already point past it.
     pub(super) fn execute(&mut self, i: u32, pc: u64, bus: &mut impl Bus) -> Result<(), Exception> {
-        if self.is_wide_instruction(i) && !self.cp0.kernel_mode() && !self.cp0.addressing_64() {
+        // The mode first: it is nearly always kernel, and cheaper to see than the opcode.
+        if !self.cp0.kernel_mode() && !self.cp0.addressing_64() && self.is_wide_instruction(i) {
             // The 64-bit instructions are reserved outside kernel mode until 64-bit addressing is
             // switched on for that mode.
             return Err(Exception::ReservedInstruction);

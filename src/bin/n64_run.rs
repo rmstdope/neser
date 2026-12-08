@@ -1,19 +1,24 @@
-//! `n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png] [--every N]`: loads a Nintendo 64 cartridge image (.z64, .n64
+//! `n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png] [--every N] [--speed SECONDS]`: loads a Nintendo 64 cartridge image (.z64, .n64
 //! or .v64), boots it without a PIF file, runs it with no window, and prints what it printed
 //! through ISViewer and where it stopped. With `--every N` the picture is also written every N
 //! steps, beside the screenshot as `FILE-<step>.png`.
 
-use neser::n64::headless::{Press, RunOptions, run_image_watching};
+use neser::n64::headless::{Press, RunOptions, measure_speed, run_image_watching};
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut path = None;
     let mut options = RunOptions::default();
     let mut screenshot = None;
+    let mut speed = None;
+    let mut steps_given = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--steps" => match args.next().and_then(|n| n.parse().ok()) {
-                Some(n) => options.max_steps = n,
+                Some(n) => {
+                    options.max_steps = n;
+                    steps_given = true;
+                }
                 None => fail("--steps needs a number"),
             },
             "--until" => match args.next() {
@@ -33,6 +38,10 @@ fn main() {
                 Some(file) => screenshot = Some(file),
                 None => fail("--screenshot needs a file name"),
             },
+            "--speed" => match args.next().and_then(|n| n.parse().ok()) {
+                Some(n) if n > 0 => speed = Some(n),
+                _ => fail("--speed needs a number of seconds of console time"),
+            },
             flag if flag.starts_with("--") => fail(&format!("unknown option {flag}")),
             _ if path.is_some() => fail("only one image can be run"),
             _ => path = Some(arg),
@@ -40,10 +49,26 @@ fn main() {
     }
     let Some(path) = path else {
         fail(
-            "usage: n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png] [--every N]",
+            "usage: n64_run <image> [--steps N] [--until TEXT] [--press BUTTONS@FROM-TO]... [--screenshot FILE.png] [--every N] [--speed SECONDS]",
         );
     };
     let image = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
+    if let Some(seconds) = speed {
+        if let Some(flag) = speed_conflict(&options, steps_given, screenshot.is_some()) {
+            fail(&format!("--speed cannot be combined with {flag}"));
+        }
+        let report = measure_speed(&image, seconds, &options.presses)
+            .unwrap_or_else(|e| fail(&format!("{path}: {e}")));
+        println!(
+            "{:.1} s of console time in {:.1} s: {:.0}% of real time (slowest second {:.0}%), {} fields",
+            report.console_seconds,
+            report.wall_seconds,
+            report.percent(),
+            report.slowest_percent,
+            report.fields
+        );
+        return;
+    }
     if options.watch_every.is_some() && screenshot.is_none() {
         fail("--every needs --screenshot to name the files after");
     }
@@ -117,9 +142,40 @@ fn line_break_after(output: &str) -> &'static str {
     }
 }
 
+/// The first option given that a `--speed` run does not use.
+fn speed_conflict(options: &RunOptions, steps: bool, screenshot: bool) -> Option<&'static str> {
+    [
+        (steps, "--steps"),
+        (options.until.is_some(), "--until"),
+        (options.watch_every.is_some(), "--every"),
+        (screenshot, "--screenshot"),
+    ]
+    .into_iter()
+    .find_map(|(given, flag)| given.then_some(flag))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{line_break_after, numbered};
+    use super::{line_break_after, numbered, speed_conflict};
+    use neser::n64::headless::RunOptions;
+
+    #[test]
+    fn a_speed_measurement_refuses_the_options_it_would_ignore() {
+        let plain = RunOptions::default();
+        assert_eq!(speed_conflict(&plain, false, false), None);
+        assert_eq!(speed_conflict(&plain, true, false), Some("--steps"));
+        assert_eq!(speed_conflict(&plain, false, true), Some("--screenshot"));
+        let until = RunOptions {
+            until: Some("done".into()),
+            ..RunOptions::default()
+        };
+        assert_eq!(speed_conflict(&until, false, false), Some("--until"));
+        let every = RunOptions {
+            watch_every: Some(1),
+            ..RunOptions::default()
+        };
+        assert_eq!(speed_conflict(&every, false, false), Some("--every"));
+    }
 
     #[test]
     fn a_picture_along_the_run_is_named_after_its_step() {
