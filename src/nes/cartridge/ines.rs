@@ -353,8 +353,8 @@ pub enum RomParseError {
 }
 
 // iNES format layout constants
-const HEADER_SIZE: usize = 16;
-const TRAINER_SIZE: usize = 512;
+pub(super) const HEADER_SIZE: usize = 16;
+pub(super) const TRAINER_SIZE: usize = 512;
 
 /// Result of parsing a full iNES/NES2 ROM blob.
 #[derive(Debug)]
@@ -402,7 +402,10 @@ impl ParsedRom {
         let mut trainer = if info.has_trainer {
             if data.len() < HEADER_SIZE + TRAINER_SIZE {
                 return Err(RomParseError::FileTooSmall {
-                    expected: HEADER_SIZE + TRAINER_SIZE,
+                    expected: HEADER_SIZE
+                        + TRAINER_SIZE
+                        + info.prg_rom_size_bytes
+                        + info.chr_rom_size_bytes,
                     actual: data.len(),
                 });
             }
@@ -907,8 +910,8 @@ mod tests {
         let err = ParsedRom::parse(&rom, None).expect_err("should be too small");
         match err {
             RomParseError::FileTooSmall { expected, actual } => {
-                // Expected: 16 (header) + 512 (trainer) = 528
-                assert_eq!(expected, 528);
+                // The whole file the header declares: header, trainer, PRG and CHR.
+                assert_eq!(expected, 16 + 512 + 16 * 1024 + 8 * 1024);
                 assert_eq!(actual, 116);
             }
             _ => panic!("expected FileTooSmall error"),

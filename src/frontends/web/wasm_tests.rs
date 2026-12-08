@@ -137,13 +137,9 @@ fn load_rom_rejects_invalid_header() {
     let err = nes
         .load_rom(&rom, "broken.nes")
         .expect_err("invalid rom should error");
-    assert!(
-        err.as_string()
-            .unwrap_or_default()
-            .to_lowercase()
-            .contains("invalid"),
-        "unexpected err: {:?}",
-        err.as_string()
+    assert_eq!(
+        err.as_string().as_deref(),
+        Some("No NES game header was found; the file may be damaged or not an NES game.")
     );
 
     let drained = nes.drain_toasts();
