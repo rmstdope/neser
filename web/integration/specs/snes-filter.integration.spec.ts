@@ -86,7 +86,7 @@ test.describe("SNES screen filters (nr-gtx)", () => {
             mimeType: "application/octet-stream",
             buffer: Buffer.from("not a ROM")
         });
-        await expect(page.locator("#status")).toContainText("Failed to load ROM");
+        await expect(page.locator("#status")).toHaveText("No NES game header was found; the file may be damaged or not an NES game.");
 
         await loadSnesRom(page);
         await expect(filter).toHaveText("Filter: None");

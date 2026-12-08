@@ -1,7 +1,12 @@
-function defaultCreateNode(message: string) {
+function defaultCreateNode(message: string, heading?: string) {
     const node = document.createElement("div");
     node.className = "neser-toast";
     node.textContent = message;
+    if (heading) {
+        const title = document.createElement("b");
+        title.textContent = heading;
+        node.prepend(title);
+    }
     return node;
 }
 
@@ -35,13 +40,13 @@ export function createToastOverlay({
     durationMs = 3000
 }: {
     container: HTMLElement;
-    createNode?: (message: string) => HTMLElement;
+    createNode?: (message: string, heading?: string) => HTMLElement;
     schedule?: (callback: () => void, delayMs: number) => number | ReturnType<typeof setTimeout>;
     durationMs?: number;
 }) {
-    /** Shows `message` for `forMs` (the overlay's own duration by default); returns what takes it away at once. */
-    function show(message: string, forMs = durationMs) {
-        const node = createNode(String(message));
+    /** Shows `message` for `forMs` (the overlay's own duration by default); returns what takes it away at once. A `heading` is a bold line above it. */
+    function show(message: string, forMs = durationMs, heading?: string) {
+        const node = createNode(String(message), heading);
         container.appendChild(node);
         let shown = true;
         const dismiss = () => {

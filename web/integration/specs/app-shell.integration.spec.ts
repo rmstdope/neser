@@ -142,7 +142,7 @@ test.describe("web app shell", () => {
 
         await page.locator("#rom").setInputFiles({ name: "junk.sfc", mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
 
-        await expect(page.locator("#status")).toContainText("Failed to load ROM");
+        await expect(page.locator("#library-error-title")).toHaveText("junk can't start.");
         await expect(page.locator("#library-again-name")).toHaveText("cpu");
         await page.locator("#start").click();
         await waitForRunningState(page);
@@ -154,7 +154,7 @@ test.describe("web app shell", () => {
 
         await page.locator("#rom").setInputFiles({ name: "junk.sfc", mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
 
-        await expect(page.locator("#status")).toContainText("Failed to load ROM");
+        await expect(page.locator("#library-error-title")).toHaveText("junk can't start.");
         await expect(page.locator("#library-again")).toBeHidden();
     });
 
@@ -239,10 +239,29 @@ test.describe("the library over a running game", () => {
 
         await page.locator("#rom").setInputFiles({ name: "junk.sfc", mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
 
-        await expect(page.locator("#status")).toContainText("Failed to load ROM");
-        await expect(page.locator("#library-error-title")).toHaveText("Couldn’t open “junk.sfc”");
+        await expect(page.locator("#library-error-title")).toHaveText("junk can't start.");
+        await expect(page.locator("#status")).not.toContainText("Failed to load ROM");
+        await expect(page.locator("#status")).not.toBeEmpty();
         await page.locator("#library-back").click();
         await expect(page.locator("#library")).toBeHidden();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).toHaveText("cpu");
+    });
+
+    test("Given a running game, when a file a console refuses is dropped, then a two-line message says so and the game runs on (nr-tszf)", async ({ page }) => {
+        await startFromBundledRom(page);
+
+        const dataTransfer = await page.evaluateHandle(() => {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([new Uint8Array(100)], "Broken Game.nes"));
+            return transfer;
+        });
+        await page.dispatchEvent("body", "drop", { dataTransfer });
+
+        const toast = page.locator(".neser-toast").filter({ hasText: "can't start." });
+        await expect(toast.locator("b")).toHaveText("Broken Game can't start.");
+        await expect(toast.locator("b")).toHaveCSS("display", "block");
+        await expect(toast).toHaveText("Broken Game can't start.No NES game header was found; the file may be damaged or not an NES game.");
         await waitForRunningState(page);
         await expect(page.locator("#game-name")).toHaveText("cpu");
     });

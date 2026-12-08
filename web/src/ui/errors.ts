@@ -1,3 +1,5 @@
+import { romDisplayName } from "../firmware/snes_firmware_words";
+
 /** Where an error is said: by the file in the library, on the stopped picture, or as a brief message. */
 export type ErrorPlace = "library" | "game" | "message";
 
@@ -22,6 +24,15 @@ export function libraryAlert(message: string, fileName: string | null): LibraryA
     if (message === BROWSER_CANNOT_DRAW) return { title: "This browser can’t show games", text: message, chooseAnother: false };
     const title = fileName ? `Couldn’t open “${fileName.slice(fileName.lastIndexOf("/") + 1)}”` : "Couldn’t start a game";
     return { title, text: message, chooseAnother: true };
+}
+
+/**
+ * The library alert for a file a console refuses: the desktop's two lines, the game (the file name
+ * without folder or extension) that can't start, and the console's own reason (nr-tszf).
+ */
+export function refusalAlert(reason: string, fileName: string): LibraryAlert {
+    const game = romDisplayName(fileName.slice(fileName.lastIndexOf("/") + 1));
+    return { title: `${game} can't start.`, text: reason, chooseAnother: true };
 }
 
 /**
