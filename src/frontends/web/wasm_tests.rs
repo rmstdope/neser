@@ -142,12 +142,8 @@ fn load_rom_rejects_invalid_header() {
         Some("No NES game header was found; the file may be damaged or not an NES game.")
     );
 
-    let drained = nes.drain_toasts();
-    assert_eq!(drained.len(), 1);
-    assert_eq!(
-        drained[0].as_string().as_deref(),
-        Some("Cartridge load failed: broken.nes")
-    );
+    // The page says why in its own words (nr-mztz), so the load raises no message of its own.
+    assert!(nes.drain_toasts().is_empty());
 }
 
 #[wasm_bindgen_test]
