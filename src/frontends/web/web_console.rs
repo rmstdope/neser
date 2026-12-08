@@ -64,27 +64,29 @@ impl<E: Emulator> WebConsole<E> {
         self.rom_loaded
     }
 
-    /// Loads `rom` into the core and reports it (see [`Self::record_load`]); a loaded game plays
-    /// at [`WEB_AUDIO_SAMPLE_RATE`].
+    /// Loads `rom` into the core and reports it (see [`Self::record_load`] and
+    /// [`Self::record_refusal`]); a loaded game plays at [`WEB_AUDIO_SAMPLE_RATE`].
     pub fn load_rom(&mut self, rom: &[u8], name: &str) -> Result<(), String> {
         self.rom_loaded = false;
         let result = self.core.load_rom(rom, name);
         if result.is_ok() {
             self.core.set_audio_sample_rate(WEB_AUDIO_SAMPLE_RATE);
+            self.record_load(name);
+        } else {
+            self.record_refusal();
         }
-        self.record_load(name, result)
-    }
-
-    /// Reports a load the core has finished: what the core said while loading comes first, in
-    /// the order it was raised, then whether the cartridge loaded. Returns `result`.
-    pub fn record_load(&mut self, name: &str, result: Result<(), String>) -> Result<(), String> {
-        self.finish_load(result.is_ok());
-        self.push_toast(cartridge_load_toast_message(name, result.is_ok()));
         result
     }
 
-    /// As [`Self::record_load`] for a refused file, but with no load message: the page tells
-    /// the player why in its own words (nr-mztz).
+    /// Reports a game the core has loaded: what the core said while loading comes first, in
+    /// the order it was raised, then that the cartridge loaded.
+    pub fn record_load(&mut self, name: &str) {
+        self.finish_load(true);
+        self.push_toast(cartridge_load_toast_message(name, true));
+    }
+
+    /// Reports a refused file: what the core said, but no load message, since the page tells
+    /// the player why in its own words (nr-mztz, nr-55w3).
     pub fn record_refusal(&mut self) {
         self.finish_load(false);
     }
@@ -679,16 +681,13 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_load_says_so_and_leaves_no_game() {
+    fn a_failed_load_leaves_no_game_and_raises_no_message() {
         let mut web = web_gb();
         web.load_rom(&minimal_gb_rom(), "game.gb").expect("loads");
         let _ = web.drain_toasts();
         assert!(web.load_rom(&[0u8; 16], "broken.gb").is_err());
         assert!(!web.rom_loaded());
-        assert_eq!(
-            web.drain_toasts(),
-            [cartridge_load_toast_message("broken.gb", false)]
-        );
+        assert!(web.drain_toasts().is_empty());
     }
 
     #[test]
