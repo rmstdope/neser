@@ -10,7 +10,7 @@
 //! The console comes back powered on and ready to run, as the web frontend's
 //! `load_rom` leaves it: no caller resets it again (nr-sc7).
 
-use crate::nes::cartridge::Cartridge;
+use crate::nes::cartridge::{Cartridge, UNREADABLE};
 use crate::nes::console::Nes;
 use crate::platform::app_context::SharedAppContext;
 use crate::platform::emulator::{Console, SystemType};
@@ -18,9 +18,6 @@ use crate::platform::frontend_toasts::cartridge_load_toast_message;
 use crate::platform::rom_extensions::{Platform, platform_for_path};
 use crate::snes::dsp::{self, FirmwareProblem};
 use std::path::Path;
-
-/// The sentence a player reads when an NES or Nintendo 64 file cannot be read at all.
-pub const UNREADABLE: &str = "The file couldn't be read.";
 
 /// Why a game launched from a desktop frontend did not run, sorted by what the player is told.
 #[derive(Debug)]

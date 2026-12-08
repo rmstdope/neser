@@ -402,7 +402,10 @@ impl ParsedRom {
         let mut trainer = if info.has_trainer {
             if data.len() < HEADER_SIZE + TRAINER_SIZE {
                 return Err(RomParseError::FileTooSmall {
-                    expected: HEADER_SIZE + TRAINER_SIZE,
+                    expected: HEADER_SIZE
+                        + TRAINER_SIZE
+                        + info.prg_rom_size_bytes
+                        + info.chr_rom_size_bytes,
                     actual: data.len(),
                 });
             }

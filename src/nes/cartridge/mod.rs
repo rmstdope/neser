@@ -50,7 +50,7 @@ pub(crate) use taito::taito_tc0190;
 
 #[allow(unused_imports)]
 pub use base_mapper::BaseMapper;
-pub use cartridge::Cartridge;
+pub use cartridge::{Cartridge, UNREADABLE};
 #[cfg(test)]
 pub(crate) use common::A12RisingEdgeDetector;
 #[cfg(test)]

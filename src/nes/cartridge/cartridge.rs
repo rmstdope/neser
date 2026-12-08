@@ -11,7 +11,6 @@ use crate::nes::cartridge::mapper::MapperContext;
 use crate::nes::cartridge::rom_db::{RomDb, VsHardwareType, VsPpuType};
 use crate::nes::cartridge::{Mapper, TimingMode};
 use crate::platform::file_size;
-use crate::platform::rom_loader::UNREADABLE;
 
 #[derive(Debug)]
 pub enum CartridgeError {
@@ -20,6 +19,9 @@ pub enum CartridgeError {
     UnsupportedMapper(u16),
     Io(io::Error),
 }
+
+/// The sentence a player reads when an NES or Nintendo 64 file cannot be read at all.
+pub const UNREADABLE: &str = "The file couldn't be read.";
 
 impl CartridgeError {
     /// The sentence a player reads when the file `data` can't start.
@@ -1241,6 +1243,8 @@ mod tests {
             (8, 0, 98_320, "96 KB", "128 KB"),
             (8, 4, 98_832, "96 KB", "128 KB"),
             (1, 0, 1016, "1016 bytes", "16 KB"),
+            // Cut off inside the trainer: the game's size still comes from the header.
+            (8, 4, 100, "100 bytes", "128 KB"),
             // Short by less than the header: the two sizes must not read the same.
             (8, 0, 131_080, "128 KB", "129 KB"),
         ] {
@@ -1253,6 +1257,20 @@ mod tests {
                 "{len} bytes"
             );
         }
+    }
+
+    #[test]
+    fn a_cut_short_nes_2_0_file_states_the_smallest_size_its_header_allows() {
+        // The NES 2.0 size byte asks for 256 banks more; the loader accepts the iNES v1
+        // fields as a fallback, so those are the least the file must hold.
+        let mut data = short_ines(8, 0x00, 98_320);
+        data[7] = 0x08;
+        data[9] = 0x01;
+        assert_eq!(
+            player_reason(&data),
+            "The file is 96 KB, but its header says the game is 128 KB; \
+             the file may be cut short."
+        );
     }
 
     #[test]
