@@ -147,7 +147,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
         workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         self.assertIn(
-            '\n  pull_request:\n    paths:\n      - ".github/workflows/release.yml"\n      - "scripts/build_pgo.py"\n',
+            "\n  pull_request:\n    paths:\n"
+            '      - ".github/workflows/release.yml"\n'
+            '      - "scripts/build_pgo.py"\n\n',
             workflow,
         )
 
@@ -161,6 +163,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "      && (needs.ci.result == 'success' || github.event_name == 'pull_request')\n",
             self._job("build"),
         )
+
+    def test_pull_request_runs_supersede_each_other_and_save_no_cache(self) -> None:
+        workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "\n  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+            workflow,
+        )
+        self.assertIn("\n          save-if: ${{ github.event_name == 'push' }}\n", self._job("build"))
 
     def test_only_a_tag_push_releases_or_publishes(self) -> None:
         for job in ("release", "publish"):
