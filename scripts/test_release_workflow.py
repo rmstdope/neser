@@ -136,6 +136,51 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 f"release.yml's ci job must grant {scope}: {level}",
             )
 
+    def _job(self, name: str) -> str:
+        workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        match = re.search(rf"^  {name}:\n((?:    .*\n|\s*\n)+)", workflow, re.M)
+        assert match is not None, f"release.yml has no {name} job"
+        return match.group(1)
+
+    def test_a_pull_request_touching_the_release_build_runs_the_workflow(self) -> None:
+        """A change to how releases build is proven on its pull request, not at tag time (nr-hfod)."""
+
+        workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "\n  pull_request:\n    paths:\n"
+            '      - ".github/workflows/release.yml"\n'
+            '      - "scripts/build_pgo.py"\n\n',
+            workflow,
+        )
+
+    def test_a_pull_request_runs_the_build_job_without_the_ci_job(self) -> None:
+        """ci.yml already runs on the pull request; a failed `ci` still stops a tag's build."""
+
+        self.assertIn("\n    if: github.event_name == 'push'\n", self._job("ci"))
+        self.assertIn(
+            "\n    if: >-\n"
+            "      !cancelled()\n"
+            "      && (needs.ci.result == 'success' || github.event_name == 'pull_request')\n",
+            self._job("build"),
+        )
+
+    def test_pull_request_runs_supersede_each_other_and_save_no_cache(self) -> None:
+        workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "\n  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+            workflow,
+        )
+        self.assertIn("\n          save-if: ${{ github.event_name == 'push' }}\n", self._job("build"))
+
+    def test_only_a_tag_push_releases_or_publishes(self) -> None:
+        for job in ("release", "publish"):
+            with self.subTest(job=job):
+                self.assertIn(
+                    "\n    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')\n",
+                    "\n" + self._job(job),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

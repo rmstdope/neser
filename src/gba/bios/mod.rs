@@ -138,10 +138,17 @@ mod tests {
             rom[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
         }
 
-        // Fix up the required header fields for cartridge validation.
+        // The header fields the BIOS checks at boot.
         rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
         rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
         rom
+    }
+
+    /// Insert `rom` past the loader: these ROMs put code where the logo goes.
+    fn insert_unchecked(gba: &mut Gba, rom: &[u8]) {
+        gba.load_rom(&crate::platform::test_roms::minimal_gba_rom(), "bios.gba")
+            .expect("a valid ROM loads");
+        gba.bus_mut().load_rom(rom);
     }
 
     /// Create a GBA emulator with the embedded open-source BIOS loaded,
@@ -160,8 +167,7 @@ mod tests {
 
         // Load test ROM
         let rom = make_test_rom(arm_code);
-        gba.load_rom(&rom, "bios-test.gba")
-            .expect("test ROM should load with embedded BIOS");
+        insert_unchecked(&mut gba, &rom);
 
         // Set skip-intro flag so the boot sequence skips the logo/jingle
         // and reaches the cartridge entry point quickly.
@@ -1966,8 +1972,7 @@ mod tests {
         let tmp = std::env::temp_dir().join("neser_bios_test_nonexistent");
         config.gba.bios_path = Some(tmp.to_string_lossy().into_owned());
         let mut gba = Gba::new(AppContext::new_with_config(config));
-        gba.load_rom(&rom, "bad-header.gba")
-            .expect("ROM should still load");
+        insert_unchecked(&mut gba, &rom);
 
         // Run for a while — BIOS should NOT reach cartridge entry point
         let mut cycles = 0u64;
@@ -1997,8 +2002,7 @@ mod tests {
         let tmp = std::env::temp_dir().join("neser_bios_test_nonexistent");
         config.gba.bios_path = Some(tmp.to_string_lossy().into_owned());
         let mut gba = Gba::new(AppContext::new_with_config(config));
-        gba.load_rom(&rom, "bad-fixed-byte.gba")
-            .expect("ROM should still load");
+        insert_unchecked(&mut gba, &rom);
 
         let mut cycles = 0u64;
         while cycles < 50_000 {
@@ -2026,8 +2030,7 @@ mod tests {
         let mut gba = Gba::new(AppContext::new_with_config(config));
 
         let rom = make_test_rom(code);
-        gba.load_rom(&rom, "warm-boot.gba")
-            .expect("ROM should load");
+        insert_unchecked(&mut gba, &rom);
 
         // Set POSTFLG to 1 before boot starts (simulating warm boot)
         gba.bus_mut().write8(0x04000300, 1);
@@ -2070,8 +2073,7 @@ mod tests {
         let mut gba = Gba::new(AppContext::new_with_config(config));
 
         let rom = make_test_rom(arm_code);
-        gba.load_rom(&rom, "bios-full-boot.gba")
-            .expect("test ROM should load");
+        insert_unchecked(&mut gba, &rom);
 
         // Do NOT set skip flag — let the full boot sequence run.
         // Run for up to ~5 sec of GBA time (16.78MHz × 5 = ~84M cycles).
@@ -2146,8 +2148,7 @@ mod tests {
         let mut gba = Gba::new(AppContext::new_with_config(config));
 
         let rom = make_test_rom(&[ARM_IDLE]);
-        gba.load_rom(&rom, "skip-test.gba")
-            .expect("ROM should load");
+        insert_unchecked(&mut gba, &rom);
 
         // Set skip flag before boot
         gba.bus_mut().write8(0x03007FFC, 1);
@@ -2186,8 +2187,7 @@ mod tests {
         let mut gba = Gba::new(AppContext::new_with_config(config));
 
         let rom = make_test_rom(&[ARM_IDLE]);
-        gba.load_rom(&rom, "vram-bleed-test.gba")
-            .expect("ROM should load");
+        insert_unchecked(&mut gba, &rom);
 
         // Run for ~1 second — logo is drawn early, well before fade starts.
         let target_cycles: u64 = 16_780_000;
@@ -2230,8 +2230,7 @@ mod tests {
         let mut gba = Gba::new(AppContext::new_with_config(config));
 
         let rom = make_test_rom(&[ARM_IDLE]);
-        gba.load_rom(&rom, "display-test.gba")
-            .expect("ROM should load");
+        insert_unchecked(&mut gba, &rom);
 
         // Run for ~2 seconds of GBA time (enough for logo to be drawn and
         // at least one frame to be rendered, but before the fade finishes).
@@ -2274,8 +2273,7 @@ mod tests {
         let mut gba = Gba::new(AppContext::new_with_config(config));
 
         let rom = make_test_rom(&[ARM_IDLE]);
-        gba.load_rom(&rom, "audio-test.gba")
-            .expect("ROM should load");
+        insert_unchecked(&mut gba, &rom);
 
         // Run for ~3 seconds of GBA time (jingle starts at frame 40 ≈ 670ms).
         let target_cycles: u64 = 50_000_000;

@@ -1,0 +1,157 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which wording do we build on? · Plain reasons when an NES or Nintendo 64 game can&#39;t start</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.w6 { font: 14px/1.45 system-ui, sans-serif; }
+.w6 .case { margin: 0 0 18px; }
+.w6 .what { font-size: 12px; color: #667; margin: 0 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+.w6 .msg { background: #2a1416; border-left: 4px solid #d9534f; color: #f3e6e6; padding: 10px 14px; border-radius: 4px; }
+.w6 .msg b { display: block; color: #fff; }
+.w6 .today { background: #f2f2f2; color: #555; font: 12px/1.4 ui-monospace, monospace; padding: 6px 10px; border-radius: 4px; margin-top: 4px; overflow-wrap: anywhere; }
+.w6 h3 { font-size: 15px; margin: 22px 0 10px; }
+.w6 .ref { font-size: 13px; color: #445; background: #eef3fa; padding: 8px 12px; border-radius: 4px; margin-bottom: 16px; }
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Plain reasons when an NES or Nintendo 64 game can&#39;t start</div>
+<h1 class="ux-heading">Which wording do we build on?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Plain, like the Super Nintendo<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Plain, with the detail in brackets</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Plain, like the Super Nintendo<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Drops the technical detail; a developer has to look elsewhere for exactly what was wrong.</p>
+<p class="ux-why">Recommended: Matches the Super Nintendo and Game Boy sentences word for word, so every console reads the same.</p>
+</div>
+<div class="ux-draw">
+<div class="w6">
+<div class="ref">For comparison, today's Super Nintendo line: <i>"No Super Nintendo game header was found; the file may be damaged or not a Super Nintendo game."</i></div>
+<h3>NES</h3>
+<div class="case"><p class="what">The file has no NES header (the case in this piece of work)</p>
+<div class="msg"><b>tiny can't start.</b>No NES game header was found; the file may be damaged or not an NES game.</div>
+<div class="today">Today: Failed to load cartridge tiny.nes: Invalid iNES header: expected 'NES\x1A' magic bytes</div></div>
+<div class="case"><p class="what">The file is shorter than its own header says</p>
+<div class="msg"><b>Zelda can't start.</b>The file is 96 KB, but its header says the game is 128 KB; the file may be cut short.</div>
+<div class="today">Today: Failed to load cartridge Zelda.nes: File too small: expected at least 131088 bytes, got 98320</div></div>
+<div class="case"><p class="what">The game uses a cartridge board NESER can't run yet</p>
+<div class="msg"><b>Rare Game can't start.</b>It uses mapper 555, which NESER doesn't support yet.</div>
+<div class="today">Today: Failed to load cartridge Rare Game.nes: Unsupported mapper: 555</div></div>
+<div class="case"><p class="what">The file couldn't be read at all</p>
+<div class="msg"><b>Game can't start.</b>The file couldn't be read.</div>
+<div class="today">Today: Failed to load cartridge Game.nes: Permission denied (os error 13)</div></div>
+<h3>Nintendo 64</h3>
+<div class="case"><p class="what">The file is far too small (the case in this piece of work)</p>
+<div class="msg"><b>tiny can't start.</b>The file is 1000 bytes; a Nintendo 64 game is at least 4 KB.</div>
+<div class="today">Today: the image is 1000 bytes, shorter than a Nintendo 64 header and its boot code (4096)</div></div>
+<div class="case"><p class="what">The file doesn't start like any Nintendo 64 game</p>
+<div class="msg"><b>Game can't start.</b>No Nintendo 64 game header was found; the file may be damaged or not a Nintendo 64 game.</div>
+<div class="today">Today: the image starts with 0x12345678, which no Nintendo 64 byte order (.z64, .v64, .n64) does</div></div>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Plain, with the detail in brackets</h2>
+<p class="ux-cost">Longer lines that wrap sooner in a narrow window; the bracket means nothing to most players.</p>
+</div>
+<div class="ux-draw">
+<div class="w6">
+<div class="ref">For comparison, today's Game Boy line keeps a detail in brackets: <i>"The file is damaged: its header doesn't pass the Game Boy's own check (checksum $3A, expected $5F)."</i></div>
+<h3>NES</h3>
+<div class="case"><p class="what">The file has no NES header (the case in this piece of work)</p>
+<div class="msg"><b>tiny can't start.</b>No NES game header was found; the file may be damaged or not an NES game (it should start with "NES").</div></div>
+<div class="case"><p class="what">The file is shorter than its own header says</p>
+<div class="msg"><b>Zelda can't start.</b>The file is 96 KB, but its header says the game is 128 KB; the file may be cut short (98,320 of 131,088 bytes).</div></div>
+<div class="case"><p class="what">The game uses a cartridge board NESER can't run yet</p>
+<div class="msg"><b>Rare Game can't start.</b>It uses mapper 555, which NESER doesn't support yet.</div></div>
+<div class="case"><p class="what">The file couldn't be read at all</p>
+<div class="msg"><b>Game can't start.</b>The file couldn't be read (permission denied).</div></div>
+<h3>Nintendo 64</h3>
+<div class="case"><p class="what">The file is far too small (the case in this piece of work)</p>
+<div class="msg"><b>tiny can't start.</b>The file is 1000 bytes; a Nintendo 64 game is at least 4 KB (a header and its boot code).</div></div>
+<div class="case"><p class="what">The file doesn't start like any Nintendo 64 game</p>
+<div class="msg"><b>Game can't start.</b>No Nintendo 64 game header was found; the file may be damaged or not a Nintendo 64 game (it starts with 0x12345678).</div></div>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

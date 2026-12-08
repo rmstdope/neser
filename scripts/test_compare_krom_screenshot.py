@@ -98,3 +98,24 @@ class MainTest(unittest.TestCase):
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
             main(["NoSuchRom"])
         self.assertIn("NoSuchRom.png", err.getvalue())
+
+
+class SquaredTexelScreenshotTest(unittest.TestCase):
+    """Krom's textured triangle screenshots against the combine mode they were taken with (nr-xirz).
+
+    ``golden/<name>.tex0_squared.png`` is pinned by ``src/n64/integration_tests/krom_rdp.rs``. The 34
+    pixels left were checked by hand (nr-xirz) to be the one-scale row mapping's miss: each matches the
+    golden row above or below. This test pins the counts only.
+    """
+
+    def test_the_goldens_differ_from_the_console_only_by_the_row_mapping(self) -> None:
+        expected = {"RGBA16B": 34, "RGBA32B": 34, "I4B": 0, "I8B": 34, "IA4B": 0, "IA8B": 34, "IA16B": 34}
+        for fmt, count in expected.items():
+            name = f"Cycle1TextureTriangle16BPP{fmt}320X240"
+            krom = compare_krom_screenshot.KROM_DIR
+            with (
+                self.subTest(fmt),
+                Image.open(krom / "golden" / f"{name}.tex0_squared.png") as golden,
+                Image.open(krom / f"{name}.png") as shot,
+            ):
+                self.assertEqual(count_differing(golden, shot), count)

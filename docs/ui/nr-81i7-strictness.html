@@ -1,0 +1,177 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which Game Boy Advance files does NESER turn away? · A broken Game Boy Advance file says it can&#39;t start</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.g-wrap{font:14px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;gap:14px;max-width:760px}
+.g-row{border:1px solid #c9ccd3;border-radius:8px;overflow:hidden;background:#fff}
+.g-file{padding:8px 12px;background:#f1f3f6;font-weight:600;color:#222}
+.g-file span{font-weight:400;color:#555}
+.g-term{margin:0;padding:10px 12px;background:#15171c;color:#e7e9ee;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+.g-term .p{color:#7fd07f}
+.g-term .e{color:#ff9a8a}
+.g-term .d{color:#9aa3b2}
+.g-runs{padding:10px 12px;background:#fff6db;color:#5a4500}
+.g-note{color:#555;font-size:13px}
+</style>
+
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">A broken Game Boy Advance file says it can&#39;t start</div>
+<h1 class="ux-heading">Which Game Boy Advance files does NESER turn away?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — The console&#39;s own check<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Header check byte only</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — Only a blank header</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — The console&#39;s own check<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Refuses everything a real Game Boy Advance refuses to start; a hand-made game whose header was never fixed up stops running here too.</p>
+<p class="ux-why">Recommended: It does what the console does, as the Game Boy already does with its own header check.</p>
+</div>
+<div class="ux-draw">
+<div class="g-wrap">
+<div class="g-row"><div class="g-file">tiny.gba <span>(100 bytes)</span></div>
+<pre class="g-term"><span class="p">$</span> neser --headless --frames 1 --output x.png tiny.gba
+<span class="e">tiny can't start.
+The file is 100 bytes; a Game Boy Advance game is at least 192 bytes.</span>
+<span class="d">(exit 1, no picture written; unchanged from today)</span></pre></div>
+<div class="g-row"><div class="g-file">blank.gba <span>(1,000 empty bytes, or any file without the Nintendo logo)</span></div>
+<pre class="g-term"><span class="p">$</span> neser --headless --frames 1 --output x.png blank.gba
+<span class="e">blank can't start.
+No Game Boy Advance game header was found; the file may be damaged or not a Game Boy Advance game.</span>
+<span class="d">(exit 1, no picture written)</span></pre></div>
+<div class="g-row"><div class="g-file">edited.gba <span>(logo present, header check byte wrong)</span></div>
+<pre class="g-term"><span class="p">$</span> neser --headless --frames 1 --output x.png edited.gba
+<span class="e">edited can't start.
+The file is damaged: its header doesn't pass the Game Boy Advance's own check (checksum $3C, expected $1F).</span>
+<span class="d">(exit 1, no picture written)</span></pre></div>
+<p class="g-note">The same two lines appear wherever the game is opened, as they already do for Game Boy and Super Nintendo files. All 21 Game Boy Advance test games pass.</p>
+</div>
+
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Header check byte only</h2>
+<p class="ux-cost">A file with the right check byte but no Nintendo logo still runs blank, though the console would refuse it.</p>
+</div>
+<div class="ux-draw">
+<div class="g-wrap">
+<div class="g-row"><div class="g-file">tiny.gba <span>(100 bytes)</span></div>
+<pre class="g-term"><span class="p">$</span> neser --headless --frames 1 --output x.png tiny.gba
+<span class="e">tiny can't start.
+The file is 100 bytes; a Game Boy Advance game is at least 192 bytes.</span></pre></div>
+<div class="g-row"><div class="g-file">blank.gba <span>(1,000 empty bytes)</span></div>
+<pre class="g-term"><span class="p">$</span> neser --headless --frames 1 --output x.png blank.gba
+<span class="e">blank can't start.
+No Game Boy Advance game header was found; the file may be damaged or not a Game Boy Advance game.</span></pre></div>
+<div class="g-row"><div class="g-file">edited.gba <span>(header check byte wrong)</span></div>
+<pre class="g-term"><span class="p">$</span> neser --headless --frames 1 --output x.png edited.gba
+<span class="e">edited can't start.
+The file is damaged: its header doesn't pass the Game Boy Advance's own check (checksum $3C, expected $1F).</span></pre></div>
+<div class="g-row"><div class="g-file">nologo.gba <span>(check byte right, no Nintendo logo)</span></div>
+<div class="g-runs">Runs, and shows a blank screen, as today.</div></div>
+</div>
+
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — Only a blank header</h2>
+<p class="ux-cost">Only files with no header at all are turned away; a damaged header still runs blank.</p>
+</div>
+<div class="ux-draw">
+<div class="g-wrap">
+<div class="g-row"><div class="g-file">tiny.gba <span>(100 bytes)</span></div>
+<pre class="g-term"><span class="p">$</span> neser --headless --frames 1 --output x.png tiny.gba
+<span class="e">tiny can't start.
+The file is 100 bytes; a Game Boy Advance game is at least 192 bytes.</span></pre></div>
+<div class="g-row"><div class="g-file">blank.gba <span>(1,000 empty bytes)</span></div>
+<pre class="g-term"><span class="p">$</span> neser --headless --frames 1 --output x.png blank.gba
+<span class="e">blank can't start.
+No Game Boy Advance game header was found; the file may be damaged or not a Game Boy Advance game.</span></pre></div>
+<div class="g-row"><div class="g-file">edited.gba / nologo.gba <span>(damaged header)</span></div>
+<div class="g-runs">Runs, and shows a blank screen, as today.</div></div>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

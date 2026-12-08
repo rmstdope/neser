@@ -461,10 +461,7 @@ mod tests {
 
         // Then the error surfaces instead of being swallowed into Ok(true),
         // which would let the binary exit 0 having captured nothing
-        assert!(
-            text_of(&error).contains("nope.nes"),
-            "expected the ROM path in {error:?}"
-        );
+        assert_eq!(text_of(&error), "The file couldn't be read.");
     }
 
     #[test]
@@ -1045,11 +1042,8 @@ mod tests {
         )
         .expect_err("missing ROM should be reported");
 
-        // Then the failure names the ROM, and nothing was written
-        assert!(
-            text_of(&error).contains("nope.nes"),
-            "expected the ROM path in {error:?}"
-        );
+        // Then the failure is the player's sentence, and nothing was written
+        assert_eq!(text_of(&error), "The file couldn't be read.");
         assert!(!output.exists(), "no PNG should be written on failure");
     }
 

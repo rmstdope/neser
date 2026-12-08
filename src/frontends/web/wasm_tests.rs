@@ -137,13 +137,9 @@ fn load_rom_rejects_invalid_header() {
     let err = nes
         .load_rom(&rom, "broken.nes")
         .expect_err("invalid rom should error");
-    assert!(
-        err.as_string()
-            .unwrap_or_default()
-            .to_lowercase()
-            .contains("invalid"),
-        "unexpected err: {:?}",
-        err.as_string()
+    assert_eq!(
+        err.as_string().as_deref(),
+        Some("No NES game header was found; the file may be damaged or not an NES game.")
     );
 
     let drained = nes.drain_toasts();
@@ -1599,14 +1595,10 @@ fn gb_autorun_a_stopped_replay_hands_the_joypad_back_to_the_player() {
 // ── WasmGba tests ────────────────────────────────────────────────────────────
 
 fn minimal_gba_rom() -> Vec<u8> {
-    use crate::gba::cartridge::header::{
-        COMPLEMENT_CHECK_OFFSET, FIXED_BYTE_OFFSET, FIXED_BYTE_VALUE, HEADER_SIZE,
-        compute_complement_check,
-    };
+    use crate::gba::cartridge::header::{HEADER_SIZE, stamp_valid_header};
 
     let mut rom = vec![0u8; HEADER_SIZE];
-    rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
-    rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
+    stamp_valid_header(&mut rom);
     rom
 }
 
@@ -1616,7 +1608,7 @@ fn copied(view: &js_sys::Uint8Array) -> Vec<u8> {
     js_sys::Uint8Array::new(view).to_vec()
 }
 
-/// A GBA past the BIOS running the header's zero words (ARM no-ops) from 08000000.
+/// A GBA past the BIOS running the header's first zero words (ARM no-ops) from 08000000.
 fn gba_running_header() -> WasmGba {
     let mut gba = WasmGba::new_with_skip_bios_intro(true);
     gba.load_rom(&minimal_gba_rom(), "debugger.gba")

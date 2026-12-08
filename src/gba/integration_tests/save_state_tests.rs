@@ -1,7 +1,5 @@
 use crate::gba::Gba;
-use crate::gba::cartridge::header::{
-    COMPLEMENT_CHECK_OFFSET, FIXED_BYTE_OFFSET, FIXED_BYTE_VALUE, compute_complement_check,
-};
+use crate::gba::cartridge::header::stamp_valid_header;
 use crate::gba::console::save_state::GBA_SAVESTATE_VERSION;
 use crate::gba::cpu::bus::Bus;
 use crate::gba::ppu;
@@ -19,8 +17,7 @@ fn make_gba() -> Gba {
 
 fn minimal_valid_gba_rom() -> Vec<u8> {
     let mut rom = vec![0u8; 0xC0];
-    rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
-    rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
+    stamp_valid_header(&mut rom);
     rom
 }
 
