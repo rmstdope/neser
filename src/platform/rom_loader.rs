@@ -127,10 +127,7 @@ pub fn load_console(app_context: &SharedAppContext, rom_path: &str) -> Result<Co
 fn build_console(app_context: &SharedAppContext, rom_path: &str) -> Result<Console, String> {
     let system = detect_system_type(rom_path);
     let rom_bytes = std::fs::read(rom_path).map_err(|err| match system {
-        SystemType::Nes | SystemType::N64 => {
-            crate::platform::debugging::log_info(format!("Failed to read ROM {rom_path}: {err}"));
-            UNREADABLE.to_string()
-        }
+        SystemType::Nes | SystemType::N64 => UNREADABLE.to_string(),
         _ => format!("Failed to read ROM {rom_path}: {err}"),
     })?;
 
