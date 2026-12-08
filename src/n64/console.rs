@@ -95,8 +95,11 @@ pub struct N64Console {
     /// The picture at [`SCREEN_WIDTH`] x [`SCREEN_HEIGHT`], RGB.
     picture: Vec<u8>,
     host_rate: f32,
-    /// How far into the next host sample the conversion from the console's rate is.
-    resample_phase: f32,
+    /// Where the next host sample lies between the last frame played and the one after it, in
+    /// console frames (0.0..1.0 once that one is known).
+    resample_phase: f64,
+    /// The last frame played, which the next one is interpolated from.
+    last_frame: (f32, f32),
     audio: VecDeque<(f32, f32)>,
 }
 
@@ -115,6 +118,7 @@ impl N64Console {
             picture: vec![0; (SCREEN_WIDTH * SCREEN_HEIGHT * 3) as usize],
             host_rate: 48_000.0,
             resample_phase: 0.0,
+            last_frame: (0.0, 0.0),
             audio: VecDeque::new(),
         }
     }
@@ -183,20 +187,25 @@ impl N64Console {
         self.resample_into_queue(&frames, source_rate);
     }
 
-    /// Queues `frames`, played at `source_rate`, as host-rate samples: each frame is repeated or
-    /// dropped as often as the ratio of the two rates asks.
+    /// Queues `frames`, played at `source_rate`, as host-rate samples, each on the straight line
+    /// between the two frames around its time (so the output trails by one frame).
     fn resample_into_queue(&mut self, frames: &[(i16, i16)], source_rate: f32) {
-        let step = self.host_rate / source_rate.max(1.0);
+        let step = f64::from(source_rate.max(1.0)) / f64::from(self.host_rate);
         for &(left, right) in frames {
-            self.resample_phase += step;
-            while self.resample_phase >= 1.0 {
-                self.resample_phase -= 1.0;
+            let next = (f32::from(left) / 32768.0, f32::from(right) / 32768.0);
+            let last = std::mem::replace(&mut self.last_frame, next);
+            while self.resample_phase < 1.0 {
+                let t = self.resample_phase as f32;
                 if self.audio.len() >= MAX_PENDING_SAMPLES {
                     self.audio.pop_front();
                 }
-                self.audio
-                    .push_back((f32::from(left) / 32768.0, f32::from(right) / 32768.0));
+                self.audio.push_back((
+                    last.0 + (next.0 - last.0) * t,
+                    last.1 + (next.1 - last.1) * t,
+                ));
+                self.resample_phase += step;
             }
+            self.resample_phase -= 1.0;
         }
     }
 }
@@ -240,6 +249,7 @@ impl Emulator for N64Console {
         self.audio.clear();
         self.cycles_since_frame = 0;
         self.resample_phase = 0.0;
+        self.last_frame = (0.0, 0.0);
         self.picture.fill(0);
         Ok(())
     }
@@ -369,6 +379,7 @@ impl Emulator for N64Console {
         self.audio.clear();
         self.cycles_since_frame = 0;
         self.resample_phase = 0.0;
+        self.last_frame = (0.0, 0.0);
     }
 
     fn save_ram(&self) -> Result<(), String> {
@@ -514,15 +525,51 @@ mod tests {
         while let Some(sample) = c.get_stereo_sample() {
             out.push(sample);
         }
-        assert_eq!(out.len(), 1500);
+        // One more or less as the rounding of two thirds falls.
+        assert!((1500..=1501).contains(&out.len()), "{}", out.len());
         assert_eq!(out[0], (0.0, 0.0));
-        let (l, r) = out[out.len() - 1];
-        assert!((l - 999.0 / 32768.0).abs() < 1e-6 && (r + 999.0 / 32768.0).abs() < 1e-6);
-        // Down to a lower rate drops frames instead.
+        let (l, r) = out[1499];
+        // The 1500th sample lies a third of the way from frame 998 to frame 999.
+        let end = (998.0 + 1.0 / 3.0) / 32768.0;
+        assert!((l - end).abs() < 1e-5 && (r + end).abs() < 1e-5, "{l} {r}");
+        // Down to a lower rate makes fewer samples than frames.
         c.set_audio_sample_rate(16_000.0);
         c.resample_into_queue(&frames, 32_000.0);
-        assert_eq!(c.audio.len(), 500);
+        assert!((499..=501).contains(&c.audio.len()), "{}", c.audio.len());
         assert!(c.sample_ready());
+    }
+
+    /// Game Jam 2024 plays at 32006 Hz and the desktop at 44100 Hz: a tone has to come out as
+    /// that tone. Repeating frames to make up the difference is off by over half its height.
+    #[test]
+    fn a_tone_keeps_its_shape_at_the_hosts_rate() {
+        let (source, host, tone) = (32_006.0_f64, 44_100.0_f64, 3_000.0_f64);
+        let wave = |frame: f64| 0.5 * (std::f64::consts::TAU * tone * frame / source).sin();
+        let mut c = console();
+        c.set_audio_sample_rate(host as f32);
+        let frames: Vec<(i16, i16)> = (0..4000)
+            .map(|i| {
+                let v = (wave(f64::from(i)) * 32768.0) as i16;
+                (v, -v)
+            })
+            .collect();
+        // In pieces, as the console hands them over: the joins must not show either.
+        for piece in frames.chunks(3) {
+            c.resample_into_queue(piece, source as f32);
+        }
+        let mut worst = 0.0_f64;
+        let mut n = 0;
+        while let Some((left, right)) = c.get_stereo_sample() {
+            // The output trails the input by one source frame.
+            let at = f64::from(n) * source / host - 1.0;
+            if at >= 0.0 {
+                worst = worst.max((f64::from(left) - wave(at)).abs());
+                worst = worst.max((f64::from(right) + wave(at)).abs());
+            }
+            n += 1;
+        }
+        assert!(n > 5500, "{n} samples");
+        assert!(worst < 0.03, "off by {worst} on a tone of height 0.5");
     }
 
     #[test]
