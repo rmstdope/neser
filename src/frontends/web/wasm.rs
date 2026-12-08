@@ -84,7 +84,7 @@ impl WasmNes {
         let applied = match load_nes_cartridge(&app_context, &mut nes, rom, rom_name) {
             Ok(applied) => applied,
             Err(err) => {
-                let _ = self.web.record_load(rom_name, Err(err.clone()));
+                self.web.record_refusal();
                 return Err(JsValue::from_str(&err));
             }
         };

@@ -78,12 +78,22 @@ impl<E: Emulator> WebConsole<E> {
     /// Reports a load the core has finished: what the core said while loading comes first, in
     /// the order it was raised, then whether the cartridge loaded. Returns `result`.
     pub fn record_load(&mut self, name: &str, result: Result<(), String>) -> Result<(), String> {
-        self.take_core_toasts();
-        self.rom_loaded = result.is_ok();
-        // Held back for the game before: the new one never gets them.
-        self.deferred_buttons.clear();
+        self.finish_load(result.is_ok());
         self.push_toast(cartridge_load_toast_message(name, result.is_ok()));
         result
+    }
+
+    /// As [`Self::record_load`] for a refused file, but with no load message: the page tells
+    /// the player why in its own words (nr-mztz).
+    pub fn record_refusal(&mut self) {
+        self.finish_load(false);
+    }
+
+    fn finish_load(&mut self, loaded: bool) {
+        self.take_core_toasts();
+        self.rom_loaded = loaded;
+        // Held back for the game before: the new one never gets them.
+        self.deferred_buttons.clear();
     }
 
     /// Holds back a press or release of the player's button `button` while the debugger holds
@@ -679,6 +689,19 @@ mod tests {
             web.drain_toasts(),
             [cartridge_load_toast_message("broken.gb", false)]
         );
+    }
+
+    #[test]
+    fn a_refusal_leaves_no_game_and_says_only_what_the_core_said() {
+        let mut web = web_gb();
+        web.load_rom(&minimal_gb_rom(), "game.gb").expect("loads");
+        let _ = web.drain_toasts();
+        web.defer_button(0, true);
+        raise_core_toast(&web, "from the core");
+        web.record_refusal();
+        assert!(!web.rom_loaded());
+        assert!(web.take_deferred_buttons().is_empty());
+        assert_eq!(web.drain_toasts(), ["from the core"]);
     }
 
     #[test]

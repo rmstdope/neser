@@ -247,7 +247,19 @@ test.describe("the library over a running game", () => {
         await expect(page.locator("#game-name")).toHaveText("cpu");
     });
 
+    test("Given the start screen, when a broken NES file is chosen, then only the card says it can't start (nr-mztz)", async ({ page }) => {
+        await recordToasts(page);
+        await page.goto("/");
+
+        await page.locator("#rom").setInputFiles({ name: "Broken Game.nes", mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
+
+        await expect(page.locator("#library-error-title")).toHaveText("Broken Game can't start.");
+        await expect(page.locator("#status")).toHaveText("No NES game header was found; the file may be damaged or not an NES game.");
+        expect((await toastsShown(page)).filter((text) => text.includes("Cartridge load failed"))).toEqual([]);
+    });
+
     test("Given a running game, when a file a console refuses is dropped, then a two-line message says so and the game runs on (nr-tszf)", async ({ page }) => {
+        await recordToasts(page);
         await startFromBundledRom(page);
 
         const dataTransfer = await page.evaluateHandle(() => {
@@ -263,6 +275,7 @@ test.describe("the library over a running game", () => {
         await expect(toast).toHaveText("Broken Game can't start.No NES game header was found; the file may be damaged or not an NES game.");
         await waitForRunningState(page);
         await expect(page.locator("#game-name")).toHaveText("cpu");
+        expect((await toastsShown(page)).filter((text) => text.includes("Cartridge load failed"))).toEqual([]);
     });
 
     test("Given a game the player paused, when the library opens and Back is pressed, then it is still paused", async ({ page }) => {
