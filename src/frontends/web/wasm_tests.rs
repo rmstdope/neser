@@ -1612,7 +1612,7 @@ fn copied(view: &js_sys::Uint8Array) -> Vec<u8> {
     js_sys::Uint8Array::new(view).to_vec()
 }
 
-/// A GBA past the BIOS running the header's zero words (ARM no-ops) from 08000000.
+/// A GBA past the BIOS running the minimal ROM from its entry point, 08000000.
 fn gba_running_header() -> WasmGba {
     let mut gba = WasmGba::new_with_skip_bios_intro(true);
     gba.load_rom(&minimal_gba_rom(), "debugger.gba")
@@ -1623,14 +1623,14 @@ fn gba_running_header() -> WasmGba {
 #[wasm_bindgen_test]
 fn wasm_gba_pc_breakpoint_stops_the_frame_and_is_reported_once() {
     let mut gba = gba_running_header();
-    assert!(gba.debugger_add_breakpoint(0, "08000010"));
+    assert!(gba.debugger_add_breakpoint(0, "08000000"));
     assert!(!gba.debugger_add_breakpoint(0, "zz"));
     let _ = gba.render_frame_rgb();
     assert!(gba.is_debugger_open());
     assert!(gba.debugger_take_stop());
     assert!(!gba.debugger_take_stop());
     let snap = gba.debugger_snapshot_json();
-    assert!(snap.contains("\"hit\":\"PC 08000010\""), "{snap}");
+    assert!(snap.contains("\"hit\":\"PC 08000000\""), "{snap}");
     let _ = gba.render_frame_rgb();
     assert_eq!(
         gba.debugger_snapshot_json(),
