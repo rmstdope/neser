@@ -49,14 +49,12 @@ pub const COMPLEMENT_CHECK_RANGE: std::ops::RangeInclusive<usize> = 0xA0..=0xBC;
 
 /// Make `rom` (at least [`HEADER_SIZE`] bytes) pass the console's header
 /// check. Call it after writing the title and codes, which the check covers.
-/// The logo is copied from a committed test ROM.
+/// The logo area gets a stand-in, not the logo: zeros and, at `0x098`, four
+/// bytes chosen to give the logo's CRC-32, so Nintendo's data is not copied into the crate.
 #[cfg(test)]
 pub fn stamp_valid_header(rom: &mut [u8]) {
-    const DONOR: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/roms/gba/automated_tests/gba-tests/ppu/hello.gba"
-    ));
-    rom[LOGO_RANGE].copy_from_slice(&DONOR[LOGO_RANGE]);
+    rom[LOGO_RANGE].fill(0);
+    rom[0x98..0x9C].copy_from_slice(&[0xE6, 0xEA, 0x35, 0x1F]);
     rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
     rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(rom);
 }
