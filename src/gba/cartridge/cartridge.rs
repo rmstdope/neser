@@ -6,7 +6,9 @@
 
 use crate::gba::cartridge::eeprom::{Eeprom, EepromState};
 use crate::gba::cartridge::flash::{Flash, FlashStateSnapshot};
-use crate::gba::cartridge::header::{GbaHeader, HEADER_SIZE, HeaderError, parse_header};
+use crate::gba::cartridge::header::{
+    FIXED_BYTE_VALUE, GbaHeader, HEADER_SIZE, HeaderError, parse_header,
+};
 use crate::gba::cartridge::save_type::{SaveType, detect_save_type};
 use crate::gba::cartridge::sram::{Sram, SramState};
 use crate::platform::file_size;
@@ -20,6 +22,13 @@ pub const ROM_MAX_SIZE: usize = 32 * 1024 * 1024;
 pub enum CartridgeError {
     /// ROM is shorter than the GBA header (192 bytes).
     TooShort,
+    /// The logo or the fixed byte is not what the console requires.
+    NoHeader,
+    /// The header complement check does not match the header.
+    BadHeaderCheck {
+        stored: u8,
+        expected: u8,
+    },
     /// ROM is larger than [`ROM_MAX_SIZE`].
     TooLarge {
         actual: usize,
@@ -35,6 +44,13 @@ impl CartridgeError {
             Self::TooShort | Self::HeaderParse(HeaderError::TooShort) => format!(
                 "The file is {}; a Game Boy Advance game is at least {HEADER_SIZE} bytes.",
                 file_size::rounded_down(file_len)
+            ),
+            Self::NoHeader => "No Game Boy Advance game header was found; \
+                 the file may be damaged or not a Game Boy Advance game."
+                .to_string(),
+            Self::BadHeaderCheck { stored, expected } => format!(
+                "The file is damaged: its header doesn't pass the Game Boy Advance's own check \
+                 (checksum ${stored:02X}, expected ${expected:02X})."
             ),
             Self::TooLarge { max, .. } => format!(
                 "The file is {}; a Game Boy Advance game is at most {}.",
@@ -205,10 +221,12 @@ impl GbaCartridge {
 ///
 /// 1. Length must be at least [`HEADER_SIZE`] (192 bytes) — returns
 ///    [`CartridgeError::TooShort`].
-/// 2. Length must be at most [`ROM_MAX_SIZE`] (32 MB) — returns
+/// 2. The logo and the fixed byte `0x96` must be present, as the console's
+///    BIOS requires — returns [`CartridgeError::NoHeader`].
+/// 3. The header complement check must match — returns
+///    [`CartridgeError::BadHeaderCheck`].
+/// 4. Length must be at most [`ROM_MAX_SIZE`] (32 MB) — returns
 ///    [`CartridgeError::TooLarge`].
-/// 3. Header is parsed (lenient — bad fixed byte / complement check is
-///    surfaced via [`GbaHeader::is_valid`] but does not fail the load).
 ///
 /// The save type is auto-detected via [`detect_save_type`] and the
 /// matching backend is constructed empty (callers should restore the
@@ -217,13 +235,22 @@ pub fn load_cartridge(bytes: &[u8]) -> Result<GbaCartridge, CartridgeError> {
     if bytes.len() < HEADER_SIZE {
         return Err(CartridgeError::TooShort);
     }
+    let header = parse_header(bytes)?;
+    if !header.has_logo || header.fixed_byte != FIXED_BYTE_VALUE {
+        return Err(CartridgeError::NoHeader);
+    }
+    if header.complement_check != header.computed_complement {
+        return Err(CartridgeError::BadHeaderCheck {
+            stored: header.complement_check,
+            expected: header.computed_complement,
+        });
+    }
     if bytes.len() > ROM_MAX_SIZE {
         return Err(CartridgeError::TooLarge {
             actual: bytes.len(),
             max: ROM_MAX_SIZE,
         });
     }
-    let header = parse_header(bytes)?;
     let save_type = detect_save_type(bytes);
     let save = SaveBackend::for_save_type(save_type);
     Ok(GbaCartridge {
@@ -238,8 +265,8 @@ pub fn load_cartridge(bytes: &[u8]) -> Result<GbaCartridge, CartridgeError> {
 mod tests {
     use super::*;
     use crate::gba::cartridge::header::{
-        COMPLEMENT_CHECK_OFFSET, FIXED_BYTE_OFFSET, FIXED_BYTE_VALUE, GAME_CODE_OFFSET,
-        MAKER_CODE_OFFSET, TITLE_OFFSET, compute_complement_check,
+        COMPLEMENT_CHECK_OFFSET, FIXED_BYTE_OFFSET, GAME_CODE_OFFSET, MAKER_CODE_OFFSET,
+        TITLE_OFFSET, compute_complement_check, stamp_valid_header,
     };
 
     /// Build a minimal valid 192-byte ROM with the given save-type marker
@@ -250,12 +277,11 @@ mod tests {
         rom[TITLE_OFFSET..TITLE_OFFSET + 4].copy_from_slice(b"TEST");
         rom[GAME_CODE_OFFSET..GAME_CODE_OFFSET + 4].copy_from_slice(b"AGBE");
         rom[MAKER_CODE_OFFSET..MAKER_CODE_OFFSET + 2].copy_from_slice(b"01");
-        rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
         // Place marker on a 4-byte boundary right after the header.
         if !marker.is_empty() {
             rom[HEADER_SIZE..HEADER_SIZE + marker.len()].copy_from_slice(marker);
         }
-        rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
+        stamp_valid_header(&mut rom);
         rom
     }
 
@@ -281,6 +307,71 @@ mod tests {
     }
 
     #[test]
+    fn a_file_without_a_header_is_turned_away() {
+        let zeros = vec![0u8; 1000];
+        let mut no_logo = build_rom(&[], 0);
+        no_logo[0x04] ^= 0x01;
+        let mut no_fixed_byte = build_rom(&[], 0);
+        no_fixed_byte[FIXED_BYTE_OFFSET] = 0;
+        no_fixed_byte[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&no_fixed_byte);
+
+        for rom in [zeros, no_logo, no_fixed_byte] {
+            let error = load_cartridge(&rom).err().expect("must not load");
+            assert_eq!(
+                error.player_message(rom.len()),
+                "No Game Boy Advance game header was found; \
+                 the file may be damaged or not a Game Boy Advance game."
+            );
+        }
+    }
+
+    #[test]
+    fn a_header_with_a_wrong_check_byte_is_damaged() {
+        let mut rom = build_rom(&[], 0);
+        let expected = rom[COMPLEMENT_CHECK_OFFSET];
+        let stored = expected.wrapping_add(1);
+        rom[COMPLEMENT_CHECK_OFFSET] = stored;
+
+        let error = load_cartridge(&rom).err().expect("must not load");
+
+        assert_eq!(
+            error.player_message(rom.len()),
+            format!(
+                "The file is damaged: its header doesn't pass the Game Boy Advance's \
+                 own check (checksum ${stored:02X}, expected ${expected:02X})."
+            )
+        );
+    }
+
+    #[test]
+    fn the_logo_bits_the_console_lets_vary_are_accepted() {
+        let mut rom = build_rom(&[], 0);
+        rom[0x9C] |= 0x84;
+        rom[0x9E] |= 0x03;
+        assert!(load_cartridge(&rom).is_ok());
+    }
+
+    #[test]
+    fn every_committed_test_game_loads() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("roms/gba");
+        let mut pending = vec![root];
+        let mut loaded = 0;
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.extension().is_some_and(|e| e == "gba") {
+                    let bytes = std::fs::read(&path).unwrap();
+                    assert!(load_cartridge(&bytes).is_ok(), "{}", path.display());
+                    loaded += 1;
+                }
+            }
+        }
+        assert!(loaded >= 21, "only {loaded} test games found");
+    }
+
+    #[test]
     fn rejects_rom_smaller_than_header() {
         let rom = vec![0u8; HEADER_SIZE - 1];
         assert!(matches!(
@@ -291,7 +382,8 @@ mod tests {
 
     #[test]
     fn rejects_rom_larger_than_32mb() {
-        let rom = vec![0u8; ROM_MAX_SIZE + 1];
+        let mut rom = vec![0u8; ROM_MAX_SIZE + 1];
+        stamp_valid_header(&mut rom);
         assert!(matches!(
             load_cartridge(&rom),
             Err(CartridgeError::TooLarge { .. })
@@ -301,8 +393,7 @@ mod tests {
     #[test]
     fn accepts_rom_exactly_32mb() {
         let mut rom = vec![0u8; ROM_MAX_SIZE];
-        rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
-        rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
+        stamp_valid_header(&mut rom);
         let cart = load_cartridge(&rom).unwrap();
         assert_eq!(cart.rom().len(), ROM_MAX_SIZE);
     }

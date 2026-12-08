@@ -1599,14 +1599,10 @@ fn gb_autorun_a_stopped_replay_hands_the_joypad_back_to_the_player() {
 // ── WasmGba tests ────────────────────────────────────────────────────────────
 
 fn minimal_gba_rom() -> Vec<u8> {
-    use crate::gba::cartridge::header::{
-        COMPLEMENT_CHECK_OFFSET, FIXED_BYTE_OFFSET, FIXED_BYTE_VALUE, HEADER_SIZE,
-        compute_complement_check,
-    };
+    use crate::gba::cartridge::header::{HEADER_SIZE, stamp_valid_header};
 
     let mut rom = vec![0u8; HEADER_SIZE];
-    rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
-    rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
+    stamp_valid_header(&mut rom);
     rom
 }
 

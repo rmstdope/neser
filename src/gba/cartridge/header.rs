@@ -11,14 +11,20 @@
 //! * Fixed byte at `0x0B2` (must be `0x96`)
 //! * Header complement check at `0x0BD`
 //!
-//! Validation is intentionally lenient: a bad fixed byte or a wrong
-//! complement check is reported through [`GbaHeader::is_valid`] but the
-//! caller decides whether to refuse to boot the ROM.
+//! * The Nintendo logo at `0x004`
+//!
+//! Parsing reports what it finds; [`crate::gba::cartridge::load_cartridge`]
+//! is what refuses a header the console would refuse.
 
 /// Required size of the GBA cartridge header (the area covered by the
 /// complement check spans `0x0A0..=0x0BC`, but the full ROM-internal header
 /// is 192 bytes).
 pub const HEADER_SIZE: usize = 0xC0;
+
+/// The compressed Nintendo logo, `0x004..=0x09F`.
+pub const LOGO_RANGE: std::ops::Range<usize> = 0x04..0xA0;
+/// CRC-32 of the logo the console holds, so the logo itself is not copied here.
+const LOGO_CRC32: u32 = 0xD0BE_B55E;
 
 /// Offset of the game title (12 bytes).
 pub const TITLE_OFFSET: usize = 0xA0;
@@ -41,9 +47,25 @@ pub const COMPLEMENT_CHECK_OFFSET: usize = 0xBD;
 /// Range over which the complement check is computed (inclusive).
 pub const COMPLEMENT_CHECK_RANGE: std::ops::RangeInclusive<usize> = 0xA0..=0xBC;
 
+/// Make `rom` (at least [`HEADER_SIZE`] bytes) pass the console's header
+/// check. Call it after writing the title and codes, which the check covers.
+/// The logo is copied from a committed test ROM.
+#[cfg(test)]
+pub fn stamp_valid_header(rom: &mut [u8]) {
+    const DONOR: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/roms/gba/automated_tests/gba-tests/ppu/hello.gba"
+    ));
+    rom[LOGO_RANGE].copy_from_slice(&DONOR[LOGO_RANGE]);
+    rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
+    rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(rom);
+}
+
 /// Parsed GBA cartridge header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GbaHeader {
+    /// Whether the logo at `0x004` is the console's.
+    pub has_logo: bool,
     /// Game title, ASCII, NUL-padded (12 bytes raw).
     pub title: String,
     /// 4-byte ASCII game code (e.g. `"AGBE"`).
@@ -75,10 +97,8 @@ pub enum HeaderError {
 
 /// Parse the GBA cartridge header from the start of `rom`.
 ///
-/// The header is parsed unconditionally — a bad fixed byte or complement
-/// check is surfaced through the returned [`GbaHeader::is_valid`] helper
-/// rather than refused outright, matching how real GBAs accept many
-/// homebrew ROMs that do not bother to set those fields.
+/// The header is parsed unconditionally: a wrong logo, fixed byte or
+/// complement check is reported in the result, not refused here.
 pub fn parse_header(rom: &[u8]) -> Result<GbaHeader, HeaderError> {
     if rom.len() < HEADER_SIZE {
         return Err(HeaderError::TooShort);
@@ -93,6 +113,7 @@ pub fn parse_header(rom: &[u8]) -> Result<GbaHeader, HeaderError> {
     let computed_complement = compute_complement_check(rom);
 
     Ok(GbaHeader {
+        has_logo: has_logo(rom),
         title,
         game_code,
         maker_code,
@@ -100,6 +121,16 @@ pub fn parse_header(rom: &[u8]) -> Result<GbaHeader, HeaderError> {
         complement_check,
         computed_complement,
     })
+}
+
+/// Compare the logo as the console does: GBATek lets bits 2 and 7 of `0x09C`
+/// and bits 0 and 1 of `0x09E` vary; every other bit must match.
+fn has_logo(rom: &[u8]) -> bool {
+    let mut logo = [0u8; LOGO_RANGE.end - LOGO_RANGE.start];
+    logo.copy_from_slice(&rom[LOGO_RANGE]);
+    logo[0x9C - LOGO_RANGE.start] &= !0x84;
+    logo[0x9E - LOGO_RANGE.start] &= !0x03;
+    crate::platform::crc32::crc32(&[&logo]) == LOGO_CRC32
 }
 
 /// Compute the GBA header complement check value over `rom[0xA0..=0xBC]`.
