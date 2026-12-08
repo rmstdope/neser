@@ -88,7 +88,10 @@ gamma, no dedither filter):
 
 n64brew does not describe the last two; they follow angrylion-rdp-plus (`9c8b9ed`). After the fix,
 NESER's frame buffer is byte for byte angrylion's replay of the same command list on these eight
-goldens, and ares (`99a40a4`) shows 0 differing pixels on them.
+goldens, and ares (`99a40a4`) shows 0 differing pixels on them: `FillTriangle16BPP320X240` and
+`Cycle1TextureTriangle16BPP{RGBA16B,RGBA32B,I4B,I8B,IA4B,IA8B,IA16B}320X240`.
+`Cycle1TextureTriangle16BPPYUV16B320X240` is not one of them: ares differs from it on 209 pixels,
+where the console screenshot has NESER's value (`scripts/reference_capture/README.md`, "YUV16B").
 
 What is still counted is therefore in the screenshot, not in NESER's frame buffer:
 
@@ -128,7 +131,8 @@ the screenshot once the video interface exists.
 
 The nemu64-test build in `roms/n64/automated_tests/nemu64_test` has no `experimental_rdp` triangle test, so
 the triangle paths are proven by these demos and the unit tests only. 2-cycle mode is proven by `RDPTex0And1` and `CombinerLongTailConstants` (see above) and
-unit tests. The differences listed above are tracked in nr-g3gw; each pinned golden will change when one is fixed.
+unit tests. What the triangle goldens still differ by from the console screenshots is listed above, in
+"Triangle edges against the console (nr-h1l7)".
 
 nr-qwhh.18: `CombinerOverflow` now matches the console screenshot: the point-sampled texel is
 `s >> 5` (truncated), where it had been rounded half a texel early, so each magnified texel started
