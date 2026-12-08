@@ -1856,6 +1856,34 @@ async function refreshSaveStateController() {
     void refreshLoadPreview();
 }
 
+/**
+ * Asks for a DSP game's firmware while the game under way still is there (nr-if7p): that game
+ * waits, paused, and Cancel puts the player back in it, out of the library too, as it was.
+ * `undefined` leaves any asking to start(): no game is under way, or `bytes` needs no firmware.
+ * `null` means the pick is dropped.
+ */
+async function firmwareBeforeLeaving(bytes: Uint8Array, name: string): Promise<Uint8Array | null | undefined> {
+    if (!running || !emulator || webRomConsoleKindForName(name) !== "snes") return undefined;
+    const chip = chipByKey(snes_rom_dsp_chip(bytes) ?? "");
+    if (!chip) return undefined;
+    // The dialog already holds the question; another game chosen meanwhile is not opened.
+    if ((document.getElementById("snes-firmware-modal") as HTMLDialogElement).open) return null;
+    if (refusedWhilePlaying() || netplayCounting || joinStarting) return null;
+    const resume = !shownPaused();
+    if (resume) pauseResume();
+    const firmware = await obtainFirmwareForChip(chip);
+    // Playing together that began meanwhile holds its own pause.
+    if (resume && !play && running && paused) pauseResume();
+    if (!firmware) {
+        // The same file can be chosen again later.
+        romInput.value = "";
+        if (libraryOverGame) backToGame();
+        else canvas.focus();
+        toastOverlay.show(notStartedMessage(chip, romDisplayName(name)));
+    }
+    return firmware;
+}
+
 /** Loads a game file the player chose or dropped, and starts it. */
 async function loadRomFile(file: File) {
     // Before anything is given up for the new file (a sending host, a recording): a file that
@@ -1865,7 +1893,8 @@ async function loadRomFile(file: File) {
     const previousPick = lastPickedName;
     lastPickedName = file.name;
     if (refusesToLoad(bytes, file.name)) return;
-    if (!mayLeaveGameForNetplay() || !(await mayLeaveRecording(file.name))) {
+    const firmware = await firmwareBeforeLeaving(bytes, file.name);
+    if (firmware === null || !mayLeaveGameForNetplay() || !(await mayLeaveRecording(file.name))) {
         lastPickedName = previousPick;
         return;
     }
@@ -1889,7 +1918,7 @@ async function loadRomFile(file: File) {
         running,
         stop,
         applyRomBytes,
-        start,
+        start: () => start(null, firmware),
         focusCanvas: () => canvas.focus()
     });
 }
@@ -1934,11 +1963,12 @@ function refuseFile(name: string) {
 
 /** Plays a game from the library's "Continue playing" row again, from the bytes kept for it. */
 async function loadRecentGame(game: RecentGame) {
-    if (!mayLeaveGameForNetplay()) return;
+    const bytes = await recentGames.bytesOf(game.name).catch(() => null);
+    const firmware = bytes ? await firmwareBeforeLeaving(bytes, game.name) : undefined;
+    if (firmware === null || !mayLeaveGameForNetplay()) return;
     if (!(await mayLeaveRecording(game.name))) return;
     lastPickedName = game.name;
     requestPointerLockFromUserGesture();
-    const bytes = await recentGames.bytesOf(game.name).catch(() => null);
     if (!bytes) {
         setStatus("Failed to load ROM: this game is no longer kept in this browser");
         void refreshRecentGames();
@@ -1953,7 +1983,7 @@ async function loadRecentGame(game: RecentGame) {
         running,
         stop,
         applyRomBytes,
-        start,
+        start: () => start(null, firmware),
         focusCanvas: () => canvas.focus()
     });
 }
@@ -2087,8 +2117,12 @@ function playAudioSamples(samples: Float32Array, channels = 1) {
     if (play) audioFade?.chunk(now, start, nextAudioTime);
 }
 
-/** Starts the chosen game; `run` arms a recording or a replay from power-on (nr-5qo5). */
-async function start(run: RunRequest | null = null): Promise<boolean> {
+/**
+ * Starts the chosen game; `run` arms a recording or a replay from power-on (nr-5qo5).
+ * `chosenFirmware` is what the player already gave for it: a browser that could not store it
+ * must not ask twice.
+ */
+async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array): Promise<boolean> {
     // Prevent concurrent starts by disabling the button immediately.
     if (startBtn!.disabled) {
         return true;
@@ -2144,7 +2178,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         currentFirmware = null;
         if (firmwareChip) {
             // A game from the host of a network game brings its firmware; it is not stored here.
-            const firmware = receivedGame ? (receivedGame.firmware?.image ?? null) : await obtainFirmwareForChip(firmwareChip);
+            const firmware = receivedGame ? (receivedGame.firmware?.image ?? null) : (chosenFirmware ?? (await obtainFirmwareForChip(firmwareChip)));
             if (!firmware) {
                 const game = romDisplayName(romName);
                 // As drawn: a brief note, and the game goes back to the library.
