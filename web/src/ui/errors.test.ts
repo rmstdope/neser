@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { BROWSER_CANNOT_DRAW, errorPlace, libraryAlert, showLibraryAlert, unsupportedFileMessage } from "./errors";
+import { BROWSER_CANNOT_DRAW, errorPlace, libraryAlert, refusalAlert, showLibraryAlert, unsupportedFileMessage } from "./errors";
 
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const page = () => new DOMParser().parseFromString(readFileSync(resolve(webDir, "index.html"), "utf8"), "text/html");
@@ -44,6 +44,14 @@ describe("libraryAlert", () => {
             text: "WebGL is turned off or not supported here. Try another browser, or turn on hardware acceleration.",
             chooseAnother: false,
         });
+    });
+});
+
+describe("refusalAlert", () => {
+    it("Given a console refuses a file, When said, Then it reads as on the desktop: the game can't start, and the reason alone", () => {
+        const reason = "No NES game header was found; the file may be damaged or not an NES game.";
+        expect(refusalAlert(reason, "Broken Game.nes")).toEqual({ title: "Broken Game can't start.", text: reason, chooseAnother: true });
+        expect(refusalAlert(reason, "roms/x/v1.2 demo.nes").title).toBe("v1.2 demo can't start.");
     });
 });
 

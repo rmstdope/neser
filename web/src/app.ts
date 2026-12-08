@@ -70,7 +70,7 @@ import { getPlaybackAudioSamples } from "./audio/playback_samples";
 import { planFrame } from "./audio/frame_plan";
 import { createAudioFade, fadeSecondsFor, type AudioFade } from "./audio/audio_fade";
 import { gameTitle } from "./ui/game_title";
-import { BROWSER_CANNOT_DRAW, errorPlace, libraryAlert, showLibraryAlert, unsupportedFileMessage } from "./ui/errors";
+import { BROWSER_CANNOT_DRAW, errorPlace, libraryAlert, refusalAlert, showLibraryAlert, unsupportedFileMessage } from "./ui/errors";
 import { readDebuggerButton, writeDebuggerButton } from "./debugger/debugger_dock";
 import { closeOpenChoiceMenus, createChoiceMenu } from "./ui/choice_menu";
 import { phoneFpsChip, sheetDragCloses } from "./ui/handheld";
@@ -1759,6 +1759,16 @@ function setStatus(error: string) {
     }
 }
 
+/**
+ * Says that a console refused `fileName` for `reason` (nr-tszf): on the library's card, or as a
+ * brief two-line message over a running game.
+ */
+function sayRefused(fileName: string, reason: string) {
+    const alert = refusalAlert(reason, fileName);
+    if (appMain.dataset.view === "game") toastOverlay.show(alert.text, undefined, alert.title);
+    else showLibraryAlert(document, alert);
+}
+
 function showGameStopped(message: string) {
     gameCrashed = true;
     document.getElementById("game-error-text")!.textContent = message;
@@ -1901,7 +1911,9 @@ function refusesToLoad(bytes: Uint8Array, name: string): boolean {
         trial.load_rom(bytes, name);
         return false;
     } catch (err: unknown) {
-        setStatus(`Failed to load ROM: ${err}`);
+        // A core refuses a file with its reason as a string; anything else is a fault of ours.
+        if (typeof err === "string") sayRefused(name, err);
+        else setStatus(`Failed to load ROM: ${err}`);
         return true;
     } finally {
         try {
@@ -2107,6 +2119,7 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
     }
 
     clearStatus();
+    let loading = false;
     try {
         if (!emulator) {
             await ensureWasmInitialized();
@@ -2145,7 +2158,9 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
         }
 
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
+        loading = true;
         emulator!.inst.load_rom(romBytes, romName);
+        loading = false;
         loadedGame = receivedGame ? null : { bytes: romBytes, metadata: romMetadata };
         attachCpuDebugger(romName);
         gbaPipeline.restartHistory();
@@ -2192,7 +2207,8 @@ async function start(run: RunRequest | null = null): Promise<boolean> {
     } catch (err: unknown) {
         drainNesToasts(emulator?.inst ?? null, toastOverlay);
         const noWebGl = err instanceof Error && err.message.includes("WebGL");
-        setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
+        if (loading && typeof err === "string") sayRefused(romName, err);
+        else setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
         // The file that failed is not the last game: the library keeps naming the one that loaded.
         // A network game's own failure is the join flow's to handle, as before.
         if (!receivedGame) {

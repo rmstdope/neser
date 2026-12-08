@@ -1,3 +1,6 @@
+/**
+ * @vitest-environment jsdom
+ */
 import { expect, it } from "vitest";
 import { createToastOverlay, createToastContainer, drainNesToasts } from "./toast_overlay";
 
@@ -157,4 +160,13 @@ it("shows a toast for the time it is given, and dismisses it at once when asked 
     scheduled[0].callback();
     dismiss();
     expect(container.children.length).toBe(0);
+});
+
+it("shows a heading as a bold first line over the message (nr-tszf)", () => {
+    const container = document.createElement("div");
+    const overlay = createToastOverlay({ container, schedule: () => 0 });
+    overlay.show("The reason.", undefined, "Game can't start.");
+    const node = container.firstElementChild!;
+    expect(node.querySelector("b")!.textContent).toBe("Game can't start.");
+    expect(node.textContent).toBe("Game can't start.The reason.");
 });

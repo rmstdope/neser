@@ -2089,10 +2089,12 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
 
 .library-error-words {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .library-error-title {
@@ -2410,6 +2412,12 @@ body.handheld:not(.handheld-portrait) .handheld-sheet::backdrop {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), 0 0 18px rgba(70, 140, 220, 0.15);
   /* A two-line message (a refused SNES firmware file's words) keeps its line break. */
   white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.neser-toast b {
+  display: block;
+  color: #fff;
 }
 
 /* ── Touch controls (hidden by default, shown on touch devices) ── */
