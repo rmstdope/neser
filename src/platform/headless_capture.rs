@@ -505,6 +505,69 @@ mod tests {
         assert!(matches!(error, LaunchError::Firmware(_)), "got {error:?}");
     }
 
+    /// Set for the child process of [`stdout_of_a_headless_run`]: the ROM it captures.
+    const CHILD_ROM: &str = "NESER_TEST_HEADLESS_ROM";
+
+    /// What a headless run of `rom_path` prints to stdout. `println!` cannot be read from
+    /// inside the process, so this test binary runs [`headless_stdout_child`] as a child.
+    fn stdout_of_a_headless_run(rom_path: &str) -> String {
+        let child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "platform::headless_capture::tests::headless_stdout_child",
+                "--nocapture",
+            ])
+            .env(CHILD_ROM, rom_path)
+            .output()
+            .expect("run the test binary");
+        assert!(child.status.success(), "child failed: {child:?}");
+        let stdout = String::from_utf8_lossy(&child.stdout).into_owned();
+        assert!(
+            stdout.contains("1 passed"),
+            "the child did not run: {stdout}"
+        );
+        stdout
+    }
+
+    /// Does nothing unless run by [`stdout_of_a_headless_run`].
+    #[test]
+    fn headless_stdout_child() {
+        let Ok(rom) = std::env::var(CHILD_ROM) else {
+            return;
+        };
+        let output = Path::new(&rom).with_extension("png");
+        let context = app_context_requesting(Some(&rom), Some(capture_to(&output, 1)));
+        let _ = run_if_requested(&context);
+    }
+
+    #[test]
+    fn a_refused_file_prints_no_rom_details() {
+        // Given an NES 2.0 file for mapper 555, which is not supported
+        let temp = TempDir::new().expect("create temp dir");
+        let mut bytes = minimal_nes_rom(false);
+        bytes[6] = 0xB0; // mapper bits 0-3
+        bytes[7] = 0x28; // mapper bits 4-7, NES 2.0
+        bytes[8] = 0x02; // mapper bits 8-11
+        bytes[9] = 0x00;
+        let rom = write_rom(&temp, "nes", &bytes);
+
+        // When it is captured headless
+        let stdout = stdout_of_a_headless_run(&rom);
+
+        // Then nothing describes the ROM
+        assert!(!stdout.contains("Loaded rom"), "stdout: {stdout}");
+    }
+
+    #[test]
+    fn a_file_that_loads_still_prints_its_rom_details() {
+        let temp = TempDir::new().expect("create temp dir");
+        let rom = write_nes_rom(&temp);
+
+        let stdout = stdout_of_a_headless_run(&rom);
+
+        assert!(stdout.contains("Loaded rom with CRC32"), "stdout: {stdout}");
+    }
+
     /// The words a load or capture failure carries.
     fn text_of(error: &LaunchError) -> &str {
         match error {
