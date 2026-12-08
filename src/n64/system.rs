@@ -140,7 +140,7 @@ impl SystemBus {
     /// couple of tests inlined in the caller.
     #[inline]
     pub fn tick(&mut self, cycles: u64) {
-        if self.rsp.needs_tick() {
+        if self.rsp.needs_tick() && !self.rsp.bank(cycles) {
             self.run_rsp(cycles);
         }
         self.owed += cycles;

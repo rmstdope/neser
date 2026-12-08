@@ -64,14 +64,12 @@ pub mod code {
 #[derive(Debug, Clone)]
 pub struct Cp0 {
     pub(super) index: u32,
-    pub(super) random: u32,
     pub(super) entry_lo0: u64,
     pub(super) entry_lo1: u64,
     pub(super) context: u64,
     pub(super) page_mask: u32,
     pub(super) wired: u32,
     pub(super) bad_vaddr: u64,
-    count: u32,
     pub(super) entry_hi: u64,
     compare: u32,
     pub(super) status: u32,
@@ -87,8 +85,16 @@ pub struct Cp0 {
     pub(super) error_epc: u64,
     /// The last value written to any register: what the unused registers read back.
     latch: u64,
-    /// Count ticks on every second cycle.
-    odd_cycle: bool,
+    // Random, Count and the timer are worked out from the cycles run when something asks, so that
+    // a cycle costs one add and one compare.
+    /// CPU cycles run since power-on.
+    cycles: u64,
+    /// The cycle at which Random last held 31 because of a reset (power-on or a Wired write).
+    random_from: u64,
+    /// Count is this plus half the cycles: it ticks on every second one.
+    count_base: u32,
+    /// The cycle whose tick brings Count to Compare.
+    timer_at: u64,
     pub(super) tlb: [TlbEntry; 32],
 }
 
@@ -104,14 +110,12 @@ impl Cp0 {
     pub fn new() -> Self {
         Self {
             index: 0,
-            random: 31,
             entry_lo0: 0,
             entry_lo1: 0,
             context: 0x007F_FFF0,
             page_mask: 0,
             wired: 0,
             bad_vaddr: u64::MAX,
-            count: 0,
             entry_hi: 0,
             compare: 0,
             status: STATUS_ERL | STATUS_BEV,
@@ -126,7 +130,10 @@ impl Cp0 {
             tag_lo: 0,
             error_epc: u64::MAX,
             latch: 0,
-            odd_cycle: false,
+            cycles: 0,
+            random_from: 0,
+            count_base: 0,
+            timer_at: 2 << 32,
             tlb: [TlbEntry::unmapped(); 32],
         }
     }
@@ -149,7 +156,7 @@ impl Cp0 {
     }
 
     pub fn count(&self) -> u32 {
-        self.count
+        self.count_base.wrapping_add((self.cycles >> 1) as u32)
     }
 
     pub fn compare(&self) -> u32 {
@@ -219,35 +226,44 @@ impl Cp0 {
     }
 
     /// One CPU cycle: Count, Random and the timer interrupt.
+    #[inline]
     pub fn tick(&mut self) {
-        // Random counts down within 6 bits and reloads 31 on reaching Wired, so a Wired of 32 or
-        // more makes it run through 0..=63.
-        self.random = if self.random == self.wired {
-            31
-        } else {
-            (self.random + 63) & 63
-        };
-        self.odd_cycle = !self.odd_cycle;
-        if !self.odd_cycle {
-            self.count = self.count.wrapping_add(1);
-            if self.count == self.compare {
-                self.cause |= CAUSE_TIMER;
-            }
+        self.cycles += 1;
+        if self.cycles == self.timer_at {
+            self.cause |= CAUSE_TIMER;
+            // Count comes round to Compare again after a whole wrap.
+            self.timer_at += 2 << 32;
         }
+    }
+
+    /// Random counts down within 6 bits from 31 and reloads 31 on reaching Wired, so a Wired of 32
+    /// or more makes it run through 0..=63.
+    pub(super) fn random(&self) -> u32 {
+        let period = u64::from((31u32.wrapping_sub(self.wired) & 63) + 1);
+        31u32.wrapping_sub(((self.cycles - self.random_from) % period) as u32) & 63
+    }
+
+    /// Finds the cycle that next brings Count to Compare, after either has been written.
+    fn arm_timer(&mut self) {
+        let away = match self.compare.wrapping_sub(self.count()) {
+            0 => 1 << 32,
+            n => u64::from(n),
+        };
+        self.timer_at = ((self.cycles >> 1) + away) << 1;
     }
 
     /// DMFC0: a register's value, 32-bit ones zero-extended (MFC0 sign-extends the low word).
     pub fn read(&self, reg: usize) -> u64 {
         match reg {
             INDEX => self.index as u64,
-            RANDOM => self.random as u64,
+            RANDOM => self.random() as u64,
             ENTRY_LO0 => self.entry_lo0,
             ENTRY_LO1 => self.entry_lo1,
             CONTEXT => self.context,
             PAGE_MASK => self.page_mask as u64,
             WIRED => self.wired as u64,
             BAD_VADDR => self.bad_vaddr,
-            COUNT => self.count as u64,
+            COUNT => self.count() as u64,
             ENTRY_HI => self.entry_hi,
             COMPARE => self.compare as u64,
             STATUS => self.status as u64,
@@ -284,13 +300,17 @@ impl Cp0 {
             }
             WIRED => {
                 self.wired = low & 0x3F;
-                self.random = 31;
+                self.random_from = self.cycles;
             }
-            COUNT => self.count = low,
+            COUNT => {
+                self.count_base = low.wrapping_sub((self.cycles >> 1) as u32);
+                self.arm_timer();
+            }
             ENTRY_HI => self.entry_hi = value & 0xC000_00FF_FFFF_E0FF,
             COMPARE => {
                 self.compare = low;
                 self.cause &= !CAUSE_TIMER;
+                self.arm_timer();
             }
             STATUS => self.status = low & 0xFFF7_FFFF,
             CAUSE => self.cause = (self.cause & !0x300) | (low & 0x300),

@@ -719,6 +719,24 @@ fn the_3_point_filter_rounds_the_sum_of_its_terms_once() {
 }
 
 #[test]
+fn the_3_point_filter_mixes_from_the_upper_right_texel_past_the_diagonal() {
+    // s 3/4 and t 1/2 into black-white columns: from white, 1/4 of the way back to black,
+    // 255 + ((-255 * 8 + 16) >> 5) = 191.
+    let (mut rdp, mut rdram) = setup();
+    put16(&mut rdram, TEX, &[0x0001, 0xFFFF, 0x0001, 0xFFFF]);
+    let mut list = colors(0, combine1(6, 15, 1, 15), 1 << 45);
+    list.extend([
+        set_image(0x3D, 2, 4, TEX as u64),
+        set_tile(0, 2, 1, 0, 0, 0),
+        load(0x34, 0, 0, 0, 3 << 2, 0),
+        rect_word(0x24, 1 << 2, 1 << 2, 0, 0, 0),
+        24 << 48 | 16 << 32 | (1 << 10) << 16,
+    ]);
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(pixel32(&rdram, 0, 0)[..3], [191, 191, 191]);
+}
+
+#[test]
 fn shade_interpolates_across_a_scanline() {
     let (mut rdp, mut rdram) = setup();
     let mut list = colors(0, combine1(15, 15, 0, 4), 0);
