@@ -100,13 +100,35 @@ What is still counted is therefore in the screenshot, not in NESER's frame buffe
 | IA4B | 535 | 0 |
 | IA8B, IA16B | 452 | 30 |
 
-- **Half-and-half texel mix:** pixels where the filter mixes two texels equally. The screenshot is
-  darker than NESER, angrylion and ares, by up to 9 of 31 steps, as if the darker texel weighed
-  3/4. n64brew names the 3-point filter (`mid_texel` 0, which these ROMs use) but gives no
-  weights, and no VI setting these ROMs make mixes pixels this way. **Why the screenshot shows it
-  is not established**; NESER follows the two references.
-- **Vertical stretch:** the screenshot's value is on the golden's row above or below, where the
-  tool's one-scale row mapping misses (see below).
+**Vertical stretch:** the screenshot's value is on the golden's row above or below, where the
+tool's one-scale row mapping misses (see below).
+
+## The half-and-half texel mixes: the screenshots predate the ROMs (nr-xirz)
+
+Where the filter mixes black and white equally, the console screenshot shows a quarter of white,
+not half. Neither the filter nor the video interface does that: **the screenshots were taken with
+a different combine mode than the vendored ROMs set.**
+
+- The seven textured triangle `.png`s were committed on 2014-08-16 (PeterLemon/N64 `1ca3e5c842`)
+  and never retaken. On 2017-07-15, `d032da6e71` ("Fix Combine Mode") changed the combiner's RGB
+  `A` input from `TEXEL0` to `1`. The ROMs before and after differ only in the header checksum and
+  that field (byte `0x110B`, `0x21` before, `0xC1` after).
+- So the console computed `(TEXEL0 - 0) * TEXEL0 + 0`: black and white are unchanged, a mix of
+  weight w comes out as w squared. The I and IA alpha does not pass through the RGB combiner, so
+  blending over the background is unaffected.
+- With that byte put back, NESER matches the screenshots: `golden/<name>.tex0_squared.png` counts
+  0 pixels for I4B and IA4B and 34 for the other five, all of them found on the neighbouring golden
+  row (rows 99 to 105, the row mapping's miss). `krom_rdp.rs` pins the goldens and
+  `scripts/test_compare_krom_screenshot.py` the counts.
+
+Ruled out against n64brew: `Reality Display Processor/Commands`, Set Other Modes, names `mid_texel`
+0 as the 3-point filter and gives no weights; the console picture above agrees with the weights
+NESER takes from angrylion-rdp-plus. `Video Interface`, VI_CTRL: these ROMs write 0x202
+(`AA_MODE` = `RESAMPLE`, gamma, divot and dedither off), and none of the filters that page
+describes squares a colour.
+
+The goldens of the ROMs as vendored stay as they are: they are what the console would draw for
+the current command list, which no screenshot shows.
 
 ## Goldens
 

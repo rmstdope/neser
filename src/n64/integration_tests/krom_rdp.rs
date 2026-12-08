@@ -54,7 +54,12 @@ fn raw_frame(n64: &crate::n64::system::N64, height: usize) -> Option<(usize, usi
 /// Runs `name` until it idles and returns its frame buffer as RGB.
 fn frame_of_height(name: &str, height: usize) -> (usize, usize, Vec<u8>) {
     let rom = std::fs::read(dir().join(format!("{name}.N64"))).unwrap();
-    let mut n64 = boot_rom(&rom);
+    frame_of_rom(&rom, height)
+}
+
+/// Runs `rom` until it idles and returns its frame buffer as RGB.
+fn frame_of_rom(rom: &[u8], height: usize) -> (usize, usize, Vec<u8>) {
+    let mut n64 = boot_rom(rom);
     let (mut prev, mut prev2, mut same) = (0, 0, 0);
     for _ in 0..INSTRUCTION_BUDGET {
         n64.step();
@@ -85,7 +90,11 @@ fn check(name: &str) {
 }
 
 fn check_height(name: &str, rows: usize) {
-    let (width, height, rgb) = frame_of_height(name, rows);
+    check_frame(name, frame_of_height(name, rows));
+}
+
+/// Compares a frame with `golden/<name>.png`.
+fn check_frame(name: &str, (width, height, rgb): (usize, usize, Vec<u8>)) {
     let golden = dir().join("golden").join(format!("{name}.png"));
     if std::env::var_os("NESER_UPDATE_GOLDEN").is_some() {
         std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
@@ -164,6 +173,23 @@ fn textured_triangles_of_every_format_match_the_golden_frames() {
         check(&format!("Cycle1TextureTriangle16BPP{format}320X240"));
     }
     check("CopyTextureTriangle16BPPRGBA16B320X240");
+}
+
+/// The seven textured triangle demos as Krom's console screenshots drew them (nr-xirz). The
+/// screenshots date from 2014; PeterLemon/N64 `d032da6e71` (2017) later changed the combiner's RGB
+/// `A` input from `TEXEL0` to `1`, one byte of each ROM. Putting it back makes the combiner square
+/// the filtered texel. `scripts/test_compare_krom_screenshot.py` holds these goldens against the
+/// screenshots.
+#[test]
+fn textured_triangles_with_the_screenshots_combine_mode_match_the_golden_frames() {
+    const A_INPUT: usize = 0x110B;
+    for format in ["RGBA16B", "RGBA32B", "I4B", "I8B", "IA4B", "IA8B", "IA16B"] {
+        let name = format!("Cycle1TextureTriangle16BPP{format}320X240");
+        let mut rom = std::fs::read(dir().join(format!("{name}.N64"))).unwrap();
+        assert_eq!(rom[A_INPUT], 0xC1, "{name}: not the Set Combine Mode byte");
+        rom[A_INPUT] = 0x21;
+        check_frame(&format!("{name}.tex0_squared"), frame_of_rom(&rom, 240));
+    }
 }
 
 #[test]
