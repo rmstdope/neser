@@ -10,7 +10,6 @@
 //! * Maker code (2 ASCII bytes at `0x0B0`)
 //! * Fixed byte at `0x0B2` (must be `0x96`)
 //! * Header complement check at `0x0BD`
-//!
 //! * The Nintendo logo at `0x004`
 //!
 //! Parsing reports what it finds; [`crate::gba::cartridge::load_cartridge`]
@@ -79,10 +78,12 @@ pub struct GbaHeader {
 }
 
 impl GbaHeader {
-    /// Returns `true` when both the fixed byte and the complement check
-    /// match the values mandated by the GBA boot ROM.
+    /// Returns `true` when the logo, the fixed byte and the complement check
+    /// are what the GBA boot ROM requires.
     pub fn is_valid(&self) -> bool {
-        self.fixed_byte == FIXED_BYTE_VALUE && self.complement_check == self.computed_complement
+        self.has_logo
+            && self.fixed_byte == FIXED_BYTE_VALUE
+            && self.complement_check == self.computed_complement
     }
 }
 
@@ -171,8 +172,7 @@ mod tests {
             .copy_from_slice(game_code.as_bytes());
         rom[MAKER_CODE_OFFSET..MAKER_CODE_OFFSET + MAKER_CODE_LEN]
             .copy_from_slice(maker_code.as_bytes());
-        rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
-        rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
+        stamp_valid_header(&mut rom);
         rom
     }
 

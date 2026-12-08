@@ -1612,7 +1612,7 @@ fn copied(view: &js_sys::Uint8Array) -> Vec<u8> {
     js_sys::Uint8Array::new(view).to_vec()
 }
 
-/// A GBA past the BIOS running the header's zero words (ARM no-ops) from 08000000.
+/// A GBA past the BIOS running the header's first zero words (ARM no-ops) from 08000000.
 fn gba_running_header() -> WasmGba {
     let mut gba = WasmGba::new_with_skip_bios_intro(true);
     gba.load_rom(&minimal_gba_rom(), "debugger.gba")

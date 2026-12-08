@@ -381,6 +381,15 @@ mod tests {
     }
 
     #[test]
+    fn an_oversized_file_without_a_header_says_no_header() {
+        let rom = vec![0u8; ROM_MAX_SIZE + 1];
+        assert!(matches!(
+            load_cartridge(&rom),
+            Err(CartridgeError::NoHeader)
+        ));
+    }
+
+    #[test]
     fn rejects_rom_larger_than_32mb() {
         let mut rom = vec![0u8; ROM_MAX_SIZE + 1];
         stamp_valid_header(&mut rom);
