@@ -14,6 +14,21 @@ pub enum CartridgeError {
     UnknownByteOrder(u32),
 }
 
+impl CartridgeError {
+    /// The sentence a player reads when the file can't start.
+    pub fn player_message(&self) -> String {
+        match *self {
+            CartridgeError::TooShort(len) => format!(
+                "The file is {}; a Nintendo 64 game is at least 4 KB.",
+                crate::platform::file_size::rounded_down(len)
+            ),
+            CartridgeError::UnknownByteOrder(_) => "No Nintendo 64 game header was found; \
+                 the file may be damaged or not a Nintendo 64 game."
+                .to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for CartridgeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -372,5 +387,22 @@ mod tests {
             rom[0x3F] = byte;
             assert_eq!(Cartridge::from_bytes(&rom).unwrap().eeprom_size(), size);
         }
+    }
+
+    #[test]
+    fn player_messages_say_why_in_words() {
+        assert_eq!(
+            CartridgeError::TooShort(1000).player_message(),
+            "The file is 1000 bytes; a Nintendo 64 game is at least 4 KB."
+        );
+        assert_eq!(
+            CartridgeError::TooShort(4095).player_message(),
+            "The file is 3 KB; a Nintendo 64 game is at least 4 KB."
+        );
+        assert_eq!(
+            CartridgeError::UnknownByteOrder(0x1212_1212).player_message(),
+            "No Nintendo 64 game header was found; \
+             the file may be damaged or not a Nintendo 64 game."
+        );
     }
 }

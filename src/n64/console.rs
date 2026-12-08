@@ -239,7 +239,7 @@ impl Emulator for N64Console {
     }
 
     fn load_rom(&mut self, bytes: &[u8], _name: &str) -> Result<(), String> {
-        let cartridge = Cartridge::from_bytes(bytes).map_err(|e| e.to_string())?;
+        let cartridge = Cartridge::from_bytes(bytes).map_err(|e| e.player_message())?;
         self.pal = cartridge.is_pal();
         let mut machine = N64::new(cartridge);
         simulate_boot(&mut machine);

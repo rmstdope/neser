@@ -10,7 +10,7 @@
 //! The console comes back powered on and ready to run, as the web frontend's
 //! `load_rom` leaves it: no caller resets it again (nr-sc7).
 
-use crate::nes::cartridge::Cartridge;
+use crate::nes::cartridge::{Cartridge, UNREADABLE};
 use crate::nes::console::Nes;
 use crate::platform::app_context::SharedAppContext;
 use crate::platform::emulator::{Console, SystemType};
@@ -122,10 +122,13 @@ pub fn load_console(app_context: &SharedAppContext, rom_path: &str) -> Result<Co
 
 /// Read the ROM and construct the console, without raising the load toast.
 fn build_console(app_context: &SharedAppContext, rom_path: &str) -> Result<Console, String> {
-    let rom_bytes =
-        std::fs::read(rom_path).map_err(|err| format!("Failed to read ROM {rom_path}: {err}"))?;
+    let system = detect_system_type(rom_path);
+    let rom_bytes = std::fs::read(rom_path).map_err(|err| match system {
+        SystemType::Nes | SystemType::N64 => UNREADABLE.to_string(),
+        _ => format!("Failed to read ROM {rom_path}: {err}"),
+    })?;
 
-    match detect_system_type(rom_path) {
+    match system {
         SystemType::Nes => build_nes_console(app_context, &rom_bytes, rom_path),
         SystemType::GameBoy => insert_rom(
             Console::new_gameboy(app_context.clone()),
@@ -160,7 +163,7 @@ pub fn load_nes_cartridge(
     rom_name: &str,
 ) -> Result<bool, String> {
     let cartridge = Cartridge::load_from_file(rom_bytes, rom_name, Some(nes.rom_db()))
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| err.player_message(rom_bytes))?;
     let applied = app_context
         .borrow_mut()
         .config_mut()
@@ -190,8 +193,7 @@ fn build_nes_console(
     let nes = console
         .as_nes_mut()
         .expect("Console::new_nes always returns the Nes variant");
-    load_nes_cartridge(app_context, nes, rom_bytes, rom_path)
-        .map_err(|err| format!("Failed to load cartridge {rom_path}: {err}"))?;
+    load_nes_cartridge(app_context, nes, rom_bytes, rom_path)?;
 
     Ok(console)
 }
@@ -612,22 +614,31 @@ mod tests {
     }
 
     #[test]
-    fn load_console_reports_a_missing_rom_file() {
-        // Given a path with no file behind it
+    fn an_unreadable_nes_or_nintendo_64_file_says_so_in_words() {
         let dir = TempDir::new().expect("create temp dir");
-        let missing = dir.path().join("absent.nes");
-        let app_context = make_app_context();
+        for extension in ["nes", "z64", "v64", "n64"] {
+            let missing = dir.path().join(format!("absent.{extension}"));
 
-        // When it is loaded
-        let result = load_console(&app_context, &missing.to_string_lossy());
+            let error = load_console(&make_app_context(), &missing.to_string_lossy()).err();
 
-        // Then the error names the path so the CLI message is actionable.
-        // `Console` has no `Debug` impl, so destructure rather than expect_err.
-        let Err(error) = result else {
-            panic!("a missing ROM should not load");
-        };
+            assert_eq!(
+                error.as_deref(),
+                Some("The file couldn't be read."),
+                ".{extension}"
+            );
+        }
+    }
+
+    #[test]
+    fn load_console_reports_a_missing_rom_file() {
+        // The other consoles' words still name the path.
+        let dir = TempDir::new().expect("create temp dir");
+        let missing = dir.path().join("absent.gb");
+
+        let error = load_console(&make_app_context(), &missing.to_string_lossy()).err();
+
         assert!(
-            error.contains("absent.nes"),
+            error.as_deref().is_some_and(|e| e.contains("absent.gb")),
             "expected the path in {error:?}"
         );
     }
@@ -757,6 +768,35 @@ mod tests {
         ] {
             let dir = TempDir::new().expect("create temp dir");
             let rom_path = write_rom(&dir, extension, b"broken");
+
+            let error = load_console(&make_app_context(), &rom_path).err();
+
+            assert_eq!(error.as_deref(), Some(reason), ".{extension}");
+        }
+    }
+
+    #[test]
+    fn a_broken_nes_or_nintendo_64_game_says_why_in_words() {
+        for (extension, bytes, reason) in [
+            (
+                "nes",
+                vec![0u8; 1024],
+                "No NES game header was found; the file may be damaged or not an NES game.",
+            ),
+            (
+                "z64",
+                vec![0u8; 1000],
+                "The file is 1000 bytes; a Nintendo 64 game is at least 4 KB.",
+            ),
+            (
+                "z64",
+                vec![0u8; 4096],
+                "No Nintendo 64 game header was found; \
+                 the file may be damaged or not a Nintendo 64 game.",
+            ),
+        ] {
+            let dir = TempDir::new().expect("create temp dir");
+            let rom_path = write_rom(&dir, extension, &bytes);
 
             let error = load_console(&make_app_context(), &rom_path).err();
 
