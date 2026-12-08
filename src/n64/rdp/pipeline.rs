@@ -267,22 +267,20 @@ fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
     }
     let (s0, t0) = (s >> 5, t >> 5);
     let (sf, tf) = (s & 31, t & 31);
-    let (a, b, c, d) = (
-        fetch(s0, t0),
-        fetch(s0 + 1, t0),
-        fetch(s0, t0 + 1),
-        fetch(s0 + 1, t0 + 1),
-    );
+    // 3-point filter: the triangle the position falls in, from the lower-left texel or from the
+    // upper-right one, and the two texels both share. The two terms are summed and rounded once
+    // (angrylion-rdp-plus `tex.c`).
+    let upper = sf + tf >= 32;
+    let (corner, wb, wc) = if upper {
+        (fetch(s0 + 1, t0 + 1), 32 - tf, 32 - sf)
+    } else {
+        (fetch(s0, t0), sf, tf)
+    };
+    let (b, c) = (fetch(s0 + 1, t0), fetch(s0, t0 + 1));
     let mut out = [0; 4];
     for k in 0..4 {
-        let (a, b, c, d) = (a[k] as i32, b[k] as i32, c[k] as i32, d[k] as i32);
-        // 3-point filter: the triangle the position falls in, from the lower-left texel. The
-        // two terms are summed and rounded once (angrylion-rdp-plus `tex.c`).
-        out[k] = if sf + tf >= 32 {
-            d + (((b - d) * (32 - tf) + (c - d) * (32 - sf) + 0x10) >> 5)
-        } else {
-            a + (((b - a) * sf + (c - a) * tf + 0x10) >> 5)
-        };
+        let (o, b, c) = (i32::from(corner[k]), i32::from(b[k]), i32::from(c[k]));
+        out[k] = o + (((b - o) * wb + (c - o) * wc + 0x10) >> 5);
     }
     out
 }

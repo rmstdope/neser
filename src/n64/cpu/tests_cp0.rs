@@ -551,3 +551,55 @@ fn cache_in_user_mode_is_coprocessor_unusable_and_does_nothing() {
     assert_eq!((cpu.cp0().cause() >> 2) & 31, code::CPU);
     assert_eq!((cpu.cp0().cause() >> 28) & 3, 0);
 }
+
+/// Random, Count and the timer interrupt against a model stepped one cycle at a time, across
+/// writes to Wired, Count and Compare at either half of a Count period (nr-k6k0).
+#[test]
+fn random_count_and_the_timer_follow_a_cycle_by_cycle_model_across_writes() {
+    let mut cp0 = Cp0::new();
+    let (mut random, mut wired, mut count, mut compare) = (31u32, 0u32, 0u32, 0u32);
+    let (mut odd, mut timer) = (false, false);
+    let mut seed = 0x2545_F491u32;
+    for step in 0..200_000u32 {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        match seed % 97 {
+            0 => {
+                wired = (seed >> 8) & 63;
+                random = 31;
+                cp0.write(WIRED, u64::from(wired));
+            }
+            1 => {
+                // Near Compare, so the timer fires within the run, and near the wrap of Count.
+                count = if seed & 0x100 == 0 {
+                    compare.wrapping_sub((seed >> 9) & 7)
+                } else {
+                    u32::MAX - ((seed >> 9) & 7)
+                };
+                cp0.write(COUNT, u64::from(count));
+            }
+            2 => {
+                compare = count.wrapping_add((seed >> 8) % 40);
+                timer = false;
+                cp0.write(COMPARE, u64::from(compare));
+            }
+            _ => {}
+        }
+        random = if random == wired {
+            31
+        } else {
+            (random + 63) & 63
+        };
+        odd = !odd;
+        if !odd {
+            count = count.wrapping_add(1);
+            timer |= count == compare;
+        }
+        cp0.tick();
+        assert_eq!(cp0.read(RANDOM), u64::from(random), "Random at {step}");
+        assert_eq!(cp0.read(COUNT), u64::from(count), "Count at {step}");
+        let pending = cp0.read(CAUSE) & u64::from(CAUSE_TIMER) != 0;
+        assert_eq!(pending, timer, "timer at {step}");
+    }
+}

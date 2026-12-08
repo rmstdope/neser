@@ -161,6 +161,19 @@ impl Rsp {
         !self.halted || self.budget != 0 || self.dma.is_busy()
     }
 
+    /// Takes `cpu_cycles` into the budget when they are all [`Self::tick`] would do with them:
+    /// the RSP is running but is not yet due an instruction, no DMA is in flight, and its
+    /// interrupt is down (so MI has nothing to follow). False leaves the cycles to `tick`.
+    #[inline]
+    pub fn bank(&mut self, cpu_cycles: u64) -> bool {
+        let budget = self.budget + cpu_cycles * 2;
+        let waits = budget < 3 && !self.halted && !self.interrupt && !self.dma.is_busy();
+        if waits {
+            self.budget = budget;
+        }
+        waits
+    }
+
     /// Runs the RSP for `cpu_cycles` of the VR4300's clock, and the DMA engine alongside.
     pub fn tick(&mut self, cpu_cycles: u64, env: &mut Env) {
         self.dma.tick(cpu_cycles, env.sp, env.rdram);
@@ -407,6 +420,44 @@ mod tests {
     }
     fn mtc2(rt: u32, vs: u32, byte: u32) -> u32 {
         0x4880_0000 | rt << 16 | vs << 11 | byte << 7
+    }
+
+    #[test]
+    fn banked_cycles_run_the_same_instructions_as_ticked_ones() {
+        let program = [addiu(1, 1, 1), 0x0800_0000, NOP];
+        let (mut ticked, mut banked) = (Rig::new(), Rig::new());
+        for rig in [&mut ticked, &mut banked] {
+            rig.load(&program);
+            rig.write(4, 1);
+        }
+        let mut skipped = 0;
+        for cycle in 0..100 {
+            for (rig, may_bank) in [(&mut ticked, false), (&mut banked, true)] {
+                if may_bank && rig.rsp.bank(1) {
+                    skipped += 1;
+                    continue;
+                }
+                let mut env = Env {
+                    sp: &mut rig.sp,
+                    rdram: &mut rig.rdram,
+                    dp: &mut rig.dp,
+                    dp_synced: false,
+                };
+                rig.rsp.tick(1, &mut env);
+            }
+            assert_eq!(banked.rsp.pc(), ticked.rsp.pc(), "cycle {cycle}");
+            assert_eq!(banked.rsp.gpr, ticked.rsp.gpr, "cycle {cycle}");
+        }
+        assert!(skipped > 0);
+    }
+
+    #[test]
+    fn a_halted_or_interrupting_rsp_banks_nothing() {
+        let mut r = Rsp::new();
+        assert!(!r.bank(1), "halted");
+        r.write_status(1);
+        r.write_status(1 << 4);
+        assert!(!r.bank(1), "its interrupt is up");
     }
 
     #[test]

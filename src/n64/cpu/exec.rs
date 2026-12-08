@@ -269,7 +269,7 @@ impl Vr4300 {
             0x10..=0x1F => match i & 0x3F {
                 0x01 => self.cp0.tlb_read(),
                 0x02 => self.cp0.tlb_write(self.cp0.index as usize),
-                0x06 => self.cp0.tlb_write(self.cp0.random as usize),
+                0x06 => self.cp0.tlb_write(self.cp0.random() as usize),
                 0x08 => self.cp0.tlb_probe(),
                 0x18 => {
                     let target = if self.cp0.status & cp0::STATUS_ERL != 0 {
