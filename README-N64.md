@@ -15,7 +15,7 @@ cargo run --release --bin neser -- path/to/game.z64
 
 If a game cannot start, the game browser shows **\<game\> can't start.** and the reason; from the command line the same two lines are printed.
 
-Save states (`F6`/`F7`), the debugger (`F5`) and palettes (`F8`) are not available for the N64 yet: their keys show a short notice in the game window. Every other common hotkey (pause, reset, fullscreen, FPS, volume, shader, quit) works as on every other console.
+The debugger (`F5`) and palettes (`F8`) are not available for the N64 yet: their keys show a short notice in the game window. Save states (`F6` saves, `F7` loads, kept as `<rom name>.state` beside the ROM) and every other common hotkey (pause, reset, fullscreen, FPS, volume, shader, quit) work as on every other console.
 
 ## The homebrew game
 

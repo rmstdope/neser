@@ -16,7 +16,7 @@ pub const STATUS_DMA_BUSY: u32 = 1;
 pub const STATUS_INTERRUPT: u32 = 1 << 3;
 
 /// A DMA the PI is carrying out: where from, where to, how many bytes, and how long it still takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Transfer {
     pub cart_addr: u32,
     pub dram_addr: u32,
@@ -105,7 +105,7 @@ pub fn plan_dma(dram_addr: u32, cart_addr: u32, length: u32) -> DmaPlan {
 }
 
 /// One bus domain's timing registers.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Domain {
     pub lat: u32,
     pub pwd: u32,
@@ -113,7 +113,7 @@ pub struct Domain {
     pub rls: u32,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Pi {
     dram_addr: u32,
     cart_addr: u32,

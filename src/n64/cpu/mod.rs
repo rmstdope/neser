@@ -68,7 +68,7 @@ pub enum Exception {
     CoprocessorUnusable(u8),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Vr4300 {
     gpr: [u64; 32],
     hi: u64,

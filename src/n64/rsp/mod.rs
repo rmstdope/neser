@@ -26,7 +26,7 @@ pub struct Env<'a> {
     pub dp_synced: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rsp {
     pub gpr: [u32; 32],
     pc: u32,

@@ -50,7 +50,7 @@ enum Mode {
     Down,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Fpu {
     regs: [u64; 32],
     fcr31: u32,

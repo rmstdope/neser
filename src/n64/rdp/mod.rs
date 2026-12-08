@@ -32,7 +32,7 @@ const STATUS_START_PENDING: u32 = 1 << 10;
 
 /// A colour or texture image: where it is, its pixel size (0 = 4 bit .. 3 = 32 bit) and width in
 /// pixels.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Image {
     pub size: u32,
     pub width: u32,
@@ -40,7 +40,7 @@ pub(crate) struct Image {
 }
 
 /// One of the eight tile descriptors (Set Tile, Set Tile Size and the load commands).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Tile {
     pub format: u32,
     pub size: u32,
@@ -61,7 +61,7 @@ pub(crate) struct Tile {
 }
 
 /// The RDP.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rdp {
     start: u32,
     end: u32,

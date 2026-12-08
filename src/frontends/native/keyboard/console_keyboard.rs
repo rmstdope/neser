@@ -47,9 +47,9 @@ pub(super) fn handle_snes_key_pressed(
     handle_single_joypad_key_pressed(console, key_code, app_state, audio)
 }
 
-/// A key press on a Nintendo 64: the common hotkeys work as on every console, F5, F6/F7 show
-/// the family's notice instead of acting (F8's is the console's own, through the palette
-/// outcome), and the controller keys press the controller's buttons.
+/// A key press on a Nintendo 64: the common hotkeys and F6/F7 work as on every console, F5 shows
+/// a notice instead of acting (F8's is the console's own, through the palette outcome), and the
+/// controller keys press the controller's buttons.
 pub(super) fn handle_n64_key_pressed(
     console: &mut Console,
     key_code: KeyCode,
@@ -63,10 +63,13 @@ pub(super) fn handle_n64_key_pressed(
         return outcome;
     }
     match key_code {
-        KeyCode::F5 | KeyCode::F6 | KeyCode::F7 => {
-            let notice = super::n64_keys::notice(key_code).unwrap_or_default();
-            console.app_context().borrow_mut().add_toast(notice);
+        KeyCode::F5 => {
+            console
+                .app_context()
+                .borrow_mut()
+                .add_toast(super::n64_keys::DEBUGGER_NOTICE);
         }
+        KeyCode::F6 | KeyCode::F7 => handle_save_state_key(console, key_code, audio),
         KeyCode::F8 => return KeyOutcome::CyclePalette,
         _ => {
             if let Some(btn_id) = super::n64_keys::button_id(key_code) {
@@ -147,15 +150,7 @@ fn handle_single_joypad_key_pressed(
         // Cycles the Game Boy palette or switches Game Boy Color colour
         // correction; the event loop ignores it for systems without either.
         KeyCode::F8 => return KeyOutcome::CyclePalette,
-        KeyCode::F6 => {
-            crate::nes::console::save_state_io::save_state_to_disk(console);
-        }
-        KeyCode::F7 => {
-            crate::nes::console::save_state_io::load_state_from_disk(console);
-            if let Some(audio) = audio {
-                audio.drain_buffer();
-            }
-        }
+        KeyCode::F6 | KeyCode::F7 => handle_save_state_key(console, key_code, audio),
         KeyCode::F10 => return KeyOutcome::StepOver,
         KeyCode::F11 => return KeyOutcome::StepInto,
         _ => {
@@ -167,6 +162,23 @@ fn handle_single_joypad_key_pressed(
     }
 
     KeyOutcome::Continue
+}
+
+/// F6 saves the state and F7 loads it, on every console that reaches here.
+fn handle_save_state_key(
+    console: &mut Console,
+    key_code: KeyCode,
+    audio: Option<&dyn EmulatorAudio>,
+) {
+    if key_code == KeyCode::F6 {
+        crate::nes::console::save_state_io::save_state_to_disk(console);
+        return;
+    }
+    crate::nes::console::save_state_io::load_state_from_disk(console);
+    // What the audio device still holds belongs to the game as it was before the load.
+    if let Some(audio) = audio {
+        audio.drain_buffer();
+    }
 }
 
 pub(super) fn handle_unmodified_key(
@@ -182,15 +194,7 @@ pub(super) fn handle_unmodified_key(
     match key_code {
         KeyCode::KeyH => app_state.help_overlay_visible = !app_state.help_overlay_visible,
         KeyCode::F5 => return KeyOutcome::ToggleDebugger,
-        KeyCode::F6 => {
-            crate::nes::console::save_state_io::save_state_to_disk(console);
-        }
-        KeyCode::F7 => {
-            crate::nes::console::save_state_io::load_state_from_disk(console);
-            if let Some(audio) = audio {
-                audio.drain_buffer();
-            }
-        }
+        KeyCode::F6 | KeyCode::F7 => handle_save_state_key(console, key_code, audio),
         KeyCode::F8 => return KeyOutcome::CyclePalette,
         KeyCode::F10 => return KeyOutcome::StepOver,
         KeyCode::F11 => return KeyOutcome::StepInto,

@@ -61,7 +61,7 @@ pub mod code {
     pub const FPE: u32 = 15;
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Cp0 {
     pub(super) index: u32,
     pub(super) entry_lo0: u64,

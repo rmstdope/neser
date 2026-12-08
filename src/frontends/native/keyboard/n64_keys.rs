@@ -1,5 +1,5 @@
 //! The Nintendo 64's default keyboard: which key presses which controller button, and the
-//! notices F5, F6 and F7 show instead of acting.
+//! notice F5 shows instead of acting.
 
 use crate::n64::console::button_id::*;
 use winit::keyboard::KeyCode;
@@ -33,15 +33,8 @@ pub(super) fn button_id(key_code: KeyCode) -> Option<u8> {
         .map(|&(_, id)| id)
 }
 
-/// The notice `key_code` shows on a Nintendo 64 instead of acting, if it is one of the three
-/// keys that do.
-pub(super) fn notice(key_code: KeyCode) -> Option<&'static str> {
-    match key_code {
-        KeyCode::F5 => Some("The debugger isn't available for the N64 yet."),
-        KeyCode::F6 | KeyCode::F7 => Some("Save states aren't available for the N64 yet."),
-        _ => None,
-    }
-}
+/// What F5 shows on a Nintendo 64 instead of opening the debugger.
+pub(super) const DEBUGGER_NOTICE: &str = "The debugger isn't available for the N64 yet.";
 
 #[cfg(test)]
 mod tests {
@@ -82,18 +75,5 @@ mod tests {
         assert_eq!(ids.len(), KEYS.len());
         assert_eq!(button_id(KeyCode::KeyH), None);
         assert_eq!(button_id(KeyCode::Space), None);
-    }
-
-    #[test]
-    fn f5_f6_f7_have_the_families_notices_and_other_keys_none() {
-        assert_eq!(
-            notice(KeyCode::F5),
-            Some("The debugger isn't available for the N64 yet.")
-        );
-        let saves = Some("Save states aren't available for the N64 yet.");
-        assert_eq!(notice(KeyCode::F6), saves);
-        assert_eq!(notice(KeyCode::F7), saves);
-        assert_eq!(notice(KeyCode::F8), None);
-        assert_eq!(notice(KeyCode::F1), None);
     }
 }

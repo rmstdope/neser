@@ -17,13 +17,13 @@ const CONTROL: u32 = 2;
 const STATUS: u32 = 3;
 const DACRATE: u32 = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Buffer {
     addr: u32,
     len: u32,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Ai {
     dram_addr: u32,
     dma_enable: bool,

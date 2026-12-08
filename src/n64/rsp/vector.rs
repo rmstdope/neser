@@ -54,7 +54,7 @@ fn clamp_unsigned(acc: i64) -> u16 {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Vu {
     /// Big-endian bytes: lane `i` is bytes `2i`, `2i + 1`.
     pub vpr: [[u8; 16]; 32],
@@ -67,8 +67,42 @@ pub struct Vu {
     div_in: i32,
     div_out: i16,
     div_dp: bool,
+    /// The console's ROM tables: constant, so not part of a save state.
+    #[serde(skip, default = "rcp_table")]
     rcp: [u16; 512],
+    #[serde(skip, default = "rsq_table")]
     rsq: [u16; 512],
+}
+
+fn rcp_table() -> [u16; 512] {
+    std::array::from_fn(|i| {
+        // Entry 0 would need 17 bits: the console's ROM holds 0xFFFF (nemu64-test, RCP_DATA).
+        if i == 0 {
+            0xFFFF
+        } else {
+            ((((1u64 << 34) / (i as u64 + 512)) + 1) >> 8) as u16
+        }
+    })
+}
+
+fn rsq_table() -> [u16; 512] {
+    std::array::from_fn(|i| {
+        // The first 256 entries are for an even shift, the last 256 for an odd one.
+        let a = if i < 256 {
+            i as u64 + 256
+        } else {
+            (((i - 256) as u64) << 1) + 512
+        };
+        let mut b: u64 = 1 << 17;
+        let mut inc = 512u64;
+        while inc != 0 {
+            while a * (b + inc) * (b + inc) < (1u64 << 44) {
+                b += inc;
+            }
+            inc >>= 1;
+        }
+        (b >> 1) as u16
+    })
 }
 
 impl Default for Vu {
@@ -79,31 +113,6 @@ impl Default for Vu {
 
 impl Vu {
     pub fn new() -> Self {
-        let mut rcp = [0u16; 512];
-        let mut rsq = [0u16; 512];
-        for i in 0..512usize {
-            // Entry 0 would need 17 bits: the console's ROM holds 0xFFFF (nemu64-test, RCP_DATA).
-            rcp[i] = if i == 0 {
-                0xFFFF
-            } else {
-                ((((1u64 << 34) / (i as u64 + 512)) + 1) >> 8) as u16
-            };
-            // The first 256 entries are for an even shift, the last 256 for an odd one.
-            let a = if i < 256 {
-                i as u64 + 256
-            } else {
-                (((i - 256) as u64) << 1) + 512
-            };
-            let mut b: u64 = 1 << 17;
-            let mut inc = 512u64;
-            while inc != 0 {
-                while a * (b + inc) * (b + inc) < (1u64 << 44) {
-                    b += inc;
-                }
-                inc >>= 1;
-            }
-            rsq[i] = (b >> 1) as u16;
-        }
         Self {
             vpr: [[0; 16]; 32],
             acc: [0; 8],
@@ -113,8 +122,8 @@ impl Vu {
             div_in: 0,
             div_out: 0,
             div_dp: false,
-            rcp,
-            rsq,
+            rcp: rcp_table(),
+            rsq: rsq_table(),
         }
     }
 

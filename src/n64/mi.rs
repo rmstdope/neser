@@ -18,7 +18,7 @@ pub enum Source {
 /// What `MI_VERSION` reads: the value most consoles report (n64brew).
 pub const VERSION: u32 = 0x0202_0102;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Mi {
     /// MI_MODE's read-side: bits 0-6 repeat count, 7 repeat, 8 ebus, 9 upper.
     mode: u32,

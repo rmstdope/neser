@@ -664,7 +664,7 @@ impl Console {
             Console::GameBoy(gb) => gb.state_path(),
             Console::GameBoyAdvance(gba) => gba.state_path(),
             Console::Snes(snes) => snes.state_path(),
-            Console::N64(_) => None,
+            Console::N64(n64) => n64.state_path(),
         }
     }
 

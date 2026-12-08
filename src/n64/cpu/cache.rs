@@ -15,14 +15,14 @@ use crate::n64::bus::Bus;
 
 const LINES: usize = 512;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct ILine {
     valid: bool,
     tag: u32,
     data: [u32; 8],
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct DLine {
     valid: bool,
     dirty: bool,
@@ -50,7 +50,7 @@ fn line_address(tag: u32, index: usize, shift: u32) -> u32 {
     (tag << 12) | (((index as u32) << shift) & 0xFFF)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ICache {
     lines: Vec<ILine>,
 }
@@ -89,7 +89,7 @@ impl Default for ICache {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DCache {
     lines: Vec<DLine>,
 }

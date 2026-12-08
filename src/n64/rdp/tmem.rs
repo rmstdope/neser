@@ -10,8 +10,10 @@ use super::{Image, Tile};
 
 const SIZE: usize = 0x1000;
 
-#[derive(Debug, Clone)]
+#[serde_with::serde_as]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Tmem {
+    #[serde_as(as = "[_; SIZE]")]
     pub(super) bytes: [u8; SIZE],
 }
 

@@ -6,10 +6,12 @@
 //! first controller port is plugged in.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::n64::boot::simulate_boot;
 use crate::n64::cartridge::Cartridge;
+use crate::n64::save_state::N64SaveState;
 use crate::n64::si::{ControllerState, button};
 use crate::n64::system::N64;
 use crate::n64::vi::Frame;
@@ -82,6 +84,8 @@ fn bit_of(id: u8) -> Option<u16> {
 pub struct N64Console {
     app_context: SharedAppContext,
     machine: Option<N64>,
+    /// The file the cartridge was read from, which names the save state beside it.
+    rom_path: Option<PathBuf>,
     pal: bool,
     controller: ControllerState,
     /// The stick keys held (up, down, left, right) and where a gamepad's stick is.
@@ -108,6 +112,7 @@ impl N64Console {
         Self {
             app_context: app_context.into_shared(),
             machine: None,
+            rom_path: None,
             pal: false,
             controller: ControllerState::default(),
             stick_keys: [false; 4],
@@ -121,6 +126,13 @@ impl N64Console {
             last_frame: (0.0, 0.0),
             audio: VecDeque::new(),
         }
+    }
+
+    /// Where this game's save state is kept: beside the ROM, as for the other consoles.
+    pub fn state_path(&self) -> Option<PathBuf> {
+        self.rom_path
+            .as_ref()
+            .map(|path| path.with_extension("state"))
     }
 
     /// The controller as the game will read it.
@@ -238,13 +250,14 @@ impl Emulator for N64Console {
         crate::filter_names!(crate::platform::shaders::N64)
     }
 
-    fn load_rom(&mut self, bytes: &[u8], _name: &str) -> Result<(), String> {
+    fn load_rom(&mut self, bytes: &[u8], name: &str) -> Result<(), String> {
         let cartridge = Cartridge::from_bytes(bytes).map_err(|e| e.player_message())?;
         self.pal = cartridge.is_pal();
         let mut machine = N64::new(cartridge);
         simulate_boot(&mut machine);
         machine.set_controller(0, Some(self.controller));
         self.machine = Some(machine);
+        self.rom_path = Some(PathBuf::from(name));
         self.frames_seen = 0;
         self.frame_ready = false;
         self.audio.clear();
@@ -359,11 +372,40 @@ impl Emulator for N64Console {
     }
 
     fn save_state_bytes(&self) -> Result<Vec<u8>, String> {
-        Err("Save states aren't available for the N64 yet.".to_string())
+        let Some(machine) = self.machine.as_ref() else {
+            return Err("No ROM loaded".to_string());
+        };
+        let mut state = N64SaveState::new(machine.bus.cartridge.crc32(), machine);
+        state.frames_seen = self.frames_seen;
+        state.frame_ready = self.frame_ready;
+        state.cycles_since_frame = self.cycles_since_frame;
+        state.picture.clone_from(&self.picture);
+        state.resample_phase_bits = self.resample_phase.to_bits();
+        state.last_frame = self.last_frame;
+        state.to_bytes()
     }
 
-    fn load_state_bytes(&mut self, _data: &[u8]) -> Result<(), String> {
-        Err("Save states aren't available for the N64 yet.".to_string())
+    fn load_state_bytes(&mut self, data: &[u8]) -> Result<(), String> {
+        let Some(machine) = self.machine.as_mut() else {
+            return Err("No ROM loaded".to_string());
+        };
+        let mut state = N64SaveState::<N64>::from_bytes(data)?;
+        if state.rom_crc32 != machine.bus.cartridge.crc32() {
+            return Err("the save state is of another game".to_string());
+        }
+        std::mem::swap(&mut state.machine.bus.cartridge, &mut machine.bus.cartridge);
+        *machine = state.machine;
+        self.frames_seen = state.frames_seen;
+        self.frame_ready = state.frame_ready;
+        self.cycles_since_frame = state.cycles_since_frame;
+        self.picture = state.picture;
+        self.resample_phase = f64::from_bits(state.resample_phase_bits);
+        self.last_frame = state.last_frame;
+        // What was waiting to be played belongs to the game as it was before the load, and the
+        // controller is in the player's hands, not in the state.
+        self.audio.clear();
+        self.plug_in();
+        Ok(())
     }
 
     fn reset(&mut self, _soft_reset: bool) {
@@ -574,14 +616,81 @@ mod tests {
         assert!(worst < 0.03, "off by {worst} on a tone of height 0.5");
     }
 
+    /// Everything that makes up where the game is, as a save state would hold it.
+    fn whereabouts(c: &N64Console) -> (u64, u64, u32) {
+        let m = c.machine.as_ref().unwrap();
+        let ram = crate::platform::crc32::crc32(&[&m.bus.rdram]);
+        (m.cpu.cycles(), c.cycles_since_frame, ram)
+    }
+
+    fn run(c: &mut N64Console, ticks: usize) {
+        for _ in 0..ticks {
+            c.run_tick();
+        }
+    }
+
     #[test]
-    fn f8_shows_the_notice_and_save_states_are_refused() {
+    fn a_loaded_state_puts_the_game_back_where_it_was_saved() {
+        let mut c = console();
+        run(&mut c, 1000);
+        c.machine.as_mut().unwrap().bus.rdram[0x1234] = 7;
+        let saved = whereabouts(&c);
+        let state = c.save_state_bytes().unwrap();
+        c.machine.as_mut().unwrap().bus.rdram[0x1234] = 9;
+        run(&mut c, 1000);
+        c.load_state_bytes(&state).unwrap();
+        assert_eq!(whereabouts(&c), saved);
+        assert_eq!(c.save_state_bytes().unwrap(), state);
+    }
+
+    #[test]
+    fn a_loaded_state_takes_the_controller_as_the_player_holds_it_now() {
+        let mut c = console();
+        let state = c.save_state_bytes().unwrap();
+        c.set_button(0, button_id::A, true);
+        c.load_state_bytes(&state).unwrap();
+        assert_eq!(c.controller().buttons, button::A);
+        let m = c.machine.as_ref().unwrap();
+        assert_eq!(m.bus.si.pif.controller(0), Some(c.controller()));
+    }
+
+    #[test]
+    fn a_state_of_another_game_or_no_state_at_all_is_refused() {
+        let mut rom = looping_rom();
+        rom[0x20..0x24].copy_from_slice(b"ELSE");
+        let mut other = N64Console::new(AppContext::new());
+        other.load_rom(&rom, "else.z64").unwrap();
+        let state = other.save_state_bytes().unwrap();
+        let mut c = console();
+        run(&mut c, 100);
+        let before = whereabouts(&c);
+        assert!(c.load_state_bytes(&state).is_err());
+        assert!(c.load_state_bytes(b"not a state").is_err());
+        assert_eq!(whereabouts(&c), before);
+    }
+
+    #[test]
+    fn with_no_game_there_is_nothing_to_save_or_load() {
+        let mut c = N64Console::new(AppContext::new());
+        assert!(c.save_state_bytes().is_err());
+        assert!(c.load_state_bytes(b"{}").is_err());
+        assert_eq!(c.state_path(), None);
+    }
+
+    #[test]
+    fn the_state_file_lies_beside_the_rom() {
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&looping_rom(), "games/loop.z64").unwrap();
+        assert_eq!(c.state_path(), Some("games/loop.state".into()));
+    }
+
+    #[test]
+    fn f8_shows_the_notice() {
         let mut c = console();
         assert_eq!(
             c.f8_action().as_deref(),
             Some("Palettes aren't available for the N64 yet.")
         );
-        assert!(c.save_state_bytes().is_err());
     }
 
     #[test]
