@@ -104,7 +104,8 @@ class SquaredTexelScreenshotTest(unittest.TestCase):
     """Krom's textured triangle screenshots against the combine mode they were taken with (nr-xirz).
 
     ``golden/<name>.tex0_squared.png`` is pinned by ``src/n64/integration_tests/krom_rdp.rs``. The 34
-    pixels left are the one-scale row mapping's miss on golden rows 99 to 105, not a colour.
+    pixels left were checked by hand (nr-xirz) to be the one-scale row mapping's miss: each matches the
+    golden row above or below. This test pins the counts only.
     """
 
     def test_the_goldens_differ_from_the_console_only_by_the_row_mapping(self) -> None:

@@ -119,7 +119,9 @@ a different combine mode than the vendored ROMs set.**
 - With that byte put back, NESER matches the screenshots: `golden/<name>.tex0_squared.png` counts
   0 pixels for I4B and IA4B and 34 for the other five, all of them found on the neighbouring golden
   row (rows 99 to 105, the row mapping's miss). `krom_rdp.rs` pins the goldens and
-  `scripts/test_compare_krom_screenshot.py` the counts.
+  `scripts/test_compare_krom_screenshot.py` the counts (the totals only; the neighbouring row was
+  checked by hand). The table's stretch column was counted on the goldens of the vendored ROMs,
+  so its smaller I8B, IA8B and IA16B numbers are not comparable with the 34 here.
 
 Ruled out against n64brew: `Reality Display Processor/Commands`, Set Other Modes, names `mid_texel`
 0 as the 3-point filter and gives no weights; the console picture above agrees with the weights

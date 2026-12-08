@@ -187,6 +187,7 @@ fn textured_triangles_with_the_screenshots_combine_mode_match_the_golden_frames(
         let name = format!("Cycle1TextureTriangle16BPP{format}320X240");
         let mut rom = std::fs::read(dir().join(format!("{name}.N64"))).unwrap();
         assert_eq!(rom[A_INPUT], 0xC1, "{name}: not the Set Combine Mode byte");
+        // The header checksum is left as it is: the simulated boot does not check it.
         rom[A_INPUT] = 0x21;
         check_frame(&format!("{name}.tex0_squared"), frame_of_rom(&rom, 240));
     }

@@ -2,7 +2,7 @@
 
 - **Implementer:** Rogue
 - **Date:** 2026-12-08
-- **PR:** the nr-xirz pull request
+- **PR:** #3686
 
 ## A console screenshot disagreed with every reference because it was older than its ROM
 
