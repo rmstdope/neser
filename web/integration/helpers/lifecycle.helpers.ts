@@ -21,8 +21,14 @@ function readMockRomBytes() {
     return readFileSync(path.join(process.cwd(), BUNDLED_ROM_PATH));
 }
 
+/**
+ * A header-only ROM the console's check accepts. The logo area holds the same stand-in as
+ * `stamp_valid_header` in `src/gba/cartridge/header.rs`: zeros and, at 0x98, four bytes that
+ * give the logo's CRC-32.
+ */
 function makeMinimalGbaRomBytes() {
     const rom = Buffer.alloc(0xC0);
+    rom.set([0xE6, 0xEA, 0x35, 0x1F], 0x98);
     rom[0xB2] = 0x96;
     let check = 0;
     for (let offset = 0xA0; offset <= 0xBC; offset++) {

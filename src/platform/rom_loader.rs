@@ -776,6 +776,22 @@ mod tests {
     }
 
     #[test]
+    fn a_gba_file_with_no_header_does_not_start() {
+        let dir = TempDir::new().expect("create temp dir");
+        let rom_path = write_rom(&dir, "gba", &[0u8; 1000]);
+
+        let error = load_console(&make_app_context(), &rom_path).err();
+
+        assert_eq!(
+            error.as_deref(),
+            Some(
+                "No Game Boy Advance game header was found; \
+                 the file may be damaged or not a Game Boy Advance game."
+            )
+        );
+    }
+
+    #[test]
     fn a_broken_nes_or_nintendo_64_game_says_why_in_words() {
         for (extension, bytes, reason) in [
             (

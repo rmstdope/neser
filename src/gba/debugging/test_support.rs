@@ -1,9 +1,7 @@
 //! A runnable GBA for the debugger's unit tests.
 
 use crate::gba::Gba;
-use crate::gba::cartridge::header::{
-    COMPLEMENT_CHECK_OFFSET, FIXED_BYTE_OFFSET, FIXED_BYTE_VALUE, compute_complement_check,
-};
+use crate::gba::cartridge::header::stamp_valid_header;
 use crate::gba::cpu::CpuMode;
 use crate::platform::app_context::AppContext;
 use crate::platform::config::Config;
@@ -32,8 +30,7 @@ pub fn gba_running_arm(code: &[u32]) -> Gba {
 /// A 1 KiB ROM with a valid header and nothing after it.
 pub fn minimal_rom() -> Vec<u8> {
     let mut rom = vec![0u8; 0x400];
-    rom[FIXED_BYTE_OFFSET] = FIXED_BYTE_VALUE;
-    rom[COMPLEMENT_CHECK_OFFSET] = compute_complement_check(&rom);
+    stamp_valid_header(&mut rom);
     rom
 }
 
