@@ -188,7 +188,8 @@ impl N64Console {
     }
 
     /// Queues `frames`, played at `source_rate`, as host-rate samples, each on the straight line
-    /// between the two frames around its time (so the output trails by one frame).
+    /// between the two frames around its time (so the output trails by one frame). Nothing is
+    /// low-pass filtered: a host rate below the console's aliases.
     fn resample_into_queue(&mut self, frames: &[(i16, i16)], source_rate: f32) {
         let step = f64::from(source_rate.max(1.0)) / f64::from(self.host_rate);
         for &(left, right) in frames {
@@ -540,7 +541,8 @@ mod tests {
     }
 
     /// Game Jam 2024 plays at 32006 Hz and the desktop at 44100 Hz: a tone has to come out as
-    /// that tone. Repeating frames to make up the difference is off by over half its height.
+    /// that tone. Repeating frames to make up the difference misses it by about 0.15 of its 0.5
+    /// height at best.
     #[test]
     fn a_tone_keeps_its_shape_at_the_hosts_rate() {
         let (source, host, tone) = (32_006.0_f64, 44_100.0_f64, 3_000.0_f64);
