@@ -910,8 +910,8 @@ mod tests {
         let err = ParsedRom::parse(&rom, None).expect_err("should be too small");
         match err {
             RomParseError::FileTooSmall { expected, actual } => {
-                // Expected: 16 (header) + 512 (trainer) = 528
-                assert_eq!(expected, 528);
+                // The whole file the header declares: header, trainer, PRG and CHR.
+                assert_eq!(expected, 16 + 512 + 16 * 1024 + 8 * 1024);
                 assert_eq!(actual, 116);
             }
             _ => panic!("expected FileTooSmall error"),
