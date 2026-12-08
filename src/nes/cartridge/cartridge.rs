@@ -6,9 +6,12 @@ use std::{error, fmt};
 use crate::nes::cartridge::HardwareType;
 #[cfg(test)]
 use crate::nes::cartridge::NametableLayout;
+use crate::nes::cartridge::ines::{HEADER_SIZE, TRAINER_SIZE};
 use crate::nes::cartridge::mapper::MapperContext;
 use crate::nes::cartridge::rom_db::{RomDb, VsHardwareType, VsPpuType};
 use crate::nes::cartridge::{Mapper, TimingMode};
+use crate::platform::file_size;
+use crate::platform::rom_loader::UNREADABLE;
 
 #[derive(Debug)]
 pub enum CartridgeError {
@@ -16,6 +19,40 @@ pub enum CartridgeError {
     FileTooSmall { expected: usize, actual: usize },
     UnsupportedMapper(u16),
     Io(io::Error),
+}
+
+impl CartridgeError {
+    /// The sentence a player reads when the file `data` can't start.
+    pub fn player_message(&self, data: &[u8]) -> String {
+        match *self {
+            // A file shorter than a header has none to be cut short of.
+            Self::FileTooSmall { expected, actual } if actual >= HEADER_SIZE => {
+                // "The game" is what follows the header and any trainer, unless the file
+                // already holds that much: then the two sizes would read the same.
+                let trainer = if data.get(6).is_some_and(|flags| flags & 0x04 != 0) {
+                    TRAINER_SIZE
+                } else {
+                    0
+                };
+                let game = expected.saturating_sub(HEADER_SIZE + trainer);
+                let needed = if actual < game { game } else { expected };
+                format!(
+                    "The file is {}, but its header says the game is {}; \
+                     the file may be cut short.",
+                    file_size::rounded_down(actual),
+                    file_size::rounded_up(needed)
+                )
+            }
+            Self::InvalidHeader | Self::FileTooSmall { .. } => {
+                "No NES game header was found; the file may be damaged or not an NES game."
+                    .to_string()
+            }
+            Self::UnsupportedMapper(mapper) => {
+                format!("It uses mapper {mapper}, which NESER doesn't support yet.")
+            }
+            Self::Io(_) => UNREADABLE.to_string(),
+        }
+    }
 }
 
 const SAVE_FILE_EXTENSION: &str = "sav";
@@ -1174,5 +1211,60 @@ mod tests {
         assert_eq!(cart.mapper().read_prg(0x7FFF), 0xDD);
 
         remove_files_if_exist(&[&rom_path, &sav_path]);
+    }
+
+    /// A header declaring `prg` 16 KB banks and `flags6`, followed by zeroes up to `len`.
+    fn short_ines(prg: u8, flags6: u8, len: usize) -> Vec<u8> {
+        let mut data = vec![0u8; len];
+        data[..7].copy_from_slice(&[b'N', b'E', b'S', 0x1A, prg, 0, flags6]);
+        data
+    }
+
+    fn player_reason(data: &[u8]) -> String {
+        load_cartridge_from_bytes(data)
+            .err()
+            .expect("the image cannot load")
+            .player_message(data)
+    }
+
+    #[test]
+    fn a_file_without_an_nes_header_says_so_in_words() {
+        let reason = "No NES game header was found; the file may be damaged or not an NES game.";
+        assert_eq!(player_reason(&[0u8; 1024]), reason);
+        assert_eq!(player_reason(b"broken"), reason);
+        assert_eq!(player_reason(b"NES\x1A"), reason);
+    }
+
+    #[test]
+    fn a_file_cut_short_says_its_size_and_the_games() {
+        for (prg, flags6, len, file, game) in [
+            (8, 0, 98_320, "96 KB", "128 KB"),
+            (8, 4, 98_832, "96 KB", "128 KB"),
+            (1, 0, 1016, "1016 bytes", "16 KB"),
+            // Short by less than the header: the two sizes must not read the same.
+            (8, 0, 131_080, "128 KB", "129 KB"),
+        ] {
+            assert_eq!(
+                player_reason(&short_ines(prg, flags6, len)),
+                format!(
+                    "The file is {file}, but its header says the game is {game}; \
+                     the file may be cut short."
+                ),
+                "{len} bytes"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unsupported_mapper_and_an_unreadable_file_say_so_in_words() {
+        assert_eq!(
+            CartridgeError::UnsupportedMapper(555).player_message(&[]),
+            "It uses mapper 555, which NESER doesn't support yet."
+        );
+        assert_eq!(
+            CartridgeError::Io(io::Error::from(io::ErrorKind::PermissionDenied))
+                .player_message(&[]),
+            "The file couldn't be read."
+        );
     }
 }

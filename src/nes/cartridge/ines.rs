@@ -353,8 +353,8 @@ pub enum RomParseError {
 }
 
 // iNES format layout constants
-const HEADER_SIZE: usize = 16;
-const TRAINER_SIZE: usize = 512;
+pub(super) const HEADER_SIZE: usize = 16;
+pub(super) const TRAINER_SIZE: usize = 512;
 
 /// Result of parsing a full iNES/NES2 ROM blob.
 #[derive(Debug)]
