@@ -112,6 +112,9 @@ class SquaredTexelScreenshotTest(unittest.TestCase):
         for fmt, count in expected.items():
             name = f"Cycle1TextureTriangle16BPP{fmt}320X240"
             krom = compare_krom_screenshot.KROM_DIR
-            with self.subTest(fmt), Image.open(krom / "golden" / f"{name}.tex0_squared.png") as golden:
-                with Image.open(krom / f"{name}.png") as shot:
-                    self.assertEqual(count_differing(golden, shot), count)
+            with (
+                self.subTest(fmt),
+                Image.open(krom / "golden" / f"{name}.tex0_squared.png") as golden,
+                Image.open(krom / f"{name}.png") as shot,
+            ):
+                self.assertEqual(count_differing(golden, shot), count)
