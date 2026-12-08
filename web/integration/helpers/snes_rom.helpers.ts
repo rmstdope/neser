@@ -39,3 +39,10 @@ export function makeSnesTimerRomBytes({ delay, vtime }: { delay: number; vtime: 
     ]).copy(rom, 0);
     return rom;
 }
+
+/** The smallest LoROM with a DSP-1 cartridge header, as the core's own tests build it. */
+export function makeDspSnesRomBytes() {
+    const rom = makeMinimalSnesRomBytes();
+    rom[0x7fc0 + 0x16] = 0x03;
+    return rom;
+}

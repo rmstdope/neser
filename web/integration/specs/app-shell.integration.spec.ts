@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { loadRomFromFileInput, startFromBundledRom, waitForIdleState, waitForPausedState, waitForRunningState } from "../helpers/lifecycle.helpers";
+import { makeDspSnesRomBytes } from "../helpers/snes_rom.helpers";
 import { recordToasts, toastsShown } from "../helpers/toast.helpers";
 
 const ESSENTIAL_CONTROL_SELECTORS = ["#library", "#library-choose", "#library-open", "#settings-open"];
@@ -442,19 +443,7 @@ test.describe("errors where you are", () => {
         // The note lives 3 s; a slow runner can look only after that, so what was shown is recorded.
         await recordToasts(page);
         await page.goto("/");
-        // The smallest LoROM with a DSP-1 cartridge header, as the core's own tests build it.
-        const rom = Buffer.alloc(0x10000);
-        rom.write("SNES TEST ROM        ", 0x7fc0, "latin1");
-        rom[0x7fc0 + 0x15] = 0x20;
-        rom[0x7fc0 + 0x16] = 0x03;
-        rom[0x7fc0 + 0x17] = 0x07;
-        rom[0x7fc0 + 0x1c] = 0x34;
-        rom[0x7fc0 + 0x1d] = 0x12;
-        rom[0x7fc0 + 0x1e] = 0xcb;
-        rom[0x7fc0 + 0x1f] = 0xed;
-        rom[0x7fc0 + 0x3d] = 0x80;
-        rom[0] = 0xea;
-        await page.locator("#rom").setInputFiles({ name: "Pilotwings.sfc", mimeType: "application/octet-stream", buffer: rom });
+        await page.locator("#rom").setInputFiles({ name: "Pilotwings.sfc", mimeType: "application/octet-stream", buffer: makeDspSnesRomBytes() });
         // Esc cancels it as Cancel does, without aiming at a button while the dialog still animates in.
         // The dialog opens only once the core has loaded, which a busy runner can take past 5 s for.
         await expect(page.locator("#snes-firmware-modal")).toBeVisible({ timeout: 15_000 });
@@ -463,6 +452,57 @@ test.describe("errors where you are", () => {
         await expect(page.locator("#library")).toBeVisible();
         await expect(page.locator("#library-error")).toBeHidden();
     });
+
+    // nr-if7p: Cancel costs nothing, wherever the game was when the other one was picked.
+    for (const { how, before, after } of [
+        { how: "a running game", before: async () => {}, after: waitForRunningState },
+        {
+            how: "the library over a running game",
+            before: async (page: Page) => page.locator("#library-open").click(),
+            after: waitForRunningState
+        },
+        {
+            how: "a paused game",
+            before: async (page: Page) => {
+                await page.locator("#pause").click();
+                await waitForPausedState(page);
+            },
+            after: waitForPausedState
+        },
+        {
+            how: "the library over a paused game",
+            before: async (page: Page) => {
+                await page.locator("#pause").click();
+                await waitForPausedState(page);
+                await page.locator("#library-open").click();
+            },
+            after: waitForPausedState
+        }
+    ]) {
+        test(`Given a DSP game picked over ${how}, when its firmware dialog is cancelled, then that game is back as it was`, async ({ page }) => {
+            await recordToasts(page);
+            await page.goto("/");
+            await loadRomFromFileInput(page);
+            await waitForRunningState(page);
+            const title = await page.locator("#game-title").textContent();
+            await before(page);
+            const pick = () => page.locator("#rom").setInputFiles({ name: "Pilotwings.sfc", mimeType: "application/octet-stream", buffer: makeDspSnesRomBytes() });
+            const modal = page.locator("#snes-firmware-modal");
+
+            await pick();
+            await expect(modal).toBeVisible({ timeout: 15_000 });
+            await page.keyboard.press("Escape");
+
+            await expect.poll(() => toastsShown(page), { timeout: 15_000 }).toContainEqual(expect.stringMatching(/^Not started: .* needs the DSP-1 firmware$/));
+            await after(page);
+            await expect(page.locator("#library")).toBeHidden();
+            await expect(page.locator("#game-title")).toHaveText(title!);
+            // The same file can be picked again: a browser says nothing of a value left in place.
+            await expect(page.locator("#rom")).toHaveValue("");
+            await pick();
+            await expect(modal).toBeVisible();
+        });
+    }
 
     test("Given a browser that cannot draw games, then the library says so of the browser and offers no other file", async ({ page }) => {
         await page.addInitScript(() => {
