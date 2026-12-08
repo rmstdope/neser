@@ -1821,15 +1821,8 @@ fn wasm_gba_load_rom_rejects_invalid_data() {
         "invalid GBA ROM should return a message"
     );
 
-    let toasts: Vec<String> = gba
-        .drain_toasts()
-        .into_iter()
-        .filter_map(|v| v.as_string())
-        .collect();
-    assert!(
-        toasts.iter().any(|t| t.contains("broken.gba")),
-        "expected a failure toast mentioning 'broken.gba', got: {toasts:?}"
-    );
+    // The page says why in its own words (nr-55w3), so the load raises no message of its own.
+    assert!(drained_gba(&mut gba).is_empty());
 }
 
 #[wasm_bindgen_test]
@@ -2075,6 +2068,16 @@ fn dsp1_rom_without_firmware_errors_and_loads_once_supplied() {
         snes.load_rom(&dsp1_snes_rom(), "Super Mario Kart (USA).sfc")
             .is_err()
     );
+    // nr-55w3: the page says what is missing; the load raises no message of its own.
+    let refusal: Vec<String> = snes
+        .drain_toasts()
+        .iter()
+        .filter_map(|t| t.as_string())
+        .collect();
+    assert!(
+        !refusal.iter().any(|t| t.contains("Cartridge load")),
+        "{refusal:?}"
+    );
     snes.set_firmware_table_for_test(synthetic_firmware_table());
     snes.set_dsp_firmware("dsp1", &[0x1B; 8192])
         .expect("genuine");
@@ -2304,15 +2307,8 @@ fn wasm_snes_load_rom_rejects_invalid_data() {
         "invalid SNES ROM should return a message"
     );
 
-    let toasts: Vec<String> = snes
-        .drain_toasts()
-        .into_iter()
-        .filter_map(|v| v.as_string())
-        .collect();
-    assert!(
-        toasts.iter().any(|t| t.contains("broken.sfc")),
-        "expected a failure toast mentioning 'broken.sfc', got: {toasts:?}"
-    );
+    // The page says why in its own words (nr-55w3), so the load raises no message of its own.
+    assert!(snes.drain_toasts().is_empty());
 }
 
 #[wasm_bindgen_test]

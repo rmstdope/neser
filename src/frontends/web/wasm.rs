@@ -92,7 +92,7 @@ impl WasmNes {
         log_hardware_selection(&app_context, applied);
         self.debugger_just_stopped = false;
         self.debugger_view_state = DebuggerViewState::default();
-        let _ = self.web.record_load(rom_name, Ok(()));
+        self.web.record_load(rom_name);
         let config = app_context.borrow().config().clone();
         self.web.push_toast(emulator_timing_toast_message(
             config.nes.hardware_model.timing_mode(),

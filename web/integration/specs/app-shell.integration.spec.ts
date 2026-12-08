@@ -258,25 +258,48 @@ test.describe("the library over a running game", () => {
         expect((await toastsShown(page)).filter((text) => text.includes("Cartridge load failed"))).toEqual([]);
     });
 
-    test("Given a running game, when a file a console refuses is dropped, then a two-line message says so and the game runs on (nr-tszf)", async ({ page }) => {
-        await recordToasts(page);
-        await startFromBundledRom(page);
+    for (const [name, reason] of [
+        ["Broken Game.sfc", "The file is 100 bytes; a Super Nintendo game is at least 32 KB."],
+        ["Broken Game.gb", "The file is 100 bytes; a Game Boy game is at least 32 KB."],
+        ["Broken Game.gbc", "The file is 100 bytes; a Game Boy Color game is at least 32 KB."],
+        ["Broken Game.gba", "The file is 100 bytes; a Game Boy Advance game is at least 192 bytes."],
+    ] as const) {
+        test(`Given the start screen, when ${name} is chosen and refused, then only the card says it can't start (nr-55w3)`, async ({ page }) => {
+            await recordToasts(page);
+            await page.goto("/");
 
-        const dataTransfer = await page.evaluateHandle(() => {
-            const transfer = new DataTransfer();
-            transfer.items.add(new File([new Uint8Array(100)], "Broken Game.nes"));
-            return transfer;
+            await page.locator("#rom").setInputFiles({ name, mimeType: "application/octet-stream", buffer: Buffer.alloc(100) });
+
+            await expect(page.locator("#library-error-title")).toHaveText("Broken Game can't start.");
+            await expect(page.locator("#status")).toHaveText(reason);
+            expect((await toastsShown(page)).filter((text) => text.includes("Cartridge load failed"))).toEqual([]);
         });
-        await page.dispatchEvent("body", "drop", { dataTransfer });
+    }
 
-        const toast = page.locator(".neser-toast").filter({ hasText: "can't start." });
-        await expect(toast.locator("b")).toHaveText("Broken Game can't start.");
-        await expect(toast.locator("b")).toHaveCSS("display", "block");
-        await expect(toast).toHaveText("Broken Game can't start.No NES game header was found; the file may be damaged or not an NES game.");
-        await waitForRunningState(page);
-        await expect(page.locator("#game-name")).toHaveText("cpu");
-        expect((await toastsShown(page)).filter((text) => text.includes("Cartridge load failed"))).toEqual([]);
-    });
+    for (const [name, reason] of [
+        ["Broken Game.nes", "No NES game header was found; the file may be damaged or not an NES game."],
+        ["Broken Game.sfc", "The file is 100 bytes; a Super Nintendo game is at least 32 KB."],
+    ] as const) {
+        test(`Given a running game, when ${name} is dropped and refused, then a two-line message says so and the game runs on (nr-tszf, nr-55w3)`, async ({ page }) => {
+            await recordToasts(page);
+            await startFromBundledRom(page);
+
+            const dataTransfer = await page.evaluateHandle((fileName) => {
+                const transfer = new DataTransfer();
+                transfer.items.add(new File([new Uint8Array(100)], fileName));
+                return transfer;
+            }, name);
+            await page.dispatchEvent("body", "drop", { dataTransfer });
+
+            const toast = page.locator(".neser-toast").filter({ hasText: "can't start." });
+            await expect(toast.locator("b")).toHaveText("Broken Game can't start.");
+            await expect(toast.locator("b")).toHaveCSS("display", "block");
+            await expect(toast).toHaveText(`Broken Game can't start.${reason}`);
+            await waitForRunningState(page);
+            await expect(page.locator("#game-name")).toHaveText("cpu");
+            expect((await toastsShown(page)).filter((text) => text.includes("Cartridge load failed"))).toEqual([]);
+        });
+    }
 
     test("Given a game the player paused, when the library opens and Back is pressed, then it is still paused", async ({ page }) => {
         await startFromBundledRom(page);
