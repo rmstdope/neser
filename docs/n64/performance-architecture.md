@@ -1,7 +1,8 @@
 # Making the N64 core fast without giving up low-level emulation
 
-Status: research, 2026-12-09. Nothing here is decided. Section 8 lists the decisions the navigator
-needs to make.
+Status: research, 2026-12-09. The navigator's decisions of 2026-12-10 are in section 8: web first,
+no recompilers, a real timing model early, SIMD chosen by benchmark, wasm threads and a GPU RDP
+decided later.
 
 ## 1. Summary
 
@@ -28,10 +29,9 @@ needs to make.
 
   The model in section 6 predicts 2.5× for the game jam and 2.9× for Super Mario 64. That puts both
   games' slowest seconds just above full speed.
-- **A CPU recompiler (JIT) matters less than it first looked.** It is the largest lever in the
-  homebrew game. In Super Mario 64 the CPU is only a fifth of the time. ares shows a JIT can stay
-  exact (4.4), but it costs the most to build and verify, and it does not help the WebAssembly
-  build. Super Mario 64 moves it later in the order.
+- **Recompilers are ruled out** (navigator, 2026-12-10: web first, no recompilers). In Super Mario
+  64 the CPU is only a fifth of the time, so a JIT would have given about 1.2× there. The design
+  study stays in 4.4 for the record.
 - **The RDP and RSP matter more in commercial games.** In Super Mario 64 they take 21% and 15% of
   the time, which supports RDP threads and a SIMD RSP. A GPU RDP (4.9) is still not needed for full
   speed in either measured game.
@@ -323,6 +323,8 @@ Super Mario 64, so about **1.05–1.1× overall** in the first and **1.1–1.15�
 
 ### 4.4 Dynamic recompilation (JIT) of the VR4300
 
+> **Ruled out (navigator, 2026-12-10):** no recompilers, and only improvements that benefit the web (section 8). Kept as research for the record.
+
 **What it is.** Translate runs of guest MIPS code into host machine code, cache the result and jump
 into it. This is the technique behind every fast N64 emulator. ares, the most accuracy-focused
 one, does it without leaving low-level emulation. Its design (`ares/n64/cpu/recompiler.cpp`, whose
@@ -430,6 +432,8 @@ lower end. None of the accurate emulators publishes a JIT-versus-interpreter fig
 
 ### 4.5 RSP recompiler
 
+> **Ruled out (navigator, 2026-12-10):** no recompilers (section 8). Kept as research for the record.
+
 **What it is.** The same idea for the RSP. IMEM is 4 KiB and microcode is uploaded far less often
 than it runs, so blocks can be keyed by a hash of their IMEM bytes, as ares does with XXH3. A
 re-uploaded microcode then finds its old blocks. ares also models the RSP's dual issue in the JIT.
@@ -451,6 +455,8 @@ part.
 Do it after 4.3, and only if profiles of RSP-heavy games ask for it.
 
 ### 4.6 A real VR4300 timing model (accuracy work that is also a speed-up)
+
+> **Decided (navigator, 2026-12-10):** part of the roadmap, to be done early (section 9, step 5).
 
 **What it is.** Charge the cycles the hardware actually spends:
 
@@ -572,6 +578,8 @@ Force Gemini's shadows. Today's RDP finishes each command when it is fetched. Ke
 parallelising *inside* a command batch, is the exact route.
 
 ### 4.9 RDP on the GPU
+
+> **Navigator, 2026-12-10:** only a web-capable route is considered (wgpu, section 8.1.3). parallel-rdp over FFI is ruled out.
 
 **What it is.** Run the RDP as compute shaders. parallel-rdp (Themaister) is the existing proof:
 
@@ -763,9 +771,9 @@ The results:
 | A | 1.2× | 90% / 54% | 1.1× | 51% / 41% |
 | B | 1.8× | 134% / 79% | 1.3× | 58% / 47% |
 | C | **2.5×** | 186% / **111%** | **2.9×** | 134% / **108%** |
-| D | 2.75× | 204% / 121% | 3.6× | 165% / 133% |
-| E | 4.9× | 366% / 218% | 4.6× | 212% / 170% |
-| F | 6.0× | — | 6.3× | — |
+| D (on the web only with wasm threads, 8.1.2) | 2.75× | 204% / 121% | 3.6× | 165% / 133% |
+| E (ruled out: recompiler) | 4.9× | 366% / 218% | 4.6× | 212% / 170% |
+| F (ruled out: recompiler, native GPU) | 6.0× | — | 6.3× | — |
 
 How to read it:
 
@@ -853,44 +861,139 @@ A documented way to profile, plus the per-console benchmark from 5.2. Options:
 
 This document's numbers came from macOS `sample`, which works with no installation.
 
-## 8. Decisions for the navigator
+## 8. Decisions
 
-1. **What does "hardware accurate" require for timing?** Today the CPU counts one cycle per
-   instruction. Is a real timing model (4.6) part of the accuracy roadmap? It changes the speed
-   arithmetic.
-2. **Is a recompiler acceptable at all?** It is exact by construction but adds a second execution
-   engine, a macOS entitlement and per-architecture backends, and gives nothing on the web. Without
-   it, package C or D is the ceiling.
-3. **Native or web first?** Packages A–C help both. D and E are native-only.
-4. **Crate decisions,** per CLAUDE.md:
-   - a JIT backend (dynasm-rs recommended over cranelift-jit for latency and maturity);
-   - a SIMD abstraction (`core::arch` per host, or a portable wrapper);
-   - whether a GPU RDP would be wgpu (Rust, works on the web) or parallel-rdp over FFI (C++,
-     Vulkan, MoltenVK, licence to check).
-5. **Web threads.** Can the site serving the web frontend send COOP/COEP headers?
+The navigator answered the open questions on 2026-12-10.
+
+| # | Question | Decision | What follows |
+|---|---|---|---|
+| 1 | Is a real VR4300 timing model (4.6) part of the accuracy roadmap? | **Yes.** It also speeds things up, so do it sooner rather than later. | 4.6 moves up the order of work (section 9). |
+| 2 | Is a recompiler acceptable? | **No.** Consider only improvements that benefit the web. | Both recompilers (4.4, 4.5) are ruled out. A run-time wasm code generator is ruled out with them, and so are native-only routes (parallel-rdp over FFI). Packages E and F in section 6 are dropped. |
+| 3 | Native or web first? | **Web first.** | Every step is judged by its effect in the browser. The benchmark (5.2) must measure the web build, which this document has not done yet. |
+| 4 | Crate decisions | **Discussed; see 8.1.** | SIMD: the benchmark chooses between the candidates (8.1.1). Wasm threads: decided after the web benchmark (8.1.2). GPU RDP: deferred (8.1.3). |
+| 5 | Can the server send COOP/COEP headers? | **Yes.** The navigator controls the VPS that serves the web frontend. | Wasm threads are possible (7.4), subject to 8.1.2. |
+
+### 8.1 Crate and toolchain options, web first
+
+With recompilers ruled out, three choices are left. Each lists the options, what each costs the web
+build, and a recommendation.
+
+#### 8.1.1 SIMD for the RSP vector unit (4.3) and other hot loops
+
+The RSP's 8 × 16-bit lanes map onto wasm SIMD128's `i16x8`. Wasm has no run-time feature detection:
+a module either requires SIMD128 or does not use it. Every browser has had SIMD128 since Safari 16.4
+(2023), so requiring it is reasonable. The alternative is two bundles and a loader that picks one
+(the `wasm-feature-detect` library).
+
+| Option | Web | Native | Toolchain | Notes |
+|---|---|---|---|---|
+| `core::arch::wasm32` intrinsics directly | SIMD128 | Scalar fallback, unless an `aarch64` NEON path is written too | Stable, no dependency | The most control. Two code paths per vector opcode if native should be fast too. |
+| `wide` crate | SIMD128 backend for `i16x8` | NEON backend on aarch64, SSE on x86 | Stable (MSRV 1.89; the repo pins 1.98.1) | One source for all hosts, scalar fallback built in. Selected at compile time by target feature (`+simd128`), with no run-time detection. Need to check it has the `mulhi`/saturating operations the vector unit needs, or whether those still drop to `core::arch`. |
+| `fearless_simd` crate | SIMD128 level | NEON, SSE2, with run-time dispatch | Stable | Described in 2026 surveys as the most complete stable option. Its 16-bit integer vector coverage still needs checking. |
+| `std::simd` | Would be ideal | Would be ideal | **Nightly only** (tracking issue #86656 still open) | Ruled out while the repo pins a stable toolchain. |
+| No SIMD library: data layout and autovectorisation only | Whatever LLVM vectorises with `+simd128` | The same | Stable | No dependency, but fragile: a refactor can silently lose the vectorisation. |
+
+**Decided (navigator, 2026-12-10): the benchmark chooses.** Build the benchmark first (section 9,
+step 1), then measure the candidates against it. Two levels are needed:
+
+- **An RSP benchmark.** The RSP is only 9–15% of whole-game time, so a 20% difference between
+  libraries would show as 2–3% in a scene benchmark, within run-to-run noise. The benchmark runs the
+  RSP alone on real microcode tasks captured from Super Mario 64 and the game jam (IMEM, DMEM and
+  the RDRAM each task reads at its start). It runs natively and in the browser, because wasm
+  code generation differs per library.
+- **The scene benchmarks** then confirm that the winner moves the whole game.
+
+**Keeping the evaluation cheap:**
+- First count which vector opcodes the captured tasks spend their time in.
+- Prototype only those few in each candidate: `core::arch::wasm32`, `wide`, `fearless_simd`, and
+  layout plus autovectorisation.
+- Every candidate must pass the fuzzer against the scalar reference before it is timed.
+
+Enabling `+simd128` in the wasm build (7.3) does not wait for this. It is the baseline every
+candidate is measured from.
+
+#### 8.1.2 Threads in the browser (4.8's RDP threads, and later the VI)
+
+Wasm threads need `SharedArrayBuffer` and cross-origin isolation. The VPS can send the headers
+(decision 5):
+
+- `Cross-Origin-Opener-Policy: same-origin`
+- `Cross-Origin-Embedder-Policy: require-corp`
+
+The page then loads no cross-origin resource that does not opt in. Check whatever the web frontend
+loads from other origins.
+
+**The harder constraint is the Rust toolchain.** Threads on `wasm32-unknown-unknown` need the
+`atomics` target feature and a standard library rebuilt with it (`-Z build-std`). Both are
+nightly-only. `wasm-bindgen-rayon`, the usual crate, documents a pinned nightly with `rust-src`. A
+blocking wait (`Atomics.wait`) is not allowed on the browser's main thread, so the emulator itself
+must run in a Web Worker.
+
+| Option | What it costs |
+|---|---|
+| Stay single-threaded on the web | Nothing. RDP threads stay native-only, and 4.8's specialisation must carry the RDP. |
+| A pinned nightly toolchain for the threaded wasm build only, with `wasm-bindgen-rayon` | A second toolchain in CI and in the developer setup, against the "one Rust toolchain" rule in `rust-toolchain.toml`. Rayon's thread pool over Web Workers, with the emulator moved into a worker. |
+| A pinned nightly, with hand-written Web Workers sharing the wasm memory | The same toolchain cost, but no rayon. A small fixed worker pool sized for the RDP's row split. |
+| Wait for wasm atomics in stable Rust | No cost now. When that will happen is unknown. |
+
+**Decided (navigator, 2026-12-10): decide after the web benchmark.** Do the single-threaded work
+first and decide on threads once the browser measurement shows whether they are needed.
+
+- Section 6 predicts both games reach full speed natively without threads. The web build is
+  probably 1.3–2× slower than native, so threads may be needed there. The web measurement from step
+  1 will say whether they are.
+- Moving the emulator into a Web Worker is worth doing in any case, and needs no threads or
+  nightly. It frees the page's main thread for input, audio and drawing.
+
+#### 8.1.3 A GPU RDP (4.9)
+
+With native-only routes ruled out, the only option is a compute-shader RDP written against `wgpu`.
+That runs on WebGPU in the browser and on Metal or Vulkan natively.
+
+- **Browser support.** WebGPU shipped in Chrome and Edge 113 and in Safari 26 (June 2025: macOS,
+  iOS, iPadOS). Firefox shipped it in 141 on Windows and in 145 on Apple Silicon macOS. In late
+  2025, Firefox on Linux, Android and Intel Macs was still in progress. A software-RDP fallback stays
+  in any case.
+- **Shader limits.** WGSL has no 8- or 16-bit integer storage types, so RDRAM, TMEM and the frame
+  buffer would be packed into 32-bit words in the shaders. That is a cost parallel-rdp, which needs
+  Vulkan's 8/16-bit storage, never paid.
+- **Cost.** It is a new dependency (`wgpu`) and a multi-month project whose bit-exactness against
+  the software RDP has to be built and proven.
+
+**Decided (navigator, 2026-12-10): deferred.** Neither measured game needs it to reach full speed
+(section 6). Revisit only if a game turns out RDP-bound after 4.8 and the threads decision.
 
 ## 9. Proposed order of work
 
-Each step is a small bead. (The area-label vocabulary in CLAUDE.md has no `n64` label yet; the 7.x
-steps are `platform`.)
+Web first, no recompilers (section 8). Each step is a small bead. (The area-label vocabulary in
+CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
 
-1. **Benchmark scenes and the lockstep harness (5.1, 5.2).** The scenes are the game jam's 64Beats
-   and Super Mario 64's castle grounds. Super Mario 64 cannot be committed, so its benchmark runs
-   locally from a path the developer supplies. Add an idle-loop counter (instructions inside tight
-   backward loops per frame) to settle 4.7's value and the CPU-cost puzzle in 2.2.
+1. **Benchmark scenes and the lockstep harness (5.1, 5.2).**
+   - **Scenes:** the game jam's 64Beats and Super Mario 64's castle grounds. Super Mario 64 cannot
+     be committed, so its benchmark runs locally from a path the developer supplies.
+   - **The web build:** measure it in the browser, since that is the target.
+   - **An idle-loop counter** (instructions inside tight backward loops per frame), to settle 4.7's
+     value and the CPU-cost puzzle in 2.2.
+   - **An RSP benchmark** on captured microcode tasks, natively and in the browser, with a count of
+     the time per vector opcode (8.1.1).
 2. **VI line filter (4.10).** The best payoff for effort, self-contained and exact.
 3. **Batched run loop:** N64 first (4.1), then the platform API for every console (7.1).
-4. **SIMD128 on wasm (7.3).**
-5. **RDP per-primitive specialisation (4.8).**
-6. **RSP vector unit:** new layout and SIMD, with a fuzzer against the scalar reference (4.3).
-7. **Pre-decoded VR4300 interpreter** on I-cache lines (4.2), and pre-decoded RSP IMEM.
-8. **Exact idle-loop skipping (4.7),** if step 1 shows idle time worth taking.
-9. **Re-profile both games.** Expected: full speed in both natively, probably on the web for the
-   game jam. Then decide between:
-   - RDP threads (4.8);
-   - a VR4300 timing model (4.6);
-   - a CPU JIT (4.4);
-   - a GPU RDP (4.9).
+4. **SIMD128 in the wasm build (7.3),** and the emulator moved into a Web Worker (8.1.2).
+5. **VR4300 timing model (4.6).** Here because:
+   - The timing model is on the roadmap and reduces the instructions emulated per console second.
+   - It changes every golden frame captured at a fixed step count, so it lands before the later
+     steps, which are then measured against the final timing.
+   - The pre-decoded interpreter (step 8) carries each instruction's cycle cost in its decoded
+     entry. That is easier to design once the costs are known.
+6. **RDP per-primitive specialisation (4.8).**
+7. **RSP vector unit:**
+   - evaluate the SIMD candidates on the RSP benchmark (8.1.1);
+   - then the new layout and the winning SIMD route, with a fuzzer against the scalar reference
+     (4.3).
+8. **Pre-decoded VR4300 interpreter** on I-cache lines (4.2), and pre-decoded RSP IMEM.
+9. **Exact idle-loop skipping (4.7),** if step 1 shows idle time worth taking.
+10. **Re-profile both games on the web.** Then decide on wasm threads for the RDP (8.1.2). A GPU RDP
+    (8.1.3) is considered only if a game is still RDP-bound after that.
 
 ## 10. Sources
 
@@ -930,6 +1033,11 @@ steps are `platform`.)
 - **Apple JIT porting guide:**
   https://developer.apple.com/documentation/apple-silicon/porting-just-in-time-compilers-to-apple-silicon
 - **cqcumbers on N64 dynarecs:** https://emudev-org.pages.dev/2021/02/01/Dynarec.html
+- **wasm threads in Rust (nightly, build-std):** https://github.com/RReverser/wasm-bindgen-rayon
+- **WebGPU browser support:** https://web.dev/blog/webgpu-supported-major-browsers
+- **`std::simd` status:** https://github.com/rust-lang/rust/issues/86656
+- **`wide`:** https://docs.rs/crate/wide/latest
+- **`fearless_simd`:** https://docs.rs/fearless_simd
 
 Not verified in a primary source:
 
