@@ -36,7 +36,7 @@ it("treats a table that is not a list as empty", () => {
 });
 
 it("gives the file picker every supported extension, then raw binaries", () => {
-    expect(romPickerAccept()).toBe(".nes,.gb,.gbc,.cgb,.gba,.sfc,.smc,application/octet-stream");
+    expect(romPickerAccept()).toBe(".nes,.gb,.gbc,.cgb,.gba,.sfc,.smc,.z64,.n64,.v64,application/octet-stream");
 });
 
 it("sets the ROM input's accept list from the installed table at start-up", () => {
@@ -62,6 +62,10 @@ it("classifies DMG and CGB Game Boy ROM extensions as Game Boy", () => {
 it("classifies Game Boy Advance ROM names as GBA", () => {
     expect(webRomConsoleKindForName("metroid.gba")).toBe("gba");
     expect(webRomConsoleKindForName("METROID.GBA")).toBe("gba");
+});
+
+it("classifies Nintendo 64 ROM names as n64 (nr-yjxh.1)", () => {
+    for (const name of ["Mario.z64", "mario.N64", "mario.v64"]) expect(webRomConsoleKindForName(name)).toBe("n64");
 });
 
 it("classifies SNES ROM names as SNES", () => {
@@ -91,7 +95,7 @@ it("extracts lower-case extensions for messages", () => {
 });
 
 it("lists all supported web ROM extensions for user-facing messages", () => {
-    expect(supportedRomExtensionsText()).toBe(".nes, .gb, .gbc, .cgb, .gba, .sfc, .smc");
+    expect(supportedRomExtensionsText()).toBe(".nes, .gb, .gbc, .cgb, .gba, .sfc, .smc, .z64, .n64, .v64");
 });
 
 it("handles edge case: empty string", () => {

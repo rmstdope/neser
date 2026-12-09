@@ -5,6 +5,7 @@ import init, {
     WasmGb,
     WasmGba,
     WasmSnes,
+    WasmN64,
     WasmLockstep,
     gamepad_init_toast_message,
     key_binding_table,
@@ -105,6 +106,7 @@ import { createPlayScreen, type PlayScreen } from "./ui/play_screen";
 import { createPlayTogether } from "./ui/play_together";
 import { createRecordRun, ejectSaves, recordUnavailable, resetDiscards, secondsOf, type RunStatus } from "./ui/record_run";
 import { createLeaveRecording } from "./ui/leave_recording";
+import { createExperimentalNote } from "./ui/experimental_note";
 import { createSlowNote } from "./ui/slow_note";
 import { runCountdown } from "./ui/countdown";
 import { createCrosshair } from "./display/crosshair";
@@ -235,11 +237,40 @@ if (!gl) {
 // NES display dimensions after overscan removal (updated after NES instance is created).
 let width = 256 - 2 * 8; // default: horizontal_overscan=8 → 240
 let height = 240 - 2 * 8; // default: vertical_overscan=8  → 224
-const SCROLLER_TEXT = "This is NESER - Nintendo Emulation System Engine in Rust - an NES, SNES, GB, CGB, and GBA emulator designed for both desktop and web play. The aim is set for hardware accuracy, and it shoots pretty close to the target. The web frontend supports network play for two players using WebRTC, either via a direct connection (if possible) or using a TURN server in Sweden. Happy gaming!";
+const SCROLLER_TEXT = "This is NESER - Nintendo Emulation System Engine in Rust - an NES, SNES, GB, CGB, and GBA emulator designed for both desktop and web play. The aim is set for hardware accuracy, and it shoots pretty close to the target. Nintendo 64 support is experimental and does not run at full frame rate yet. The web frontend supports network play for two players using WebRTC, either via a direct connection (if possible) or using a TURN server in Sweden. Happy gaming!";
 
 const toastContainer = createToastContainer(screenWrap);
 
 const toastOverlay = createToastOverlay({ container: toastContainer });
+/** Nintendo 64 support is experimental: each game started says so once, briefly (nr-yjxh.1). */
+const experimentalNote = createExperimentalNote((message, ms) => toastOverlay.show(message, ms));
+
+const PLAY_TOGETHER_N64 = "Play together is not available for Nintendo 64 games yet";
+/** Play together is greyed, with its reason, while a Nintendo 64 game runs; opening it does nothing then. */
+function updatePlayTogetherAvailability() {
+    const button = document.getElementById("netplay-open");
+    if (!button) return;
+    const unavailable = running && emulator?.kind === "n64";
+    const kept = button.dataset.n64Tip !== undefined;
+    if (unavailable && !kept) {
+        button.dataset.n64Tip = button.dataset.tip ?? "";
+        button.setAttribute("aria-disabled", "true");
+        button.dataset.tip = PLAY_TOGETHER_N64;
+    } else if (!unavailable && kept) {
+        button.removeAttribute("aria-disabled");
+        button.dataset.tip = button.dataset.n64Tip;
+        delete button.dataset.n64Tip;
+    }
+}
+document.getElementById("netplay-open")?.addEventListener(
+    "click",
+    (event) => {
+        if (document.getElementById("netplay-open")?.dataset.n64Tip === undefined) return;
+        event.stopImmediatePropagation();
+        toastOverlay.show(PLAY_TOGETHER_N64);
+    },
+    true
+);
 
 // SNES coprocessor firmware (nr-auv, nr-608): asked for once per chip, kept in this browser,
 // listed in the sidebar one row per chip.
@@ -958,7 +989,8 @@ type ActiveEmulator =
     | { kind: "nes"; inst: WasmNes }
     | { kind: "gb"; inst: WasmGb }
     | { kind: "gba"; inst: WasmGba }
-    | { kind: "snes"; inst: WasmSnes };
+    | { kind: "snes"; inst: WasmSnes }
+    | { kind: "n64"; inst: WasmN64 };
 
 /** Master emulator state — set by the loaded ROM's console kind. */
 let emulator: ActiveEmulator | null = null;
@@ -1534,6 +1566,8 @@ function updateEmulationButtons() {
         paused: shownPaused(),
     });
     lastShownPaused = shownPaused();
+    experimentalNote.draw({ experimental: emulator?.kind === "n64", playing: running && !shownPaused() });
+    updatePlayTogetherAvailability();
     if (emulationControls) emulationControls.dataset.emulationState = states.lifecycle;
     startBtn.disabled = !states.startEnabled;
     startBtn.textContent = states.startLabel;
@@ -1616,6 +1650,8 @@ function createEmulatorInstance(kind: ConsoleKind): void {
     } else if (kind === "snes") {
         const snes = new WasmSnes();
         emulator = { kind: "snes", inst: snes };
+    } else if (kind === "n64") {
+        emulator = { kind: "n64", inst: new WasmN64() };
     } else {
         nes = new WasmNes();
         emulator = { kind: "nes", inst: nes };
@@ -1637,7 +1673,9 @@ function updateEmulatorKindUI() {
     // Save and Load stay in the bar; where save states are not supported they say why, disabled.
     const saveStateNote = emulator?.kind === "gba" && !supportsWebSaveState("gba")
         ? "Save states are not available for Game Boy Advance games yet"
-        : null;
+        : emulator?.kind === "n64" && !supportsWebSaveState("n64")
+          ? "Save states are not available for Nintendo 64 games yet"
+          : null;
     saveStateUnavailableReason = saveStateNote;
     updateSaveStateButtons();
     // Switch to a console-appropriate filter if the current one isn't valid
@@ -1809,7 +1847,7 @@ async function applyRomBytes(bytes: Uint8Array, name: string, received: GamePack
 
 async function refreshSaveStateController() {
     let saveStateRuntime: SaveStateRuntime | null = null;
-    if (emulator && emulator.kind !== "gba" && supportsWebSaveState(emulator.kind)) {
+    if (emulator && emulator.kind !== "gba" && emulator.kind !== "n64" && supportsWebSaveState(emulator.kind)) {
         saveStateRuntime = emulator.inst;
     }
     if (!saveStateRuntime || !romMetadata || receivedGame) {
@@ -1940,7 +1978,7 @@ function refusesToLoad(bytes: Uint8Array, name: string): boolean {
     let trial: { load_rom(rom: Uint8Array, name: string): void; free(): void } | null = null;
     try {
         if (kind === "snes" && snes_rom_dsp_chip(bytes)) return false;
-        trial = kind === "gb" ? new WasmGb() : kind === "gba" ? WasmGba.new_with_skip_bios_intro(true) : kind === "snes" ? new WasmSnes() : new WasmNes();
+        trial = kind === "gb" ? new WasmGb() : kind === "gba" ? WasmGba.new_with_skip_bios_intro(true) : kind === "snes" ? new WasmSnes() : kind === "n64" ? new WasmN64() : new WasmNes();
         trial.load_rom(bytes, name);
         return false;
     } catch (err: unknown) {
@@ -2266,6 +2304,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
     }
     running = true;
     paused = false;
+    experimentalNote.gameStarted();
     if (isTouchDevice()) document.body.classList.add("touch-running");
     if (isHandheldDevice()) updateHandheldCanvasSize();
     updateAutorunControls();
@@ -4369,6 +4408,7 @@ recordRun = createRecordRun({
     badge: document.getElementById("rec-overlay") as HTMLElement,
     status: recordStatus,
     unavailable: () =>
+        (running && emulator?.kind === "n64" ? "Recording runs is not available for Nintendo 64 games yet" : null) ??
         recordUnavailable({
             game: running && emulator !== null,
             fromFile: romFromFile,
@@ -4376,7 +4416,7 @@ recordRun = createRecordRun({
         }),
     game: () => {
         const core = running ? recorder() : null;
-        if (!core || !emulator || !romMetadata) return null;
+        if (!core || !emulator || emulator.kind === "n64" || !romMetadata) return null;
         const romName = romMetadata.name.slice(romMetadata.name.lastIndexOf("/") + 1);
         // A Game Boy game is a Game Boy Color one when it is shown in colour, as its GBC badge says.
         const system = emulator.kind === "gb" ? (emulator.inst.is_color() ? "cgb" : "gb") : emulator.kind;

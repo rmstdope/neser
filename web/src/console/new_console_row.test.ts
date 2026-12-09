@@ -41,7 +41,7 @@ describe("a console added as one table row", () => {
         const { ROM_EXTENSION_TABLE } = await import("../rom/rom_extension_table.fixture");
         installRomExtensionTable([...ROM_EXTENSION_TABLE, ["nxt", "next"]]);
         expect(webRomConsoleKindForName("GAME.NXT")).toBe("next");
-        expect(supportedRomExtensionsText()).toBe(".nes, .gb, .gbc, .cgb, .gba, .sfc, .smc, .nxt");
+        expect(supportedRomExtensionsText()).toBe(".nes, .gb, .gbc, .cgb, .gba, .sfc, .smc, .z64, .n64, .v64, .nxt");
     });
 
     it("gets a fresh instance on every Start when its row asks for one", async () => {

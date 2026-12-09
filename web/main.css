@@ -795,6 +795,7 @@ body.handheld .app-topbar {
 .sys-badge[data-system="GBC"] { background: #c7a2f0; }
 .sys-badge[data-system="GBA"] { background: #8fa3f5; }
 .sys-badge[data-system="SNES"] { background: #d9b2e8; }
+.sys-badge[data-system="N64"] { background: #f5c97a; }
 
 /* ── Top bar buttons: tips open below, inside the window ─── */
 
@@ -3228,3 +3229,5 @@ body.handheld #record-open:not([data-tone]) {
   font-size: 0;
   gap: 0;
 }
+
+.library-item-console, .recent-card-console { font-size: 0.75em; opacity: 0.7; margin-left: 0.5em; }

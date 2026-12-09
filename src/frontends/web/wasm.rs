@@ -9,7 +9,7 @@ use crate::nes::frontend_toasts::{
 use crate::nes::input::{Button, ControllerType, SnesButton};
 use crate::platform::app_context::{AppContext, SharedAppContext};
 use crate::platform::frontend_toasts::gamepad_init_toast_message as shared_gamepad_init_toast_message;
-use crate::platform::rom_extensions::{Platform, ROM_EXTENSIONS, console_key};
+use crate::platform::rom_extensions::{ROM_EXTENSIONS, console_key};
 use crate::platform::rom_loader::load_nes_cartridge;
 use crate::web_console::{WebConsole, web_console_bindings};
 use std::cell::RefCell;
@@ -820,8 +820,6 @@ fn disasm_line_to_json_object(addr: u16, bytes: &[u8], text: &str, is_current: b
 pub fn rom_extension_table() -> js_sys::Array {
     ROM_EXTENSIONS
         .iter()
-        // The Nintendo 64 has no web console yet: the page does not offer its files.
-        .filter(|&&(_, platform)| platform != Platform::N64)
         .map(|&(extension, platform)| {
             let key = console_key(platform.system_type());
             js_sys::Array::of2(&JsValue::from_str(extension), &JsValue::from_str(key))

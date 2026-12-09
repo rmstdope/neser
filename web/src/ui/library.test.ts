@@ -11,7 +11,7 @@ import type { ConsoleKind } from "../console/consoles";
 import { filterLibrary, groupLibrary, renderLibrary, renderNewsWave } from "./library";
 
 const kindFor = (name: string): ConsoleKind | null =>
-    ({ nes: "nes", gb: "gb", gbc: "gb", gba: "gba", sfc: "snes" } as Record<string, ConsoleKind>)[name.split(".").pop()!] ?? null;
+    ({ nes: "nes", gb: "gb", gbc: "gb", gba: "gba", sfc: "snes", z64: "n64" } as Record<string, ConsoleKind>)[name.split(".").pop()!] ?? null;
 
 const entries = [
     { path: "automated_tests/blargg_apu/02.len_table.nes", url: "u/2" },
@@ -54,6 +54,31 @@ describe("filterLibrary", () => {
 
     it("Given nothing matches, When filtering, Then no empty folders remain", () => {
         expect(filterLibrary(groups, { query: "zzz", system: "all" })).toEqual([]);
+    });
+});
+
+describe("a Nintendo 64 game in the browser (nr-yjxh.1)", () => {
+    const n64 = groupLibrary([{ path: "n64/Mario.z64", url: "u/7" }, ...entries], kindFor);
+
+    it("is filtered to by the N64 chip", () => {
+        const titles = filterLibrary(n64, { query: "", system: "N64" }).flatMap((g) => g.roms.map((r) => r.title));
+        expect(titles).toEqual(["Mario"]);
+    });
+
+    it("has a card whose badge says N64 and which names the Nintendo 64 in words", () => {
+        const list = document.createElement("div");
+        renderLibrary(list, filterLibrary(n64, { query: "", system: "N64" }), "", () => {});
+        const badge = list.querySelector<HTMLElement>(".sys-badge")!;
+        expect(badge.textContent).toBe("N64");
+        expect(list.querySelector(".library-item-console")!.textContent).toBe("Nintendo 64");
+    });
+
+    it("has its chip after SNES and its words on the start screen, exactly as agreed", () => {
+        const html = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../index.html"), "utf8");
+        expect(html).toMatch(/data-system="SNES"[^>]*>SNES<\/button>\s*<button type="button" data-system="N64"[^>]*>N64<\/button>/);
+        expect(html).toContain(
+            "NES, Famicom, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo and Nintendo 64 files. Nothing leaves your browser."
+        );
     });
 });
 
@@ -107,7 +132,7 @@ describe("the library's markup", () => {
         expect(library.querySelector("#library-choose")!.textContent).toBe("Choose a file…");
         expect(library.querySelector("#rom")).not.toBeNull();
         expect(library.querySelector("#library-search")!.getAttribute("aria-label")).toBe("Search the bundled test ROMs");
-        expect([...library.querySelectorAll("#library-systems button")].map((b) => b.textContent)).toEqual(["All", "NES", "GB", "GBA", "SNES"]);
+        expect([...library.querySelectorAll("#library-systems button")].map((b) => b.textContent)).toEqual(["All", "NES", "GB", "GBA", "SNES", "N64"]);
         expect(library.querySelector("#library-list")).not.toBeNull();
         expect(library.querySelector("#library-back")!.textContent).toBe("Back to the game");
     });

@@ -168,7 +168,7 @@ boot or intro sequence needs a larger `--frames`.
 ### Nintendo 64
 
 The Nintendo 64 plays on the native desktop frontend: open a `.z64`, `.n64` or `.v64` file as for
-every other console, with no PIF boot file. The web frontend does not play it yet. The homebrew game
+every other console, with no PIF boot file. The web frontend opens it too and shows its picture, below full frame rate and without sound, controls or saves yet. The homebrew game
 NESER is built to play runs its first minigame with picture, sound and controls (the others have not
 been tried), and the emulator does not run it at full speed yet. See
 [README-N64.md](README-N64.md) for the game, the controls and what is not available yet.
@@ -196,7 +196,7 @@ as `--nes-debug-nmi-rule mesen2`. The recipe is in `scripts/reference_capture/RE
 
 The browser frontend is built from the Rust WASM target and the JavaScript frontend under `web/`.
 
-Supported ROM extensions in the web frontend include `.nes`, `.gb`/`.gbc`/`.cgb`, `.gba`, and SNES `.sfc`/`.smc`.
+Supported ROM extensions in the web frontend include `.nes`, `.gb`/`.gbc`/`.cgb`, `.gba`, SNES `.sfc`/`.smc`, and Nintendo 64 `.z64`/`.v64`/`.n64`.
 
 SNES games with a DSP-1, DSP-2, DSP-3 or DSP-4 chip (Super Mario Kart, Pilotwings, Dungeon
 Master, SD Gundam GX, Top Gear 3000) need the chip's genuine firmware, which you supply: on the

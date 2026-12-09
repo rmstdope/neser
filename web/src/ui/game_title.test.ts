@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { gameTitle } from "./game_title";
+import { consoleName, gameTitle } from "./game_title";
 
 describe("gameTitle", () => {
     it("Given a bundled ROM path, When naming the game, Then the title drops folders and extension and the file keeps its extension", () => {
@@ -11,6 +11,12 @@ describe("gameTitle", () => {
         expect(gameTitle("a.sfc", "snes").system).toBe("SNES");
         expect(gameTitle("a.gba", "gba").system).toBe("GBA");
         expect(gameTitle("a.gb", "gb").system).toBe("GB");
+    });
+
+    it("Given a Nintendo 64 game, When naming its system, Then the badge says N64 and its card names Nintendo 64 (nr-yjxh.1)", () => {
+        expect(gameTitle("Mario.z64", "n64").system).toBe("N64");
+        expect(consoleName("N64")).toBe("Nintendo 64");
+        expect(consoleName("SNES")).toBeUndefined();
     });
 
     it("Given the core says the game runs in colour, When naming its system, Then the badge says GBC whatever the file is called", () => {

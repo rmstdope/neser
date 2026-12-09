@@ -11,4 +11,7 @@ export const ROM_EXTENSION_TABLE: readonly (readonly [string, string])[] = [
     ["gba", "gba"],
     ["sfc", "snes"],
     ["smc", "snes"],
+    ["z64", "n64"],
+    ["n64", "n64"],
+    ["v64", "n64"],
 ];

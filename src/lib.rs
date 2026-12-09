@@ -29,6 +29,9 @@ pub mod wasm_gba_ppu_viewer;
 #[path = "frontends/web/wasm_lockstep.rs"]
 pub mod wasm_lockstep;
 #[cfg(feature = "wasm")]
+#[path = "frontends/web/wasm_n64.rs"]
+pub mod wasm_n64;
+#[cfg(feature = "wasm")]
 #[path = "frontends/web/wasm_snes.rs"]
 pub mod wasm_snes;
 #[cfg(feature = "wasm")]

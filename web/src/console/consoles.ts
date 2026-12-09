@@ -9,7 +9,7 @@
  * stay with the binding and are not copied here.
  */
 
-export const CONSOLE_KINDS = ["nes", "gb", "gba", "snes"] as const;
+export const CONSOLE_KINDS = ["nes", "gb", "gba", "snes", "n64"] as const;
 
 export type ConsoleKind = (typeof CONSOLE_KINDS)[number];
 
@@ -73,6 +73,17 @@ export const CONSOLES: Readonly<Record<ConsoleKind, ConsoleProfile>> = {
         filterFamily: "nes",
         defaultFilter: "stock",
         saveState: true,
+        freshInstanceOnStart: true,
+        paletteButton: false,
+        colorCorrection: "never",
+    },
+    // Picture only for now (nr-yjxh.1): sound, controls and saves are later parts of the family.
+    n64: {
+        frameFormat: "rgba",
+        audio: { stereo: true, sampleScale: "gba" },
+        filterFamily: "nes",
+        defaultFilter: "stock",
+        saveState: false,
         freshInstanceOnStart: true,
         paletteButton: false,
         colorCorrection: "never",

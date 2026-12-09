@@ -10,6 +10,7 @@ use crate::wasm::{
 use crate::wasm_gb::WasmGb;
 use crate::wasm_gba::WasmGba;
 use crate::wasm_lockstep::WasmLockstep;
+use crate::wasm_n64::WasmN64;
 use crate::wasm_snes::WasmSnes;
 use wasm_bindgen_test::*;
 
@@ -242,6 +243,9 @@ fn rom_extension_table_pairs_each_extension_with_its_console() {
         ("gba", "gba"),
         ("sfc", "snes"),
         ("smc", "snes"),
+        ("z64", "n64"),
+        ("n64", "n64"),
+        ("v64", "n64"),
     ]
     .map(|(ext, console)| (ext.to_string(), console.to_string()));
     assert_eq!(pairs, expected);
@@ -3268,4 +3272,44 @@ fn a_broken_game_boy_gba_or_snes_game_fails_to_load_with_the_reason_in_words() {
         "No Super Nintendo game header was found; \
          the file may be damaged or not a Super Nintendo game."
     );
+}
+
+// ── The Nintendo 64 in the browser (nr-yjxh.1) ──────────────────────────────
+
+/// A cartridge whose boot code does nothing but loop: a game that has not turned its picture on.
+fn n64_looping_cartridge() -> Vec<u8> {
+    let mut rom = vec![0u8; 0x2000];
+    rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    rom[8..12].copy_from_slice(&0x8000_0400u32.to_be_bytes());
+    rom[0x20..0x26].copy_from_slice(b"LOOPER");
+    let code: [u32; 2] = [0x0800_0100, 0]; // j 0x80000400; nop
+    for (i, word) in code.iter().enumerate() {
+        rom[0x1000 + i * 4..0x1004 + i * 4].copy_from_slice(&word.to_be_bytes());
+    }
+    rom
+}
+
+#[wasm_bindgen_test]
+fn n64_game_boots_and_gives_a_frame_of_the_cores_size() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    assert_eq!((n64.screen_width(), n64.screen_height()), (320, 240));
+    assert!((n64.frame_rate_hz() - 60.0).abs() < 1.0);
+    for _ in 0..3 {
+        let frame = js_sys::Uint8Array::new(&n64.render_frame_rgba()).to_vec();
+        assert_eq!(frame.len(), 320 * 240 * 4);
+        assert!(frame.chunks(4).all(|p| p[3] == 0xFF));
+    }
+}
+
+#[wasm_bindgen_test]
+fn n64_file_that_is_no_cartridge_is_refused_with_a_reason() {
+    let mut n64 = WasmN64::new();
+    let refusal = n64
+        .load_rom(&[0u8; 64], "nothing.z64")
+        .expect_err("refused");
+    assert!(!refusal.as_string().unwrap_or_default().is_empty());
+    let frame = js_sys::Uint8Array::new(&n64.render_frame_rgba()).to_vec();
+    assert_eq!(frame.len(), 320 * 240 * 4);
 }
