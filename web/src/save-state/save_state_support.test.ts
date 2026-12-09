@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { supportsWebSaveState } from "./save_state_support";
 
-it("supports web save-state for NES, Game Boy and SNES games", () => {
+it("supports web save-state for NES, Game Boy, SNES and Nintendo 64 games", () => {
     expect(supportsWebSaveState("nes")).toBe(true);
     expect(supportsWebSaveState("gb")).toBe(true);
     expect(supportsWebSaveState("snes")).toBe(true);

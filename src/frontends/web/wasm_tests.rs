@@ -3384,8 +3384,25 @@ fn n64_kept_cartridge_save_is_restored_and_not_handed_back() {
         .expect("a save of its size fits");
     assert_eq!(n64.take_changed_cartridge_save(), None);
     assert!(n64.restore_cartridge_save(&[3; 2048]).is_err());
+    // The restore re-seeded the tracking: the next change is measured from the kept save.
     n64.write_cartridge_save_for_test(&[3; 512]);
     assert_eq!(n64.take_changed_cartridge_save(), None);
+    n64.write_cartridge_save_for_test(&[4; 512]);
+    assert_eq!(n64.take_changed_cartridge_save(), Some(vec![4; 512]));
+}
+
+#[wasm_bindgen_test]
+fn n64_loaded_state_makes_its_cartridge_save_the_kept_one() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_eeprom_cartridge(), "Saves.z64")
+        .expect("the cartridge loads");
+    n64.restore_cartridge_save(&[1; 512])
+        .expect("a save of its size fits");
+    let state = n64.save_state_bytes();
+    n64.restore_cartridge_save(&[2; 512])
+        .expect("a save of its size fits");
+    n64.load_state_bytes(&state).expect("its own state loads");
+    assert_eq!(n64.take_changed_cartridge_save(), Some(vec![1; 512]));
 }
 
 #[wasm_bindgen_test]
