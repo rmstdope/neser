@@ -1091,6 +1091,19 @@ mod tests {
         assert_eq!(row("r", "nes", "snesPad")[0].button, 0); // B
         assert_eq!(row("t", "nes", "snesPad")[0].button, 8); // A
         assert_eq!(row("q", "nes", "snesPad")[0].button, 10); // L
+        // WasmN64::set_button takes `n64::console::button_id`, the one controller as player 1.
+        use crate::n64::console::button_id as n64;
+        for (key, id) in [
+            ("t", n64::A),
+            ("w", n64::STICK_UP),
+            ("l", n64::C_RIGHT),
+            ("arrowdown", n64::D_DOWN),
+            ("q", n64::Z),
+        ] {
+            let rows = row(key, "n64", "pad");
+            assert_eq!(rows.len(), 1, "{key}");
+            assert_eq!((rows[0].button, rows[0].player), (id, 1), "{key}");
+        }
     }
 
     #[test]

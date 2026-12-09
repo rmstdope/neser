@@ -82,7 +82,7 @@ import { applyPendingThumbnail, createRecentGamesStore, keepThumbnail, renderRec
 import { frameThumbnail } from "./display/thumbnail";
 import { frameSizeChange } from "./display/frame_size";
 import { createSavePreviewStore, savedAgo, savedAtLine, type SavePreview } from "./save-state/save_preview";
-import { createSettingsPanel, gamepadLines, renderKeyList } from "./ui/settings_panel";
+import { createSettingsPanel, gamepadLines, renderKeyList, settingsKeyTexts } from "./ui/settings_panel";
 import { belongsToOpenDialog, isEditableKeyboardTarget } from "./shortcuts/keyboard_target";
 import {
     type KeyBindingRow,
@@ -3664,7 +3664,7 @@ function renderSettingsKeys() {
     for (const button of settingsKeySystemButtons) {
         button.setAttribute("aria-pressed", button.dataset.console === settingsKeysConsole ? "true" : "false");
     }
-    const players = playerKeyBindings(settingsKeysConsole);
+    const players = settingsKeyTexts(settingsKeysConsole);
     settingsKeysEl.replaceChildren(
         ...players.map((bindings, index) => {
             const block = document.createElement("div");
