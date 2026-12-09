@@ -14,7 +14,7 @@ export type KeyBindingInput = "pad" | "snesPad" | "vsCoin" | "scopeTurbo" | "sco
 export interface KeyBindingRow {
     /** The lower-cased `KeyboardEvent.key`. */
     key: string;
-    /** The web console kind: "nes", "gb", "gba" or "snes". */
+    /** The web console kind: "nes", "gb", "gba", "snes" or "n64". */
     console: string;
     input: KeyBindingInput;
     /** The keyboard player, routed to the first or second keyboard port. */
@@ -57,11 +57,11 @@ export function keyBindingsFor(table: readonly KeyBindingRow[], console: string,
 }
 
 /**
- * The ports the keyboard drives on `console`, player 1's first. The GBA has one joypad, which
- * the keyboard always drives; elsewhere connected gamepads take the first ports.
+ * The ports the keyboard drives on `console`, player 1's first. The GBA and the Nintendo 64 have one
+ * controller, which the keyboard always drives; elsewhere connected gamepads take the first ports.
  */
 export function keyboardPorts(console: string, gamepadCount: number, fourScoreEnabled: boolean): number[] {
-    return console === "gba" ? [1] : getKeyboardControllerTarget(gamepadCount, fourScoreEnabled);
+    return console === "gba" || console === "n64" ? [1] : getKeyboardControllerTarget(gamepadCount, fourScoreEnabled);
 }
 
 /**

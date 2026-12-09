@@ -93,9 +93,10 @@ import {
     parseKeyBindingTable,
 } from "./input/key_bindings";
 import { remapLegacySnesButtonId } from "./input/snes_button_mapping";
+import { applyN64Gamepad, emptyN64GamepadState, mapN64Gamepad } from "./input/n64_gamepad";
 import { initTouchControls, isTouchDevice, isHandheldDevice } from "./input/touch_controls";
 import { dispatchWebShortcutAction } from "./shortcuts/shortcut_actions";
-import { applyHelpPadFit, helpChips, helpPadKeys, helpPadZoom, renderHelpShortcuts, renderPad, renderPadKeyList } from "./ui/help_panel";
+import { applyHelpPadFit, helpChips, helpPadKeys, helpPadZoom, renderHelpShortcuts, renderN64KeyList, renderN64Pad, renderPad, renderPadKeyList } from "./ui/help_panel";
 import { THIS_BUILD } from "./netplay/build_id";
 import { liaisonSignaling } from "./netplay/liaison";
 import { webRtcLinks } from "./netplay/peer_link";
@@ -1652,6 +1653,8 @@ function createEmulatorInstance(kind: ConsoleKind): void {
         emulator = { kind: "snes", inst: snes };
     } else if (kind === "n64") {
         emulator = { kind: "n64", inst: new WasmN64() };
+        // A fresh controller holds nothing, so the pad's next state is sent whole.
+        lastN64GamepadState = emptyN64GamepadState();
     } else {
         nes = new WasmNes();
         emulator = { kind: "nes", inst: nes };
@@ -1752,6 +1755,7 @@ function createEmptyGamepadState(): GamepadButtonState {
     };
 }
 
+let lastN64GamepadState = emptyN64GamepadState();
 let lastGamepadState1 = createEmptyGamepadState();
 let lastGamepadState2 = createEmptyGamepadState();
 
@@ -3835,6 +3839,7 @@ const helpPadEl = document.getElementById("help-pad") as HTMLElement;
 const helpPadKeysEl = document.getElementById("help-pad-keys") as HTMLElement;
 const helpChipsEl = document.getElementById("help-chips") as HTMLElement;
 const helpGamepadNote = document.getElementById("help-gamepad-note") as HTMLElement;
+const helpStickNote = document.getElementById("help-stick-note") as HTMLElement;
 const helpOpenBtn = document.getElementById("help-open") as HTMLButtonElement;
 let helpConsole: ConsoleKind = "nes";
 let helpPlayer = 0;
@@ -3866,8 +3871,14 @@ function renderHelpController() {
     // The first connected gamepad is player 1's, the second player 2's, as in play.
     const usesGamepad = selectGamepads([...(navigator.getGamepads?.() ?? [])]).length > helpPlayer;
     const keys = helpPadKeys(helpConsole, helpPlayer);
-    renderPad(helpPadEl, keys, usesGamepad);
-    renderPadKeyList(helpPadKeysEl, keys);
+    if (helpConsole === "n64") {
+        renderN64Pad(helpPadEl, keys, usesGamepad);
+        renderN64KeyList(helpPadKeysEl, keys, usesGamepad);
+    } else {
+        renderPad(helpPadEl, keys, usesGamepad);
+        renderPadKeyList(helpPadKeysEl, keys);
+    }
+    helpStickNote.hidden = helpConsole !== "n64" || usesGamepad;
     helpGamepadNote.hidden = usesGamepad;
     fitHelpPad();
 }
@@ -5661,7 +5672,15 @@ loadStateBtn?.addEventListener("click", async () => {
 function pollGamepad() {
     const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
     connectedGamepads = selectGamepads(gamepads);
-    
+
+    // The Nintendo 64 has one controller, with an analog stick: the first pad drives it whole.
+    if (emulator?.kind === "n64") {
+        const state = mapN64Gamepad(connectedGamepads[0] ?? null);
+        applyN64Gamepad(emulator.inst, state, lastN64GamepadState);
+        lastN64GamepadState = state;
+        return;
+    }
+
     // Apply first gamepad to controller 1
     if (connectedGamepads.length >= 1) {
         const state1 = mapStandardGamepadState(connectedGamepads[0]);
@@ -5773,6 +5792,10 @@ function applyGamepadState(state: GamepadButtonState, controller: number, lastSt
 }
 
 function resetGamepadState() {
+    if (emulator?.kind === "n64") {
+        applyN64Gamepad(emulator.inst, emptyN64GamepadState(), lastN64GamepadState);
+    }
+    lastN64GamepadState = emptyN64GamepadState();
     const emptyState = createEmptyGamepadState();
     applyGamepadState(emptyState, 1, lastGamepadState1);
     applyGamepadState(emptyState, 2, lastGamepadState2);
