@@ -1,0 +1,161 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Does the panel say the keyboard stick always moves all the way? · Playing a Nintendo 64 game with the keyboard and a gamepad</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.nx{font-family:system-ui,-apple-system,sans-serif;background:#0b1320;color:#dfe8f3;padding:18px;border-radius:12px}
+.nx kbd{display:inline-block;min-width:16px;padding:1px 5px;border-radius:4px;border:1px solid rgba(130,170,215,.45);background:#16233a;color:#e8f0fa;font:600 11px/1.4 system-ui,sans-serif;text-align:center}
+.nx .panel{border:1px solid rgba(130,170,215,.32);border-radius:14px;background:#0f1a2b;max-width:760px;margin:0 auto}
+.nx .head{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid rgba(130,170,215,.18)}
+.nx .head h4{margin:0;font-size:15px;flex:1}.nx .head span{font-size:12px;color:#7d8fa6}
+.nx .body{display:grid;grid-template-columns:1fr 1.5fr}
+.nx .col{padding:14px 16px;min-width:0}.nx .col+.col{border-left:1px solid rgba(130,170,215,.18)}
+.nx .sc{display:grid;grid-template-columns:96px 1fr;gap:8px;font-size:12px;padding:3px 0;color:#c6d3e2}
+.nx h5{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#7d8fa6}
+.nx .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.nx .chip{padding:3px 10px;border-radius:999px;border:1px solid rgba(130,170,215,.32);font-size:12px;color:#7d8fa6}
+.nx .chip.on{color:#fff;border-color:#9cc3ec}.nx .chip.gap{margin-left:auto}
+.nx .pad{position:relative;width:440px;height:236px;margin:0 auto;border-radius:60px 60px 90px 90px;background:linear-gradient(180deg,#1b2b42,#101a28);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 0 0 1px rgba(130,170,215,.32);zoom:var(--z,1)}
+.nx .b{position:absolute;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10.5px;color:#7d8fa6;text-align:center}
+.nx .b .k{display:flex;gap:2px;flex-wrap:wrap;justify-content:center;max-width:150px}
+.nx .disc{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;font-weight:700;color:#04111f;background:linear-gradient(180deg,#a8d2fb,#5b8fc7);box-shadow:0 0 14px rgba(110,170,235,.4)}
+.nx .disc.c{width:20px;height:20px;font-size:10px;background:linear-gradient(180deg,#ffe28a,#d4a52b);box-shadow:none}
+.nx .cross{width:60px;height:60px;background:linear-gradient(#2a3c56,#2a3c56) center/20px 60px no-repeat,linear-gradient(#2a3c56,#2a3c56) center/60px 20px no-repeat}
+.nx .stick{width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 50% 40%,#3a5070,#1f2f47);box-shadow:0 0 0 3px #2a3c56}
+.nx .bar{width:40px;height:12px;border-radius:6px;background:#2a3c56;box-shadow:inset 0 0 0 1px rgba(130,170,215,.32)}
+.nx .sh{width:44px;height:18px;border-radius:9px;display:grid;place-items:center;font-weight:700;font-size:11px;color:#04111f;background:linear-gradient(180deg,#a8d2fb,#5b8fc7)}
+.nx .row{flex-direction:row}
+.nx .cgrid{display:grid;grid-template-columns:20px 20px 20px;grid-template-rows:20px 20px 20px;gap:2px}
+.nx .note{margin-top:12px;display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:10px;border:1px solid rgba(130,170,215,.18);color:#7d8fa6;font-size:12px}
+.nx .stnote{text-align:center;font-size:12px;color:#7d8fa6;margin-top:8px}
+.nx .list{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:13px;margin-top:10px}.nx .list span:nth-child(odd){color:#7d8fa6}
+.nx .new{outline:2px dashed #f0b429;outline-offset:3px;border-radius:6px}
+@media (max-width:700px){.nx .body{grid-template-columns:1fr}.nx .col+.col{border-left:0;border-top:1px solid rgba(130,170,215,.18)}.nx .pad{--z:.62}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Playing a Nintendo 64 game with the keyboard and a gamepad</div>
+<h1 class="ux-heading">Does the panel say the keyboard stick always moves all the way?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Say it, under the drawing<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Leave it out</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Say it, under the drawing<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">One more line in the panel, shown only while the keyboard is in use.</p>
+<p class="ux-why">Recommended: A player who tiptoes in a game will wonder why the character always runs; the line answers it before they ask.</p>
+</div>
+<div class="ux-draw">
+<div class="nx"><div class="panel"><div class="head"><h4>Keys and controls</h4><span>Close with <kbd>H</kbd> or <kbd>Esc</kbd></span></div>
+<div class="body"><div class="col"><h5>Shortcuts</h5><div class="sc"><span><kbd>Space</kbd></span><span>Pause / resume</span></div><div class="sc"><span><kbd>Ctrl</kbd><kbd>R</kbd></span><span>Soft reset</span></div><div class="sc"><span><kbd>F6</kbd><kbd>F7</kbd></span><span>Save / load state</span></div><div class="sc"><span><kbd>F4</kbd></span><span>Next filter</span></div><div class="sc"><span><kbd>Ctrl</kbd><kbd>F</kbd></span><span>Fullscreen</span></div></div><div class="col"><div class="chips"><span class="chip on">N64 · Player 1</span><span class="chip gap">NES</span><span class="chip">GB</span><span class="chip">GBA</span><span class="chip">SNES</span></div><div class="pad">
+<div class="b row" style="left:9%;top:4%"><span class="sh">L</span><span class="k"><kbd>1</kbd></span></div>
+<div class="b row" style="right:9%;top:4%"><span class="k"><kbd>E</kbd></span><span class="sh">R</span></div>
+<div class="b" style="left:7%;top:24%"><span class="cross"></span><span>D-pad</span><span class="k"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span></div>
+<div class="b" style="left:44%;top:16%"><span class="bar"></span><span>Start</span><span class="k"><kbd>5</kbd></span></div>
+<div class="b" style="left:36%;top:46%"><span class="stick"></span><span>Analog stick</span><span class="k"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span></div>
+<div class="b" style="left:12%;top:74%"><span class="sh">Z</span><span class="k"><kbd>Q</kbd></span></div>
+<div class="b" style="right:6%;top:18%"><span class="cgrid"><i></i><span class="disc c">▲</span><i></i><span class="disc c">◀</span><i></i><span class="disc c">▶</span><i></i><span class="disc c">▼</span><i></i></span><span>C buttons</span><span class="k"><kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></span></div>
+<div class="b" style="left:60%;top:47%"><span class="disc">B</span><span class="k"><kbd>R</kbd></span></div>
+<div class="b" style="left:74%;top:60%"><span class="disc">A</span><span class="k"><kbd>T</kbd></span></div>
+</div><div class="stnote">On the keyboard the stick always moves all the way.</div><div class="note">🎮 <span>Plug in a gamepad and press any button to use it instead.</span></div></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Leave it out</h2>
+<p class="ux-cost">The panel stays as short as the other consoles&#39;; a player finds out by playing.</p>
+</div>
+<div class="ux-draw">
+<div class="nx"><div class="panel"><div class="head"><h4>Keys and controls</h4><span>Close with <kbd>H</kbd> or <kbd>Esc</kbd></span></div>
+<div class="body"><div class="col"><h5>Shortcuts</h5><div class="sc"><span><kbd>Space</kbd></span><span>Pause / resume</span></div><div class="sc"><span><kbd>Ctrl</kbd><kbd>R</kbd></span><span>Soft reset</span></div><div class="sc"><span><kbd>F6</kbd><kbd>F7</kbd></span><span>Save / load state</span></div><div class="sc"><span><kbd>F4</kbd></span><span>Next filter</span></div><div class="sc"><span><kbd>Ctrl</kbd><kbd>F</kbd></span><span>Fullscreen</span></div></div><div class="col"><div class="chips"><span class="chip on">N64 · Player 1</span><span class="chip gap">NES</span><span class="chip">GB</span><span class="chip">GBA</span><span class="chip">SNES</span></div><div class="pad">
+<div class="b row" style="left:9%;top:4%"><span class="sh">L</span><span class="k"><kbd>1</kbd></span></div>
+<div class="b row" style="right:9%;top:4%"><span class="k"><kbd>E</kbd></span><span class="sh">R</span></div>
+<div class="b" style="left:7%;top:24%"><span class="cross"></span><span>D-pad</span><span class="k"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span></div>
+<div class="b" style="left:44%;top:16%"><span class="bar"></span><span>Start</span><span class="k"><kbd>5</kbd></span></div>
+<div class="b" style="left:36%;top:46%"><span class="stick"></span><span>Analog stick</span><span class="k"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span></div>
+<div class="b" style="left:12%;top:74%"><span class="sh">Z</span><span class="k"><kbd>Q</kbd></span></div>
+<div class="b" style="right:6%;top:18%"><span class="cgrid"><i></i><span class="disc c">▲</span><i></i><span class="disc c">◀</span><i></i><span class="disc c">▶</span><i></i><span class="disc c">▼</span><i></i></span><span>C buttons</span><span class="k"><kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></span></div>
+<div class="b" style="left:60%;top:47%"><span class="disc">B</span><span class="k"><kbd>R</kbd></span></div>
+<div class="b" style="left:74%;top:60%"><span class="disc">A</span><span class="k"><kbd>T</kbd></span></div>
+</div><div class="note">🎮 <span>Plug in a gamepad and press any button to use it instead.</span></div></div></div></div></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
