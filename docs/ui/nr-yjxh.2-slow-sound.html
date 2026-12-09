@@ -1,0 +1,155 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>While the game runs below full frame rate, how does its sound behave? · In the browser, a Nintendo 64 game plays its sound</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.ss-wrap{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;color:#222}
+.ss-game{background:#111;border-radius:8px;padding:12px;color:#eee}
+.ss-row{display:flex;align-items:center;gap:10px;margin:8px 0}
+.ss-lab{width:70px;flex:none;font-size:13px;color:#bbb}
+.ss-row svg{flex:1;min-width:0;height:44px;background:#1c1c1c;border-radius:4px}
+.ss-hear{margin:14px 0 4px;font-size:15px}
+.ss-hear b{display:block;margin-bottom:4px}
+.ss-small{font-size:13px;color:#555}
+.ss-note{background:#333;color:#eee;font-size:12px;padding:6px 10px;border-radius:4px;margin-top:8px;text-align:center}
+@media (prefers-color-scheme: dark){.ss-wrap{color:#ddd}.ss-small{color:#aaa}}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">In the browser, a Nintendo 64 game plays its sound</div>
+<h1 class="ux-heading">While the game runs below full frame rate, how does its sound behave?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — True pitch, with soft gaps<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Slowed with the game</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — True pitch, stretched</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — True pitch, with soft gaps<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">At half speed the sound comes in short pieces with quiet gaps between them; it closes up as the speed rises.</p>
+<p class="ux-why">Recommended: It is what the other consoles in the browser already do when they fall behind, and the game always sounds at its own pitch.</p>
+</div>
+<div class="ux-draw">
+<div class="ss-wrap">
+<div class="ss-game">
+<div class="ss-row"><span class="ss-lab">Picture</span><svg viewBox="0 0 600 44" preserveAspectRatio="none"><g fill="#4a7bd8"><rect x="0" y="8" width="56" height="28"/><rect x="120" y="8" width="56" height="28"/><rect x="240" y="8" width="56" height="28"/><rect x="360" y="8" width="56" height="28"/><rect x="480" y="8" width="56" height="28"/></g></svg></div>
+<div class="ss-row"><span class="ss-lab">Sound</span><svg viewBox="0 0 600 44" preserveAspectRatio="none"><g stroke="#7fd17f" fill="none" stroke-width="2"><path d="M0 22 q5 -14 10 0 t10 0 t10 0 t10 0 t10 0 t10 0"/><path d="M120 22 q5 -14 10 0 t10 0 t10 0 t10 0 t10 0 t10 0"/><path d="M240 22 q5 -14 10 0 t10 0 t10 0 t10 0 t10 0 t10 0"/><path d="M360 22 q5 -14 10 0 t10 0 t10 0 t10 0 t10 0 t10 0"/><path d="M480 22 q5 -14 10 0 t10 0 t10 0 t10 0 t10 0 t10 0"/></g><g stroke="#555" stroke-dasharray="3 3"><line x1="60" y1="22" x2="120" y2="22"/><line x1="180" y1="22" x2="240" y2="22"/><line x1="300" y1="22" x2="360" y2="22"/><line x1="420" y1="22" x2="480" y2="22"/></g></svg></div>
+<div class="ss-note">Nintendo 64 support is experimental: this game runs below full frame rate.</div>
+</div>
+<p class="ss-hear"><b>What the player hears</b>The music and effects at their own pitch, in short pieces, moving along at the speed the game runs. Each piece fades in and out, so there are no clicks. At full frame rate the gaps disappear.</p>
+<p class="ss-small">Volume, mute and the sound fading when the game pauses work as for the other consoles.</p>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Slowed with the game</h2>
+<p class="ux-cost">Lower and slower, like a tape played slowly; voices and music sound deep, and the pitch wobbles as the speed changes.</p>
+</div>
+<div class="ux-draw">
+<div class="ss-wrap">
+<div class="ss-game">
+<div class="ss-row"><span class="ss-lab">Picture</span><svg viewBox="0 0 600 44" preserveAspectRatio="none"><g fill="#4a7bd8"><rect x="0" y="8" width="56" height="28"/><rect x="120" y="8" width="56" height="28"/><rect x="240" y="8" width="56" height="28"/><rect x="360" y="8" width="56" height="28"/><rect x="480" y="8" width="56" height="28"/></g></svg></div>
+<div class="ss-row"><span class="ss-lab">Sound</span><svg viewBox="0 0 600 44" preserveAspectRatio="none"><path stroke="#7fd17f" fill="none" stroke-width="2" d="M0 22 q10 -16 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0"/></svg></div>
+<div class="ss-note">Nintendo 64 support is experimental: this game runs below full frame rate.</div>
+</div>
+<p class="ss-hear"><b>What the player hears</b>Unbroken sound that stays in step with the picture, but at half speed it is an octave lower and half the tempo. It rises to the right pitch as the speed rises.</p>
+<p class="ss-small">Volume, mute and the sound fading when the game pauses work as for the other consoles.</p>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — True pitch, stretched</h2>
+<p class="ux-cost">Unbroken, at the right pitch but a slower tempo; stretching can warble or echo, and it is new sound machinery only the Nintendo 64 uses.</p>
+</div>
+<div class="ux-draw">
+<div class="ss-wrap">
+<div class="ss-game">
+<div class="ss-row"><span class="ss-lab">Picture</span><svg viewBox="0 0 600 44" preserveAspectRatio="none"><g fill="#4a7bd8"><rect x="0" y="8" width="56" height="28"/><rect x="120" y="8" width="56" height="28"/><rect x="240" y="8" width="56" height="28"/><rect x="360" y="8" width="56" height="28"/><rect x="480" y="8" width="56" height="28"/></g></svg></div>
+<div class="ss-row"><span class="ss-lab">Sound</span><svg viewBox="0 0 600 44" preserveAspectRatio="none"><path stroke="#7fd17f" fill="none" stroke-width="2" d="M0 22 q5 -14 10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0 t10 0"/></svg></div>
+<div class="ss-note">Nintendo 64 support is experimental: this game runs below full frame rate.</div>
+</div>
+<p class="ss-hear"><b>What the player hears</b>Unbroken sound at the game's own pitch, drawn out to fill the time, so the music plays slower but not deeper. Sharp sounds may smear a little.</p>
+<p class="ss-small">Volume, mute and the sound fading when the game pauses work as for the other consoles.</p>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
