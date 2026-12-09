@@ -393,6 +393,14 @@ impl Emulator for N64Console {
         if state.rom_crc32 != machine.bus.cartridge.crc32() {
             return Err("the save state is of another game".to_string());
         }
+        // A damaged or edited file must not leave memory the core indexes past.
+        if state.machine.bus.rdram.len() != machine.bus.rdram.len()
+            || state.machine.bus.sp_mem.len() != machine.bus.sp_mem.len()
+            || !state.machine.cpu.caches_are_whole()
+            || state.picture.len() != self.picture.len()
+        {
+            return Err("the save state is damaged".to_string());
+        }
         std::mem::swap(&mut state.machine.bus.cartridge, &mut machine.bus.cartridge);
         *machine = state.machine;
         self.frames_seen = state.frames_seen;
@@ -667,6 +675,32 @@ mod tests {
         assert!(c.load_state_bytes(&state).is_err());
         assert!(c.load_state_bytes(b"not a state").is_err());
         assert_eq!(whereabouts(&c), before);
+    }
+
+    #[test]
+    fn a_state_whose_memory_is_the_wrong_size_is_refused() {
+        let mut c = console();
+        let whole = c.save_state_bytes().unwrap();
+        c.machine.as_mut().unwrap().bus.rdram.truncate(16);
+        let cut = c.save_state_bytes().unwrap();
+        c.load_rom(&looping_rom(), "loop.z64").unwrap();
+        assert!(c.load_state_bytes(&cut).is_err());
+        assert!(c.load_state_bytes(&whole).is_ok());
+    }
+
+    /// A recording keeps the state as its checkpoint and resumes from it.
+    #[test]
+    fn a_recordings_checkpoint_loads_back() {
+        use crate::platform::autorun::{checkpoint_state_for, unpack_state};
+        let mut c = console();
+        run(&mut c, 100);
+        let saved = whereabouts(&c);
+        let state = c.save_state_bytes().unwrap();
+        let checkpoint = checkpoint_state_for(SystemType::N64, state);
+        run(&mut c, 100);
+        c.load_state_bytes(&unpack_state(&checkpoint).unwrap())
+            .unwrap();
+        assert_eq!(whereabouts(&c), saved);
     }
 
     #[test]

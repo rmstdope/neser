@@ -6,7 +6,7 @@ use crate::n64::console::N64Console;
 use crate::platform::app_context::AppContext;
 use crate::platform::emulator::Emulator;
 
-const AFTER: usize = 1_000_000;
+const AFTER: usize = 4_000_000;
 
 fn booted(rom: &str) -> N64Console {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -31,19 +31,36 @@ fn play(console: &mut N64Console) -> (Vec<u8>, Vec<(f32, f32)>, Vec<u8>) {
     (console.screen_snapshot(), heard, state)
 }
 
-fn resumes_where_it_was_saved(rom: &str, before: usize) {
+/// What a ROM puts out after the save, so that comparing it says something.
+enum Shows {
+    Picture,
+    Sound,
+}
+
+fn resumes_where_it_was_saved(rom: &str, shows: Shows) {
+    let before = 3_000_000;
     let mut original = booted(rom);
     for _ in 0..before {
         original.run_tick();
         while original.get_stereo_sample().is_some() {}
     }
     let state = original.save_state_bytes().unwrap();
+    let shown = original.fields();
     let mut resumed = booted(rom);
     resumed.load_state_bytes(&state).unwrap();
 
     let (picture, heard, end) = play(&mut original);
     let (resumed_picture, resumed_heard, resumed_end) = play(&mut resumed);
-    assert_ne!(end, state, "{rom}: nothing happened after the save");
+    match shows {
+        Shows::Picture => {
+            assert!(
+                original.fields() > shown + 1,
+                "{rom}: no frames after the save"
+            );
+            assert!(picture.iter().any(|&b| b != 0), "{rom}: a blank picture");
+        }
+        Shows::Sound => assert!(heard.iter().any(|&s| s != (0.0, 0.0)), "{rom}: silence"),
+    }
     assert!(resumed_picture == picture, "{rom}: another picture");
     assert!(resumed_heard == heard, "{rom}: other sound");
     assert!(resumed_end == end, "{rom}: another machine");
@@ -51,10 +68,13 @@ fn resumes_where_it_was_saved(rom: &str, before: usize) {
 
 #[test]
 fn a_game_drawing_resumes_where_it_was_saved() {
-    resumes_where_it_was_saved("krom_rdp/Cycle1TextureTriangle16BPPI4B320X240.N64", 200_000);
+    resumes_where_it_was_saved(
+        "krom_rdp/Cycle1TextureTriangle16BPPI4B320X240.N64",
+        Shows::Picture,
+    );
 }
 
 #[test]
 fn a_game_playing_sound_resumes_where_it_was_saved() {
-    resumes_where_it_was_saved("krom_sound/DoubleShotSTEREO16BIT.N64", 500_000);
+    resumes_where_it_was_saved("krom_sound/DoubleShotSTEREO16BIT.N64", Shows::Sound);
 }

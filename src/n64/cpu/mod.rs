@@ -148,6 +148,11 @@ impl Vr4300 {
         self.lo
     }
 
+    /// Whether both caches have all their lines, as a loaded state must.
+    pub(crate) fn caches_are_whole(&self) -> bool {
+        self.icache.is_whole() && self.dcache.is_whole()
+    }
+
     pub fn cycles(&self) -> u64 {
         self.cycles
     }

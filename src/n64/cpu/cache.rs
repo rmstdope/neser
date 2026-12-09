@@ -56,6 +56,10 @@ pub struct ICache {
 }
 
 impl ICache {
+    pub(super) fn is_whole(&self) -> bool {
+        self.lines.len() == LINES
+    }
+
     pub fn new() -> Self {
         Self {
             lines: vec![ILine::default(); LINES],
@@ -95,6 +99,10 @@ pub struct DCache {
 }
 
 impl DCache {
+    pub(super) fn is_whole(&self) -> bool {
+        self.lines.len() == LINES
+    }
+
     pub fn new() -> Self {
         Self {
             lines: vec![DLine::default(); LINES],

@@ -107,12 +107,12 @@ impl Default for Pif {
 }
 
 impl Pif {
-    /// Plugs a controller into `port` (0..4) in the given state, or unplugs it.
     #[cfg(test)]
     pub(crate) fn controller(&self, port: usize) -> Option<ControllerState> {
         self.controllers[port]
     }
 
+    /// Plugs a controller into `port` (0..4) in the given state, or unplugs it.
     pub fn set_controller(&mut self, port: usize, state: Option<ControllerState>) {
         // A port that does not exist is ignored.
         if let Some(slot) = self.controllers.get_mut(port) {
