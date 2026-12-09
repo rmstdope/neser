@@ -135,6 +135,21 @@ impl N64Console {
             .map(|path| path.with_extension("state"))
     }
 
+    /// The game's own save on its cartridge (its EEPROM), as the game has written it; `None`
+    /// with no game, or a cartridge that keeps no save.
+    pub fn cartridge_save(&self) -> Option<&[u8]> {
+        self.machine.as_ref()?.bus.si.pif.eeprom_contents()
+    }
+
+    /// Puts a kept cartridge save back, as the cartridge would have kept it; refused, and nothing
+    /// changed, when the game keeps no save or the save is not its size.
+    pub fn restore_cartridge_save(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let Some(machine) = self.machine.as_mut() else {
+            return Err("No ROM loaded".to_string());
+        };
+        machine.bus.si.pif.restore_eeprom(bytes)
+    }
+
     /// The controller as the game will read it.
     pub fn controller(&self) -> ControllerState {
         self.controller
@@ -428,6 +443,11 @@ impl Emulator for N64Console {
         if let Some(machine) = self.machine.as_mut() {
             let cartridge = machine.bus.cartridge.clone();
             let mut fresh = N64::new(cartridge);
+            // The cartridge keeps its save through a reset, as the real one does.
+            // The same cartridge has the same EEPROM, so the restore always fits.
+            if let Some(save) = machine.bus.si.pif.eeprom_contents() {
+                let _ = fresh.bus.si.pif.restore_eeprom(save);
+            }
             simulate_boot(&mut fresh);
             fresh.set_controller(0, Some(self.controller));
             *machine = fresh;
@@ -708,6 +728,57 @@ mod tests {
         c.load_state_bytes(&unpack_state(&checkpoint).unwrap())
             .unwrap();
         assert_eq!(whereabouts(&c), saved);
+    }
+
+    /// The looping game, declaring a 4 Kbit EEPROM in libdragon's header.
+    fn eeprom_console() -> N64Console {
+        let mut rom = looping_rom();
+        rom[0x3C..0x3E].copy_from_slice(b"ED");
+        rom[0x3F] = 0x10;
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&rom, "saves.z64").unwrap();
+        c
+    }
+
+    #[test]
+    fn a_game_without_eeprom_has_no_cartridge_save() {
+        let mut c = console();
+        assert_eq!(c.cartridge_save(), None);
+        assert!(c.restore_cartridge_save(&[0; 512]).is_err());
+        assert_eq!(N64Console::new(AppContext::new()).cartridge_save(), None);
+    }
+
+    #[test]
+    fn a_kept_cartridge_save_is_restored_and_given_back() {
+        let mut c = eeprom_console();
+        assert_eq!(c.cartridge_save(), Some(&[0xFF; 512][..]));
+        let kept: Vec<u8> = (0..512).map(|i| i as u8).collect();
+        c.restore_cartridge_save(&kept).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&kept[..]));
+        assert!(c.restore_cartridge_save(&[0; 2048]).is_err());
+        assert_eq!(c.cartridge_save(), Some(&kept[..]));
+    }
+
+    #[test]
+    fn a_reset_keeps_the_cartridge_save() {
+        for soft in [true, false] {
+            let mut c = eeprom_console();
+            let kept = vec![0x5A; 512];
+            c.restore_cartridge_save(&kept).unwrap();
+            run(&mut c, 100);
+            c.reset(soft);
+            assert_eq!(c.cartridge_save(), Some(&kept[..]), "soft reset: {soft}");
+        }
+    }
+
+    #[test]
+    fn a_save_state_carries_the_cartridge_save_of_its_moment() {
+        let mut c = eeprom_console();
+        c.restore_cartridge_save(&[1; 512]).unwrap();
+        let state = c.save_state_bytes().unwrap();
+        c.restore_cartridge_save(&[2; 512]).unwrap();
+        c.load_state_bytes(&state).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&[1; 512][..]));
     }
 
     #[test]
