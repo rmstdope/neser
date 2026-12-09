@@ -99,10 +99,12 @@ test.describe("web app shell", () => {
         await expect(alert.locator("#library-error-title")).toHaveText("Couldn’t open “notes.txt”");
         await expect(alert.locator("#library-error-choose")).toHaveText("Choose another…");
         const status = page.locator("#status");
-        await expect(status).toHaveText(".txt isn’t a game file NESER knows. Try a .nes, .gb, .gbc, .cgb, .gba, .sfc or .smc file.");
+        await expect(status).toHaveText(".txt isn’t a game file NESER knows. Try a .nes, .gb, .gbc, .cgb, .gba, .sfc, .smc, .z64, .n64 or .v64 file.");
         await expect(status).toBeVisible();
         const box = (await status.boundingBox())!;
-        expect(box.height).toBeLessThan(40);
+        // One message: the sentence now lists ten extensions, so on the test viewport it may wrap
+        // to a second line, never a third and never a stacked second message.
+        expect(box.height).toBeLessThan(60);
         expect(box.width).toBeGreaterThan(box.height * 3);
         await expect(status).toHaveCSS("color", "rgb(242, 113, 138)");
         // Readable: the error colours the words, never a box behind them.
@@ -180,7 +182,7 @@ test.describe("web app shell", () => {
 
         await expect(page.locator("#rom")).toHaveAttribute(
             "accept",
-            ".nes,.gb,.gbc,.cgb,.gba,.sfc,.smc,application/octet-stream"
+            ".nes,.gb,.gbc,.cgb,.gba,.sfc,.smc,.z64,.n64,.v64,application/octet-stream"
         );
     });
 });
