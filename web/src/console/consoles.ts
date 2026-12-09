@@ -77,7 +77,7 @@ export const CONSOLES: Readonly<Record<ConsoleKind, ConsoleProfile>> = {
         paletteButton: false,
         colorCorrection: "never",
     },
-    // Picture only for now (nr-yjxh.1): sound, controls and saves are later parts of the family.
+    // Picture (nr-yjxh.1) and sound (nr-yjxh.2); controls and saves are later parts of the family.
     n64: {
         frameFormat: "rgba",
         audio: { stereo: true, sampleScale: "gba" },

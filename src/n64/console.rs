@@ -186,6 +186,13 @@ impl N64Console {
         scale_to_screen(&frame, &mut self.picture);
     }
 
+    /// Queues console frames played at `source_rate`, as the machine would (for tests of what
+    /// reaches the page).
+    #[cfg(all(test, feature = "wasm"))]
+    pub(crate) fn queue_frames_for_test(&mut self, frames: &[(i16, i16)], source_rate: f32) {
+        self.resample_into_queue(frames, source_rate);
+    }
+
     fn queue_audio(&mut self) {
         let Some(machine) = self.machine.as_mut() else {
             return;

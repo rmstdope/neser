@@ -1,5 +1,5 @@
 //! The Nintendo 64 in the browser (nr-yjxh.1): a game loads and shows its picture, at whatever
-//! speed it runs. Sound, controls and saves are later parts of the same family (nr-yjxh.2 to .4).
+//! speed it runs. Its sound is nr-yjxh.2; controls and saves are later parts of the same family (nr-yjxh.3, .4).
 
 use crate::n64::console::{N64Console, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::platform::app_context::{AppContext, SharedAppContext};
@@ -96,12 +96,20 @@ impl WasmN64 {
         1.0 / self.web.core().target_frame_duration().as_secs_f64()
     }
 
-    /// Sound is a later part (nr-yjxh.2): what the core plays is taken out and dropped, so it
-    /// does not pile up, and the page hears nothing.
+    /// Collect all pending stereo audio samples, interleaved left/right, at the page's rate;
+    /// empty while muted.
     #[wasm_bindgen]
     pub fn get_audio_samples_stereo(&mut self) -> Vec<f32> {
-        drop(self.web.audio_samples_stereo());
-        Vec::new()
+        self.web.audio_samples_stereo()
+    }
+
+    #[cfg(test)]
+    #[wasm_bindgen]
+    pub fn push_audio_frames_for_test(&mut self, left: i16, right: i16, count: u32) {
+        let frames = vec![(left, right); count as usize];
+        self.web
+            .core_mut()
+            .queue_frames_for_test(&frames, crate::web_console::WEB_AUDIO_SAMPLE_RATE);
     }
 
     /// Controls are a later part (nr-yjxh.3): a key does nothing yet.
