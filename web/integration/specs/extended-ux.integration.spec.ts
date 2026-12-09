@@ -318,7 +318,7 @@ test.describe("Phase 3 extended UX", () => {
         const debuggerRow = panel.locator(".help-shortcut").filter({ hasText: "Debugger" });
         await expect(debuggerRow.locator("kbd")).toHaveText(["F5"]);
         await expect(debuggerRow).toContainText("Debugger: open, pause, continue");
-        await expect(panel.locator("#help-chips button")).toHaveText(["NES · Player 1", "Player 2", "GB", "GBA", "SNES"]);
+        await expect(panel.locator("#help-chips button")).toHaveText(["NES · Player 1", "Player 2", "GB", "GBA", "SNES", "N64"]);
         await expect(panel.locator("#help-chips button").first()).toHaveAttribute("aria-pressed", "true");
         await expect(panel.locator("#help-gamepad-note")).toHaveText("Plug in a gamepad and press any button to use it instead.");
         await expect(panel.locator('#help-pad [data-button="B"] kbd')).toHaveText(["R"]);
@@ -338,7 +338,7 @@ test.describe("Phase 3 extended UX", () => {
         const panel = page.locator("#help-panel");
         await expect(panel).toBeVisible();
         await panel.locator("#help-chips button", { hasText: /^GBA$/ }).click();
-        await expect(panel.locator("#help-chips button")).toHaveText(["GBA · Player 1", "NES", "GB", "SNES"]);
+        await expect(panel.locator("#help-chips button")).toHaveText(["GBA · Player 1", "NES", "GB", "SNES", "N64"]);
         await expect(panel.locator('#help-pad [data-button="L"] kbd')).toHaveText(["Q"]);
         await expect(panel.locator('#help-pad [data-button="R"] kbd')).toHaveText(["E"]);
         await expect(panel.locator('#help-pad [data-button="X"]')).toHaveCount(0);
@@ -347,6 +347,14 @@ test.describe("Phase 3 extended UX", () => {
         await panel.locator("#help-chips button", { hasText: /^SNES$/ }).click();
         await panel.locator("#help-chips button", { hasText: "Player 2" }).click();
         await expect(panel.locator('#help-pad [data-button="B"] kbd')).toHaveText(["P"]);
+
+        // The Nintendo 64 is the last of the others; its chip shows its one player and its drawing (nr-yjxh.3).
+        await panel.locator("#help-chips button", { hasText: /^N64$/ }).click();
+        await expect(panel.locator("#help-chips button")).toHaveText(["N64 · Player 1", "NES", "GB", "GBA", "SNES"]);
+        await expect(panel.locator("#help-pad")).toHaveAttribute("data-layout", "n64");
+        await expect(panel.locator('#help-pad [data-button="Analog stick"] kbd')).toHaveText(["W", "A", "S", "D"]);
+        await expect(panel.locator('#help-pad [data-button="Z"] kbd')).toHaveText(["Q"]);
+        await expect(panel.locator("#help-stick-note")).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(panel).toBeHidden();
     });
