@@ -188,7 +188,7 @@ impl N64Console {
 
     /// Queues console frames played at `source_rate`, as the machine would (for tests of what
     /// reaches the page).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "wasm"))]
     pub(crate) fn queue_frames_for_test(&mut self, frames: &[(i16, i16)], source_rate: f32) {
         self.resample_into_queue(frames, source_rate);
     }
