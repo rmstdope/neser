@@ -1,6 +1,11 @@
 import type { ConsoleKind } from "../console/consoles";
 
-const SYSTEM_BADGE: Record<ConsoleKind, string> = { nes: "NES", gb: "GB", gba: "GBA", snes: "SNES" };
+const SYSTEM_BADGE: Record<ConsoleKind, string> = { nes: "NES", gb: "GB", gba: "GBA", snes: "SNES", n64: "N64" };
+
+/** The console's full name where a badge's short one is not enough (a card's tip): the Nintendo 64's (nr-yjxh.1). */
+export function consoleName(system: string): string | undefined {
+    return system === "N64" ? "Nintendo 64" : undefined;
+}
 
 /**
  * What the top bar shows for the running game: its system badge, its name, and the file it came from.

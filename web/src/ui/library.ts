@@ -1,13 +1,13 @@
 import type { ConsoleKind } from "../console/consoles";
 import type { RomListEntry } from "../rom/rom_list";
-import { gameTitle } from "./game_title";
+import { consoleName, gameTitle } from "./game_title";
 
 /** One bundled game in the library. */
 export type LibraryRom = { title: string; file: string; path: string; url: string; system: string };
 /** The bundled games of one folder, in name order. */
 export type LibraryGroup = { folder: string; roms: LibraryRom[] };
 /** The library's system chips: everything, or one family (GB includes Game Boy Color). */
-export type LibrarySystem = "all" | "NES" | "GB" | "GBA" | "SNES";
+export type LibrarySystem = "all" | "NES" | "GB" | "GBA" | "SNES" | "N64";
 
 /** Groups the bundled ROMs by folder; a file whose system is unknown is left out. */
 export function groupLibrary(entries: RomListEntry[], kindFor: (name: string) => ConsoleKind | null): LibraryGroup[] {
@@ -67,6 +67,8 @@ export function renderLibrary(list: HTMLElement, groups: LibraryGroup[], query: 
                 badge.className = "sys-badge";
                 badge.dataset.system = rom.system;
                 badge.textContent = rom.system;
+                const consoleLabel = consoleName(rom.system);
+                if (consoleLabel) badge.title = consoleLabel;
                 const name = document.createElement("span");
                 name.className = "library-item-name";
                 name.textContent = rom.title;
