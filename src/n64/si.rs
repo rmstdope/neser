@@ -91,7 +91,8 @@ pub struct Pif {
     controllers: [Option<ControllerState>; 4],
     /// Where each channel's handshake starts in PIF RAM, from the last parse.
     handshakes: [Option<usize>; CHANNELS],
-    /// The cartridge's EEPROM, blank (0xFF) until the game writes it. Not saved to disk.
+    /// The cartridge's EEPROM, blank (0xFF) until the game writes it. The browser keeps it between
+    /// visits through `eeprom_contents` and `restore_eeprom`; the desktop does not keep it yet.
     eeprom: Option<(EepromSize, Vec<u8>)>,
 }
 
@@ -123,6 +124,28 @@ impl Pif {
     /// Puts an EEPROM of the given size on the cartridge (channel 4), or takes it away.
     pub fn set_eeprom(&mut self, size: Option<EepromSize>) {
         self.eeprom = size.map(|s| (s, vec![0xFF; s.blocks() * 8]));
+    }
+
+    /// The cartridge's EEPROM as the game has written it; `None` when the cartridge has none.
+    pub fn eeprom_contents(&self) -> Option<&[u8]> {
+        self.eeprom.as_ref().map(|(_, data)| data.as_slice())
+    }
+
+    /// Puts kept contents back into the cartridge's EEPROM; refused when there is no EEPROM or
+    /// they are not its size, leaving it as it was.
+    pub fn restore_eeprom(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let Some((_, data)) = self.eeprom.as_mut() else {
+            return Err("the cartridge has no EEPROM".to_string());
+        };
+        if bytes.len() != data.len() {
+            return Err(format!(
+                "the save is {} bytes, the cartridge's EEPROM {}",
+                bytes.len(),
+                data.len()
+            ));
+        }
+        data.copy_from_slice(bytes);
+        Ok(())
     }
 
     /// The EEPROM's answer to a command: Identify, Read block or Write block.
@@ -624,6 +647,36 @@ mod tests {
         let mut ram = eeprom_frame(&[0x04, 4], 8);
         run(&mut pif, &mut ram);
         assert_eq!(&ram[8..16], &[0xFF; 8]);
+    }
+
+    #[test]
+    fn eeprom_contents_are_given_out_and_restored() {
+        let mut pif = Pif::default();
+        assert_eq!(pif.eeprom_contents(), None);
+        pif.set_eeprom(Some(EepromSize::Kbit4));
+        assert_eq!(pif.eeprom_contents(), Some(&[0xFF; 512][..]));
+        let mut ram = eeprom_frame(&[0x05, 3, 1, 2, 3, 4, 5, 6, 7, 8], 1);
+        run(&mut pif, &mut ram);
+        let kept = pif.eeprom_contents().unwrap().to_vec();
+        assert_eq!(&kept[24..32], &[1, 2, 3, 4, 5, 6, 7, 8]);
+
+        let mut other = Pif::default();
+        other.set_eeprom(Some(EepromSize::Kbit4));
+        other.restore_eeprom(&kept).unwrap();
+        let mut ram = eeprom_frame(&[0x04, 3], 8);
+        run(&mut other, &mut ram);
+        assert_eq!(&ram[8..16], &[1, 2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn a_restored_eeprom_of_the_wrong_size_or_without_eeprom_is_refused() {
+        let mut pif = Pif::default();
+        assert!(pif.restore_eeprom(&[0; 512]).is_err());
+        pif.set_eeprom(Some(EepromSize::Kbit16));
+        assert!(pif.restore_eeprom(&[0; 512]).is_err());
+        assert_eq!(pif.eeprom_contents(), Some(&[0xFF; 2048][..]));
+        assert!(pif.restore_eeprom(&[0; 2048]).is_ok());
+        assert_eq!(pif.eeprom_contents(), Some(&[0; 2048][..]));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! The Nintendo 64 in the browser (nr-yjxh.1): a game loads and shows its picture, at whatever
-//! speed it runs. Its sound is nr-yjxh.2; its controls are nr-yjxh.3; saves are a later part of the same family (nr-yjxh.4).
+//! speed it runs. Its sound is nr-yjxh.2, controls nr-yjxh.3, and its saves and save states nr-yjxh.4.
 
 use crate::n64::console::{N64Console, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::platform::app_context::{AppContext, SharedAppContext};
@@ -15,6 +15,9 @@ pub struct WasmN64 {
     web: WebConsole<N64Console>,
     /// The one RGBA frame buffer `render_frame_rgba` writes into and returns a view of.
     frame_rgba_buffer: Vec<u8>,
+    /// The cartridge save as last handed to the page or restored from it, so only a change the
+    /// game made is handed out (and a blank EEPROM never overwrites a kept save).
+    cartridge_save_seen: Option<Vec<u8>>,
 }
 
 web_console_bindings!(WasmN64);
@@ -36,6 +39,7 @@ impl WasmN64 {
         WasmN64 {
             web: WebConsole::new(N64Console::new(app_context)),
             frame_rgba_buffer: Vec::new(),
+            cartridge_save_seen: None,
         }
     }
 
@@ -44,7 +48,57 @@ impl WasmN64 {
     pub fn load_rom(&mut self, rom: &[u8], rom_name: &str) -> Result<(), JsValue> {
         self.web
             .load_rom(rom, rom_name)
-            .map_err(|err| JsValue::from_str(&err))
+            .map_err(|err| JsValue::from_str(&err))?;
+        self.cartridge_save_seen = self.web.core().cartridge_save().map(<[u8]>::to_vec);
+        Ok(())
+    }
+
+    /// Serialize the current emulator state to bytes.
+    #[wasm_bindgen]
+    pub fn save_state_bytes(&self) -> Vec<u8> {
+        self.web.core().save_state_bytes().unwrap_or_default()
+    }
+
+    /// Restore emulator state from previously serialized bytes.
+    #[wasm_bindgen]
+    pub fn load_state_bytes(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        self.web
+            .core_mut()
+            .load_state_bytes(bytes)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Puts the game's kept cartridge save back; the error says why it does not fit.
+    #[wasm_bindgen]
+    pub fn restore_cartridge_save(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        self.web
+            .core_mut()
+            .restore_cartridge_save(bytes)
+            .map_err(|e| JsValue::from_str(&e))?;
+        self.cartridge_save_seen = Some(bytes.to_vec());
+        Ok(())
+    }
+
+    /// The cartridge save's bytes when the game changed them since they were last handed out or
+    /// restored, for the page to keep; nothing otherwise.
+    #[wasm_bindgen]
+    pub fn take_changed_cartridge_save(&mut self) -> Option<Vec<u8>> {
+        let now = self.web.core().cartridge_save()?;
+        if self.cartridge_save_seen.as_deref() == Some(now) {
+            return None;
+        }
+        let changed = now.to_vec();
+        self.cartridge_save_seen = Some(changed.clone());
+        Some(changed)
+    }
+
+    /// Writes the cartridge save as the game would, past the change tracking.
+    #[cfg(test)]
+    pub fn write_cartridge_save_for_test(&mut self, bytes: &[u8]) {
+        self.web
+            .core_mut()
+            .restore_cartridge_save(bytes)
+            .expect("the test's save fits");
     }
 
     fn fill_black(&mut self) {

@@ -77,13 +77,13 @@ export const CONSOLES: Readonly<Record<ConsoleKind, ConsoleProfile>> = {
         paletteButton: false,
         colorCorrection: "never",
     },
-    // Picture (nr-yjxh.1) and sound (nr-yjxh.2); controls and saves are later parts of the family.
+    // Picture (nr-yjxh.1), sound (nr-yjxh.2), controls (nr-yjxh.3), saves and save states (nr-yjxh.4).
     n64: {
         frameFormat: "rgba",
         audio: { stereo: true, sampleScale: "gba" },
         filterFamily: "nes",
         defaultFilter: "stock",
-        saveState: false,
+        saveState: true,
         freshInstanceOnStart: true,
         paletteButton: false,
         colorCorrection: "never",
