@@ -3297,7 +3297,7 @@ fn n64_game_boots_and_gives_a_frame_of_the_cores_size() {
     assert_eq!((n64.screen_width(), n64.screen_height()), (320, 240));
     assert!((n64.frame_rate_hz() - 60.0).abs() < 1.0);
     for _ in 0..3 {
-        let frame = n64.render_frame_rgba().to_vec();
+        let frame = js_sys::Uint8Array::new(&n64.render_frame_rgba()).to_vec();
         assert_eq!(frame.len(), 320 * 240 * 4);
         assert!(frame.chunks(4).all(|p| p[3] == 0xFF));
     }
@@ -3310,6 +3310,6 @@ fn n64_file_that_is_no_cartridge_is_refused_with_a_reason() {
         .load_rom(&[0u8; 64], "nothing.z64")
         .expect_err("refused");
     assert!(!refusal.as_string().unwrap_or_default().is_empty());
-    let frame = n64.render_frame_rgba().to_vec();
+    let frame = js_sys::Uint8Array::new(&n64.render_frame_rgba()).to_vec();
     assert_eq!(frame.len(), 320 * 240 * 4);
 }

@@ -65,12 +65,12 @@ describe("a Nintendo 64 game in the browser (nr-yjxh.1)", () => {
         expect(titles).toEqual(["Mario"]);
     });
 
-    it("has a card whose badge says N64 and names the Nintendo 64", () => {
+    it("has a card whose badge says N64 and which names the Nintendo 64 in words", () => {
         const list = document.createElement("div");
         renderLibrary(list, filterLibrary(n64, { query: "", system: "N64" }), "", () => {});
         const badge = list.querySelector<HTMLElement>(".sys-badge")!;
         expect(badge.textContent).toBe("N64");
-        expect(badge.title).toBe("Nintendo 64");
+        expect(list.querySelector(".library-item-console")!.textContent).toBe("Nintendo 64");
     });
 
     it("has its chip after SNES and its words on the start screen, exactly as agreed", () => {

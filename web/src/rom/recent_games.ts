@@ -230,7 +230,6 @@ export function renderRecentGames(row: HTMLElement, games: RecentGame[], now: Da
             badge.dataset.system = game.system;
             badge.textContent = game.system;
             const consoleLabel = consoleName(game.system);
-            if (consoleLabel) badge.title = consoleLabel;
             picture.append(badge);
             const name = document.createElement("span");
             name.className = "recent-card-name";
@@ -239,6 +238,12 @@ export function renderRecentGames(row: HTMLElement, games: RecentGame[], now: Da
             when.className = "recent-card-when";
             when.textContent = playedWhen(now, new Date(game.playedAt));
             card.append(picture, name, when);
+            if (consoleLabel) {
+                const named = document.createElement("small");
+                named.className = "recent-card-console";
+                named.textContent = consoleLabel;
+                card.append(named);
+            }
             card.addEventListener("click", () => onPick(game));
             return card;
         })

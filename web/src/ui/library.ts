@@ -68,7 +68,6 @@ export function renderLibrary(list: HTMLElement, groups: LibraryGroup[], query: 
                 badge.dataset.system = rom.system;
                 badge.textContent = rom.system;
                 const consoleLabel = consoleName(rom.system);
-                if (consoleLabel) badge.title = consoleLabel;
                 const name = document.createElement("span");
                 name.className = "library-item-name";
                 name.textContent = rom.title;
@@ -76,6 +75,12 @@ export function renderLibrary(list: HTMLElement, groups: LibraryGroup[], query: 
                 extension.className = "library-item-ext";
                 extension.textContent = rom.file.slice(rom.title.length);
                 item.append(badge, name, extension);
+                if (consoleLabel) {
+                    const named = document.createElement("small");
+                    named.className = "library-item-console";
+                    named.textContent = consoleLabel;
+                    item.append(named);
+                }
                 item.addEventListener("click", () => onPick(rom));
                 section.append(item);
             }
