@@ -3,6 +3,10 @@
  */
 import "fake-indexeddb/auto";
 
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -205,6 +209,43 @@ describe("renderRecentGames", () => {
         expect(cards[0].getAttribute("aria-label")).toBe("Play tetris again");
         cards[1].click();
         expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ name: "star.sfc" }));
+    });
+
+    // nr-akxo (docs/ui/nr-akxo-place.html, option A): name, date, then "Nintendo 64" on one left
+    // edge, the console line in the date's grey and size, the card's bottom spacing after the last line.
+    it("Given a Nintendo 64 card beside another console's, When drawn with the page's stylesheet, Then its console line lines up under the date and the bottom spacing follows the last line (nr-akxo)", () => {
+        const mainCss = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../main.css"), "utf8");
+        const style = document.createElement("style");
+        style.textContent = mainCss;
+        document.head.append(style);
+        const el = document.createElement("div");
+        el.className = "recent-row";
+        document.body.append(el);
+        try {
+            renderRecentGames(el, [game("mario.z64", now.getTime(), { system: "N64" }), game("zelda.nes", now.getTime(), { system: "NES" })], now, () => {});
+            const [n64, nes] = [...el.querySelectorAll<HTMLButtonElement>("button.recent-card")];
+            const css = (card: HTMLElement, cls: string) => getComputedStyle(card.querySelector(cls)!);
+            // jsdom gives a zero length as "0" or "0px", and an unset one as "".
+            const px = (length: string) => parseFloat(length) || 0;
+            const name = css(n64, ".recent-card-name");
+            const when = css(n64, ".recent-card-when");
+            const named = css(n64, ".recent-card-console");
+            expect(n64.lastElementChild!.textContent).toBe("Nintendo 64");
+            for (const [label, line] of [["name", name], ["date", when], ["console line", named]] as const) {
+                expect(px(line.paddingLeft), label).toBe(12);
+                expect(px(line.marginLeft), label).toBe(0);
+            }
+            expect(named.fontSize).toBe(when.fontSize);
+            expect(named.color).toBe(when.color);
+            expect(named.opacity === "" || named.opacity === "1").toBe(true);
+            expect(px(when.paddingBottom)).toBe(0);
+            expect(px(named.paddingBottom)).toBe(10);
+            expect(nes.querySelector(".recent-card-console")).toBeNull();
+            expect(px(css(nes, ".recent-card-when").paddingBottom)).toBe(10);
+        } finally {
+            style.remove();
+            el.remove();
+        }
     });
 
     it("Given no recent games, When drawn, Then the row is empty", () => {

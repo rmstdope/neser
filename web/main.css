@@ -1585,9 +1585,21 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
 }
 
 .recent-card-when {
-  padding: 0 12px 10px;
+  padding: 0 12px;
   font-size: 11.5px;
   color: var(--muted);
+}
+
+/* A Nintendo 64 card names its console under the date, in the date's look (nr-akxo). */
+.recent-card-console {
+  padding: 0 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* The card's bottom spacing follows its last line: the date, or the console line under it. */
+.recent-card > :last-child {
+  padding-bottom: 10px;
 }
 
 .library-again {
@@ -3230,4 +3242,4 @@ body.handheld #record-open:not([data-tone]) {
   gap: 0;
 }
 
-.library-item-console, .recent-card-console { font-size: 0.75em; opacity: 0.7; margin-left: 0.5em; }
+.library-item-console { font-size: 0.75em; opacity: 0.7; margin-left: 0.5em; }
