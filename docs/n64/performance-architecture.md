@@ -1,0 +1,940 @@
+# Making the N64 core fast without giving up low-level emulation
+
+Status: research, 2026-12-09. Nothing here is decided. Section 8 lists the decisions the navigator
+needs to make.
+
+## 1. Summary
+
+- **Where the time goes depends on the game.** Two games were measured on an Apple M5 Pro (section
+  2):
+
+  | | N64brew Game Jam 2024 (homebrew) | Super Mario 64 (commercial) |
+  |---|---|---|
+  | Gameplay speed | 74% of real time | 46% of real time |
+  | Slowest second | 44% | 37% |
+  | Largest costs | the VR4300 interpreter and the per-instruction glue around it, about 73% together | the VI picture filter 31%, the RDP 21%, the CPU 21%, the RSP 15% |
+
+- **The cheapest large win is in the VI.** Super Mario 64 turns on the VI's anti-alias, divot and
+  dither filters. NESER's scan-out recomputes the filter for the same frame-buffer pixel about six
+  times per field. Filtering each line once (4.10) is exact, small, and should be worth about 1.3×
+  on Super Mario 64 alone.
+- **No exotic technique is needed for full speed in either game.** These changes keep the emulation
+  exactly as it is and all work on the web build too:
+  1. a batched run loop;
+  2. a pre-decoded ("cached") interpreter;
+  3. a SIMD RSP vector unit;
+  4. an RDP pixel pipeline specialised per primitive;
+  5. the VI line filter.
+
+  The model in section 6 predicts 2.5× for the game jam and 2.9× for Super Mario 64. That puts both
+  games' slowest seconds just above full speed.
+- **A CPU recompiler (JIT) matters less than it first looked.** It is the largest lever in the
+  homebrew game. In Super Mario 64 the CPU is only a fifth of the time. ares shows a JIT can stay
+  exact (4.4), but it costs the most to build and verify, and it does not help the WebAssembly
+  build. Super Mario 64 moves it later in the order.
+- **The RDP and RSP matter more in commercial games.** In Super Mario 64 they take 21% and 15% of
+  the time, which supports RDP threads and a SIMD RSP. A GPU RDP (4.9) is still not needed for full
+  speed in either measured game.
+- **Some work helps every console.** A run-until-event API on the platform layer, pre-decoded
+  interpreters, SIMD in the wasm build, and a benchmark and profiling harness would benefit NES,
+  SNES, GB and GBA as well (section 7).
+- **Better timing also means less work.** The core now counts every VR4300 instruction as one
+  cycle. Modelling the real stalls (cache misses, multiply/divide latency, RDRAM) would make it more
+  accurate *and* cut the number of instructions emulated per second (section 4.6).
+
+## 2. Measurements
+
+### 2.1 Speed
+
+The speed comes from the release binary's own benchmark:
+
+```bash
+cargo build --release --bin n64_run
+./target/release/n64_run roms/n64/homebrew/gamejam2024.z64 --speed 10
+```
+
+The binary was built with fat LTO and one codegen unit, as `[profile.release]` sets. Published
+releases are also profile-guided (nr-qwhh.30), so they may run somewhat faster than the figures
+below. All runs were on a quiet machine (load average under 4 on a 12+ core host; the emulator is
+single-threaded).
+
+| Game | Scene | Console time | Average speed | Slowest second |
+|---|---|---|---|---|
+| Game jam | Boot, logos and title screen (no input) | 10 s | 67% | 44% |
+| Game jam | The full test path to 64Beats, then playing it (the presses from `the_game_jam_plays_a_minigame`) | 80 s | 74% | 44% |
+| Super Mario 64 | Boot to the title screen with the Mario head (no input) | 10 s | 54% | 44% |
+| Super Mario 64 | Title, file select, Lakitu's intro, then the camera sweep over the castle grounds | 80 s | 46% | 37% |
+
+The Super Mario 64 run used these presses:
+
+```text
+--press START@560000000-580000000 --press A@1000000000-1020000000
+--press A@1500000000-1520000000 ... (A every 400 M steps up to 3900000000)
+```
+
+It reaches the castle grounds at about 42 s of console time. Screenshots checked the scenes at each
+console second. Super Mario 64 boots and runs correctly in NESER.
+
+Full speed means 93.75 M CPU cycles per second. Because the core counts one cycle per instruction,
+that is also 93.75 M instructions per second. In the game jam the core manages about 70 M per
+second, roughly 65 host clock cycles per emulated instruction, glue included.
+
+### 2.2 Where the time goes
+
+Each scene was sampled with macOS `sample`, 15 s at 1 kHz. Self time is grouped by the module of
+the function on top of the stack. The gameplay samples started at about 50 s of console time: in
+64Beats for the game jam, on the castle grounds for Super Mario 64.
+
+| Block | Game jam title | Game jam gameplay | SM64 title | SM64 gameplay |
+|---|---|---|---|---|
+| VR4300 (`cpu::*`: step, decode, memory, special, CP0, caches) | 50.7% | 53.8% | 24.3% | 20.6% |
+| Per-instruction glue (`N64Console::run_tick`, `N64::step` with the inlined `SystemBus::tick`, the driver loop) | 18.0% | 19.7% | 11.6% | 11.7% |
+| RDP (`rdp::*`: pixel, combine, sample, fill_rectangle, ...) | 16.3% | 11.3% | 12.5% | 21.2% |
+| RSP (`run_rsp` with the inlined scalar core and vector unit, DMA) | 10.2% | 9.4% | 20.7% | 15.2% |
+| VI scan-out (`vi::*`: fetch, filter, scan_out) | 4.1% | 5.2% | 30.4% | 30.9% |
+| Bus register accesses and the rest | 0.6% | 0.6% | 0.5% | 0.4% |
+
+Shares hide that the games differ in total cost. The table below converts them into host seconds
+spent per second of console time (share ÷ speed). Gameplay only:
+
+| Block | Game jam (74%) | Super Mario 64 (46%) |
+|---|---|---|
+| VR4300 | 0.73 s | 0.45 s |
+| Glue | 0.27 s | 0.25 s |
+| RDP | 0.15 s | 0.46 s |
+| RSP | 0.13 s | 0.33 s |
+| VI | 0.07 s | 0.67 s |
+| **Total** | **1.35 s** | **2.17 s** |
+
+What the comparison shows:
+
+- **The VI.** The VI costs ten times as much in Super Mario 64, because the game turns on the
+  anti-alias, divot and dither filters, which the game jam's libdragon setup leaves off. 86% of the
+  VI time is in one function, `vi::Fetch::filtered` (section 4.10).
+- **The RDP and RSP.** They cost about three times as much in Super Mario 64: Nintendo's Fast3D
+  microcode, textured and Z-buffered 3D on every frame, with the anti-aliased coverage the VI
+  filter then reads.
+- **The CPU.** Super Mario 64's CPU costs less in absolute terms, although both games run 93.75 M
+  instructions per console second. A likely explanation is that libultra's idle thread spins in a
+  tight loop of cheap instructions, while the game jam's waits poll RCP registers through the bus.
+  This is not verified: an idle-loop counter (section 9, step 1) would settle it, and it would also
+  make Super Mario 64 a good candidate for idle-loop skipping (4.7).
+- **The glue.** The per-instruction glue costs the same in both, as expected: it is paid per
+  instruction, whatever the instruction.
+
+How to read the tables:
+
+- **Inlining blurs the edges.** LTO inlines across modules, so `Vr4300::step` contains the inlined
+  address translation, I-cache lookup, decode and CP0 Count tick. `N64::step` contains the inlined
+  `SystemBus::tick`.
+- **Other games will differ again.** The libretro profiles show how far it can go: with an
+  interpreted RSP and angrylion, "the RDP eats up 70% of the profile" in Super Mario 64 (libretro,
+  2016). That RDP was older and different, but the point stands: profile more games before ranking
+  late work.
+
+### 2.3 What the code does per instruction today
+
+These costs are what the optimisations below remove:
+
+- **Frontend.** The frontend calls `Emulator::run_tick()` once per VR4300 instruction, through the
+  platform layer's `Console` dispatch. Each call:
+  - checks the VI frame counter;
+  - calls `queue_audio`;
+  - returns a `u8` cycle count.
+
+  The native frame runner also borrows the audio `RefCell` and polls for samples after every
+  instruction (`src/frontends/native/frame_runner.rs`).
+- **`N64::step`.** It runs one CPU step, then `SystemBus::tick`, which calls the RSP's
+  `needs_tick`/`bank` and compares owed cycles against the next device deadline. It then re-reads
+  the MI interrupt line into CP0.
+- **`Vr4300::step`.** In order, it:
+  1. checks for a pending interrupt;
+  2. translates the PC through segments and the TLB;
+  3. looks up the I-cache;
+  4. decodes the instruction from scratch with nested `match`;
+  5. runs it;
+  6. ticks Count.
+
+  A cached load or store swaps the D-cache out of `self` with `mem::replace` around the access.
+- **RSP.** Each RSP instruction is fetched from IMEM as big-endian bytes and decoded from scratch.
+  The vector unit keeps its registers as `[[u8; 16]; 32]` big-endian bytes and its accumulator as
+  `[i64; 8]`, and processes every operation lane by lane in scalar loops. Every operand is built
+  with `from_be_bytes` per lane.
+- **RDP.** Each pixel re-extracts mode bits from the 64-bit Other Modes and Combine words and calls
+  through closures for texture coordinates. `Triangle::coverage` allocates a `Vec<u8>` per row.
+- **VI.** Once per field, the scan-out re-runs the anti-alias or dither filter for the same
+  frame-buffer pixel about six times (section 4.10).
+
+## 3. What "low-level and hardware accurate" lets us change
+
+Every technique below is judged against NESER's first principle. Three classes:
+
+- **Exact.** The emulated machine is unchanged: every register, memory byte, interrupt and cycle
+  count is what the current interpreter produces. Proof is a lockstep comparison against the
+  interpreter (section 5.1) plus the existing suites (nemu64-test, Krom's tests, golden frames).
+- **Exact by construction, needs care.** The technique can be exact but has known traps. Each one
+  names its trap.
+- **Approximation.** It trades observable behaviour for speed. It is listed so the trade is
+  visible, and is not recommended.
+
+Shortcut (HLE) microcode emulation, which replaces the RSP's work with hand-written graphics and
+audio code, is out of scope. It is not discussed further.
+
+Two facts about today's core matter for what counts as a loss:
+
+- **Timing is already approximate.** The VR4300 counts one cycle per instruction ("the pipeline's
+  observable hazards and the real timing are not modelled", `src/n64/cpu/mod.rs`). The RDP runs
+  each command to completion when it is fetched. A technique that keeps today's timing loses
+  nothing. A technique that makes timing more real is an accuracy *gain*.
+- **The VR4300 caches are emulated with their coherence rules.** The I-cache in particular is only
+  coherent through the CACHE instruction or a refill. This is what makes a recompiler's code cache
+  exact: compiled code can be keyed to what the I-cache holds, which is what the hardware executes
+  (section 4.4).
+
+## 4. Approaches
+
+Speed-ups are given two ways:
+
+- on the block's own time ("CPU time ×3");
+- and, where possible, on the whole emulator, using both games' gameplay profiles in section 2.2 (Amdahl's
+  law: the rest stays as it is).
+
+The ranges are estimates from comparable emulators and from the code. Only the profile itself is
+measured.
+
+### 4.1 Batched run loop
+
+**What it is.** Run the core until the next event, not one instruction per call. The bus already
+works out `due`, the cycle at which the next device has something to do. The idea:
+
+- Give `N64` a `run_until(deadline)` that loops CPU steps with no frontend involvement until:
+  - a device is due;
+  - the RSP needs ticking;
+  - an interrupt changes;
+  - or a frame is complete.
+- The frontend calls it once per frame, or once per audio buffer.
+- `queue_audio`, the frame-counter check and the `RefCell` audio borrow then run once per batch.
+
+**Class.** Exact. Nothing the machine sees changes; only how often the host looks at it.
+
+**Speed.** It removes most of the glue's 18–20%, about **1.2× overall**. It also lets the compiler
+keep the CPU loop hot and inlined, which usually gives a further few percent.
+
+**Pros.**
+- Small, mechanical and low-risk.
+- A prerequisite for every faster CPU technique: a JIT block can't return to the frontend after
+  every instruction.
+
+**Cons.**
+- The platform layer's `run_tick` contract ("one instruction, return its cycles as `u8`") is shared
+  by all consoles, the debuggers, the recorder, headless capture and the web console. Batching is
+  added beside it (section 7.1), not instead of it.
+
+### 4.2 Pre-decoded ("cached") interpreter, for the CPU and the RSP
+
+**What it is.** Decode once, run many times.
+
+- **CPU.** Each emulated I-cache line keeps, beside its 8 words, 8 pre-decoded entries: an enum
+  or a handler function pointer, plus the register indices and immediates. They are filled when
+  the line is filled. The fetch path then becomes "line valid and tag matches → run the entry".
+  - A refill or a CACHE invalidate is the only way a line's words change, so it is also the only
+  invalidation needed.
+  - Uncached execution (KSEG1, used at boot and by some loaders) stays on the plain decode path.
+- **RSP.** Keep `[Decoded; 1024]` for IMEM, re-decoded for the words an IMEM write or an SP DMA
+  into IMEM touches.
+
+Gopher64, an interpreter-only Rust N64 emulator, does both (verified in its source:
+`src/device/cache.rs` decodes on `icache_fill`; `rsp_cpu.rs` keeps 1024 pre-decoded IMEM
+instructions).
+
+**Specialise on mode.** A pre-decoded entry can also bake in what is constant for the
+instruction:
+
+- the 64-bit-instruction legality check, which today runs on every instruction in user mode;
+- the sign-extended immediate;
+- the branch target.
+
+Store which mode an entry was decoded for (kernel or user, FR bit, reverse-endian), and re-decode
+if it changes.
+
+**Class.** Exact. The decoded entry is a pure function of the instruction word and mode. The cache
+already decides which words run.
+
+**Speed.** Typical for this step in other emulators is 1.5–2.5× on CPU time, minus whatever LLVM
+already hoists today. On its own that is **1.2–1.45× overall** in the game jam and 1.1–1.15× in
+Super Mario 64, where the CPU is a fifth of the time. The RSP
+gains less from pre-decoding than from SIMD (4.3).
+
+**Pros.**
+- Works unchanged on wasm.
+- Keeps one execution engine, so there is nothing to keep in step.
+- Builds the block-discovery and invalidation machinery a JIT needs later (4.4).
+
+**Cons.**
+- Memory: 512 lines × 8 entries.
+- The I-cache model gets a second representation that must never drift from the words. The
+  lockstep harness (5.1) and a debug assertion cover this.
+
+### 4.3 RSP vector unit in SIMD and a better data layout
+
+**What it is.** The vector unit is 8 lanes of 16 bits. That is exactly one 128-bit register on
+every host NESER runs on:
+
+| Host | SIMD register |
+|---|---|
+| Apple Silicon | NEON `int16x8_t` |
+| x86_64 | SSE2 to SSE4.1 `__m128i` |
+| WebAssembly | SIMD128 `i16x8` |
+
+The changes:
+
+- Store the 32 vector registers host-endian as `[[i16; 8]; 32]` and swap bytes only at LxV/SxV.
+- Split the 48-bit accumulator into three 16-bit planes (high, mid, low) of 8 lanes each, as CEN64
+  and ares do.
+- Then each multiply family becomes a handful of `mulhi`/`mullo`/`add`/`compare` vector operations
+  instead of 8 scalar 64-bit iterations.
+
+Prior art:
+
+- CEN64: hand-written SSE (`arch/x86_64/rsp/*.h`).
+- ares: an SSE4.1 path beside a scalar reference.
+- Gopher64: `std::arch` SSE.
+- On ARM, ares and Gopher64 both go through the `sse2neon` translation header rather than
+  hand-written NEON.
+
+In Rust:
+
+- `core::arch::aarch64`, `x86_64` and `wasm32` intrinsics behind one small lane type;
+- or, once stabilised, `std::simd`, which compiles to all three from one source.
+- A scalar implementation stays as the reference, and a fuzzer compares the two on random inputs.
+  parallel-rsp keeps such a fuzzer.
+
+**Class.** Exact, as long as the fuzzer and the nemu64-test RSP suite agree. The clamping and
+VCO/VCC/VCE rules are bit-exact integer operations; no floating point is involved.
+
+**Speed.** 3–8× on vector-op time is typical. The RSP is 9% of the time in the game jam and 15% in
+Super Mario 64, so about **1.05–1.1× overall** in the first and **1.1–1.15×** in the second.
+
+**Pros.** Self-contained; it helps the wasm build directly once SIMD128 is enabled (7.3).
+
+**Cons.**
+- Three code paths (NEON, SSE, wasm), unless `std::simd` or a portable wrapper is used.
+- Every vector opcode needs fuzz coverage.
+
+### 4.4 Dynamic recompilation (JIT) of the VR4300
+
+**What it is.** Translate runs of guest MIPS code into host machine code, cache the result and jump
+into it. This is the technique behind every fast N64 emulator. ares, the most accuracy-focused
+one, does it without leaving low-level emulation. Its design (`ares/n64/cpu/recompiler.cpp`, whose
+header comment documents it) is the model to follow:
+
+- **Blocks.** A block is a linear run ending at:
+  - a 4 KiB section boundary;
+  - an indirect jump;
+  - a breakpoint;
+  - or a write that changes Count/Compare.
+- **Specialisation key.** Blocks are keyed on the mode state they were compiled under:
+  - privilege and addressing mode;
+  - FPU enable, FR and rounding mode;
+  - reverse-endian;
+  - whether GP/SP point into cached RDRAM.
+
+  Per-instruction mode checks become compile-time choices.
+- **I-cache accuracy.** Only code that runs from cached RDRAM, with the I-cache coherent, is
+  compiled. Everything else is interpreted. The block emits a one-compare I-cache tag guard at
+  entry and at each line boundary, with a slow path that fills the line. I-cache behaviour stays
+  exactly as interpreted.
+- **Cycles.** Cycles are summed at compile time and written back only at branches, helper calls
+  and block exits.
+  - A block must not run past the next scheduled event.
+  - ares bounds the drift by synchronising at least every 4096 cycles. NESER would make it exact
+    by checking the remaining budget at block entry and interpreting the block instead if it
+    would cross the deadline.
+- **Invalidation.** It is per 4 KiB section and line-aware, triggered from:
+  - CPU stores;
+  - cache-line write-backs;
+  - PI DMA into RDRAM.
+
+  If the running block is hit, it ends at the next instruction.
+- **Interpreter.** The interpreter stays as the reference and the fallback for rare paths: cache
+  misses, odd opcodes and exceptions.
+
+**Exceptions.** Exceptions stay precise:
+
+- Each instruction that can fault (loads, stores, overflow arithmetic, TLB-mapped accesses,
+  coprocessor-unusable) exits through a side path that sets PC, `in_delay_slot` and Count exactly
+  as the interpreter would.
+- Interrupts are taken at block boundaries. That is exact only if the block also ends wherever an
+  interrupt could become pending. The block budget check ensures it does: the scheduler knows when
+  the next interrupt source is due.
+
+**Memory accesses.** Loads and stores stay exact without host "fastmem" tricks:
+
+- KSEG0 and KSEG1 addresses translate at compile time when the base register is known.
+- Otherwise a software page table (an array of 4 KiB pages pointing at RDRAM or at a slow-path
+  marker) resolves the address in a few instructions.
+- The D-cache must be honoured, because its write-back behaviour is observable. A cached access
+  inlines the D-cache tag check, like ares's I-cache guard, and takes a slow path on a miss.
+
+Host-MMU fastmem (mapping guest memory into host virtual memory and catching faults) works only
+natively, fights the D-cache model, and is not recommended.
+
+**Backends in Rust:**
+
+- **dynasm-rs.** It emits x86_64, aarch64 and riscv from assembly written in Rust source, with near
+  zero compile latency. It has no IR or register allocation of its own, so one backend is written
+  per host architecture. Dillonb's N64 emulator moved its recompiler to a Rust crate on it (dgbir:
+  an SSA IR with linear-scan allocation and x86_64/aarch64 backends).
+- **cranelift-jit.** It brings an optimising IR and register allocation for free, but its README
+  calls it "extremely experimental" and its compile latency is much higher. A 2025 report of
+  nondeterministic failures on Apple Silicon traced to missing `MAP_JIT` handling closed with the
+  fix unmerged. Check this before relying on it.
+- **Apple Silicon.** Generated code must live in `MAP_JIT` memory, with per-thread write
+  protection toggled around emission (`pthread_jit_write_protect_np`) and the instruction cache
+  flushed. A notarised app needs the `com.apple.security.cs.allow-jit` entitlement. iOS does not
+  allow third-party JIT at all.
+- **WebAssembly.** Neither backend emits native code inside wasm. The browser route is generating
+  wasm modules at run time and instantiating them, as v86 does for x86: hot pages are compiled
+  asynchronously into one module each. That is a separate, second backend. No N64 emulator is known
+  to do it.
+
+**Class.** Exact by construction, needs care. The traps are:
+
+- precise exceptions in delay slots;
+- block budgets around Count/Compare;
+- invalidation from every writer (CPU, D-cache write-back, PI, SI and RSP DMA into RDRAM; a
+  CACHE instruction on the I-cache);
+- mode changes mid-block.
+
+The mitigation is lockstep differential testing against the interpreter (5.1) on every test ROM
+and game, as ares, parallel-rsp and Dillonb's emulator all do with their own compare harnesses.
+
+**Speed.** A JIT of this kind typically runs guest code 4–10× faster than a well-written
+interpreter. Accuracy guards (I-cache and D-cache checks, exact budgets) put NESER's JIT at the
+lower end. None of the accurate emulators publishes a JIT-versus-interpreter figure.
+
+- On its own, 5× on CPU time gives **about 1.75× overall** in the game jam, but only about 1.2× in
+  Super Mario 64.
+- With the batched loop, **2.4–2.9×** (CPU at 4–10×).
+
+**Pros.**
+- The biggest single lever.
+- The design is proven to keep LLE accuracy (ares).
+
+**Cons.**
+- The largest build and verification cost of any approach, one backend per host architecture, and
+  no wasm benefit.
+- A macOS entitlement and signing change.
+- A permanent second execution engine to keep in step.
+- A class of bugs (stale code, wrong exception state) that only differential testing catches.
+
+### 4.5 RSP recompiler
+
+**What it is.** The same idea for the RSP. IMEM is 4 KiB and microcode is uploaded far less often
+than it runs, so blocks can be keyed by a hash of their IMEM bytes, as ares does with XXH3. A
+re-uploaded microcode then finds its old blocks. ares also models the RSP's dual issue in the JIT.
+
+**Class.** Exact by construction. Invalidation is simple: only SP DMA and CPU writes reach IMEM.
+
+**Speed.** parallel-rsp (GNU Lightning) against the cxd4 interpreter, which already used SSE, in
+Super Mario 64 with angrylion: **1.35–1.56× overall** depending on host (libretro, 2020). Most of
+that is achievable with 4.2 and 4.3 alone, because the vector work, not dispatch, is the expensive
+part.
+
+**Pros.** Smaller and better contained than a CPU JIT.
+
+**Cons.**
+- The same Apple Silicon and wasm limits as 4.4.
+- It only pays once the RSP is a large share of time. In Super Mario 64 it is 15%, and after 4.3 it
+  would be far less.
+
+Do it after 4.3, and only if profiles of RSP-heavy games ask for it.
+
+### 4.6 A real VR4300 timing model (accuracy work that is also a speed-up)
+
+**What it is.** Charge the cycles the hardware actually spends:
+
+- I-cache and D-cache misses (line fills from RDRAM);
+- multiply and divide latency;
+- multi-cycle FPU operations;
+- load-use interlocks;
+- uncached and RCP register access latency.
+
+ares models these. nemu64-test has `timing` and `cycle` feature sets to verify them.
+
+**Why it is faster.**
+
+1. A console second is a fixed 93.75 M cycles. At one cycle per instruction, NESER emulates 93.75 M
+   instructions per console second, whatever the game does.
+2. On hardware, a fraction of those cycles are stalls, in which no instruction runs.
+3. A game's real work then takes more cycles, so its idle spin loop runs fewer iterations.
+4. Total instructions per console second fall by the stall fraction.
+
+**Class.** An accuracy *gain*. Today's timing is the approximation (section 3).
+
+**Speed.** Unmeasured. If 10–35% of cycles are stalls in typical game code, CPU time drops by the
+same share: **about 1.1–1.5× on CPU time**. Research per the n64-hardware-research skill, not this
+document, has to pin the penalties down.
+
+**Pros.** It is what the first principle asks for anyway.
+
+**Cons.**
+- Timing changes can expose latent bugs elsewhere, such as games that only work because the CPU is
+  too fast.
+- Every golden frame captured at a fixed step count shifts.
+
+### 4.7 Exact idle-loop skipping
+
+**What it is.** Detect loops whose only effect is to pass time until an event, and jump straight to
+the event:
+
+- `j .` with a nop delay slot;
+- `b .`;
+- a tight loop polling MI_INTR, VI_V_CURRENT, SP_STATUS or a RAM flag that only an interrupt
+  handler or a DMA can change.
+
+When the core sees such a loop with no event before the deadline, it advances Count and the cycle
+counter by a whole number of loop iterations up to the next scheduled event, and leaves PC and
+registers exactly as that many iterations would. Gopher64, Dillonb's emulator and CEN64 all detect
+busy waits; CEN64's README calls its detection the key to its speed.
+
+**Class.** Exact by construction, needs care.
+
+- **What is safe to skip.** Only loops whose side effects are fully known: no stores, and loads only
+  of locations no other agent can change before the next event. Count and any loop counter register
+  must end exactly where iterating would leave them.
+- **The trap.** A loop that polls RDRAM written by the RSP. The RSP runs concurrently, so the loop
+  is only skippable up to the RSP's next DMA or the next RDP Sync Full.
+
+**Speed.** Unknown until measured: it depends on how much of each frame a game spends waiting. The
+game jam menus and 64Beats are light scenes and probably wait much of each frame, so the gain could
+be large there (1.5–3× is plausible for light scenes) and small in heavy ones. It does not improve
+the worst case, which is the frame with no idle time.
+
+Measure first: count instructions executed inside tight backward loops per frame (section 9).
+
+**Pros.** Cheap to build. It composes with everything else. It works on wasm.
+
+**Cons.**
+- It is a pattern match, so a game's own idle code may not match.
+- The speed-up is largest exactly where speed already matters least.
+
+### 4.8 RDP: per-primitive specialisation, then threads
+
+**Specialise.** Decode Other Modes, Combine and the tile state once per primitive (per Set Other
+Modes or Set Combine) into a plan:
+
+- the cycle type;
+- which combiner inputs are live, already as indices;
+- whether texture, Z, alpha compare, coverage and dither are on;
+- the blender selections.
+
+Then run a span loop chosen from a small set of monomorphised variants, for example:
+
+- 1-cycle, untextured, no Z;
+- 1-cycle, textured, Z;
+- 2-cycle general;
+- copy;
+- fill.
+
+Also:
+
+- remove the per-row `Vec` in `Triangle::coverage`;
+- step the interpolants incrementally across the span instead of recomputing them per pixel;
+- skip the second texture sample when the combiner does not read it.
+
+This is what angrylion does in C with its per-mode function pointers.
+
+- **Class:** exact. The same arithmetic, decided earlier.
+- **Speed:** 2–3× on RDP time, about 1.06–1.1× overall in the game jam and 1.13–1.16× in Super
+  Mario 64 (RDP 21%), and much more in fill-
+  and texture-heavy games.
+
+**Threads (native first).** Split each primitive's rows across worker threads by `y mod N`, as
+angrylion-rdp-plus does: each worker replays the command buffer on its own copy of the RDP state
+and draws only its rows. Rows only meet in memory where the framebuffer, Z buffer and textures do.
+
+- **Class:** exact by construction, with one trap. A primitive that reads what another row of the
+  *same* primitive writes (a texture that aliases the colour image, or self-overlapping RDRAM
+  regions) depends on row order. Detect address overlap between the texture/TLUT source and the
+  colour/Z image when a primitive is set up, and draw that primitive on one thread.
+  parallel-rdp's README names a few such undefined-behaviour effects it does not reproduce for the
+  same reason; NESER would fall back instead of dropping them.
+- **Speed:** close to linear in threads for large primitives. On an M5 Pro (12+ cores) RDP time
+  could fall 4–8×. Small primitives gain little because of synchronisation.
+- **Web:** wasm threads need `SharedArrayBuffer`, which needs cross-origin isolation (COOP/COEP
+  headers) on the page serving the emulator (section 7.4).
+
+**Asynchronous RDP (an approximation; avoid).** Running the RDP on its own thread concurrently with
+the CPU, and synchronising only at Sync Full, is what parallel-rdp's async mode does. It breaks the
+CPU reading the framebuffer before the RDP has finished, and parallel-rdp notes that it breaks Jet
+Force Gemini's shadows. Today's RDP finishes each command when it is fetched. Keeping that, and
+parallelising *inside* a command batch, is the exact route.
+
+### 4.9 RDP on the GPU
+
+**What it is.** Run the RDP as compute shaders. parallel-rdp (Themaister) is the existing proof:
+
+- **Accuracy.** It is bit-exact with angrylion on its 163-test conformance suite, apart from a few
+  documented undefined-behaviour effects that conflict with parallelism (chroma key and some TMEM
+  edge cases are missing).
+- **Architecture.**
+  - tile binning on the GPU;
+  - specialisation constants per RDP state, with an ubershader fallback while pipelines compile;
+  - TMEM on the GPU;
+  - RDRAM imported as a host buffer.
+- **Performance.** It renders 2000–5000 VI frames per second on mid-range desktop GPUs, and its
+  author concludes "emulation performance is now completely bound by CPU and LLE RSP performance".
+- **Requirements.** Vulkan 1.1 with 8/16-bit storage. On macOS, ares and Gopher64 run it through
+  MoltenVK.
+
+**Routes for NESER:**
+
+| Route | What it means |
+|---|---|
+| Link parallel-rdp through FFI | C++ and a Vulkan dependency (MoltenVK on macOS). Licence to be checked before deciding. Native only: no WebGPU port of parallel-rdp exists. |
+| Write a wgpu compute RDP in Rust | One code base for Metal, Vulkan, DX12 and WebGPU. WebGPU lacks 8/16-bit storage in its core, so packing workarounds are needed. Bit-exactness against the software RDP has to be built and proven from scratch. It is a multi-month project for an expert: parallel-rdp took years. |
+
+**Class.** Exact by construction, needs care. Two traps:
+
+- **Readback.** Every CPU or RSP read of RDRAM that the RDP may have written needs the GPU work
+  finished and the data visible. RDRAM ownership must be tracked, as parallel-rdp's RDRAM tracker
+  does.
+- **The software RDP stays.** It remains the reference, and differential frame comparison against
+  it becomes part of the gate.
+
+**Speed.** It removes RDP time from the CPU, at a synchronisation cost of about 1 ms per frame when
+sync points are frequent (parallel-rdp: "the typical CPU stall is about 1 ms"). Today that is at
+most 1.1–1.2× overall in the game jam and about 1.25× in Super Mario 64 (RDP 21%). After 4.8's
+specialisation and threads the RDP is a few percent, so the GPU adds little more for either game. It
+pays in a game where the software RDP is half the time or more, and neither measured game is one.
+
+**Pros.** It also opens the door to upscaled rendering later, as a player option outside the
+accurate default.
+
+**Cons.**
+- The largest effort after a CPU JIT.
+- A GPU dependency for the core: today the native frontend uses only OpenGL (`glow`) for
+  presentation.
+- Correctness depends on GPU drivers.
+- Headless test runs in CI need a GPU or a software Vulkan/WebGPU adapter.
+
+Recommendation: do 4.8 first. Decide on a GPU RDP only after profiling more commercial games on the
+faster CPU.
+
+### 4.10 VI scan-out: filter each line once
+
+**What it is.** The VI turns the frame buffer into the picture once per field. Its fetch stage runs
+up to three filters per pixel, and then resamples:
+
+1. the anti-alias blend, for pixels with partial coverage;
+2. the dither filter;
+3. the divot filter.
+
+NESER implements them as nested per-pixel calls (`src/n64/vi.rs`):
+
+- `SampledLine` caches each *resampled source pixel* per line. Each one is a `divot`, which calls
+  `filtered` for three horizontal neighbours.
+- Each `filtered` reads up to 7 pixels (anti-alias) or 9 pixels (dither) through `Fetch::pixel`.
+- Nothing caches `filtered` itself. So every source pixel is filtered about three times by the
+  divots of its neighbours, and every source line is sampled twice: once as the upper and once as
+  the lower line of the bilinear pair.
+
+That is roughly 6 filter evaluations and 40–60 `Fetch::pixel` calls per frame-buffer pixel, per
+field. Super Mario 64 turns all three filters on, and spends 31% of its time here, 86% of it in
+`filtered`. The game jam leaves them off and spends 5%.
+
+**The CPU route:**
+
+1. Keep a ring of three decoded source lines (colour and coverage), each decoded once.
+2. Run the anti-alias or dither filter once per pixel into a filtered-line buffer.
+3. Run the divot on that buffer.
+4. Reuse the lower line as the next row's upper line instead of re-sampling it.
+
+Every pixel is then decoded once and filtered once. The arithmetic does not change, only how often
+it is repeated. The loops become straight passes over arrays, which LLVM can vectorise.
+
+**The GPU route.** A fragment shader on the presentation path, using the existing `glow` renderer
+natively and WebGL2 on the web. It removes the cost entirely, but makes the picture depend on the
+GPU's integer arithmetic. Since the CPU route is cheap and keeps the software path as the only
+path, prefer it.
+
+**Class.** Exact. The same operations on the same inputs, which the VI golden frames and the Krom
+video tests check.
+
+**Speed.** 5–8× on VI time. For Super Mario 64 that is about **1.3× overall on its own**: from 46%
+to about 61%. In the game jam it is about 1.05×.
+
+**Pros.** The best payoff for effort in this document for commercial games. It is self-contained in
+one file and helps the web build equally.
+
+**Cons.** None of note. The filters' edge handling at the clamped left and right borders must be
+kept exactly as it is.
+
+### 4.11 Threads for the CPU and RSP: not recommended
+
+Running the VR4300 and the RSP on separate host threads looks tempting: they are two processors.
+But they share:
+
+- RDRAM;
+- DMEM (which the CPU reads and writes through the bus);
+- the SP registers and semaphore;
+- the MI interrupt.
+
+Exactness needs them to agree on the order of every interaction. That means either:
+
+- lockstep synchronisation, whose cost on a few-cycle granularity is far higher than the work;
+- or speculative execution with rollback, a large project.
+
+ares and Gopher64 do not do it. Gopher64 instead runs the RSP in bursts on the same thread ("the
+RSP runs a whole burst while COUNT stands still"), which is an *approximation*: the CPU and RSP no
+longer interleave at cycle level. NESER should not copy that.
+
+The exact middle ground is bounded catch-up on one thread: let the RSP lag the CPU by up to a
+window, and catch it up whenever the CPU touches SP state. The window must be shorter than the
+shortest RSP-to-RDRAM DMA latency, so the CPU can never read RDRAM that the lagging RSP should
+already have written. It saves dispatch overhead, not work, and is only worth it if profiling shows
+CPU/RSP switching as a cost.
+
+### 4.12 Smaller exact gains in the current code
+
+These are worth taking along the way. Each is small, and none needs a design decision:
+
+- **Store RDRAM host-endian per 32-bit word.** Mupen64plus stores it this way. Word loads and stores
+  (the vast majority) then skip `from_be_bytes`/`to_be_bytes`; byte and halfword accesses `XOR` the
+  address with 3 or 2. Every DMA and the RDP must use the same convention, so it is a contained but
+  wide change.
+- **Remove the `mem::replace` of the D-cache** around every cached access, by passing the cache and
+  the bus as separate borrows.
+- **Fold the MI interrupt line into CP0 only when MI changes**, not after every instruction.
+- **Skip CP0 interrupt checks** when no interrupt is pending and none can become pending before the
+  next event. A batched loop gets this for free.
+- **Tick Count lazily.** Compute Count as `base + cycles/2` when read, and schedule the Compare
+  match as an event, instead of incrementing it every instruction.
+
+Together these are worth perhaps 1.1–1.3× on CPU time. They are partly subsumed by 4.2 and 4.4.
+
+## 5. What every approach needs first
+
+### 5.1 A lockstep differential harness
+
+Run two machines on the same input:
+
+- the reference interpreter;
+- the machine with the optimisation under test.
+
+Compare a hash of the architectural state (GPRs, PC, CP0, FPU, RSP, RDRAM pages dirtied this step,
+MI interrupts) after every N steps. On a mismatch, bisect to the first diverging instruction.
+
+This is how ares, parallel-rsp (its vector fuzzer and compare scripts) and Dillonb's emulator
+(`rsp_dynarec_compare.c`) keep their fast paths honest. It turns "exact by construction" into
+"shown exact on these ROMs". It belongs in CI on the nemu64-test, Krom and game jam ROMs.
+
+### 5.2 A performance benchmark in CI
+
+`n64_run --speed` already measures. What is missing:
+
+- a fixed set of scenes (the game jam boot, 64Beats, and the heaviest 3D minigame);
+- a record of each scene's speed;
+- a warning on regression.
+
+Without it, optimisations cannot be ranked, and later changes erode them silently.
+
+## 6. Estimated effect
+
+The model takes each game's gameplay profile (section 2.2) and divides each block by the factor
+shown (Amdahl's law). The factors are this document's estimates.
+
+| Package | Factors assumed |
+|---|---|
+| A: batched loop | glue ÷10 |
+| B: A + pre-decoded CPU interpreter | CPU ÷2 |
+| C: B + RSP SIMD + RDP specialisation + VI line filter | RSP ÷2, RDP ÷2.5, VI ÷5 |
+| D: C + RDP threads (native) | RDP ÷10 |
+| E: D + CPU JIT instead of the pre-decoded interpreter (native) | CPU ÷5 |
+| F: E + RSP JIT and RDP on the GPU | RSP ÷4, RDP ÷∞ |
+
+The results:
+
+| Package | Game jam: whole emulator | Game jam: average / slowest second | SM64: whole emulator | SM64: average / slowest second |
+|---|---|---|---|---|
+| Today | 1× | 74% / 44% | 1× | 46% / 37% |
+| VI line filter alone | 1.05× | 78% / 46% | 1.33× | 61% / 49% |
+| A | 1.2× | 90% / 54% | 1.1× | 51% / 41% |
+| B | 1.8× | 134% / 79% | 1.3× | 58% / 47% |
+| C | **2.5×** | 186% / **111%** | **2.9×** | 134% / **108%** |
+| D | 2.75× | 204% / 121% | 3.6× | 165% / 133% |
+| E | 4.9× | 366% / 218% | 4.6× | 212% / 170% |
+| F | 6.0× | — | 6.3× | — |
+
+How to read it:
+
+- **The steps pay off in a different order for each game.** The batched loop and the pre-decoded
+  CPU carry the game jam. The VI, RDP and RSP work carries Super Mario 64. Package C is where both
+  reach full speed.
+- **The slowest seconds are uncertain.** The "slowest second" columns assume that second has the
+  same mix as the average. Slow seconds are probably heavier on the RSP and RDP, which makes the
+  CPU-only steps optimistic there.
+
+Not in the table, because unmeasured:
+
+- **Idle-loop skipping (4.7).** Possibly large in both games if their idle loops match, but nothing
+  in the worst seconds.
+- **The timing model (4.6).** About 1.1–1.5× on CPU time, while gaining accuracy.
+
+The web build starts lower: wasm typically runs 1.3–2× slower than native, without SIMD or threads
+today. It can use A, B, C and the idle skipping, plus SIMD128. It cannot use a native JIT. The web
+speed was not measured for this document.
+
+## 7. Optimisations that benefit every console
+
+### 7.1 A run-until API on the platform layer
+
+Every console is driven one instruction at a time: `Emulator::run_tick()` is called per CPU
+instruction through the `Console` dispatch, by both frontends, headless capture and the autorun
+frame-step. Each call goes through dynamic dispatch, so nothing inlines across it, and each call
+also does the frontend's per-call bookkeeping (frame flag, audio queue).
+
+The proposal:
+
+- Add `run_until_frame()` and `run_cycles(n)` to the `Emulator` trait. The default implementation
+  loops `run_tick`, so nothing breaks.
+- Let each core override them with a tight internal loop.
+- Debuggers and the recorder that need instruction granularity keep using `run_tick`.
+
+The N64 measured 18–20% of its time in this glue. The NES, GB and SNES cores run far fewer
+instructions per second, but their per-instruction work is also smaller, so the share may be
+similar. Measure each core before claiming a number.
+
+### 7.2 Pre-decoded interpreters
+
+The same idea as 4.2 applies to:
+
+- the GBA's ARM7TDMI (decode tables per ARM and Thumb opcode, cached per ROM/IWRAM page);
+- the SNES's 65816 and SPC700, to a lesser degree (their decode is already a byte-indexed table).
+
+### 7.3 Turn on SIMD128 in the wasm build
+
+`.cargo/config.toml` enables `bulk-memory`, `mutable-globals` and `nontrapping-fptoint` for wasm,
+but not `simd128`. SIMD128 has been supported by every major browser since Safari 16.4 (2023), and
+web-features lists it as Baseline "widely available" since 2025-09-27.
+
+Enabling it:
+
+- lets LLVM auto-vectorise loops in every core (pixel conversion, audio mixing, PPU line
+  composition);
+- is required for 4.3 on the web.
+
+It is a one-line change plus a check that the oldest browser the project supports has it.
+
+### 7.4 Threads in the browser
+
+Any multithreaded technique (4.8 on the web, or running the core off the main thread) needs
+`SharedArrayBuffer`, and so cross-origin isolation (COOP/COEP headers) on the page serving the
+emulator. If the host cannot set headers, a service-worker shim can set them, at some cost.
+
+A simpler first step for every console is to run the emulator in a Web Worker and post frames to
+the main thread. That frees the main thread's frame budget but does not speed up the emulation.
+
+### 7.5 Host-side work per frame
+
+- Frame conversion and scaling (`scale_to_screen` in the N64 console, and the per-pixel colour
+  conversion in other cores) can move into the presentation shader.
+- Audio resampling can run once per batch instead of once per produced sample.
+
+Small, but paid on every console every frame.
+
+### 7.6 Measurement tooling
+
+A documented way to profile, plus the per-console benchmark from 5.2. Options:
+
+- `samply` or `cargo flamegraph` natively;
+- the browser profiler for wasm.
+
+This document's numbers came from macOS `sample`, which works with no installation.
+
+## 8. Decisions for the navigator
+
+1. **What does "hardware accurate" require for timing?** Today the CPU counts one cycle per
+   instruction. Is a real timing model (4.6) part of the accuracy roadmap? It changes the speed
+   arithmetic.
+2. **Is a recompiler acceptable at all?** It is exact by construction but adds a second execution
+   engine, a macOS entitlement and per-architecture backends, and gives nothing on the web. Without
+   it, package C or D is the ceiling.
+3. **Native or web first?** Packages A–C help both. D and E are native-only.
+4. **Crate decisions,** per CLAUDE.md:
+   - a JIT backend (dynasm-rs recommended over cranelift-jit for latency and maturity);
+   - a SIMD abstraction (`core::arch` per host, or a portable wrapper);
+   - whether a GPU RDP would be wgpu (Rust, works on the web) or parallel-rdp over FFI (C++,
+     Vulkan, MoltenVK, licence to check).
+5. **Web threads.** Can the site serving the web frontend send COOP/COEP headers?
+
+## 9. Proposed order of work
+
+Each step is a small bead. (The area-label vocabulary in CLAUDE.md has no `n64` label yet; the 7.x
+steps are `platform`.)
+
+1. **Benchmark scenes and the lockstep harness (5.1, 5.2).** The scenes are the game jam's 64Beats
+   and Super Mario 64's castle grounds. Super Mario 64 cannot be committed, so its benchmark runs
+   locally from a path the developer supplies. Add an idle-loop counter (instructions inside tight
+   backward loops per frame) to settle 4.7's value and the CPU-cost puzzle in 2.2.
+2. **VI line filter (4.10).** The best payoff for effort, self-contained and exact.
+3. **Batched run loop:** N64 first (4.1), then the platform API for every console (7.1).
+4. **SIMD128 on wasm (7.3).**
+5. **RDP per-primitive specialisation (4.8).**
+6. **RSP vector unit:** new layout and SIMD, with a fuzzer against the scalar reference (4.3).
+7. **Pre-decoded VR4300 interpreter** on I-cache lines (4.2), and pre-decoded RSP IMEM.
+8. **Exact idle-loop skipping (4.7),** if step 1 shows idle time worth taking.
+9. **Re-profile both games.** Expected: full speed in both natively, probably on the web for the
+   game jam. Then decide between:
+   - RDP threads (4.8);
+   - a VR4300 timing model (4.6);
+   - a CPU JIT (4.4);
+   - a GPU RDP (4.9).
+
+## 10. Sources
+
+- **NESER code:**
+  - `src/n64/system.rs` (bus, `tick`, `advance_devices`);
+  - `src/n64/cpu/{mod,exec,cache}.rs`;
+  - `src/n64/rsp/{mod,vector}.rs`;
+  - `src/n64/rdp/{mod,pipeline}.rs`;
+  - `src/n64/console.rs`;
+  - `src/frontends/native/frame_runner.rs`;
+  - `src/platform/emulator.rs`.
+- **Profiles:** macOS `sample` on `n64_run --speed`, 2026-12-09, M5 Pro, with the game jam ROM
+  (release 1.2.1) and a Super Mario 64 cartridge image (not in the repository). The commands are
+  in section 2.
+- **ares:**
+  - CPU and RSP recompiler design comments: `ares/n64/cpu/recompiler.cpp`,
+    `ares/n64/rsp/recompiler.cpp` (https://github.com/ares-emulator/ares);
+  - `ares/n64/accuracy.hpp`;
+  - v127 (sljit) and v130 (parallel-rdp on macOS) release notes at ares-emu.net.
+- **Gopher64:** https://github.com/gopher64/gopher64 (`src/device/cache.rs`, `rsp_cpu.rs`,
+  `rsp_interface.rs`).
+- **parallel-rdp:** https://github.com/Themaister/parallel-rdp, and the libretro announcement
+  https://www.libretro.com/?p=48552.
+- **parallel-rsp:** https://github.com/Themaister/parallel-rsp. Benchmarks:
+  https://www.libretro.com/index.php/parallel-n64-with-parallel-rsp-dynarec-release-fast-and-accurate-n64-emulation/
+- **libretro 2016 profiles (RDP and RSP shares):**
+  https://www.libretro.com/index.php/parallel-rdp-and-rsp-updates-september-2016
+- **angrylion-rdp-plus:** https://github.com/ata4/angrylion-rdp-plus (`n64video.c`, `rasterizer.c`).
+- **Dillonb's emulator:** https://github.com/Dillonb/n64. Its IR: https://github.com/Dillonb/dgbir
+- **mupen64plus new_dynarec:**
+  https://sources.debian.org/src/mupen64plus-core/2.6.0-2/doc/new_dynarec.mediawiki
+- **CEN64:** https://github.com/n64dev/cen64
+- **v86** (wasm JIT design): https://github.com/copy/v86/blob/master/docs/how-it-works.md
+- **Wasm SIMD support:** https://web-platform-dx.github.io/web-features-explorer/features/wasm-simd
+- **dynasm-rs:** https://github.com/CensoredUsername/dynasm-rs
+- **cranelift-jit:** https://github.com/bytecodealliance/wasmtime/tree/main/cranelift/jit
+- **Apple JIT porting guide:**
+  https://developer.apple.com/documentation/apple-silicon/porting-just-in-time-compilers-to-apple-silicon
+- **cqcumbers on N64 dynarecs:** https://emudev-org.pages.dev/2021/02/01/Dynarec.html
+
+Not verified in a primary source:
+
+- the Apple MAP_JIT details;
+- the threading inside ares;
+- any measured angrylion-plus threading speed-up.
+
+The speed-up ranges not attributed to a source are this document's estimates.
