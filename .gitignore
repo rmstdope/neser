@@ -97,6 +97,7 @@ scripts/metadata_scraper/thegamesdb_cache.sqlite
 
 # Cerebro writes these while the fleet runs; the declarations beside them are tracked.
 .cerebro/worktrees
+.claude/worktrees
 .cerebro/state
 .cerebro/scratch
 
