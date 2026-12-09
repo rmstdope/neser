@@ -1,5 +1,5 @@
 //! The Nintendo 64 in the browser (nr-yjxh.1): a game loads and shows its picture, at whatever
-//! speed it runs. Its sound is nr-yjxh.2; controls and saves are later parts of the same family (nr-yjxh.3, .4).
+//! speed it runs. Its sound is nr-yjxh.2; its controls are nr-yjxh.3; saves are a later part of the same family (nr-yjxh.4).
 
 use crate::n64::console::{N64Console, SCREEN_HEIGHT, SCREEN_WIDTH};
 use crate::platform::app_context::{AppContext, SharedAppContext};
@@ -112,9 +112,31 @@ impl WasmN64 {
             .queue_frames_for_test(&frames, crate::web_console::WEB_AUDIO_SAMPLE_RATE);
     }
 
-    /// Controls are a later part (nr-yjxh.3): a key does nothing yet.
+    /// Presses or releases a controller button, or a key's push of the analog stick all the
+    /// way (`platform::key_bindings::N64Button::id`). There is one controller: the first.
     #[wasm_bindgen]
-    pub fn set_button(&mut self, _controller: u8, _button: u8, _pressed: bool) {}
+    pub fn set_button(&mut self, controller: u8, button: u8, pressed: bool) {
+        self.web.core_mut().set_button(controller, button, pressed);
+    }
+
+    /// Where a gamepad's stick is, each axis from -1 to 1 (up and right positive): the stick
+    /// follows it by any amount. A stick key held overrides its axis.
+    #[wasm_bindgen]
+    pub fn set_stick(&mut self, x: f32, y: f32) {
+        self.web.core_mut().set_stick(x, y);
+    }
+
+    /// The controller the game reads: its button bits and the stick's x and y.
+    #[cfg(test)]
+    #[wasm_bindgen]
+    pub fn controller_for_test(&self) -> Vec<i32> {
+        let controller = self.web.core().controller();
+        vec![
+            i32::from(controller.buttons),
+            i32::from(controller.x),
+            i32::from(controller.y),
+        ]
+    }
 
     #[wasm_bindgen]
     pub fn reset(&mut self, soft_reset: bool) {

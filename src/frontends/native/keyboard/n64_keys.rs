@@ -67,6 +67,27 @@ mod tests {
         }
     }
 
+    /// The desktop's keys and the shared table (which the web reads) are the same keys.
+    #[test]
+    fn the_desktop_keys_are_the_shared_tables_n64_rows() {
+        use crate::platform::emulator::SystemType;
+        use crate::platform::key_bindings::{Input, Shell, bindings_of};
+        let rows: Vec<_> = bindings_of(Shell::Desktop)
+            .filter(|b| b.console == SystemType::N64)
+            .map(|b| {
+                let Input::N64Pad(button) = b.input else {
+                    panic!("{b:?}")
+                };
+                (b.key, button.id())
+            })
+            .collect();
+        assert_eq!(rows.len(), KEYS.len());
+        for (key, id) in rows {
+            let winit = crate::frontends::native::keyboard::controller_mapping::winit_key(key);
+            assert_eq!(button_id(winit), Some(id), "{key:?}");
+        }
+    }
+
     #[test]
     fn no_two_keys_press_the_same_input_and_other_keys_press_nothing() {
         let mut ids: Vec<u8> = KEYS.iter().map(|&(_, id)| id).collect();

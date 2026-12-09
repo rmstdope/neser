@@ -832,7 +832,7 @@ pub fn rom_extension_table() -> js_sys::Array {
 pub struct WebKeyBinding {
     /// The lower-cased `KeyboardEvent.key` the page matches.
     pub key: &'static str,
-    /// The web console kind: `nes`, `gb`, `gba` or `snes`.
+    /// The web console kind: `nes`, `gb`, `gba`, `snes` or `n64`.
     pub console: &'static str,
     /// `pad`, `snesPad`, `vsCoin`, `scopeTurbo` or `scopePause`.
     pub input: &'static str,
@@ -855,6 +855,7 @@ pub fn web_key_binding_rows() -> Vec<WebKeyBinding> {
                 Input::SnesPadOnNes(p, button) => {
                     ("snesPad", player(p), button.on_nes_snes_pad() as u8)
                 }
+                Input::N64Pad(button) => ("pad", 1, button.id()),
                 Input::VsCoin => ("vsCoin", 1, 0),
                 Input::SuperScopeTurbo => ("scopeTurbo", 1, 0),
                 Input::SuperScopePause => ("scopePause", 1, 0),
@@ -898,7 +899,7 @@ pub fn key_binding_table() -> js_sys::Array {
 pub fn web_player_key_texts() -> Vec<(&'static str, Vec<String>)> {
     use crate::platform::emulator::SystemType;
     use crate::platform::key_bindings::{Shell, pad_key_lines, pad_players};
-    [
+    let mut tables: Vec<_> = [
         SystemType::Nes,
         SystemType::GameBoy,
         SystemType::Gba,
@@ -912,7 +913,13 @@ pub fn web_player_key_texts() -> Vec<(&'static str, Vec<String>)> {
             .collect();
         (console_key(console), texts)
     })
-    .collect()
+    .collect();
+    // The Nintendo 64 has one player and its own lines (stick, C buttons, Z).
+    tables.push((
+        console_key(SystemType::N64),
+        vec![crate::platform::key_bindings::n64_key_lines(Shell::Web).join("\n")],
+    ));
+    tables
 }
 
 /// Every web console's key texts, as `[consoleKind, [player1Text, ...]]` arrays: what the

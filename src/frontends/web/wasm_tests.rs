@@ -302,7 +302,12 @@ fn player_key_table_is_the_web_key_texts() {
         .into_iter()
         .map(|(console, texts)| (console.to_string(), texts))
         .collect();
-    assert_eq!(entries.len(), 4);
+    assert_eq!(entries.len(), 5);
+    assert!(
+        entries
+            .iter()
+            .any(|(console, texts)| console == "n64" && texts.len() == 1)
+    );
     assert_eq!(entries, expected);
 }
 
@@ -3337,4 +3342,31 @@ fn n64_muted_game_gives_no_sound() {
     assert!(n64.get_audio_samples_stereo().is_empty());
     n64.set_audio_muted(false);
     assert!(n64.get_audio_samples_stereo().is_empty());
+}
+
+#[wasm_bindgen_test]
+fn n64_buttons_and_the_stick_reach_the_controller() {
+    use crate::n64::console::button_id as id;
+    use crate::n64::si::button;
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    n64.set_button(1, id::A, true);
+    n64.set_button(1, id::C_LEFT, true);
+    assert_eq!(
+        n64.controller_for_test()[0],
+        i32::from(button::A | button::C_LEFT)
+    );
+    n64.set_button(1, id::A, false);
+    assert_eq!(n64.controller_for_test()[0], i32::from(button::C_LEFT));
+    // A key pushes the stick all the way; a gamepad's axes move it by any amount.
+    n64.set_button(1, id::STICK_RIGHT, true);
+    assert!(n64.controller_for_test()[1] > 60);
+    n64.set_button(1, id::STICK_RIGHT, false);
+    n64.set_stick(-0.5, 0.5);
+    let pad = n64.controller_for_test();
+    assert!(
+        pad[1] < 0 && pad[1] > -60 && pad[2] > 0 && pad[2] < 60,
+        "{pad:?}"
+    );
 }
