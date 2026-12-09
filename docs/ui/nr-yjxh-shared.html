@@ -1,0 +1,122 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared words and states — Nintendo 64 games playing in the browser · Nintendo 64 games playing in the browser</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Nintendo 64 games playing in the browser</div>
+<h1 class="ux-heading">Shared words and states — Nintendo 64 games playing in the browser</h1>
+</header>
+<div class="ux-draw">
+
+<!--
+  The shared words and states page (cb-lsbk.2; the agreed look is docs/ui/cb-lsbk.2-shared.html,
+  option A). `agree-epic` copies this spec to its scratchpad as `<epic-id>-shared.sheet`, sets
+  `work:` to the family in the product's words and `heading:` to `Shared words and states — <the
+  family>`, and replaces only the rows. The columns are exactly these. `Never` lists the words a
+  part must not use instead. States cover empty, couldn't load, loading or saving, and any other
+  state more than one part shows.
+-->
+<style>
+.sw{font:14px system-ui,sans-serif;max-width:760px}
+.sw table{border-collapse:collapse;width:100%;margin-bottom:12px}
+.sw td,.sw th{border:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}
+.sw th{background:#f3f3f3;font-size:12px}
+.sw .empty{color:#666;font-style:italic}.sw .err{color:#c92a2a}
+</style>
+<div class="sw">
+<table>
+<tr><th>Word</th><th>Means</th><th>Never</th></tr>
+<tr><td>Nintendo 64</td><td>The console's name in every sentence and on a game's card</td><td>N-64, Nintendo64, Ultra 64</td></tr>
+<tr><td>N64</td><td>The console's short name, only where the others are short too: the game browser's chips, the keys and controls panel's chips, the scrolling text's console list</td><td>Nintendo 64 on a chip</td></tr>
+<tr><td>Experimental</td><td>Nintendo 64 support in the browser is not finished</td><td>beta, preview, unsupported</td></tr>
+<tr><td>Full frame rate</td><td>The speed the real console runs at; Nintendo 64 games run below it for now</td><td>lag, slow motion, low FPS</td></tr>
+<tr><td>Save state / load state</td><td>The emulator's snapshot of a game, as for the other consoles</td><td>snapshot, quick save</td></tr>
+<tr><td>Cartridge save</td><td>The game's own save, kept as the cartridge would keep it</td><td>battery save, SRAM, EEPROM</td></tr>
+</table>
+<table>
+<tr><th>State</th><th>Every part shows it like this</th></tr>
+<tr><td>Loading a game</td><td>As for the other consoles: nothing special for the Nintendo 64</td></tr>
+<tr><td>Couldn't open the file</td><td class="err">The start screen's card, as for the other consoles: “<i>name</i> can't start.” and the reason, with Choose another…</td></tr>
+<tr><td>Running below full frame rate</td><td>The experimental note at the bottom of the game, once as each Nintendo 64 game starts, gone after 5 seconds or as soon as the game stops</td></tr>
+<tr><td>Not there yet</td><td>The button is greyed and says why: “<i>Feature</i> is not available for Nintendo 64 games yet”, as Game Boy Advance save states are today</td></tr>
+<tr><td>Saving</td><td>As for the other consoles: nothing special for the Nintendo 64</td></tr>
+</table>
+</div>
+</div>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
