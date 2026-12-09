@@ -3338,3 +3338,78 @@ fn n64_muted_game_gives_no_sound() {
     n64.set_audio_muted(false);
     assert!(n64.get_audio_samples_stereo().is_empty());
 }
+
+// ── An N64 game's saves and save states in the browser (nr-yjxh.4) ─────────
+
+/// The looping cartridge, declaring a 4 Kbit EEPROM in libdragon's header.
+fn n64_eeprom_cartridge() -> Vec<u8> {
+    let mut rom = n64_looping_cartridge();
+    rom[0x3C..0x3E].copy_from_slice(b"ED");
+    rom[0x3F] = 0x10;
+    rom
+}
+
+#[wasm_bindgen_test]
+fn n64_save_state_saves_and_loads() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    n64.render_frame_rgba();
+    let state = n64.save_state_bytes();
+    assert!(!state.is_empty());
+    n64.render_frame_rgba();
+    n64.load_state_bytes(&state).expect("its own state loads");
+    assert_eq!(n64.save_state_bytes(), state);
+    assert!(n64.load_state_bytes(b"not a state").is_err());
+}
+
+#[wasm_bindgen_test]
+fn n64_cartridge_save_is_handed_out_only_when_the_game_changed_it() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_eeprom_cartridge(), "Saves.z64")
+        .expect("the cartridge loads");
+    // A blank EEPROM is never handed out, so it never overwrites a kept save.
+    assert_eq!(n64.take_changed_cartridge_save(), None);
+    n64.write_cartridge_save_for_test(&[7; 512]);
+    assert_eq!(n64.take_changed_cartridge_save(), Some(vec![7; 512]));
+    assert_eq!(n64.take_changed_cartridge_save(), None);
+}
+
+#[wasm_bindgen_test]
+fn n64_kept_cartridge_save_is_restored_and_not_handed_back() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_eeprom_cartridge(), "Saves.z64")
+        .expect("the cartridge loads");
+    n64.restore_cartridge_save(&[3; 512])
+        .expect("a save of its size fits");
+    assert_eq!(n64.take_changed_cartridge_save(), None);
+    assert!(n64.restore_cartridge_save(&[3; 2048]).is_err());
+    // The restore re-seeded the tracking: the next change is measured from the kept save.
+    n64.write_cartridge_save_for_test(&[3; 512]);
+    assert_eq!(n64.take_changed_cartridge_save(), None);
+    n64.write_cartridge_save_for_test(&[4; 512]);
+    assert_eq!(n64.take_changed_cartridge_save(), Some(vec![4; 512]));
+}
+
+#[wasm_bindgen_test]
+fn n64_loaded_state_makes_its_cartridge_save_the_kept_one() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_eeprom_cartridge(), "Saves.z64")
+        .expect("the cartridge loads");
+    n64.restore_cartridge_save(&[1; 512])
+        .expect("a save of its size fits");
+    let state = n64.save_state_bytes();
+    n64.restore_cartridge_save(&[2; 512])
+        .expect("a save of its size fits");
+    n64.load_state_bytes(&state).expect("its own state loads");
+    assert_eq!(n64.take_changed_cartridge_save(), Some(vec![1; 512]));
+}
+
+#[wasm_bindgen_test]
+fn n64_game_without_eeprom_keeps_no_cartridge_save() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    assert_eq!(n64.take_changed_cartridge_save(), None);
+    assert!(n64.restore_cartridge_save(&[0; 512]).is_err());
+}
