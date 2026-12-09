@@ -39,6 +39,7 @@ import {
     saveState
 } from "./save-state/save_state_storage";
 import { createSaveStateController } from "./save-state/save_state_controller";
+import { cartridgeSaveKey, keepCartridgeSave, type CartridgeSaveKeeper } from "./save-state/cartridge_save";
 import { supportsWebSaveState } from "./save-state/save_state_support";
 import type { SaveStateRuntime } from "./save-state/save_state_runtime";
 import { applyJoypadButtonIfAllowed, applyMouseMotion, applyMouseButton, isZapperActive } from "./input/mouse_input";
@@ -1016,6 +1017,8 @@ let romBytes: Uint8Array | null = null;
 let loadedGame: { bytes: Uint8Array; metadata: { name: string; size: number; bytes: Uint8Array } | null } | null = null;
 let romMetadata: { name: string; size: number; bytes: Uint8Array } | null = null;
 let saveStateController: { save(): Promise<boolean>; load(): Promise<boolean> } | null = null;
+/** The running Nintendo 64 game's cartridge save, kept as the game writes it, with the core it keeps it for. */
+let cartridgeSave: { core: WasmN64; keeper: CartridgeSaveKeeper } | null = null;
 let saveSlot: SaveSlotState = "empty";
 let running = false;
 let paused = false;
@@ -1673,9 +1676,7 @@ function updateEmulatorKindUI() {
     // Save and Load stay in the bar; where save states are not supported they say why, disabled.
     const saveStateNote = emulator?.kind === "gba" && !supportsWebSaveState("gba")
         ? "Save states are not available for Game Boy Advance games yet"
-        : emulator?.kind === "n64" && !supportsWebSaveState("n64")
-          ? "Save states are not available for Nintendo 64 games yet"
-          : null;
+        : null;
     saveStateUnavailableReason = saveStateNote;
     updateSaveStateButtons();
     // Switch to a console-appropriate filter if the current one isn't valid
@@ -1845,9 +1846,27 @@ async function applyRomBytes(bytes: Uint8Array, name: string, received: GamePack
     updateEmulationButtons();
 }
 
+/**
+ * Puts the game's kept cartridge save back before it runs, then keeps what it writes (nr-yjxh.4):
+ * only a Nintendo 64 game, from a file of this browser's. Nothing is shown about it.
+ */
+async function keepN64CartridgeSave() {
+    cartridgeSave = null;
+    if (emulator?.kind !== "n64" || !romMetadata || receivedGame) return;
+    const core = emulator.inst;
+    try {
+        const romKey = await createRomSaveKey({ name: romMetadata.name, size: romMetadata.size, bytes: romMetadata.bytes });
+        const keeper = await keepCartridgeSave({ core, openDb: () => openSaveStateDb(), key: cartridgeSaveKey(romKey) });
+        cartridgeSave = { core, keeper };
+    } catch (error) {
+        // The game plays on; its save lasts this visit only.
+        console.warn("The browser keeps no cartridge save this visit", error);
+    }
+}
+
 async function refreshSaveStateController() {
     let saveStateRuntime: SaveStateRuntime | null = null;
-    if (emulator && emulator.kind !== "gba" && emulator.kind !== "n64" && supportsWebSaveState(emulator.kind)) {
+    if (emulator && emulator.kind !== "gba" && supportsWebSaveState(emulator.kind)) {
         saveStateRuntime = emulator.inst;
     }
     if (!saveStateRuntime || !romMetadata || receivedGame) {
@@ -2277,6 +2296,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         configureActiveEmulatorAudioSampleRate();
         emulator!.inst.set_audio_muted(audioMuted);
         await refreshSaveStateController();
+        await keepN64CartridgeSave();
 
         // Update pointer visibility and Zapper overlay after ROM is loaded
         updateMouseCursorState();
@@ -3523,6 +3543,8 @@ function step(timestamp: number) {
                 // The held game does not run: this is the picture as it stopped.
                 frame = emulator!.kind === "gba" ? emulator!.inst.render_frame_rgb() : emulator!.inst.render_frame_rgba();
             }
+            // A cartridge save the game just wrote is kept at once.
+            if (cartridgeSave && emulator?.inst === cartridgeSave.core) void cartridgeSave.keeper.poll();
             // A Run to IRQ's card says whether the game has its timer interrupt turned off.
             runToWait?.refresh();
             // A breakpoint, step or Run to arriving turns the controls to Resume (nr-4k3v).
