@@ -17,6 +17,8 @@ import {
     helpPadKeys,
     helpPadZoom,
     renderHelpShortcuts,
+    renderN64KeyList,
+    renderN64Pad,
     renderPad,
     renderPadKeyList,
 } from "./help_panel";
@@ -53,7 +55,8 @@ describe("the keys and controls panel's markup", () => {
         const doc = page();
         const list = doc.getElementById("help-pad-keys")!;
         expect(list.previousElementSibling!.id).toBe("help-pad");
-        expect(list.nextElementSibling!.id).toBe("help-gamepad-note");
+        expect(list.nextElementSibling!.id).toBe("help-stick-note");
+        expect(list.nextElementSibling!.nextElementSibling!.id).toBe("help-gamepad-note");
         expect(list.hasAttribute("hidden")).toBe(true);
         expect(list.getAttribute("aria-hidden")).toBe("true");
     });
@@ -62,22 +65,103 @@ describe("the keys and controls panel's markup", () => {
 describe("helpChips", () => {
     it("Given the NES's first player in view, When the chips are made, Then they read NES · Player 1, Player 2, then the other systems", () => {
         const chips = helpChips("nes", 0, 2);
-        expect(chips.map((c) => c.label)).toEqual(["NES · Player 1", "Player 2", "GB", "GBA", "SNES"]);
-        expect(chips.map((c) => c.pressed)).toEqual([true, false, false, false, false]);
-        expect(chips.map((c) => [c.console, c.player])).toEqual([["nes", 0], ["nes", 1], ["gb", 0], ["gba", 0], ["snes", 0]]);
+        expect(chips.map((c) => c.label)).toEqual(["NES · Player 1", "Player 2", "GB", "GBA", "SNES", "N64"]);
+        expect(chips.map((c) => c.pressed)).toEqual([true, false, false, false, false, false]);
+        expect(chips.map((c) => [c.console, c.player])).toEqual([["nes", 0], ["nes", 1], ["gb", 0], ["gba", 0], ["snes", 0], ["n64", 0]]);
         expect(chips[2].separated).toBe(true);
     });
 
     it("Given the second player in view, When the chips are made, Then the system chip names the system and Player 2 is the lit one", () => {
         const chips = helpChips("snes", 1, 2);
-        expect(chips.map((c) => c.label)).toEqual(["SNES · Player 1", "Player 2", "NES", "GB", "GBA"]);
-        expect(chips.map((c) => c.pressed)).toEqual([false, true, false, false, false]);
+        expect(chips.map((c) => c.label)).toEqual(["SNES · Player 1", "Player 2", "NES", "GB", "GBA", "N64"]);
+        expect(chips.map((c) => c.pressed)).toEqual([false, true, false, false, false, false]);
     });
 
     it("Given a one-player system, When the chips are made, Then there is no player chip and its own chip is lit", () => {
         const chips = helpChips("gba", 0, 1);
-        expect(chips.map((c) => c.label)).toEqual(["GBA · Player 1", "NES", "GB", "SNES"]);
+        expect(chips.map((c) => c.label)).toEqual(["GBA · Player 1", "NES", "GB", "SNES", "N64"]);
         expect(chips[0].pressed).toBe(true);
+    });
+});
+
+describe("the Nintendo 64 controller", () => {
+    it("Given a Nintendo 64 game, When the chips are made, Then the system chip is N64 · Player 1, alone, followed by the other consoles", () => {
+        const chips = helpChips("n64", 0, 1);
+        expect(chips.map((c) => c.label)).toEqual(["N64 · Player 1", "NES", "GB", "GBA", "SNES"]);
+        expect(chips[1].separated).toBe(true);
+    });
+
+    const caps = (pad: HTMLElement) =>
+        [...pad.querySelectorAll(".pad-button")].map((b) => [
+            (b as HTMLElement).dataset.button,
+            [...b.querySelectorAll("kbd")].map((k) => k.textContent),
+        ]);
+
+    it("Given the keyboard, When the controller is drawn, Then each button carries its keys as caps", () => {
+        const pad = document.createElement("div");
+        renderN64Pad(pad, helpPadKeys("n64", 0), false);
+        expect(pad.dataset.layout).toBe("n64");
+        expect(caps(pad)).toEqual([
+            ["Analog stick", ["W", "A", "S", "D"]],
+            ["D-pad", ["↑", "←", "↓", "→"]],
+            ["A", ["T"]],
+            ["B", ["R"]],
+            ["C buttons", ["I", "J", "K", "L"]],
+            ["Z", ["Q"]],
+            ["L", ["1"]],
+            ["R", ["E"]],
+            ["Start", ["5"]],
+        ]);
+        expect(pad.querySelector(".pad-gamepad")).toBeNull();
+    });
+
+    it("Given a gamepad, When the controller is drawn, Then each button names the control that presses it, in plain words", () => {
+        const pad = document.createElement("div");
+        renderN64Pad(pad, helpPadKeys("n64", 0), true);
+        expect(caps(pad)).toEqual([
+            ["Analog stick", ["Left stick"]],
+            ["D-pad", ["D-pad"]],
+            ["A", ["Bottom button"]],
+            ["B", ["Left button"]],
+            ["C buttons", ["Right stick"]],
+            ["Z", ["Left trigger"]],
+            ["L", ["Left bumper"]],
+            ["R", ["Right bumper"]],
+            ["Start", ["Start"]],
+        ]);
+        expect(pad.querySelector(".pad-gamepad")).toBeNull();
+        expect(pad.querySelector('[data-button="Z"]')!.getAttribute("aria-label")).toBe("Z: Left trigger");
+    });
+
+    it("Given a narrow window, When the list is drawn, Then it names each button in order with its keys, or with the gamepad names", () => {
+        const list = document.createElement("div");
+        const rows = () =>
+            [...list.querySelectorAll(".pad-key-row")].map((r) => [
+                r.querySelector(".pad-key-label")!.textContent,
+                [...r.querySelectorAll("kbd")].map((k) => k.textContent).join(" "),
+            ]);
+        renderN64KeyList(list, helpPadKeys("n64", 0), false);
+        expect(rows()).toEqual([
+            ["Analog stick", "W A S D"], ["D-pad", "↑ ← ↓ →"], ["A", "T"], ["B", "R"], ["C buttons", "I J K L"],
+            ["Z", "Q"], ["L", "1"], ["R", "E"], ["Start", "5"],
+        ]);
+        renderN64KeyList(list, helpPadKeys("n64", 0), true);
+        expect(rows().map((r) => r[1])).toEqual([
+            "Left stick", "D-pad", "Bottom button", "Left button", "Right stick", "Left trigger", "Left bumper", "Right bumper", "Start",
+        ]);
+    });
+
+    it("Given a shrunk Nintendo 64 drawing with a gamepad, When fitted, Then the list shows (there is no single Gamepad cap)", () => {
+        const pad = document.createElement("div");
+        const list = document.createElement("div");
+        renderN64Pad(pad, helpPadKeys("n64", 0), true);
+        applyHelpPadFit(pad, list, 0.6);
+        expect(list.hidden).toBe(false);
+        expect(pad.hasAttribute("data-keys-listed")).toBe(true);
+    });
+
+    it("Given the page, When reading it, Then the keyboard-stick line is there in the agreed words", () => {
+        expect(page().getElementById("help-stick-note")!.textContent!.trim()).toBe("On the keyboard the stick always moves all the way.");
     });
 });
 

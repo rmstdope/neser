@@ -156,7 +156,8 @@ pub(super) fn apply_nes_rows<'a>(
                 nes.set_vs_service_button(pressed);
                 true
             }
-            Input::SuperScopeTurbo | Input::SuperScopePause => false,
+            // The Nintendo 64 has its own desktop keys (`n64_keys`); no NES row holds one.
+            Input::SuperScopeTurbo | Input::SuperScopePause | Input::N64Pad(_) => false,
         };
         if accepted {
             return;

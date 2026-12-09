@@ -3243,3 +3243,91 @@ body.handheld #record-open:not([data-tone]) {
 }
 
 .library-item-console { font-size: 0.75em; opacity: 0.7; margin-left: 0.5em; }
+
+/* The Nintendo 64 controller (nr-yjxh.3): the same drawn pad, with its own button places. */
+.help-pad[data-layout="n64"] { height: 236px; border-radius: 60px 60px 90px 90px; }
+.help-pad[data-layout="n64"] .pad-button { text-align: center; }
+.help-pad[data-layout="n64"] .pad-keys { flex-wrap: wrap; justify-content: center; max-width: 150px; }
+.help-pad[data-layout="n64"] .pad-keys kbd { white-space: nowrap; }
+.help-pad[data-layout="n64"] .pad-button[data-button="L"] { left: 9%; top: 4%; }
+.help-pad[data-layout="n64"] .pad-button[data-button="R"] { right: 9%; top: 4%; flex-direction: row-reverse; }
+.help-pad[data-layout="n64"] .pad-button[data-button="D-pad"] { left: 7%; top: 24%; }
+.help-pad[data-layout="n64"] .pad-button[data-button="D-pad"] .pad-shape {
+  width: 60px;
+  height: 60px;
+  border-radius: 4px;
+  background:
+    linear-gradient(#2a3c56, #2a3c56) center / 20px 60px no-repeat,
+    linear-gradient(#2a3c56, #2a3c56) center / 60px 20px no-repeat;
+  box-shadow: none;
+}
+.help-pad[data-layout="n64"] .pad-button[data-button="Start"] { left: 44%; top: 16%; }
+.help-pad[data-layout="n64"] .pad-button[data-button="Start"] .pad-shape { width: 40px; }
+.help-pad[data-layout="n64"] .pad-button[data-button="Analog stick"] { left: 36%; top: 46%; }
+.help-pad[data-layout="n64"] .pad-button[data-button="Analog stick"] .pad-shape {
+  width: 44px;
+  height: 44px;
+  background: radial-gradient(circle at 50% 40%, #3a5070, #1f2f47);
+  box-shadow: 0 0 0 3px #2a3c56;
+}
+.help-pad[data-layout="n64"] .pad-button[data-button="Z"] { left: 12%; top: 74%; }
+.help-pad[data-layout="n64"] .pad-button[data-button="Z"] .pad-shape {
+  width: 44px;
+  height: 18px;
+  border-radius: 9px;
+  font-size: 11px;
+}
+.help-pad[data-layout="n64"] .pad-button[data-button="B"] { left: 58%; top: 52%; }
+.help-pad[data-layout="n64"] .pad-button[data-button="A"] { left: 73%; top: 62%; }
+.help-pad[data-layout="n64"] .pad-button[data-button="C buttons"] { right: 5%; top: 12%; }
+.help-pad[data-layout="n64"] .pad-button[data-button="C buttons"] .pad-shape {
+  display: grid;
+  grid-template: repeat(3, 20px) / repeat(3, 20px);
+  gap: 2px;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.help-pad[data-layout="n64"] [data-button="C buttons"] i {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 10px;
+  font-style: normal;
+  color: #04111f;
+  background: linear-gradient(180deg, #ffe28a, #d4a52b);
+}
+.help-pad[data-layout="n64"] [data-button="C buttons"] i:nth-child(1) { grid-area: 1 / 2; }
+.help-pad[data-layout="n64"] [data-button="C buttons"] i:nth-child(2) { grid-area: 2 / 1; }
+.help-pad[data-layout="n64"] [data-button="C buttons"] i:nth-child(3) { grid-area: 2 / 3; }
+.help-pad[data-layout="n64"] [data-button="C buttons"] i:nth-child(4) { grid-area: 3 / 2; }
+
+.help-stick-note {
+  margin: 8px 0 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.help-stick-note[hidden] {
+  display: none;
+}
+
+/* The Nintendo 64's own symbols in the narrow list: the D-pad's cross, the stick, a yellow C button. */
+.pad-key-symbol[data-button="D-pad"] {
+  border-radius: 2px;
+  background:
+    linear-gradient(#2a3c56, #2a3c56) center / 7px 20px no-repeat,
+    linear-gradient(#2a3c56, #2a3c56) center / 20px 7px no-repeat;
+}
+.pad-key-symbol[data-button="Analog stick"] {
+  background: radial-gradient(circle at 50% 40%, #3a5070, #1f2f47);
+  box-shadow: 0 0 0 2px #2a3c56;
+}
+.pad-key-symbol[data-button="C buttons"] {
+  background: linear-gradient(180deg, #ffe28a, #d4a52b);
+}

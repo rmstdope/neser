@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createSettingsPanel, gamepadLines, keyBindingRows, renderKeyList } from "./settings_panel";
+import { PLAYER_KEY_TABLE } from "../console/player_key_table.fixture";
+import { installPlayerKeyTable } from "../console/player_keys";
+import { createSettingsPanel, gamepadLines, keyBindingRows, renderKeyList, settingsKeyTexts } from "./settings_panel";
 
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const indexHtml = readFileSync(resolve(webDir, "index.html"), "utf8");
@@ -163,6 +165,14 @@ describe("the key list", () => {
         const rows = [...list.querySelectorAll(".settings-key-row")];
         expect(rows.map((r) => r.querySelector(".settings-key-action")!.textContent)).toEqual(["D-Pad", "B"]);
         expect([...rows[0].querySelectorAll("kbd")].map((k) => k.textContent)).toEqual(["W", "A", "S", "D"]);
+    });
+});
+
+describe("settingsKeyTexts", () => {
+    it("Given a Nintendo 64 game, When the Controls tab lists keys, Then it lists none, as before the N64 had keys (not agreed for this tab)", () => {
+        installPlayerKeyTable(PLAYER_KEY_TABLE);
+        expect(settingsKeyTexts("n64")).toEqual([]);
+        expect(settingsKeyTexts("snes")).toHaveLength(2);
     });
 });
 

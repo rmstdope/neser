@@ -27,6 +27,7 @@ const HELP_SYSTEMS: readonly { console: ConsoleKind; label: string }[] = [
     { console: "gb", label: "GB" },
     { console: "gba", label: "GBA" },
     { console: "snes", label: "SNES" },
+    { console: "n64", label: "N64" },
 ];
 
 export type HelpChip = { label: string; console: ConsoleKind; player: number; pressed: boolean; separated: boolean };
@@ -119,6 +120,88 @@ export function renderPad(pad: HTMLElement, keyText: string, usesGamepad = false
         label.append(cap("Gamepad"));
         pad.append(label);
     }
+}
+
+/**
+ * What a gamepad player reads on each Nintendo 64 button: the control that presses it, in plain
+ * words (nr-yjxh.3). Mirrors the desktop's layout (`frontends::native::gamepad`).
+ */
+export const N64_GAMEPAD_NAMES: Readonly<Record<string, string>> = {
+    "Analog stick": "Left stick",
+    "D-pad": "D-pad",
+    A: "Bottom button",
+    B: "Left button",
+    "C buttons": "Right stick",
+    Z: "Left trigger",
+    L: "Left bumper",
+    R: "Right bumper",
+    Start: "Start",
+};
+
+/** The caps of one Nintendo 64 button: its keys, or for a gamepad player the control's name. */
+function n64Caps(action: string, keys: string[], usesGamepad: boolean): string[] {
+    return usesGamepad ? [N64_GAMEPAD_NAMES[action] ?? "Gamepad"] : keys;
+}
+
+/**
+ * Draws the Nintendo 64 controller into `pad`: shoulders, D-pad, Start, analog stick, Z, the
+ * four yellow C buttons in a diamond, B and A. Unlike the other consoles, a gamepad player sees
+ * each button's own gamepad name instead of one "Gamepad" cap.
+ */
+export function renderN64Pad(pad: HTMLElement, keyText: string, usesGamepad = false): void {
+    pad.dataset.layout = "n64";
+    pad.replaceChildren(
+        ...keyBindingRows(keyText).map(({ action, keys }) => {
+            const caps = n64Caps(action, keys, usesGamepad);
+            const button = document.createElement("div");
+            button.className = "pad-button";
+            button.dataset.button = action;
+            const shape = document.createElement("span");
+            shape.className = "pad-shape";
+            shape.setAttribute("aria-hidden", "true");
+            if (action.length === 1) shape.textContent = action;
+            if (action === "C buttons") {
+                for (const arrow of ["▲", "◀", "▶", "▼"]) {
+                    const disc = document.createElement("i");
+                    disc.textContent = arrow;
+                    shape.append(disc);
+                }
+            }
+            const name = document.createElement("span");
+            name.className = "pad-name";
+            name.textContent = action.length === 1 ? "" : action;
+            const capsEl = document.createElement("span");
+            capsEl.className = "pad-keys";
+            capsEl.append(...caps.map(cap));
+            button.setAttribute("role", "img");
+            button.setAttribute("aria-label", `${action}: ${caps.join(", ")}`);
+            button.append(shape, name, capsEl);
+            return button;
+        })
+    );
+}
+
+/** The narrow window's list for the Nintendo 64: each button in order with its keys or gamepad name. */
+export function renderN64KeyList(list: HTMLElement, keyText: string, usesGamepad = false): void {
+    list.replaceChildren(
+        ...keyBindingRows(keyText).map(({ action, keys }) => {
+            const row = document.createElement("div");
+            row.className = "pad-key-row";
+            const label = document.createElement("span");
+            label.className = "pad-key-label";
+            const symbol = document.createElement("span");
+            symbol.className = "pad-key-symbol";
+            symbol.dataset.button = action;
+            if (action.length === 1) symbol.textContent = action;
+            label.append(symbol);
+            if (action.length !== 1) label.append(action);
+            const caps = document.createElement("span");
+            caps.className = "pad-key-caps";
+            caps.append(...n64Caps(action, keys, usesGamepad).map(cap));
+            row.append(label, caps);
+            return row;
+        })
+    );
 }
 
 /** The width the pad is drawn at; narrower columns scale the whole drawing down to fit. */

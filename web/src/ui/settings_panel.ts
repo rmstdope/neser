@@ -1,3 +1,5 @@
+import type { ConsoleKind } from "../console/consoles";
+import { playerKeyBindings } from "../console/player_keys";
 import { selectGamepads } from "../input/gamepad";
 
 /** The Controls tab's gamepads line: the pads the game reads as players 1 and 2, or how to connect one. */
@@ -121,4 +123,12 @@ export function createSettingsPanel({
     });
 
     return { open, close, isOpen: () => isOpen };
+}
+
+/**
+ * The key texts the Controls tab lists for `kind`, one per player. The Nintendo 64 is not among
+ * its systems yet (nr-yjxh.3 agreed only the Keys and controls panel), so it lists none, as before.
+ */
+export function settingsKeyTexts(kind: ConsoleKind): readonly string[] {
+    return kind === "n64" ? [] : playerKeyBindings(kind);
 }

@@ -832,7 +832,7 @@ pub fn rom_extension_table() -> js_sys::Array {
 pub struct WebKeyBinding {
     /// The lower-cased `KeyboardEvent.key` the page matches.
     pub key: &'static str,
-    /// The web console kind: `nes`, `gb`, `gba` or `snes`.
+    /// The web console kind: `nes`, `gb`, `gba`, `snes` or `n64`.
     pub console: &'static str,
     /// `pad`, `snesPad`, `vsCoin`, `scopeTurbo` or `scopePause`.
     pub input: &'static str,
@@ -855,6 +855,7 @@ pub fn web_key_binding_rows() -> Vec<WebKeyBinding> {
                 Input::SnesPadOnNes(p, button) => {
                     ("snesPad", player(p), button.on_nes_snes_pad() as u8)
                 }
+                Input::N64Pad(button) => ("pad", 1, button.id()),
                 Input::VsCoin => ("vsCoin", 1, 0),
                 Input::SuperScopeTurbo => ("scopeTurbo", 1, 0),
                 Input::SuperScopePause => ("scopePause", 1, 0),
@@ -898,7 +899,7 @@ pub fn key_binding_table() -> js_sys::Array {
 pub fn web_player_key_texts() -> Vec<(&'static str, Vec<String>)> {
     use crate::platform::emulator::SystemType;
     use crate::platform::key_bindings::{Shell, pad_key_lines, pad_players};
-    [
+    let mut tables: Vec<_> = [
         SystemType::Nes,
         SystemType::GameBoy,
         SystemType::Gba,
@@ -912,7 +913,13 @@ pub fn web_player_key_texts() -> Vec<(&'static str, Vec<String>)> {
             .collect();
         (console_key(console), texts)
     })
-    .collect()
+    .collect();
+    // The Nintendo 64 has one player and its own lines (stick, C buttons, Z).
+    tables.push((
+        console_key(SystemType::N64),
+        vec![crate::platform::key_bindings::n64_key_lines(Shell::Web).join("\n")],
+    ));
+    tables
 }
 
 /// Every web console's key texts, as `[consoleKind, [player1Text, ...]]` arrays: what the
@@ -1084,6 +1091,19 @@ mod tests {
         assert_eq!(row("r", "nes", "snesPad")[0].button, 0); // B
         assert_eq!(row("t", "nes", "snesPad")[0].button, 8); // A
         assert_eq!(row("q", "nes", "snesPad")[0].button, 10); // L
+        // WasmN64::set_button takes `n64::console::button_id`, the one controller as player 1.
+        use crate::n64::console::button_id as n64;
+        for (key, id) in [
+            ("t", n64::A),
+            ("w", n64::STICK_UP),
+            ("l", n64::C_RIGHT),
+            ("arrowdown", n64::D_DOWN),
+            ("q", n64::Z),
+        ] {
+            let rows = row(key, "n64", "pad");
+            assert_eq!(rows.len(), 1, "{key}");
+            assert_eq!((rows[0].button, rows[0].player), (id, 1), "{key}");
+        }
     }
 
     #[test]
@@ -1104,7 +1124,7 @@ mod tests {
 
     /// The page's Keys and controls panel and Controls tab print these, one text per player:
     /// the web lines `platform::key_bindings` renders (whose tests pin the texts), for every
-    /// web console, NES and SNES with a second keyboard player.
+    /// web console, NES and SNES with a second keyboard player, the Nintendo 64 with its own lines.
     #[test]
     fn web_player_key_texts_are_the_key_tables_web_lines_per_player() {
         use crate::platform::emulator::SystemType;
@@ -1126,6 +1146,10 @@ mod tests {
                     web(SystemType::Snes, Player::One),
                     web(SystemType::Snes, Player::Two),
                 ],
+            ),
+            (
+                "n64",
+                vec![crate::platform::key_bindings::n64_key_lines(Shell::Web).join("\n")],
             ),
         ];
         assert_eq!(web_player_key_texts(), expected);

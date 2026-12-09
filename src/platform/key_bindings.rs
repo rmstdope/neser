@@ -167,6 +167,57 @@ impl PadButton {
     }
 }
 
+/// An input of the Nintendo 64 controller: a button, or the analog stick pushed all the way
+/// in a direction, which is what a key does to the stick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum N64Button {
+    StickUp,
+    StickDown,
+    StickLeft,
+    StickRight,
+    DUp,
+    DDown,
+    DLeft,
+    DRight,
+    A,
+    B,
+    CUp,
+    CDown,
+    CLeft,
+    CRight,
+    Z,
+    L,
+    R,
+    Start,
+}
+
+impl N64Button {
+    /// The id `N64Console::set_button` takes (`n64::console::button_id`).
+    pub const fn id(self) -> u8 {
+        use crate::n64::console::button_id as id;
+        match self {
+            N64Button::StickUp => id::STICK_UP,
+            N64Button::StickDown => id::STICK_DOWN,
+            N64Button::StickLeft => id::STICK_LEFT,
+            N64Button::StickRight => id::STICK_RIGHT,
+            N64Button::DUp => id::D_UP,
+            N64Button::DDown => id::D_DOWN,
+            N64Button::DLeft => id::D_LEFT,
+            N64Button::DRight => id::D_RIGHT,
+            N64Button::A => id::A,
+            N64Button::B => id::B,
+            N64Button::CUp => id::C_UP,
+            N64Button::CDown => id::C_DOWN,
+            N64Button::CLeft => id::C_LEFT,
+            N64Button::CRight => id::C_RIGHT,
+            N64Button::Z => id::Z,
+            N64Button::L => id::L,
+            N64Button::R => id::R,
+            N64Button::Start => id::START,
+        }
+    }
+}
+
 /// The keyboard player a key belongs to; each shell decides which port that player is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Player {
@@ -183,6 +234,8 @@ pub enum Input {
     PowerPad(Player, PowerPadButton),
     /// An SNES controller in an NES port.
     SnesPadOnNes(Player, PadButton),
+    /// The Nintendo 64 controller: one player.
+    N64Pad(N64Button),
     /// One Vs. System coin into slot 1, on the press; the core times the pulse.
     VsCoin,
     /// The Vs. System service button, held while the key is.
@@ -348,10 +401,32 @@ pub const KEY_BINDINGS: &[KeyBinding] = &[
     web(SNES, KeyO, Pad(Two, A)),
     web(SNES, Digit9, Pad(Two, Select)),
     web(SNES, Digit0, Pad(Two, Start)),
+    // ── Nintendo 64 ───────────────────────────────────────────────────────────────
+    both(N64, KeyW, N64Pad(NB::StickUp)),
+    both(N64, KeyS, N64Pad(NB::StickDown)),
+    both(N64, KeyA, N64Pad(NB::StickLeft)),
+    both(N64, KeyD, N64Pad(NB::StickRight)),
+    both(N64, ArrowUp, N64Pad(NB::DUp)),
+    both(N64, ArrowDown, N64Pad(NB::DDown)),
+    both(N64, ArrowLeft, N64Pad(NB::DLeft)),
+    both(N64, ArrowRight, N64Pad(NB::DRight)),
+    both(N64, KeyT, N64Pad(NB::A)),
+    both(N64, KeyR, N64Pad(NB::B)),
+    both(N64, KeyI, N64Pad(NB::CUp)),
+    both(N64, KeyJ, N64Pad(NB::CLeft)),
+    both(N64, KeyK, N64Pad(NB::CDown)),
+    both(N64, KeyL, N64Pad(NB::CRight)),
+    both(N64, KeyQ, N64Pad(NB::Z)),
+    both(N64, Digit1, N64Pad(NB::L)),
+    both(N64, KeyE, N64Pad(NB::R)),
+    both(N64, Digit5, N64Pad(NB::Start)),
 ];
 
-use Input::{Pad, PowerPad, SnesPadOnNes, SuperScopePause, SuperScopeTurbo, VsCoin, VsService};
+use Input::{
+    N64Pad, Pad, PowerPad, SnesPadOnNes, SuperScopePause, SuperScopeTurbo, VsCoin, VsService,
+};
 use Key::*;
+use N64Button as NB;
 use PadButton::{A, B, Down, L, Left, R, Right, Select, Start, Up, X, Y};
 use Player::{One, Two};
 use PowerPadButton as PP;
@@ -359,6 +434,7 @@ const NES: SystemType = SystemType::Nes;
 const GB: SystemType = SystemType::GameBoy;
 const GBA: SystemType = SystemType::Gba;
 const SNES: SystemType = SystemType::Snes;
+const N64: SystemType = SystemType::N64;
 
 const fn row(console: SystemType, key: Key, input: Input, shells: Shells) -> KeyBinding {
     KeyBinding {
@@ -495,6 +571,52 @@ pub fn pad_key_lines(shell: Shell, console: SystemType, player: Player) -> Vec<S
         }
     }
     lines
+}
+
+/// The Nintendo 64 controller's lines as `shell` shows them to players: `<keys>: <name>` per
+/// control, in the order the help lists them (Analog stick, D-pad, A, B, C buttons, Z, L, R,
+/// Start). Keys that make up one control read up, left, down, right; the D-pad's are arrows.
+pub fn n64_key_lines(shell: Shell) -> Vec<String> {
+    let keys_of = |buttons: &[N64Button]| -> Vec<String> {
+        buttons
+            .iter()
+            .flat_map(|&button| {
+                bindings_of(shell).filter_map(move |b| match b.input {
+                    Input::N64Pad(pressed) if b.console == SystemType::N64 && pressed == button => {
+                        Some(match b.key {
+                            Key::ArrowUp => "↑".to_string(),
+                            Key::ArrowDown => "↓".to_string(),
+                            Key::ArrowLeft => "←".to_string(),
+                            Key::ArrowRight => "→".to_string(),
+                            key => key.label(),
+                        })
+                    }
+                    _ => None,
+                })
+            })
+            .collect()
+    };
+    use N64Button::*;
+    [
+        (
+            "Analog stick",
+            vec![StickUp, StickLeft, StickDown, StickRight],
+        ),
+        ("D-pad", vec![DUp, DLeft, DDown, DRight]),
+        ("A", vec![N64Button::A]),
+        ("B", vec![N64Button::B]),
+        ("C buttons", vec![CUp, CLeft, CDown, CRight]),
+        ("Z", vec![Z]),
+        ("L", vec![N64Button::L]),
+        ("R", vec![N64Button::R]),
+        ("Start", vec![N64Button::Start]),
+    ]
+    .into_iter()
+    .filter_map(|(name, buttons)| {
+        let keys = keys_of(&buttons);
+        (!keys.is_empty()).then(|| format!("{}: {name}", keys.join("/")))
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -646,6 +768,24 @@ mod tests {
             "Snes KeyS Pad(One, Down)",
             "Snes KeyA Pad(One, Left)",
             "Snes KeyD Pad(One, Right)",
+            "N64 KeyW N64Pad(StickUp)",
+            "N64 KeyS N64Pad(StickDown)",
+            "N64 KeyA N64Pad(StickLeft)",
+            "N64 KeyD N64Pad(StickRight)",
+            "N64 ArrowUp N64Pad(DUp)",
+            "N64 ArrowDown N64Pad(DDown)",
+            "N64 ArrowLeft N64Pad(DLeft)",
+            "N64 ArrowRight N64Pad(DRight)",
+            "N64 KeyT N64Pad(A)",
+            "N64 KeyR N64Pad(B)",
+            "N64 KeyI N64Pad(CUp)",
+            "N64 KeyJ N64Pad(CLeft)",
+            "N64 KeyK N64Pad(CDown)",
+            "N64 KeyL N64Pad(CRight)",
+            "N64 KeyQ N64Pad(Z)",
+            "N64 Digit1 N64Pad(L)",
+            "N64 KeyE N64Pad(R)",
+            "N64 Digit5 N64Pad(Start)",
         ];
         assert_eq!(one_shell_rows(Shells::Both), shared);
     }
@@ -768,6 +908,20 @@ mod tests {
         assert_eq!(
             lines(Desktop, SNES, One),
             "W/A/S/D: D-Pad\nArrow keys: D-Pad\nQ: L\nE: R\nR: B\nT: A\nG: Y\nY: X\n4: Select\n5: Start"
+        );
+    }
+
+    /// The Nintendo 64's keys are the desktop's (nr-yjxh.3), on both shells, and the help
+    /// names them in the agreed words.
+    #[test]
+    fn n64_keys_are_the_desktop_keys_on_both_shells() {
+        let expected = "W/A/S/D: Analog stick\n↑/←/↓/→: D-pad\nT: A\nR: B\nI/J/K/L: C buttons\nQ: Z\n1: L\nE: R\n5: Start";
+        for shell in [Shell::Desktop, Shell::Web] {
+            assert_eq!(n64_key_lines(shell).join("\n"), expected, "{shell:?}");
+        }
+        assert_eq!(
+            bindings_of(Shell::Web).filter(|b| b.console == N64).count(),
+            18
         );
     }
 

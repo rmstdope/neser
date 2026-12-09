@@ -56,7 +56,7 @@ export async function loadRawButtonLayoutsFromDb(
  * browser already standard-maps (or that we don't recognize) uses the
  * standard layout.
  */
-function rawButtonLayoutFor(gamepad: Gamepad | null): RawButtonLayout {
+export function rawButtonLayoutFor(gamepad: Gamepad | null): RawButtonLayout {
     if (!gamepad || gamepad.mapping === "standard") {
         return STANDARD_LAYOUT;
     }

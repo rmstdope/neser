@@ -143,6 +143,12 @@ describe("keyboardPorts", () => {
         expect(keyboardPorts("gba", 2, false)).toEqual([1]);
     });
 
+    it("always drives the Nintendo 64's one controller on port 1", () => {
+        expect(keyboardPorts("n64", 0, false)).toEqual([1]);
+        expect(keyboardPorts("n64", 1, false)).toEqual([1]);
+        expect(keyboardPorts("n64", 2, true)).toEqual([1]);
+    });
+
     it("leaves the first ports to gamepads on the other consoles", () => {
         expect(keyboardPorts("nes", 0, false)).toEqual([1, 2]);
         expect(keyboardPorts("nes", 1, false)).toEqual([2]);
