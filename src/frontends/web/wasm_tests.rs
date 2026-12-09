@@ -3313,3 +3313,28 @@ fn n64_file_that_is_no_cartridge_is_refused_with_a_reason() {
     let frame = js_sys::Uint8Array::new(&n64.render_frame_rgba()).to_vec();
     assert_eq!(frame.len(), 320 * 240 * 4);
 }
+
+#[wasm_bindgen_test]
+fn n64_audio_reaches_the_page_interleaved() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    n64.push_audio_frames_for_test(16384, -16384, 100);
+    let samples = n64.get_audio_samples_stereo();
+    assert!(samples.len() >= 198 && samples.len().is_multiple_of(2));
+    // Past the first sample, which lies on the line from silence.
+    assert!((samples[100] - 0.5).abs() < 1e-3 && (samples[101] + 0.5).abs() < 1e-3);
+    assert!(n64.get_audio_samples_stereo().is_empty());
+}
+
+#[wasm_bindgen_test]
+fn n64_muted_game_gives_no_sound() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    n64.set_audio_muted(true);
+    n64.push_audio_frames_for_test(16384, 16384, 100);
+    assert!(n64.get_audio_samples_stereo().is_empty());
+    n64.set_audio_muted(false);
+    assert!(n64.get_audio_samples_stereo().is_empty());
+}
