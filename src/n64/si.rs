@@ -30,7 +30,7 @@ pub mod button {
 
 /// What a standard controller is doing: the buttons held and the analog stick, each axis
 /// -128..=127 (n64brew `Joybus Protocol`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ControllerState {
     pub buttons: u16,
     pub x: i8,
@@ -62,7 +62,7 @@ const COMMAND_BYTE: usize = 63;
 
 /// The size of the cartridge's EEPROM (n64brew `Joybus Protocol`, "EEPROM"): 4 Kbit is 64 blocks
 /// of 8 bytes, 16 Kbit 256.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EepromSize {
     Kbit4,
     Kbit16,
@@ -86,7 +86,7 @@ impl EepromSize {
 }
 
 /// The PIF's joybus side: the controllers on the four front ports and the parsed frame.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Pif {
     controllers: [Option<ControllerState>; 4],
     /// Where each channel's handshake starts in PIF RAM, from the last parse.
@@ -107,6 +107,11 @@ impl Default for Pif {
 }
 
 impl Pif {
+    #[cfg(test)]
+    pub(crate) fn controller(&self, port: usize) -> Option<ControllerState> {
+        self.controllers[port]
+    }
+
     /// Plugs a controller into `port` (0..4) in the given state, or unplugs it.
     pub fn set_controller(&mut self, port: usize, state: Option<ControllerState>) {
         // A port that does not exist is ignored.
@@ -216,7 +221,7 @@ impl Pif {
 const DMA_CYCLES: u64 = 4065;
 const DIRECT_WRITE_CYCLES: u64 = 2150;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Kind {
     /// SI_PIF_AD_RD64B: PIF RAM to RDRAM, the handshakes run first.
     ToRdram,
@@ -238,7 +243,7 @@ pub enum Completed {
 }
 
 /// The serial interface's registers and the PIF behind it (0x04800000).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Si {
     pub pif: Pif,
     dram_addr: u32,

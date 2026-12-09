@@ -15,7 +15,7 @@ const CPU_HZ: u64 = 93_750_000;
 const NTSC_VI_HZ: u64 = 48_681_812;
 const PAL_VI_HZ: u64 = 49_656_530;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Region {
     Ntsc,
     Pal,
@@ -59,7 +59,7 @@ const MASKS: [u32; 14] = [
     0x0FFF_0FFF, // Y_SCALE
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Vi {
     regs: [u32; 14],
     vi_hz: u64,

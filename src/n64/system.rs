@@ -25,7 +25,7 @@ const ISVIEWER_BASE: u32 = 0x13FF_0000;
 
 /// ISViewer: the debug window homebrew prints through (libdragon's `isviewer`): a 512-byte text
 /// buffer at 0x13FF0020, and a length word at 0x13FF0014 whose write flushes that many bytes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct IsViewer {
     buffer: Vec<u8>,
     output: String,
@@ -36,11 +36,14 @@ struct IsViewer {
 /// 3 instructions at one cycle each, an assumption.
 const CART_LATCH_CYCLES: u64 = 70 * 3;
 
-#[derive(Clone)]
+#[serde_with::serde_as]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SystemBus {
     pub rdram: Vec<u8>,
     /// DMEM then IMEM (0x04000000..0x04002000).
     pub sp_mem: Vec<u8>,
+    /// Not part of a save state: loading one keeps the cartridge that is in.
+    #[serde(skip, default = "Cartridge::absent")]
     pub cartridge: Cartridge,
     pub mi: Mi,
     pub pi: Pi,
@@ -56,6 +59,7 @@ pub struct SystemBus {
     /// For how many more cycles the PI is busy with a write to the cartridge bus.
     cart_write_busy: u64,
     /// PIF RAM, 0x1FC007C0..0x1FC00800.
+    #[serde_as(as = "[_; 64]")]
     pub pif_ram: [u8; 64],
     /// RI, AI, RDP and the RSP's registers: reads return what was last written until the hardware
     /// behind them is built (nr-qwhh.6, .7, .9, .10).
@@ -501,7 +505,7 @@ impl SystemBus {
 }
 
 /// The console: CPU and bus, stepped together.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct N64 {
     pub cpu: Vr4300,
     pub bus: SystemBus,

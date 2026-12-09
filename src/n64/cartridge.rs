@@ -80,7 +80,7 @@ impl Cic {
 }
 
 /// The fields of the header (n64brew `ROM Header`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Header {
     /// PI domain 1 timing bytes (LAT, PWD, PGS, RLS packed as the first word's low 24 bits).
     pub pi_timing: u32,
@@ -109,6 +109,22 @@ pub struct Cartridge {
 }
 
 impl Cartridge {
+    /// The empty slot a deserialized save state has until the console's own cartridge is put
+    /// back in it.
+    pub(crate) fn absent() -> Self {
+        Self {
+            rom: Vec::new(),
+            header: Header::default(),
+            cic: Cic::Nus6102,
+            cic_known: false,
+        }
+    }
+
+    /// Identifies the image, so a save state is only loaded over the game it was made from.
+    pub(crate) fn crc32(&self) -> u32 {
+        crate::platform::crc32::crc32(&[&self.rom])
+    }
+
     /// Reads an image in any of the three byte orders.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CartridgeError> {
         if bytes.len() < 0x1000 {

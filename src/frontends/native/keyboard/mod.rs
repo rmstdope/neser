@@ -390,22 +390,40 @@ mod tests {
     }
 
     #[test]
-    fn n64_f5_f6_f7_show_their_notice_and_f8_asks_for_the_palette() {
-        for (key, text) in [
-            (KeyCode::F5, "The debugger isn't available for the N64 yet."),
-            (KeyCode::F6, "Save states aren't available for the N64 yet."),
-            (KeyCode::F7, "Save states aren't available for the N64 yet."),
-        ] {
-            let mut console = Console::new_n64(AppContext::new());
-            assert!(matches!(n64_press(&mut console, key), KeyOutcome::Continue));
-            let toasts = console.app_context().borrow_mut().take_toasts();
-            assert_eq!(toasts, vec![text.to_string()], "{key:?}");
-        }
+    fn n64_f5_shows_its_notice_and_f8_asks_for_the_palette() {
         let mut console = Console::new_n64(AppContext::new());
+        assert!(matches!(
+            n64_press(&mut console, KeyCode::F5),
+            KeyOutcome::Continue
+        ));
+        let toasts = console.app_context().borrow_mut().take_toasts();
+        assert_eq!(toasts, ["The debugger isn't available for the N64 yet."]);
         assert!(matches!(
             n64_press(&mut console, KeyCode::F8),
             KeyOutcome::CyclePalette
         ));
+    }
+
+    #[test]
+    fn n64_f6_saves_the_state_beside_the_rom_and_f7_loads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let rom_path = dir.path().join("game.z64");
+        let mut rom = vec![0u8; 0x2000];
+        rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        let mut console = Console::new_n64(AppContext::new());
+        console
+            .load_rom(&rom, rom_path.to_str().expect("UTF-8"))
+            .unwrap();
+        for (key, text) in [
+            (KeyCode::F7, "No save state found"),
+            (KeyCode::F6, "State saved"),
+            (KeyCode::F7, "State loaded"),
+        ] {
+            assert!(matches!(n64_press(&mut console, key), KeyOutcome::Continue));
+            let toasts = console.app_context().borrow_mut().take_toasts();
+            assert_eq!(toasts, [text], "{key:?}");
+        }
+        assert!(dir.path().join("game.state").is_file());
     }
 
     #[test]

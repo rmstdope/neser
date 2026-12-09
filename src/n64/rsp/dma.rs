@@ -7,7 +7,7 @@
 //! register starts the transfer, or queues it behind a running one.
 
 /// One programmed transfer.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Transfer {
     /// Bit 12 selects IMEM, bits 11..3 the address.
     pub spaddr: u32,
@@ -33,7 +33,7 @@ impl Transfer {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Dma {
     /// What a write to SP_DMA_SPADDR / RAMADDR has latched, not yet in use.
     pub pending_spaddr: u32,

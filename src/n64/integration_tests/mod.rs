@@ -7,3 +7,4 @@ mod krom_input;
 mod krom_rdp;
 mod krom_sound;
 mod nemu64;
+mod save_state;

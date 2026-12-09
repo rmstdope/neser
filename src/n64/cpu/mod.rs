@@ -68,7 +68,7 @@ pub enum Exception {
     CoprocessorUnusable(u8),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Vr4300 {
     gpr: [u64; 32],
     hi: u64,
@@ -146,6 +146,11 @@ impl Vr4300 {
 
     pub fn lo(&self) -> u64 {
         self.lo
+    }
+
+    /// Whether both caches have all their lines, as a loaded state must.
+    pub(crate) fn caches_are_whole(&self) -> bool {
+        self.icache.is_whole() && self.dcache.is_whole()
     }
 
     pub fn cycles(&self) -> u64 {
