@@ -1111,7 +1111,7 @@ mod tests {
 
     /// The page's Keys and controls panel and Controls tab print these, one text per player:
     /// the web lines `platform::key_bindings` renders (whose tests pin the texts), for every
-    /// web console, NES and SNES with a second keyboard player.
+    /// web console, NES and SNES with a second keyboard player, the Nintendo 64 with its own lines.
     #[test]
     fn web_player_key_texts_are_the_key_tables_web_lines_per_player() {
         use crate::platform::emulator::SystemType;
@@ -1133,6 +1133,10 @@ mod tests {
                     web(SystemType::Snes, Player::One),
                     web(SystemType::Snes, Player::Two),
                 ],
+            ),
+            (
+                "n64",
+                vec![crate::platform::key_bindings::n64_key_lines(Shell::Web).join("\n")],
             ),
         ];
         assert_eq!(web_player_key_texts(), expected);
