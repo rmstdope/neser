@@ -11,6 +11,7 @@ use crate::wasm_gb::WasmGb;
 use crate::wasm_gba::WasmGba;
 use crate::wasm_lockstep::WasmLockstep;
 use crate::wasm_n64::WasmN64;
+use crate::wasm_n64_bench::WasmN64Scene;
 use crate::wasm_snes::WasmSnes;
 use wasm_bindgen_test::*;
 
@@ -3306,6 +3307,21 @@ fn n64_game_boots_and_gives_a_frame_of_the_cores_size() {
         assert_eq!(frame.len(), 320 * 240 * 4);
         assert!(frame.chunks(4).all(|p| p[3] == 0xFF));
     }
+}
+
+#[wasm_bindgen_test]
+fn n64_bench_scene_boots_and_says_how_long_it_plays() {
+    let scene = WasmN64Scene::new(&n64_looping_cartridge(), "64Beats").unwrap();
+    assert_eq!(scene.console_seconds(), 80);
+}
+
+#[wasm_bindgen_test]
+fn n64_bench_scene_refuses_a_name_that_is_no_scene() {
+    let refused = WasmN64Scene::new(&n64_looping_cartridge(), "sm64").err();
+    assert_eq!(
+        refused.and_then(|e| e.as_string()).as_deref(),
+        Some("sm64 is not a scene")
+    );
 }
 
 #[wasm_bindgen_test]

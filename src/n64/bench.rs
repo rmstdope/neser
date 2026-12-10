@@ -1,0 +1,425 @@
+//! The N64 speed benchmark's scenes (nr-99pa.1): fixed stretches of play, with the same presses
+//! every time, that `n64_bench` measures natively and in the browser.
+//!
+//! Nothing here reads a clock. A scene is played a console second at a time ([`SceneRun`]) and
+//! whoever plays it times each second with its own clock (`Instant` natively,
+//! `performance.now()` in the browser); [`Speed`] turns those times into the two figures the
+//! report shows, so both places share one formula. [`Block`] sorts the browser profiler's
+//! functions into the parts of the console the report names.
+
+pub mod report;
+
+use crate::n64::cartridge::Cartridge;
+use crate::n64::console::N64Console;
+use crate::n64::headless::Press;
+use crate::n64::si::{ControllerState, button};
+use crate::platform::app_context::AppContext;
+use crate::platform::emulator::Emulator;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// CPU cycles in a second of console time.
+pub const CPU_HZ: u64 = 93_750_000;
+
+/// One of the two fixed scenes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scene {
+    /// The N64brew Game Jam 2024: the test path to 64Beats, then playing it.
+    Beats64,
+    /// Super Mario 64 (USA): title, file select, Lakitu's intro, the camera over the castle grounds.
+    MarioCastleGrounds,
+}
+
+impl Scene {
+    pub const ALL: [Scene; 2] = [Scene::Beats64, Scene::MarioCastleGrounds];
+
+    /// The scene's name, as the report prints it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Scene::Beats64 => "64Beats",
+            Scene::MarioCastleGrounds => "Mario, castle grounds",
+        }
+    }
+
+    pub fn from_name(text: &str) -> Option<Scene> {
+        Scene::ALL.into_iter().find(|s| s.name() == text)
+    }
+
+    /// How much console time the scene plays.
+    pub fn console_seconds(self) -> u64 {
+        80
+    }
+
+    /// What the controller does, by step (one step is one instruction).
+    pub fn presses(self) -> Vec<Press> {
+        match self {
+            Scene::Beats64 => beats64_presses(),
+            Scene::MarioCastleGrounds => mario_presses(),
+        }
+    }
+}
+
+const MILLION: u64 = 1_000_000;
+
+fn held(buttons: u16, from: u64, to: u64) -> Press {
+    Press {
+        from,
+        to,
+        state: ControllerState {
+            buttons,
+            ..ControllerState::default()
+        },
+    }
+}
+
+/// The presses of `the_game_jam_plays_a_minigame_with_picture_sound_and_controls`, whose `wait`
+/// and `hold` count millions of steps, laid end to end.
+fn beats64_presses() -> Vec<Press> {
+    let script: [(u64, u16, u64); 7] = [
+        // (wait first, then hold these buttons, for this long), in millions of steps
+        (1600, button::START, 50), // the logos, to the title
+        (400, button::A, 30),      // "I want to play": For fun!
+        (500, button::START, 30),  // "Press START to join"
+        (300, button::A, 300),     // hold A when everyone is ready
+        (300, button::A, 30),      // AI difficulty: Medium
+        (500, button::START, 300), // Game Setup: hold START to finish
+        (300, button::A, 30),      // the minigames, 64Beats first
+    ];
+    let mut presses = Vec::new();
+    let mut at = 0;
+    for (wait, buttons, hold) in script {
+        at += wait * MILLION;
+        presses.push(held(buttons, at, at + hold * MILLION));
+        at += hold * MILLION;
+    }
+    at += 600 * MILLION; // 64Beats starts
+    for _ in 0..10 {
+        for buttons in [
+            button::C_LEFT,
+            button::C_UP,
+            button::C_DOWN,
+            button::C_RIGHT,
+        ] {
+            presses.push(held(buttons, at, at + 8 * MILLION));
+            at += 13 * MILLION;
+        }
+    }
+    presses
+}
+
+/// The presses of performance-architecture.md section 2.1: START at the title, then A every
+/// 400 M steps through the file select and Lakitu's intro to the castle grounds.
+fn mario_presses() -> Vec<Press> {
+    let mut presses = vec![
+        held(button::START, 560 * MILLION, 580 * MILLION),
+        held(button::A, 1000 * MILLION, 1020 * MILLION),
+    ];
+    for from in (1500..=3900).step_by(400) {
+        presses.push(held(button::A, from * MILLION, (from + 20) * MILLION));
+    }
+    presses
+}
+
+/// A scene being played, a stretch of console time at a time, the way the desktop runs a game:
+/// one run tick per instruction, the picture taken each frame and the sound drained.
+pub struct SceneRun {
+    console: N64Console,
+    presses: Vec<Press>,
+    steps: u64,
+    cycles: u64,
+    held: ControllerState,
+}
+
+impl SceneRun {
+    /// Loads `image` and boots it, ready to play `presses`. The boot is not part of the scene.
+    pub fn new(image: &[u8], presses: Vec<Press>) -> Result<SceneRun, String> {
+        let context = Rc::new(RefCell::new(
+            AppContext::new_with_config(Default::default()),
+        ));
+        let mut console = N64Console::new(context);
+        console.load_rom(image, "scene")?;
+        Ok(SceneRun {
+            console,
+            presses,
+            steps: 0,
+            cycles: 0,
+            held: ControllerState::default(),
+        })
+    }
+
+    /// Runs until `cycles` more CPU cycles have passed (an instruction can overshoot a little).
+    pub fn run_cycles(&mut self, cycles: u64) {
+        let until = self.cycles + cycles;
+        while self.cycles < until {
+            if self.steps.is_multiple_of(1024) && !self.presses.is_empty() {
+                let wanted = held_at(&self.presses, self.steps);
+                if wanted != self.held {
+                    self.held = wanted;
+                    self.console.set_controller_state(wanted);
+                }
+            }
+            self.cycles += u64::from(self.console.run_tick());
+            self.steps += 1;
+            if self.console.is_ready_to_render() {
+                self.console.clear_ready_to_render();
+                while self.console.get_stereo_sample().is_some() {}
+            }
+        }
+    }
+
+    /// Runs the next second of console time.
+    pub fn run_second(&mut self) {
+        let next = (self.cycles / CPU_HZ + 1) * CPU_HZ;
+        self.run_cycles(next - self.cycles);
+    }
+
+    pub fn cycles(&self) -> u64 {
+        self.cycles
+    }
+
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    /// Fields the video interface drew.
+    pub fn fields(&self) -> u64 {
+        self.console.fields()
+    }
+
+    pub fn controller(&self) -> ControllerState {
+        self.held
+    }
+}
+
+/// What the controller is doing at `step`.
+pub(crate) fn held_at(presses: &[Press], step: u64) -> ControllerState {
+    presses
+        .iter()
+        .find(|p| (p.from..p.to).contains(&step))
+        .map_or_else(ControllerState::default, |p| p.state)
+}
+
+/// The two figures of a measured scene, in percent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Speed {
+    /// Console time over the time it took: 100 is the real console's pace.
+    pub percent: f64,
+    /// The speed over the slowest whole second of console time.
+    pub slowest: f64,
+}
+
+impl Speed {
+    /// From the host time, in seconds, each whole second of console time took; `None` for none.
+    pub fn from_second_times(seconds: &[f64]) -> Option<Speed> {
+        let total: f64 = seconds.iter().sum();
+        let longest = seconds.iter().copied().fold(f64::NAN, f64::max);
+        if seconds.is_empty() || total <= 0.0 || longest <= 0.0 {
+            return None;
+        }
+        Some(Speed {
+            percent: 100.0 * seconds.len() as f64 / total,
+            slowest: 100.0 / longest,
+        })
+    }
+}
+
+/// Whether `image` is Super Mario 64 (USA), the only cartridge whose scene is fixed: its header's
+/// game code is `NSME`. Any byte order is read.
+pub fn is_super_mario_64_usa(image: &[u8]) -> bool {
+    Cartridge::from_bytes(image).is_ok_and(|cartridge| {
+        let header = cartridge.header();
+        header.category == b'N' && header.cartridge_id == *b"SM" && header.region == b'E'
+    })
+}
+
+/// A part of the console, as *Where the browser's time goes* names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    Cpu,
+    /// Everything between the parts: the per-instruction run tick, the bus, the loop that plays
+    /// the scene, and the browser's own work.
+    Glue,
+    Rsp,
+    Rdp,
+    Vi,
+}
+
+impl Block {
+    /// In the report's column order.
+    pub const ALL: [Block; 5] = [Block::Cpu, Block::Glue, Block::Rsp, Block::Rdp, Block::Vi];
+
+    /// The block a profiled function belongs to, from its name: demangled
+    /// (`neser::n64::cpu::Vr4300::step`) or mangled (`_ZN5neser3n643cpu...`).
+    pub fn of(function: &str) -> Block {
+        for (module, block) in [
+            ("cpu", Block::Cpu),
+            ("rsp", Block::Rsp),
+            ("rdp", Block::Rdp),
+            ("vi", Block::Vi),
+        ] {
+            let demangled = format!("n64::{module}::");
+            let mangled = format!("3n64{}{module}", module.len());
+            if function.contains(&demangled) || function.contains(&mangled) {
+                return block;
+            }
+        }
+        Block::Glue
+    }
+}
+
+/// Each block's share of the samples, in percent, in [`Block::ALL`]'s order; `None` for no samples.
+pub fn shares(samples: &[(String, u64)]) -> Option<[f64; 5]> {
+    let total: u64 = samples.iter().map(|(_, n)| n).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut counts = [0u64; 5];
+    for (function, n) in samples {
+        let block = Block::of(function);
+        let index = Block::ALL.iter().position(|b| *b == block).unwrap();
+        counts[index] += n;
+    }
+    Some(counts.map(|n| 100.0 * n as f64 / total as f64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speed_is_console_time_over_host_time_and_the_slowest_second() {
+        // Four console seconds taking 1, 2, 1 and 1 host seconds: 4 / 5 = 80%, slowest 50%.
+        let speed = Speed::from_second_times(&[1.0, 2.0, 1.0, 1.0]).unwrap();
+        assert!((speed.percent - 80.0).abs() < 1e-9);
+        assert!((speed.slowest - 50.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn no_seconds_is_no_speed() {
+        assert_eq!(Speed::from_second_times(&[]), None);
+        assert_eq!(Speed::from_second_times(&[0.0]), None);
+    }
+
+    #[test]
+    fn the_64beats_scene_holds_the_integration_tests_presses() {
+        let presses = Scene::Beats64.presses();
+        // The first START, 1600 M steps in, for 50 M.
+        assert_eq!(presses[0].from, 1_600_000_000);
+        assert_eq!(presses[0].to, 1_650_000_000);
+        assert_eq!(presses[0].state.buttons, button::START);
+        // The A that picks 64Beats ends at 4670 M; it starts 600 M later.
+        assert_eq!(presses[6].to, 4_670_000_000);
+        assert_eq!(presses[7].from, 5_270_000_000);
+        assert_eq!(presses[7].state.buttons, button::C_LEFT);
+        assert_eq!(presses.len(), 7 + 40);
+        // All of it fits in the scene's 80 s.
+        let last = presses.last().unwrap().to;
+        assert!(last < Scene::Beats64.console_seconds() * CPU_HZ);
+    }
+
+    #[test]
+    fn the_mario_scene_presses_start_then_a_every_400_million_steps() {
+        let presses = Scene::MarioCastleGrounds.presses();
+        assert_eq!(presses[0].from, 560_000_000);
+        assert_eq!(presses[0].state.buttons, button::START);
+        let a: Vec<u64> = presses[1..].iter().map(|p| p.from / MILLION).collect();
+        assert_eq!(a, [1000, 1500, 1900, 2300, 2700, 3100, 3500, 3900]);
+        assert!(presses[1..].iter().all(|p| p.state.buttons == button::A));
+    }
+
+    #[test]
+    fn scenes_are_found_by_name() {
+        assert_eq!(Scene::from_name("64Beats"), Some(Scene::Beats64));
+        assert_eq!(
+            Scene::from_name("Mario, castle grounds"),
+            Some(Scene::MarioCastleGrounds)
+        );
+        assert_eq!(Scene::from_name("sm64"), None);
+    }
+
+    /// A cartridge header with this game code, padded to a loadable image.
+    fn image_with_code(code: &[u8; 4]) -> Vec<u8> {
+        let mut rom = vec![0u8; 0x1000];
+        rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        rom[0x3B..0x3F].copy_from_slice(code);
+        rom
+    }
+
+    #[test]
+    fn super_mario_64_usa_is_recognised_in_every_byte_order() {
+        let z64 = image_with_code(b"NSME");
+        let v64: Vec<u8> = z64.chunks(2).flat_map(|p| [p[1], p[0]]).collect();
+        let n64: Vec<u8> = z64
+            .chunks(4)
+            .flat_map(|w| w.iter().rev().copied())
+            .collect();
+        assert!(is_super_mario_64_usa(&z64));
+        assert!(is_super_mario_64_usa(&v64));
+        assert!(is_super_mario_64_usa(&n64));
+    }
+
+    #[test]
+    fn another_game_is_not_super_mario_64() {
+        assert!(!is_super_mario_64_usa(&image_with_code(b"NSMJ")));
+        assert!(!is_super_mario_64_usa(&image_with_code(b"NMKE")));
+        assert!(!is_super_mario_64_usa(b"not a cartridge"));
+    }
+
+    #[test]
+    fn profile_names_fall_into_their_blocks() {
+        assert_eq!(
+            Block::of("neser::n64::cpu::Vr4300::step::h0123456789abcdef"),
+            Block::Cpu
+        );
+        assert_eq!(Block::of("neser::n64::rsp::run_rsp"), Block::Rsp);
+        assert_eq!(Block::of("neser::n64::rdp::pixel::combine"), Block::Rdp);
+        assert_eq!(Block::of("neser::n64::vi::Fetch::filtered"), Block::Vi);
+        assert_eq!(
+            Block::of("_ZN5neser3n643cpu6Vr43004step17h0123456789abcdefE"),
+            Block::Cpu
+        );
+        assert_eq!(Block::of("_ZN5neser3n642vi5Fetch8filteredE"), Block::Vi);
+        assert_eq!(
+            Block::of("<neser::n64::console::N64Console as Emulator>::run_tick"),
+            Block::Glue
+        );
+        assert_eq!(Block::of("neser::n64::system::N64::step"), Block::Glue);
+        assert_eq!(Block::of("(garbage collector)"), Block::Glue);
+        assert_eq!(Block::of("memcpy"), Block::Glue);
+        // A module whose name only starts like a block's is not that block.
+        assert_eq!(Block::of("neser::n64::view::draw"), Block::Glue);
+    }
+
+    #[test]
+    fn shares_add_up_to_a_hundred() {
+        let samples = vec![
+            ("neser::n64::cpu::Vr4300::step".to_string(), 55),
+            ("neser::n64::system::N64::step".to_string(), 21),
+            ("neser::n64::rsp::run_rsp".to_string(), 9),
+            ("neser::n64::rdp::pixel".to_string(), 11),
+            ("neser::n64::vi::scan_out".to_string(), 4),
+        ];
+        assert_eq!(shares(&samples), Some([55.0, 21.0, 9.0, 11.0, 4.0]));
+        assert_eq!(shares(&[]), None);
+    }
+
+    /// A ROM whose boot code loops for ever.
+    fn looping_rom() -> Vec<u8> {
+        let mut rom = vec![0u8; 0x2000];
+        rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        rom[8..12].copy_from_slice(&0x8000_0400u32.to_be_bytes());
+        rom[0x1000..0x1004].copy_from_slice(&0x0800_0100u32.to_be_bytes()); // j 0x80000400
+        rom
+    }
+
+    #[test]
+    fn a_scene_run_counts_console_cycles_and_holds_its_presses() {
+        let presses = vec![held(button::A, 0, 2048)];
+        let mut run = SceneRun::new(&looping_rom(), presses).unwrap();
+        run.run_cycles(1000);
+        assert!(run.cycles() >= 1000);
+        assert_eq!(run.controller().buttons, button::A);
+        run.run_cycles(3000);
+        assert_eq!(run.controller().buttons, 0);
+    }
+}

@@ -32,6 +32,9 @@ pub mod wasm_lockstep;
 #[path = "frontends/web/wasm_n64.rs"]
 pub mod wasm_n64;
 #[cfg(feature = "wasm")]
+#[path = "frontends/web/wasm_n64_bench.rs"]
+pub mod wasm_n64_bench;
+#[cfg(feature = "wasm")]
 #[path = "frontends/web/wasm_snes.rs"]
 pub mod wasm_snes;
 #[cfg(feature = "wasm")]
