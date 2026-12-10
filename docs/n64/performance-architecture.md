@@ -855,8 +855,10 @@ quieter machine (about 2.5), as section 2.4 warns.
 
 Built in nr-99pa.1 (section 2.4): `n64_bench` measures two fixed scenes, 64Beats and Mario,
 castle grounds, natively and in Chrome, with the browser's time per block. CI's `n64-speed` job
-measures 64Beats natively on every pull request, keeps main's last figures, and comments on a pull
-request whose % of real time or slowest second fell by more than 5% of main's. It never fails a
+measures 64Beats natively on every pull request, twice with the change and twice with main's code
+on the same runner (nr-5srn: records from different runners differed by 15% with no change), and
+comments on a pull request whose best % of real time or slowest second fell by more than 5% of
+main's. It never fails a
 change.
 
 ## 6. Estimated effect
