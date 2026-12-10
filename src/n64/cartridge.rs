@@ -183,6 +183,25 @@ impl Cartridge {
         }
     }
 
+    /// How many bytes of SRAM the cartridge carries: 32 KiB (256 Kbit) when libdragon's header
+    /// declares it (save type 3, n64brew `ROM Header`) or the game is one of the commercial titles
+    /// known to carry it, else none. Commercial images declare nothing, so they are known by their
+    /// game id (category and cartridge id, 0x3B..0x3E), as emulators do.
+    pub fn sram_size(&self) -> usize {
+        const SIZE: usize = 32 * 1024;
+        if self.rom.get(0x3C..0x3E) == Some(b"ED") {
+            return if self.rom.get(0x3F).map(|b| b >> 4) == Some(3) {
+                SIZE
+            } else {
+                0
+            };
+        }
+        match self.rom.get(0x3B..0x3E) {
+            Some(id) if SRAM_GAME_IDS.iter().any(|known| known[..] == *id) => SIZE,
+            _ => 0,
+        }
+    }
+
     pub fn header(&self) -> &Header {
         &self.header
     }
@@ -230,6 +249,49 @@ impl Header {
         }
     }
 }
+
+/// The commercial games with a 256 Kbit SRAM, by game id (category letter and two-letter cartridge
+/// id). The list is the one ares keeps (`mia/medium/nintendo-64.cpp`, its "32KB SRAM" entries);
+/// n64brew has none.
+const SRAM_GAME_IDS: &[[u8; 3]] = &[
+    *b"NTE", // 1080 Snowboarding
+    *b"NVB", // Bass Rush - ECOGEAR PowerWorm Championship (J)
+    *b"NB5", // Biohazard 2 (J)
+    *b"CFZ", // F-Zero X (J)
+    *b"NFZ", // F-Zero X (U + E)
+    *b"NSI", // Fushigi no Dungeon: Fuurai no Shiren 2
+    *b"NG6", // Ganmare Goemon: Dero Dero Douchuu Obake Tenkomori
+    *b"NGP", // Goemon: Mononoke Sugoroku
+    *b"NYW", // Harvest Moon 64
+    *b"NHY", // Hybrid Heaven (J)
+    *b"NIB", // Itoi Shigesato no Bass Tsuri No. 1 Kettei Ban!
+    *b"NPS", // Jikkyou J.League 1999: Perfect Striker 2
+    *b"NPA", // Jikkyou Powerful Pro Yakyuu 2000
+    *b"NP4", // Jikkyou Powerful Pro Yakyuu 4
+    *b"NJ5", // Jikkyou Powerful Pro Yakyuu 5
+    *b"NP6", // Jikkyou Powerful Pro Yakyuu 6
+    *b"NPE", // Jikkyou Powerful Pro Yakyuu Basic Ban 2001
+    *b"NJG", // Jinsei Game 64
+    *b"CZL", // The Legend of Zelda: Ocarina of Time (J)
+    *b"NZL", // The Legend of Zelda: Ocarina of Time (U + E)
+    *b"NKG", // Major League Baseball featuring Ken Griffey Jr.
+    *b"NMF", // Mario Golf
+    *b"NRI", // The New Tetris
+    *b"NUT", // Nushi Zuri 64
+    *b"NUM", // Nushi Zuri 64: Shiokaze ni Notte
+    *b"NOB", // Ogre Battle 64: Person of Lordly Caliber
+    *b"CPS", // Pocket Monsters Stadium (J)
+    *b"NPM", // Premier Manager 64
+    *b"NRE", // Resident Evil 2
+    *b"NAL", // Super Smash Bros.
+    *b"NT3", // Shin Nihon Pro Wrestling - Toukon Road 2 (J)
+    *b"NS4", // Super Robot Taisen 64
+    *b"NA2", // Virtual Pro Wrestling 2
+    *b"NVP", // Virtual Pro Wrestling 64
+    *b"NWL", // Waialae Country Club: True Golf Classics
+    *b"NW2", // WCW-nWo Revenge
+    *b"NWX", // WWF WrestleMania 2000
+];
 
 /// Finds the CIC from the IPL3 boot code by its CRC-32. An unrecognised boot code (homebrew with its
 /// own, such as libdragon's, which is made to pass as a 6102) is taken as the 6102, the commonest.
@@ -403,6 +465,26 @@ mod tests {
             rom[0x3F] = byte;
             assert_eq!(Cartridge::from_bytes(&rom).unwrap().eeprom_size(), size);
         }
+    }
+
+    #[test]
+    fn sram_is_found_by_the_libdragon_header_and_by_game_id() {
+        let mut rom = z64();
+        assert_eq!(Cartridge::from_bytes(&rom).unwrap().sram_size(), 0);
+        rom[0x3C..0x3E].copy_from_slice(b"ED");
+        for (byte, size) in [(0x30, 32 * 1024), (0x10, 0), (0x40, 0), (0x60, 0)] {
+            rom[0x3F] = byte;
+            assert_eq!(Cartridge::from_bytes(&rom).unwrap().sram_size(), size);
+        }
+        // Commercial images declare nothing: Ocarina of Time (E) and F-Zero X (J) are known by id.
+        for id in [*b"NZL", *b"CFZ"] {
+            rom[0x3B..0x3E].copy_from_slice(&id);
+            rom[0x3F] = 0;
+            assert_eq!(Cartridge::from_bytes(&rom).unwrap().sram_size(), 32 * 1024);
+        }
+        // Majora's Mask keeps its save in FlashRAM, which is not SRAM.
+        rom[0x3B..0x3E].copy_from_slice(b"NZS");
+        assert_eq!(Cartridge::from_bytes(&rom).unwrap().sram_size(), 0);
     }
 
     #[test]
