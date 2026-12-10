@@ -82,14 +82,15 @@ impl IdleLoops {
             return;
         }
         let jump = (pc, next);
-        if let Some(&(_, at)) = self.recent.iter().find(|(j, at)| *j == jump && *at > 0) {
-            if now - at <= TIGHT && self.last_store <= at {
-                self.idle += now - at.max(self.counted_until);
-                self.counted_until = now;
-            }
-        }
         match self.recent.iter_mut().find(|(j, at)| *j == jump && *at > 0) {
-            Some(seen) => seen.1 = now,
+            Some(seen) => {
+                let at = seen.1;
+                seen.1 = now;
+                if now - at <= TIGHT && self.last_store <= at {
+                    self.idle += now - at.max(self.counted_until);
+                    self.counted_until = now;
+                }
+            }
             None => {
                 self.recent[self.next_slot] = (jump, now);
                 self.next_slot = (self.next_slot + 1) % RECENT;
