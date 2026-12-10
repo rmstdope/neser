@@ -8,12 +8,9 @@ use crate::n64::boot::simulate_boot;
 use std::time::Instant;
 
 use crate::n64::cartridge::{Cartridge, CartridgeError};
-use crate::n64::console::N64Console;
 use crate::n64::si::{ControllerState, button};
 use crate::n64::system::N64;
 use crate::n64::vi::Frame;
-use crate::platform::app_context::AppContext;
-use crate::platform::emulator::Emulator;
 
 /// How long to run, and when to stop early.
 #[derive(Debug, Clone)]
@@ -201,7 +198,7 @@ impl SpeedReport {
     }
 }
 
-/// Boots `image` and runs `seconds` of console time as the desktop does (one [`Emulator::run_tick`]
+/// Boots `image` and runs `seconds` of console time as the desktop does (one [`crate::platform::emulator::Emulator::run_tick`]
 /// per instruction, the picture captured each frame and the audio drained), timing it against the
 /// host's clock. The boot is not timed. Presses count run ticks, which are steps.
 pub fn measure_speed(image: &[u8], seconds: u64, presses: &[Press]) -> Result<SpeedReport, String> {

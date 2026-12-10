@@ -249,8 +249,13 @@ impl Block {
     pub const ALL: [Block; 5] = [Block::Cpu, Block::Glue, Block::Rsp, Block::Rdp, Block::Vi];
 
     /// The block a profiled function belongs to, from its name: demangled
-    /// (`neser::n64::cpu::Vr4300::step`) or mangled (`_ZN5neser3n643cpu...`).
+    /// (`neser::n64::cpu::Vr4300::step`) or mangled (`_ZN5neser3n643cpu...`). As in the native
+    /// profile (performance-architecture.md 2.2), the bus's `run_rsp` counts as the RSP.
     pub fn of(function: &str) -> Block {
+        // The bus runs the RSP in a function of its own, with the RSP's step inlined into it.
+        if function.contains("::run_rsp") || function.contains("7run_rsp") {
+            return Block::Rsp;
+        }
         for (module, block) in [
             ("cpu", Block::Cpu),
             ("rsp", Block::Rsp),
@@ -372,6 +377,11 @@ mod tests {
             Block::Cpu
         );
         assert_eq!(Block::of("neser::n64::rsp::run_rsp"), Block::Rsp);
+        // The bus's RSP slice, with the RSP's own step inlined into it (as in the native profile).
+        assert_eq!(
+            Block::of("neser[f6a700df6cf5e7c2]::n64::system::SystemBus::run_rsp"),
+            Block::Rsp
+        );
         assert_eq!(Block::of("neser::n64::rdp::pixel::combine"), Block::Rdp);
         assert_eq!(Block::of("neser::n64::vi::Fetch::filtered"), Block::Vi);
         assert_eq!(
