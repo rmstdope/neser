@@ -1,7 +1,9 @@
-//! `n64_bench [--mario FILE] [--chrome PATH] [--native-only] [--json FILE]`: measures the N64's
-//! speed in two fixed scenes, 64Beats and Mario, castle grounds, natively and in a hidden Chrome,
-//! and prints one report: each scene's % of real time and slowest second in both places, then
-//! where the browser's time goes (nr-99pa.1).
+//! `n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--native-only] [--json FILE]`: measures the
+//! N64's speed in two fixed scenes, 64Beats and Mario, castle grounds, natively and in a hidden
+//! Chrome, and prints one report: each scene's % of real time and slowest second in both places,
+//! then where the browser's time goes (nr-99pa.1). `--rsp` also records the RSP tasks each scene
+//! runs natively and replays them with the RSP alone in both places: *RSP alone (replayed
+//! tasks)* and *Slowest vector instructions* (nr-99pa.3).
 //!
 //! 64Beats needs `scripts/fetch_n64_homebrew.sh` run once; Super Mario 64 (USA) cannot be
 //! committed and is given with `--mario`. The browser half is `scripts/n64_bench_browser.mjs`,
@@ -12,13 +14,20 @@
 use neser::n64::bench::report::{
     self, BEATS_NOT_FETCHED, Cell, MARIO_NOT_GIVEN, NO_CHROME, Row, not_mario,
 };
+use neser::n64::bench::rsp::{RspCell, RspRow};
 use neser::n64::bench::{Scene, SceneRun, Speed, is_super_mario_64_usa, shares};
+use neser::n64::rsp::replay::{Replay, VECTOR_NAMES, VectorTime};
+use neser::n64::rsp::tape::Task;
 use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-const USAGE: &str = "usage: n64_bench [--mario FILE] [--chrome PATH] [--native-only] [--json FILE]";
+const USAGE: &str =
+    "usage: n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--native-only] [--json FILE]";
+/// A scene's tasks are replayed in this many chunks, each timed on its own, so the running line
+/// moves and the browser's clock resolution stays small next to a chunk.
+const CHUNKS: usize = 50;
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 #[derive(Debug, Default, PartialEq)]
@@ -27,6 +36,7 @@ struct Args {
     chrome: Option<String>,
     native_only: bool,
     json: Option<String>,
+    rsp: bool,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -39,6 +49,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--chrome" => parsed.chrome = Some(value("the path to Chrome")?),
             "--json" => parsed.json = Some(value("a file to write")?),
             "--native-only" => parsed.native_only = true,
+            "--rsp" => parsed.rsp = true,
             other => return Err(format!("unknown option {other}\n{USAGE}")),
         }
     }
@@ -95,11 +106,11 @@ struct Progress {
 }
 
 impl Progress {
-    fn show(&mut self, rows: &[Row]) {
+    fn show(&mut self, rows: &[Row], rsp: &[RspRow]) {
         if !self.terminal {
             return;
         }
-        let text = report::render_progress(rows);
+        let text = report::render_progress(rows, rsp);
         let mut out = std::io::stdout().lock();
         if self.shown > 0 {
             let _ = write!(out, "\x1b[{}A\x1b[J", self.shown);
@@ -134,6 +145,7 @@ fn main() {
     let beats = Path::new(ROOT).join("roms/n64/homebrew/gamejam2024.z64");
 
     let mut rows = Vec::new();
+    let mut rsp_rows = Vec::new();
     let mut images = Vec::new();
     for (scene, image) in [
         (Scene::Beats64, beats.is_file().then_some(beats)),
@@ -148,6 +160,12 @@ fn main() {
                 }
                 .to_string(),
             );
+        }
+        if args.rsp {
+            rsp_rows.push(RspRow {
+                missing: row.missing.clone(),
+                ..RspRow::new(scene)
+            });
         }
         rows.push(row);
         images.push(image);
@@ -168,29 +186,37 @@ fn main() {
     };
     if chrome.is_none() {
         rows.iter_mut().for_each(|r| r.browser = Cell::NotRun);
+        rsp_rows
+            .iter_mut()
+            .for_each(|r| r.browser = RspCell::NotRun);
     }
 
-    let mut progress = Progress {
-        shown: 0,
-        terminal: std::io::stdout().is_terminal(),
-    };
-    progress.show(&rows);
+    let terminal = std::io::stdout().is_terminal();
+    let mut progress = Progress { shown: 0, terminal };
+    progress.show(&rows, &rsp_rows);
     let chrome = chrome.and_then(|chrome| match build_browser_bench() {
         Ok(()) => Some(chrome),
         Err(e) => {
             rows.iter_mut().for_each(|r| r.browser = Cell::NotRun);
-            progress.show(&rows);
+            rsp_rows
+                .iter_mut()
+                .for_each(|r| r.browser = RspCell::NotRun);
+            progress.show(&rows, &rsp_rows);
             notes.push(format!("Nothing was measured in the browser: {e}"));
             None
         }
     });
+    let mut tasks = vec![Vec::new(); rows.len()];
     for index in 0..rows.len() {
         let Some(image) = images[index].clone() else {
             continue;
         };
-        rows[index].native = measure_native(&image, index, &mut rows, &mut progress);
+        let (native, recorded) =
+            measure_native(&image, index, &mut rows, &rsp_rows, &mut progress, args.rsp);
+        rows[index].native = native;
+        tasks[index] = recorded;
         let Some(chrome) = &chrome else { continue };
-        match measure_browser(chrome, &image, index, &mut rows, &mut progress) {
+        match measure_browser(chrome, &image, index, &mut rows, &rsp_rows, &mut progress) {
             Ok((speed, browser_shares)) => {
                 rows[index].browser = Cell::Measured(speed);
                 rows[index].shares = browser_shares;
@@ -204,35 +230,224 @@ fn main() {
                 ));
             }
         }
-        progress.show(&rows);
+        progress.show(&rows, &rsp_rows);
+    }
+    for index in 0..rsp_rows.len() {
+        if rsp_rows[index].missing.is_some() {
+            continue;
+        }
+        if !matches!(rows[index].native, Cell::Measured(_)) {
+            rsp_rows[index].native = RspCell::NotRun;
+            rsp_rows[index].browser = RspCell::NotRun;
+            continue;
+        }
+        let recorded = std::mem::take(&mut tasks[index]);
+        replay_native(&recorded, index, &rows, &mut rsp_rows, &mut progress);
+        if rsp_rows[index].mismatch.is_some() {
+            continue;
+        }
+        let Some(chrome) = &chrome else { continue };
+        if let Err(e) = replay_browser(
+            chrome,
+            &recorded,
+            index,
+            &rows,
+            &mut rsp_rows,
+            &mut progress,
+        ) {
+            rsp_rows[index].browser = RspCell::NotRun;
+            rsp_rows[index].browser_vector.clear();
+            let first = e.lines().next().unwrap_or("it stopped").to_string();
+            notes.push(format!(
+                "RSP alone, {}, in the browser: {first}",
+                rows[index].scene.name()
+            ));
+        }
+        progress.show(&rows, &rsp_rows);
     }
     progress.clear();
-    print!("{}", report::render_report(&rows, &notes));
+    let sections: Vec<String> = if args.rsp {
+        vec![report::render_rsp(&rsp_rows, terminal)]
+    } else {
+        Vec::new()
+    };
+    print!("{}", report::render_report(&rows, &sections, &notes));
     if let Some(file) = &args.json {
         std::fs::write(file, check_json(&rows) + "\n")
             .unwrap_or_else(|e| fail(&format!("{file}: {e}")));
     }
 }
 
-fn measure_native(image: &Path, index: usize, rows: &mut [Row], progress: &mut Progress) -> Cell {
+/// A clock in seconds, for the replay's timings.
+fn clock() -> impl FnMut() -> f64 {
+    let origin = Instant::now();
+    move || origin.elapsed().as_secs_f64()
+}
+
+/// The chunks a scene's `tasks` tasks are replayed in.
+fn chunks(tasks: usize) -> impl Iterator<Item = (usize, usize)> {
+    let size = tasks.div_ceil(CHUNKS).max(1);
+    (0..tasks)
+        .step_by(size)
+        .map(move |from| (from, (from + size).min(tasks)))
+}
+
+/// Replays a scene's recorded tasks natively: checked, timed and counted.
+fn replay_native(
+    recorded: &[Task],
+    index: usize,
+    rows: &[Row],
+    rsp_rows: &mut [RspRow],
+    progress: &mut Progress,
+) {
+    let mut replay = Replay::new(recorded.to_vec());
+    let of = replay.tasks();
+    let mut now = clock();
+    let mut total = 0.0;
+    for (from, to) in chunks(of) {
+        rsp_rows[index].native = RspCell::Running { task: from + 1, of };
+        progress.show(rows, rsp_rows);
+        match replay.time_tasks(from, to, &mut now) {
+            Ok(seconds) => total += seconds,
+            Err(task) => {
+                rsp_rows[index].did_not_match(task);
+                progress.show(rows, rsp_rows);
+                return;
+            }
+        }
+    }
+    rsp_rows[index].native_vector = replay.time_vector_instructions(&mut now);
+    rsp_rows[index].native = RspCell::Measured(total);
+    progress.show(rows, rsp_rows);
+}
+
+/// What the browser's replay of a scene came to.
+#[derive(Debug, PartialEq)]
+enum BrowserRsp {
+    Measured(f64, Vec<VectorTime>),
+    Mismatch(usize),
+}
+
+/// Replays a scene's recorded tasks in Chrome, as natively.
+fn replay_browser(
+    chrome: &Path,
+    recorded: &[Task],
+    index: usize,
+    rows: &[Row],
+    rsp_rows: &mut [RspRow],
+    progress: &mut Progress,
+) -> Result<(), String> {
+    let file =
+        std::env::temp_dir().join(format!("n64_bench_rsp_{}_{index}.bin", std::process::id()));
+    std::fs::write(&file, Replay::to_bytes(recorded)).map_err(|e| e.to_string())?;
+    let of = recorded.len();
+    rsp_rows[index].browser = RspCell::Running { task: 1, of };
+    progress.show(rows, rsp_rows);
+    let result = (|| {
+        let mut child = browser_runner()
+            .arg("rsp")
+            .args(["--chrome".as_ref(), chrome.as_os_str()])
+            .args(["--tasks".as_ref(), file.as_os_str()])
+            .args(["--chunks", &CHUNKS.to_string()])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("node could not be started: {e}"))?;
+        let stdout = child.stdout.take().expect("piped");
+        let mut last = None;
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if let Some(task) = message["task"].as_u64() {
+                rsp_rows[index].browser = RspCell::Running {
+                    task: task as usize,
+                    of,
+                };
+                progress.show(rows, rsp_rows);
+            } else {
+                last = Some(message);
+            }
+        }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        let message = last.ok_or_else(|| {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            stderr.lines().last().unwrap_or("it stopped").to_string()
+        })?;
+        browser_rsp_figures(&message)
+    })();
+    let _ = std::fs::remove_file(&file);
+    match result? {
+        BrowserRsp::Measured(total, vector) => {
+            rsp_rows[index].browser = RspCell::Measured(total);
+            rsp_rows[index].browser_vector = vector;
+        }
+        BrowserRsp::Mismatch(task) => rsp_rows[index].did_not_match(task),
+    }
+    Ok(())
+}
+
+/// Reads the runner's last RSP line: `{"total": s, "vector": [[name, count, each], ...]}`,
+/// `{"mismatch": task}` or `{"error": ...}`.
+fn browser_rsp_figures(message: &serde_json::Value) -> Result<BrowserRsp, String> {
+    if let Some(error) = message["error"].as_str() {
+        return Err(error.to_string());
+    }
+    if let Some(task) = message["mismatch"].as_u64() {
+        return Ok(BrowserRsp::Mismatch(task as usize));
+    }
+    let total = message["total"].as_f64().ok_or("no replay was timed")?;
+    let vector = message["vector"]
+        .as_array()
+        .map(|v| {
+            v.iter()
+                .filter_map(|t| {
+                    let name = VECTOR_NAMES
+                        .into_iter()
+                        .find(|n| t[0].as_str() == Some(n))?;
+                    Some(VectorTime {
+                        name,
+                        count: t[1].as_u64()?,
+                        each: t[2].as_f64()?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(BrowserRsp::Measured(total, vector))
+}
+
+/// Plays the scene natively, recording its RSP tasks when `record`.
+fn measure_native(
+    image: &Path,
+    index: usize,
+    rows: &mut [Row],
+    rsp_rows: &[RspRow],
+    progress: &mut Progress,
+    record: bool,
+) -> (Cell, Vec<Task>) {
     let scene = rows[index].scene;
     let Ok(bytes) = std::fs::read(image) else {
-        return Cell::NotRun;
+        return (Cell::NotRun, Vec::new());
     };
     let Ok(mut run) = SceneRun::new(&bytes, scene.presses()) else {
-        return Cell::NotRun;
+        return (Cell::NotRun, Vec::new());
     };
+    if record {
+        run.record_rsp_tasks();
+    }
     let of = scene.console_seconds();
     let mut times = Vec::new();
     for second in 0..of {
         rows[index].native = Cell::Running { second, of };
-        progress.show(rows);
+        progress.show(rows, rsp_rows);
         let began = Instant::now();
         run.run_second();
         times.push(began.elapsed().as_secs_f64());
     }
     rows[index].native = Cell::Done;
-    Speed::from_second_times(&times).map_or(Cell::NotRun, Cell::Measured)
+    let cell = Speed::from_second_times(&times).map_or(Cell::NotRun, Cell::Measured);
+    (cell, run.take_rsp_tasks())
 }
 
 fn browser_runner() -> Command {
@@ -269,12 +484,13 @@ fn measure_browser(
     image: &Path,
     index: usize,
     rows: &mut [Row],
+    rsp_rows: &[RspRow],
     progress: &mut Progress,
 ) -> BrowserResult {
     let scene = rows[index].scene;
     let of = scene.console_seconds();
     rows[index].browser = Cell::Running { second: 0, of };
-    progress.show(rows);
+    progress.show(rows, rsp_rows);
     let mut child = browser_runner()
         .arg("run")
         .args(["--chrome".as_ref(), chrome.as_os_str()])
@@ -292,7 +508,7 @@ fn measure_browser(
         };
         if let Some(second) = message["second"].as_u64() {
             rows[index].browser = Cell::Running { second, of };
-            progress.show(rows);
+            progress.show(rows, rsp_rows);
         } else {
             last = Some(message);
         }
@@ -345,8 +561,10 @@ mod tests {
             "--native-only",
             "--json",
             "out.json",
+            "--rsp",
         ])
         .unwrap();
+        assert!(all.rsp);
         assert_eq!(all.mario.as_deref(), Some("sm64.z64"));
         assert_eq!(all.chrome.as_deref(), Some("/opt/chrome"));
         assert!(all.native_only);
@@ -356,9 +574,9 @@ mod tests {
     #[test]
     fn an_unknown_option_or_a_missing_value_is_refused() {
         assert!(
-            args(&["--rsp"])
+            args(&["--fast"])
                 .unwrap_err()
-                .starts_with("unknown option --rsp")
+                .starts_with("unknown option --fast")
         );
         assert!(args(&["--mario"]).unwrap_err().starts_with("--mario needs"));
     }
@@ -405,6 +623,40 @@ mod tests {
         assert_eq!(
             check_json(&[beats, mario]),
             r#"{"64Beats":{"percent":74.5,"slowest":44.0},"Mario, castle grounds":null}"#
+        );
+    }
+
+    #[test]
+    fn the_runners_rsp_figures_become_a_time_and_vector_instructions() {
+        let message = serde_json::json!({
+            "total": 0.301,
+            "vector": [["VMADN", 1000, 6.4e-8], ["VADD", 10, 2.1e-8]],
+        });
+        assert_eq!(
+            browser_rsp_figures(&message),
+            Ok(BrowserRsp::Measured(
+                0.301,
+                vec![
+                    VectorTime {
+                        name: "VMADN",
+                        count: 1000,
+                        each: 6.4e-8
+                    },
+                    VectorTime {
+                        name: "VADD",
+                        count: 10,
+                        each: 2.1e-8
+                    },
+                ]
+            ))
+        );
+        assert_eq!(
+            browser_rsp_figures(&serde_json::json!({"mismatch": 1203})),
+            Ok(BrowserRsp::Mismatch(1203))
+        );
+        assert_eq!(
+            browser_rsp_figures(&serde_json::json!({"error": "the page crashed"})),
+            Err("the page crashed".to_string())
         );
     }
 

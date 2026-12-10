@@ -8,6 +8,7 @@
 //! functions into the parts of the console the report names.
 
 pub mod report;
+pub mod rsp;
 
 use crate::n64::cartridge::Cartridge;
 use crate::n64::console::N64Console;
