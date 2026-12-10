@@ -54,7 +54,7 @@ fn clamp_unsigned(acc: i64) -> u16 {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Vu {
     /// Big-endian bytes: lane `i` is bytes `2i`, `2i + 1`.
     pub vpr: [[u8; 16]; 32],

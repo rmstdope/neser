@@ -66,8 +66,14 @@ impl Dma {
     }
 
     /// A write to a length register: start the transfer, queue it, or drop it when one is queued
-    /// already.
-    pub fn program(&mut self, len_reg: u32, to_sp: bool, sp: &mut [u8], rdram: &mut [u8]) {
+    /// already. Returns the transfer if it started (its data already moved).
+    pub fn program(
+        &mut self,
+        len_reg: u32,
+        to_sp: bool,
+        sp: &mut [u8],
+        rdram: &mut [u8],
+    ) -> Option<Transfer> {
         let t = Transfer {
             spaddr: self.pending_spaddr,
             ramaddr: self.pending_ramaddr,
@@ -78,8 +84,10 @@ impl Dma {
             if self.queued.is_none() {
                 self.queued = Some(t);
             }
+            None
         } else {
             self.start(t, sp, rdram);
+            Some(t)
         }
     }
 
@@ -91,19 +99,19 @@ impl Dma {
         self.busy_cycles = 12 + (t.total_bytes() as u64 * 10).div_ceil(37);
     }
 
-    /// Advances the engine; a queued transfer starts as the running one ends.
-    pub fn tick(&mut self, cycles: u64, sp: &mut [u8], rdram: &mut [u8]) {
+    /// Advances the engine; a queued transfer starts as the running one ends, and is returned.
+    pub fn tick(&mut self, cycles: u64, sp: &mut [u8], rdram: &mut [u8]) -> Option<Transfer> {
         if self.busy_cycles == 0 {
-            return;
+            return None;
         }
         if cycles < self.busy_cycles {
             self.busy_cycles -= cycles;
-            return;
+            return None;
         }
         self.busy_cycles = 0;
-        if let Some(t) = self.queued.take() {
-            self.start(t, sp, rdram);
-        }
+        let t = self.queued.take()?;
+        self.start(t, sp, rdram);
+        Some(t)
     }
 }
 
