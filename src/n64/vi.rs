@@ -1103,7 +1103,12 @@ mod tests {
             let mut ram = vec![0u8; 1 << 12];
             for byte in ram.iter_mut() {
                 // Mostly full coverage, so the filters see both kinds of neighbour.
-                *byte = rng.next() as u8 | if rng.next() % 4 == 0 { 0 } else { 0xE1 };
+                *byte = rng.next() as u8
+                    | if rng.next().is_multiple_of(4) {
+                        0
+                    } else {
+                        0xE1
+                    };
             }
             let hidden: Vec<u8> = (0..ram.len() / 2 - case * 7)
                 .map(|_| rng.next() as u8)
