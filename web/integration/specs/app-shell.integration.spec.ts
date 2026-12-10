@@ -70,6 +70,8 @@ test.describe("web app shell", () => {
         await page.locator('#library-systems [data-system="GB"]').click();
         await expect(items).toHaveText(["three", "four"]);
         await page.locator("#library-search").fill("zzz");
+        await expect(page.locator(".library-empty")).toHaveText("No GB test ROMs match “zzz”.");
+        await page.locator('#library-systems [data-system="all"]').click();
         await expect(page.locator(".library-empty")).toHaveText("No test ROMs match “zzz”.");
     });
 

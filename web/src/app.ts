@@ -3786,7 +3786,7 @@ let librarySystem: LibrarySystem = "all";
 
 function renderLibraryList() {
     const groups = filterLibrary(libraryGroups, { query: librarySearchEl.value, system: librarySystem });
-    renderLibrary(libraryListEl, groups, librarySearchEl.value, (rom) => void loadBundledRom(rom.url, rom.path));
+    renderLibrary(libraryListEl, groups, librarySearchEl.value, librarySystem, (rom) => void loadBundledRom(rom.url, rom.path));
     libraryCountEl.textContent = String(libraryGroups.reduce((total, group) => total + group.roms.length, 0));
 }
 

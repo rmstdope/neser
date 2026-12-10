@@ -39,12 +39,22 @@ export function filterLibrary(groups: LibraryGroup[], { query, system }: { query
         .filter((group) => group.roms.length > 0);
 }
 
-/** Draws the groups into `list`: a heading per folder over one button per game. */
-export function renderLibrary(list: HTMLElement, groups: LibraryGroup[], query: string, onPick: (rom: LibraryRom) => void): void {
+/**
+ * Draws the groups into `list`: a heading per folder over one button per game. With nothing to show,
+ * one line says so, naming the pressed console by its button's own word (none for All).
+ */
+export function renderLibrary(
+    list: HTMLElement,
+    groups: LibraryGroup[],
+    query: string,
+    system: LibrarySystem,
+    onPick: (rom: LibraryRom) => void
+): void {
     if (groups.length === 0) {
         const empty = document.createElement("p");
         empty.className = "library-empty";
-        empty.textContent = query.trim() ? `No test ROMs match “${query.trim()}”.` : "No test ROMs are bundled with this build.";
+        const roms = system === "all" ? "test ROMs" : `${system} test ROMs`;
+        empty.textContent = query.trim() ? `No ${roms} match “${query.trim()}”.` : `No ${roms} are bundled with this build.`;
         list.replaceChildren(empty);
         return;
     }
