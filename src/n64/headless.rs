@@ -3,16 +3,14 @@
 //! A headless run reports what the program did (where it stopped, what it printed through ISViewer)
 //! and the picture the video interface was showing when it stopped.
 
+use crate::n64::bench::{CPU_HZ, SceneRun, Speed, held_at};
 use crate::n64::boot::simulate_boot;
 use std::time::Instant;
 
 use crate::n64::cartridge::{Cartridge, CartridgeError};
-use crate::n64::console::N64Console;
 use crate::n64::si::{ControllerState, button};
 use crate::n64::system::N64;
 use crate::n64::vi::Frame;
-use crate::platform::app_context::AppContext;
-use crate::platform::emulator::Emulator;
 
 /// How long to run, and when to stop early.
 #[derive(Debug, Clone)]
@@ -180,9 +178,6 @@ pub fn run_image_watching(
     })
 }
 
-/// CPU cycles in a second of console time.
-const CPU_HZ: u64 = 93_750_000;
-
 /// How fast the host ran the console.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpeedReport {
@@ -201,53 +196,26 @@ impl SpeedReport {
     }
 }
 
-/// Boots `image` and runs `seconds` of console time as the desktop does (one [`Emulator::run_tick`]
+/// Boots `image` and runs `seconds` of console time as the desktop does (one [`crate::platform::emulator::Emulator::run_tick`]
 /// per instruction, the picture captured each frame and the audio drained), timing it against the
 /// host's clock. The boot is not timed. Presses count run ticks, which are steps.
 pub fn measure_speed(image: &[u8], seconds: u64, presses: &[Press]) -> Result<SpeedReport, String> {
-    let mut console = N64Console::new(AppContext::new());
-    console.load_rom(image, "speed")?;
-    let mut steps = 0u64;
-    let mut cycles = 0u64;
-    let mut slowest = f64::INFINITY;
-    let mut held = ControllerState::default();
+    let mut run = SceneRun::new(image, presses.to_vec())?;
+    let mut times = Vec::new();
     let start = Instant::now();
-    for second in 1..=seconds {
+    for _ in 0..seconds {
         let began = Instant::now();
-        let from = cycles;
-        while cycles < second * CPU_HZ {
-            if steps.is_multiple_of(1024) && !presses.is_empty() {
-                let wanted = held_at(presses, steps);
-                if wanted != held {
-                    held = wanted;
-                    console.set_controller_state(held);
-                }
-            }
-            cycles += u64::from(console.run_tick());
-            steps += 1;
-            if console.is_ready_to_render() {
-                console.clear_ready_to_render();
-                while console.get_stereo_sample().is_some() {}
-            }
-        }
-        let ran = (cycles - from) as f64 / CPU_HZ as f64;
-        slowest = slowest.min(100.0 * ran / began.elapsed().as_secs_f64());
+        run.run_second();
+        times.push(began.elapsed().as_secs_f64());
     }
     let wall_seconds = start.elapsed().as_secs_f64();
+    let slowest_percent = Speed::from_second_times(&times).map_or(f64::INFINITY, |s| s.slowest);
     Ok(SpeedReport {
-        console_seconds: cycles as f64 / CPU_HZ as f64,
+        console_seconds: run.cycles() as f64 / CPU_HZ as f64,
         wall_seconds,
-        slowest_percent: slowest,
-        fields: console.fields(),
+        slowest_percent,
+        fields: run.fields(),
     })
-}
-
-/// What the controller is doing at `step`.
-fn held_at(presses: &[Press], step: u64) -> ControllerState {
-    presses
-        .iter()
-        .find(|p| (p.from..p.to).contains(&step))
-        .map_or_else(ControllerState::default, |p| p.state)
 }
 
 #[cfg(test)]

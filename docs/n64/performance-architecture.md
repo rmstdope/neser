@@ -132,6 +132,58 @@ How to read the tables:
   2016). That RDP was older and different, but the point stands: profile more games before ranking
   late work.
 
+### 2.4 In the browser, and the benchmark's baseline
+
+`n64_bench` (nr-99pa.1) measures two fixed scenes the same way every time, natively and in a hidden
+Chrome, and is the "before" every later part of the work is measured against:
+
+```bash
+scripts/fetch_n64_homebrew.sh                                  # once, for 64Beats
+cargo run --release --bin n64_bench -- --mario <Super Mario 64 (USA)>
+```
+
+- **The scenes.** *64Beats* is the game jam's test path to 64Beats and then playing it, with the
+  presses of `the_game_jam_plays_a_minigame`; *Mario, castle grounds* is Super Mario 64 (USA) with
+  the presses in 2.1. Both run 80 s of console time from the end of the boot, as in 2.1, and are
+  defined once, in `src/n64/bench.rs`.
+- **Both places step the same code.** A scene is played a console second at a time by the same
+  Rust (`SceneRun`, one run tick per instruction as the desktop does); only the clock differs
+  (`Instant` natively, `performance.now()` in the page). The browser build is the shipped one
+  (`wasm-release`, `wasm-opt -O3`, no SIMD, one thread) with the function names kept and the
+  bus's `run_rsp` kept out of line, as the native build keeps it.
+- **Where the browser's time goes** comes from Chrome's sampling profiler (1 kHz, the whole scene),
+  grouped by the module of the function on top of the stack as in 2.2: `n64::cpu`, `n64::rsp`
+  (with the bus's `run_rsp`), `n64::rdp` and `n64::vi`; everything else is glue (the console's
+  run tick with the inlined `N64::step` and `SystemBus::tick`, the bus, the scene loop, garbage
+  collection). Idle time is left out.
+
+The baseline, 2026-12-10, Apple M5 Pro, Chrome 158, the build of nr-99pa.1:
+
+```text
+Scene                   native              browser (Chrome)
+64Beats                 81%  slowest 47%    57%  slowest 32%
+Mario, castle grounds   48%  slowest 38%    35%  slowest 21%
+
+Where the browser's time goes
+                        CPU   glue  RSP   RDP   VI
+64Beats                 42%   20%   8%    25%   5%
+Mario, castle grounds   18%   12%   14%   23%   33%
+```
+
+What it shows:
+
+- **The browser runs at about 70% of the native speed** in both scenes (57/81 and 35/48). Its
+  slowest second falls further in Super Mario 64 (21% against 38%).
+- **The browser's mix is close to the native one** (2.2): the CPU and glue carry 64Beats, the VI
+  and RDP carry Super Mario 64, and the VI's 33% is Super Mario 64's largest block. The web-first
+  order of work in section 9 stands.
+- **The RDP weighs more in the browser** than natively in 64Beats (25% against 11%): its per-pixel
+  pipeline (`pixel`, `combine_cycle`, `sample`) is where wasm without SIMD loses most.
+- **The machine must be quiet.** An earlier run the same morning, with other builds running (load
+  average about 11), gave 64Beats 65% natively and 46% in the browser. Compare runs made under the
+  same load only; CI compares a change with main on the same kind of runner for that reason, and
+  warns only past 5%.
+
 ### 2.3 What the code does per instruction today
 
 These costs are what the optimisations below remove:
@@ -740,13 +792,11 @@ This is how ares, parallel-rsp (its vector fuzzer and compare scripts) and Dillo
 
 ### 5.2 A performance benchmark in CI
 
-`n64_run --speed` already measures. What is missing:
-
-- a fixed set of scenes (the game jam boot, 64Beats, and the heaviest 3D minigame);
-- a record of each scene's speed;
-- a warning on regression.
-
-Without it, optimisations cannot be ranked, and later changes erode them silently.
+Built in nr-99pa.1 (section 2.4): `n64_bench` measures two fixed scenes, 64Beats and Mario,
+castle grounds, natively and in Chrome, with the browser's time per block. CI's `n64-speed` job
+measures 64Beats natively on every pull request, keeps main's last figures, and comments on a pull
+request whose % of real time or slowest second fell by more than 5% of main's. It never fails a
+change.
 
 ## 6. Estimated effect
 
@@ -792,7 +842,7 @@ Not in the table, because unmeasured:
 
 The web build starts lower: wasm typically runs 1.3–2× slower than native, without SIMD or threads
 today. It can use A, B, C and the idle skipping, plus SIMD128. It cannot use a native JIT. The web
-speed was not measured for this document.
+speed is now measured: section 2.4, about 70% of native in both scenes.
 
 ## 7. Optimisations that benefit every console
 

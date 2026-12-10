@@ -181,6 +181,15 @@ bounds the run, 400 million by default, enough for n64-systemtest; a run that sp
 average and slowest second.
 The test ROMs under `roms/n64/` run through `cargo test --lib`.
 
+`cargo run --release --bin n64_bench -- --mario sm64.z64` measures the N64's speed the same way
+every time: two fixed scenes, 64Beats (from the game jam, fetched by
+`scripts/fetch_n64_homebrew.sh`) and Mario, castle grounds (Super Mario 64 (USA), which cannot be
+committed and is given with `--mario`), each natively and in a hidden Chrome (`--chrome <path>`
+when it is not where it is usually installed). It prints each scene's % of real time and slowest
+second in both places, then where the browser's time goes (CPU, glue, RSP, RDP, VI). The browser
+half needs `pnpm install` and builds its own copy of the web build. CI's `n64-speed` job measures
+64Beats natively on every pull request and comments when it got more than 5% slower than on main.
+
 ### Timing traces against Mesen2
 
 When an NES or SNES game drifts from Mesen2, `timing_trace` (`cargo build --release
