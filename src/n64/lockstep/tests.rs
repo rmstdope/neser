@@ -301,7 +301,9 @@ fn the_batched_candidate_follows_an_interrupt_the_cpu_raises_through_the_rsp_reg
     }
     booted.bus.write32(0x0430_000C, 0b10); // MI_MASK: SP on
     booted.cpu.reset_to(CODE);
-    let mut lockstep = Lockstep::new(booted, Candidate::Batched.runner(), Vec::new(), 1000);
+    // A prime interval, so the checkpoints fall on every phase of the eight-instruction loop,
+    // with the line up as well as down.
+    let mut lockstep = Lockstep::new(booted, Candidate::Batched.runner(), Vec::new(), 997);
     assert_eq!(
         lockstep.run(20_000, |_| false),
         Outcome::Identical { steps: 20_000 }
