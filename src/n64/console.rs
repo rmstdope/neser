@@ -135,7 +135,7 @@ impl N64Console {
             .map(|path| path.with_extension("state"))
     }
 
-    /// The game's own save on its cartridge (its EEPROM or SRAM), as the game has written it;
+    /// The game's own save on its cartridge (its EEPROM, SRAM or Flash), as the game has written it;
     /// `None` with no game, or a cartridge that keeps no save.
     pub fn cartridge_save(&self) -> Option<&[u8]> {
         self.machine.as_ref()?.bus.cartridge_save()
@@ -468,10 +468,15 @@ impl Emulator for N64Console {
         if state.machine.bus.sram.is_empty() {
             state.machine.bus.sram.clone_from(&machine.bus.sram);
         }
+        // Nor does one saved before the core had Flash (nr-2ibk).
+        if !state.machine.bus.flash.is_present() {
+            state.machine.bus.flash.clone_from(&machine.bus.flash);
+        }
         // A damaged or edited file must not leave memory the core indexes past.
         if state.machine.bus.rdram.len() != machine.bus.rdram.len()
             || state.machine.bus.sp_mem.len() != machine.bus.sp_mem.len()
             || state.machine.bus.sram.len() != machine.bus.sram.len()
+            || state.machine.bus.flash.array.len() != machine.bus.flash.array.len()
             || !state.machine.cpu.caches_are_whole()
             || state.picture.len() != self.picture.len()
         {
@@ -498,7 +503,7 @@ impl Emulator for N64Console {
             let cartridge = machine.bus.cartridge.clone();
             let mut fresh = N64::new(cartridge);
             // The cartridge keeps its save through a reset, as the real one does.
-            // The same cartridge has the same EEPROM or SRAM, so the restore always fits.
+            // The same cartridge has the same EEPROM, SRAM or Flash, so the restore always fits.
             if let Some(save) = machine.bus.cartridge_save() {
                 let _ = fresh.bus.restore_cartridge_save(save);
             }
@@ -902,6 +907,95 @@ mod tests {
         c.restore_cartridge_save(&[7; 0x8000]).unwrap();
         assert!(c.load_state_bytes(&cut).is_err());
         assert_eq!(c.cartridge_save(), Some(&[7; 0x8000][..]));
+    }
+
+    /// The looping game, declaring a 1 Mbit Flash in libdragon's header.
+    fn flash_rom() -> Vec<u8> {
+        let mut rom = looping_rom();
+        rom[0x3C..0x3E].copy_from_slice(b"ED");
+        rom[0x3F] = 0x50;
+        rom
+    }
+
+    fn flash_console() -> N64Console {
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&flash_rom(), "flash.z64").unwrap();
+        c
+    }
+
+    const FLASH: usize = 128 * 1024;
+
+    #[test]
+    fn a_flash_game_gives_out_and_takes_back_its_save() {
+        let mut c = flash_console();
+        assert_eq!(c.cartridge_save(), Some(&[0xFF; FLASH][..]));
+        let kept: Vec<u8> = (0..FLASH).map(|i| (i % 253) as u8).collect();
+        c.restore_cartridge_save(&kept).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&kept[..]));
+        assert!(c.restore_cartridge_save(&[0; 0x8000]).is_err());
+        assert_eq!(c.cartridge_save(), Some(&kept[..]));
+    }
+
+    #[test]
+    fn a_reset_keeps_the_flash() {
+        for soft in [true, false] {
+            let mut c = flash_console();
+            let kept = vec![0x5A; FLASH];
+            c.restore_cartridge_save(&kept).unwrap();
+            run(&mut c, 100);
+            c.reset(soft);
+            assert_eq!(c.cartridge_save(), Some(&kept[..]), "soft reset: {soft}");
+        }
+    }
+
+    #[test]
+    fn a_save_state_carries_the_flash_of_its_moment() {
+        let mut c = flash_console();
+        c.restore_cartridge_save(&vec![1; FLASH]).unwrap();
+        let state = c.save_state_bytes().unwrap();
+        c.restore_cartridge_save(&vec![2; FLASH]).unwrap();
+        c.load_state_bytes(&state).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&vec![1; FLASH][..]));
+    }
+
+    #[test]
+    fn a_state_from_before_flash_keeps_the_cartridges_flash() {
+        // A state saved before the core had Flash carries none: the cartridge keeps what it holds.
+        let mut c = flash_console();
+        c.machine.as_mut().unwrap().bus.flash = crate::n64::flash::Flash::default();
+        let old = c.save_state_bytes().unwrap();
+        let mut c = flash_console();
+        c.restore_cartridge_save(&vec![7; FLASH]).unwrap();
+        c.load_state_bytes(&old).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&vec![7; FLASH][..]));
+    }
+
+    #[test]
+    fn a_state_whose_flash_is_the_wrong_size_is_refused() {
+        let mut c = flash_console();
+        c.machine.as_mut().unwrap().bus.flash.array.truncate(16);
+        let cut = c.save_state_bytes().unwrap();
+        let mut c = flash_console();
+        c.restore_cartridge_save(&vec![7; FLASH]).unwrap();
+        assert!(c.load_state_bytes(&cut).is_err());
+        assert_eq!(c.cartridge_save(), Some(&vec![7; FLASH][..]));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_flash_save_is_written_beside_the_rom_and_read_back_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.z64");
+        let path = path.to_str().unwrap();
+        let kept: Vec<u8> = (0..FLASH).map(|i| (i * 7) as u8).collect();
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&flash_rom(), path).unwrap();
+        c.restore_cartridge_save(&kept).unwrap();
+        c.save_ram().unwrap();
+        assert_eq!(std::fs::read(dir.path().join("game.sav")).unwrap(), kept);
+        let mut again = N64Console::new(AppContext::new());
+        again.load_rom(&flash_rom(), path).unwrap();
+        assert_eq!(again.cartridge_save(), Some(&kept[..]));
     }
 
     /// The SRAM game, as the desktop opens it from `dir`.
