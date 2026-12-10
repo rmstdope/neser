@@ -268,13 +268,6 @@ impl Vi {
         };
         let divot = ctrl & (1 << 4) != 0;
         let bilinear = (ctrl >> 8) & 3 < 3;
-        let sample = |x: i32, y: i32| -> [u8; 3] {
-            if divot {
-                fetch.divot(x, y)
-            } else {
-                fetch.filtered(x, y).0
-            }
-        };
 
         // A serrated picture is scanned on the 480 (576) line raster, the current field's rows
         // only; the other rows stay black (ares weaves the previous frame's field into them
@@ -286,11 +279,12 @@ impl Vi {
         for pixel in rgba.chunks_mut(4) {
             pixel[3] = 255;
         }
-        // Scaled up, neighbouring output pixels read the same buffer pixels: each is filtered
-        // once for the two buffer lines an output row lies between.
+        // Each buffer line an output row lies between is decoded and filtered once, as a whole
+        // line, and kept while the following rows still read it.
         let source_x = |col: i32| ((col - h_start) * x_add + x_start) >> 10;
         let first = source_x(h_start_clamp);
         let span = (source_x(h_end_clamp) + 2 - first).max(0) as usize;
+        let mut lines = Lines::new(&fetch, divot, first, span);
         let mut upper = SampledLine::new(first, span);
         let mut lower = SampledLine::new(first, span);
         for row in 0..raster {
@@ -308,18 +302,14 @@ impl Vi {
             if lower.y == Some(by) {
                 std::mem::swap(&mut upper, &mut lower);
             }
-            upper.move_to(by);
-            lower.move_to(by + 1);
+            upper.move_to(by, &mut lines);
+            lower.move_to(by + 1, &mut lines);
             for col in h_start_clamp..h_end_clamp {
                 let x = (col - h_start) * x_add + x_start;
                 let (bx, x_frac) = (x >> 10, (x >> 5) & 31);
-                let mut c = upper.get(bx, sample);
+                let mut c = upper.get(bx);
                 if bilinear {
-                    let (c10, c01, c11) = (
-                        upper.get(bx + 1, sample),
-                        lower.get(bx, sample),
-                        lower.get(bx + 1, sample),
-                    );
+                    let (c10, c01, c11) = (upper.get(bx + 1), lower.get(bx), lower.get(bx + 1));
                     let (top, bottom) = (lerp(c, c01, y_frac), lerp(c10, c11, y_frac));
                     c = lerp(top, bottom, x_frac);
                 }
@@ -335,11 +325,11 @@ impl Vi {
     }
 }
 
-/// The filtered pixels of one buffer line, from column `first` on, as far as they were asked for.
+/// The sampled pixels of one buffer line, from column `first` on.
 struct SampledLine {
     y: Option<i32>,
     first: i32,
-    pixels: Vec<Option<[u8; 3]>>,
+    pixels: Vec<[u8; 3]>,
 }
 
 impl SampledLine {
@@ -347,20 +337,109 @@ impl SampledLine {
         Self {
             y: None,
             first,
-            pixels: vec![None; span],
+            pixels: vec![[0; 3]; span],
         }
     }
 
-    fn move_to(&mut self, y: i32) {
+    fn move_to(&mut self, y: i32, lines: &mut Lines) {
         if self.y != Some(y) {
             self.y = Some(y);
-            self.pixels.fill(None);
+            lines.sample(y, &mut self.pixels);
         }
     }
 
-    fn get(&mut self, x: i32, sample: impl Fn(i32, i32) -> [u8; 3]) -> [u8; 3] {
-        let y = self.y.unwrap_or(0);
-        *self.pixels[(x - self.first) as usize].get_or_insert_with(|| sample(x, y))
+    fn get(&self, x: i32) -> [u8; 3] {
+        self.pixels[(x - self.first) as usize]
+    }
+}
+
+/// A buffer pixel: colour and coverage.
+type Px = ([u8; 3], u8);
+
+/// How far a sampled pixel reaches sideways: one for the divot, two more for the anti-alias blend.
+const REACH: i32 = 3;
+
+/// Samples whole buffer lines: each line is decoded once into `decoded`, filtered once into
+/// `filtered`, then put through the divot. The arithmetic is `Fetch::filter` and [`divot`]'s; only
+/// how often it runs changes (nr-99pa.5).
+struct Lines<'a> {
+    fetch: &'a Fetch<'a>,
+    divot: bool,
+    /// The first sampled column.
+    first: i32,
+    span: usize,
+    /// Decoded lines over columns `first - REACH ..`, keyed by buffer line.
+    decoded: [(Option<i32>, Vec<Px>); 4],
+    /// The filtered line over columns `first - 1 ..= first + span`.
+    filtered: Vec<Px>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(fetch: &'a Fetch<'a>, divot: bool, first: i32, span: usize) -> Self {
+        let width = span + 2 * REACH as usize;
+        Self {
+            fetch,
+            divot,
+            first,
+            span,
+            decoded: std::array::from_fn(|_| (None, vec![([0; 3], 0); width])),
+            filtered: vec![([0; 3], 0); span + 2],
+        }
+    }
+
+    /// The slot holding buffer line `y`, decoding it if no slot does. The slot replaced is the
+    /// one farthest from `centre`, so the three lines a sampled line reads never replace each other.
+    fn decode(&mut self, y: i32, centre: i32) -> usize {
+        if let Some(slot) = self.decoded.iter().position(|(at, _)| *at == Some(y)) {
+            return slot;
+        }
+        let slot = (0..self.decoded.len())
+            .max_by_key(|&slot| {
+                self.decoded[slot]
+                    .0
+                    .map_or(u32::MAX, |at| at.abs_diff(centre))
+            })
+            .unwrap_or(0);
+        let (at, pixels) = &mut self.decoded[slot];
+        *at = Some(y);
+        let left = self.first - REACH;
+        for (i, pixel) in pixels.iter_mut().enumerate() {
+            *pixel = self.fetch.pixel(left + i as i32, y);
+        }
+        slot
+    }
+
+    /// Writes buffer line `y`'s sampled pixels, columns `first ..`, into `out` (`span` long).
+    fn sample(&mut self, y: i32, out: &mut [[u8; 3]]) {
+        debug_assert_eq!(out.len(), self.span);
+        let fetch = self.fetch;
+        // Without the anti-alias blend or the dither filter no pixel looks at its neighbours.
+        let near = fetch.aa || fetch.dither;
+        let mid = self.decode(y, y);
+        let (above, below) = if near {
+            (self.decode(y - 1, y), self.decode(y + 1, y))
+        } else {
+            (mid, mid)
+        };
+        let rows = [
+            &self.decoded[above].1,
+            &self.decoded[mid].1,
+            &self.decoded[below].1,
+        ];
+        // Column `first - 1 + i` of the filtered line is column `REACH - 1 + i` of a decoded one.
+        for (i, filtered) in self.filtered.iter_mut().enumerate() {
+            let at = REACH as usize - 1 + i;
+            *filtered = fetch.filter(rows[1][at], |dx, dy| {
+                rows[(dy + 1) as usize][(at as i32 + dx) as usize]
+            });
+        }
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = if self.divot {
+                divot(self.filtered[i], self.filtered[i + 1], self.filtered[i + 2])
+            } else {
+                self.filtered[i + 1].0
+            };
+        }
     }
 }
 
@@ -430,14 +509,15 @@ impl Fetch<'_> {
         }
     }
 
-    /// The pixel after the anti-alias blend (coverage under 7) or the dither filter.
-    fn filtered(&self, x: i32, y: i32) -> ([u8; 3], u8) {
-        let (mid, coverage) = self.pixel(x, y);
+    /// The pixel `(mid, coverage)` after the anti-alias blend (coverage under 7) or the dither
+    /// filter; `near(dx, dy)` is the buffer pixel that far from it.
+    #[inline]
+    fn filter(&self, (mid, coverage): Px, near: impl Fn(i32, i32) -> Px) -> Px {
         if coverage != 7 {
             let (mut lo, mut hi) = (mid, mid);
             let (mut second_lo, mut second_hi) = (mid, mid);
             for (dx, dy) in [(-1, -1), (1, -1), (-2, 0), (2, 0), (-1, 1), (1, 1)] {
-                let (c, a) = self.pixel(x + dx, y + dy);
+                let (c, a) = near(dx, dy);
                 if a == 7 {
                     for i in 0..3 {
                         second_lo[i] = second_lo[i].min(c[i].max(lo[i]));
@@ -470,8 +550,8 @@ impl Fetch<'_> {
                     (1, 1),
                     (0, 1),
                 ] {
-                    let near = (self.pixel(x + dx, y + dy).0[i] >> 3) as i32;
-                    accumulated += (near - centre).clamp(-1, 1);
+                    let nearby = (near(dx, dy).0[i] >> 3) as i32;
+                    accumulated += (nearby - centre).clamp(-1, 1);
                 }
                 *o = ((mid[i] & 0xF8) as i32 + accumulated) as u8;
             }
@@ -480,26 +560,21 @@ impl Fetch<'_> {
             (mid, coverage)
         }
     }
+}
 
-    /// The pixel after the divot filter (`vi_divot`): the median of three neighbours on a row
-    /// when any of them has partial coverage.
-    fn divot(&self, x: i32, y: i32) -> [u8; 3] {
-        let (left, mid, right) = (
-            self.filtered(x - 1, y),
-            self.filtered(x, y),
-            self.filtered(x + 1, y),
-        );
-        if left.1 & mid.1 & right.1 == 7 {
-            return mid.0;
-        }
-        let mut out = [0; 3];
-        for (i, o) in out.iter_mut().enumerate() {
-            let mut v = [left.0[i], mid.0[i], right.0[i]];
-            v.sort_unstable();
-            *o = v[1];
-        }
-        out
+/// The pixel after the divot filter (`vi_divot`): the median of three filtered neighbours on a row
+/// when any of them has partial coverage.
+fn divot(left: Px, mid: Px, right: Px) -> [u8; 3] {
+    if left.1 & mid.1 & right.1 == 7 {
+        return mid.0;
     }
+    let mut out = [0; 3];
+    for (i, o) in out.iter_mut().enumerate() {
+        let mut v = [left.0[i], mid.0[i], right.0[i]];
+        v.sort_unstable();
+        *o = v[1];
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1004,6 +1079,71 @@ mod tests {
         let frame = vi.scan_out(&ram, &[]).unwrap();
         assert_eq!(px(&frame, 8, 1), [10, 20, 30, 255]);
         assert_eq!(px(&frame, 9, 1), [40, 50, 60, 255]);
+    }
+
+    /// A small deterministic generator, so the test needs no crate.
+    struct Xorshift(u64);
+
+    impl Xorshift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    #[test]
+    fn the_line_pipeline_matches_filtering_each_pixel_on_its_own() {
+        // Each buffer line is decoded and filtered once (nr-99pa.5); the picture must be what
+        // filtering each pixel from its own neighbours gives, for every filter and pixel size, at
+        // the ends of RDRAM and where a row runs on into the next line.
+        let mut rng = Xorshift(0x9E37_79B9_7F4A_7C15);
+        for case in 0..64 {
+            let mut ram = vec![0u8; 1 << 12];
+            for byte in ram.iter_mut() {
+                // Mostly full coverage, so the filters see both kinds of neighbour.
+                *byte = rng.next() as u8
+                    | if rng.next().is_multiple_of(4) {
+                        0
+                    } else {
+                        0xE1
+                    };
+            }
+            let hidden: Vec<u8> = (0..ram.len() / 2 - case * 7)
+                .map(|_| rng.next() as u8)
+                .collect();
+            let fetch = Fetch {
+                rdram: &ram,
+                hidden: &hidden,
+                wide: case & 1 == 1,
+                origin: (rng.next() % (1 << 12)) as i64,
+                stride: (rng.next() % 40) as i64 + 1,
+                aa: case & 2 == 2,
+                dither: case & 4 == 4,
+            };
+            let divot_on = case & 8 == 8;
+            let first = (rng.next() % 20) as i32 - 5;
+            let span = (rng.next() % 50) as usize + 1;
+            let mut lines = Lines::new(&fetch, divot_on, first, span);
+            let mut got = vec![[0u8; 3]; span];
+            for y in [-2, 0, 1, 1, 2, 5, 6, 30, 31, 33, 4, 3, 2] {
+                lines.sample(y, &mut got);
+                let want: Vec<[u8; 3]> = (first..first + span as i32)
+                    .map(|x| {
+                        let at = |x: i32| {
+                            fetch.filter(fetch.pixel(x, y), |dx, dy| fetch.pixel(x + dx, y + dy))
+                        };
+                        if divot_on {
+                            divot(at(x - 1), at(x), at(x + 1))
+                        } else {
+                            at(x).0
+                        }
+                    })
+                    .collect();
+                assert_eq!(got, want, "case {case}, line {y}");
+            }
+        }
     }
 
     #[test]

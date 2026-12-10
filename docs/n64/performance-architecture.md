@@ -731,6 +731,40 @@ one file and helps the web build equally.
 **Cons.** None of note. The filters' edge handling at the clamped left and right borders must be
 kept exactly as it is.
 
+**Built in nr-99pa.5** (`Lines` in `src/n64/vi.rs`): each buffer line is decoded once into a
+small cache of four lines, filtered once, then put through the divot; the upper and lower lines of
+the bilinear pair are kept from row to row as before. The picture is unchanged: the VI golden
+frames and Krom's video tests pass as they were, a unit test compares the line pipeline with
+filtering each pixel on its own, and 48 Super Mario 64 screenshots (one per console second to the
+castle grounds) are byte-identical before and after.
+
+Measured with `n64_bench --mario`, 2026-12-10, Apple M5 Pro, Chrome 158, before (main at
+nr-99pa.4) and after, on a machine shared with other builds (load average 4–5 for both):
+
+```text
+Before                  native              browser (Chrome)
+64Beats                 71%  slowest 41%    59%  slowest 32%
+Mario, castle grounds   46%  slowest 37%    31%  slowest 25%
+
+After                   native              browser (Chrome)
+64Beats                 76%  slowest 44%    50%  slowest 32%
+Mario, castle grounds   60%  slowest 30%    52%  slowest 39%
+
+Where the browser's time goes, VI     before  after
+64Beats                               4%      1%
+Mario, castle grounds                 32%     3%
+```
+
+- **The VI's share of Super Mario 64's time fell about 10×**, from 32% to 3%, and in 64Beats
+  from 4% to 1%.
+- **Super Mario 64 in the browser went from 31% to 52% of real time** (slowest second 25% to 39%),
+  more than the 1.3× estimated above: the same in a second run after the change. Natively it went
+  from 46% to 60–63%; its slowest second, 30% and 45% in the two runs, follows the machine's
+  load more than the change.
+- **64Beats moved only with the machine's load.** A first run after the change, started while the
+  load average was about 12, gave 64Beats 50% natively; the run above gave 76%. Its VI was 4% of
+  the time, so this bead cannot move it by more than that.
+
 ### 4.11 Threads for the CPU and RSP: not recommended
 
 Running the VR4300 and the RSP on separate host threads looks tempting: they are two processors.
