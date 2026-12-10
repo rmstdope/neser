@@ -297,9 +297,11 @@ fn main() {
         }
         progress.show(&rows, &rsp_rows);
     }
-    for index in 0..progress.idle.len() {
-        if let Some(image) = &images[index] {
-            count_idle_loops(image, index, &rows, &rsp_rows, &mut progress);
+    if args.idle_loops {
+        for (index, image) in images.iter().enumerate() {
+            if let Some(image) = image {
+                count_idle_loops(image, index, &rows, &rsp_rows, &mut progress);
+            }
         }
     }
     progress.clear();
