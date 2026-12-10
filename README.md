@@ -188,7 +188,8 @@ committed and is given with `--mario`), each natively and in a hidden Chrome (`-
 when it is not where it is usually installed). It prints each scene's % of real time and slowest
 second in both places, then where the browser's time goes (CPU, glue, RSP, RDP, VI). The browser
 half needs `pnpm install` and builds its own copy of the web build. CI's `n64-speed` job measures
-64Beats natively on every pull request and comments when it got more than 5% slower than on main.
+64Beats natively on every pull request, twice with the change and twice with main's code on the same
+runner, and comments when it got more than 5% slower than main.
 
 `cargo run --release --bin n64_lockstep -- <ROM>...` shows that a faster way of running the N64
 behaves exactly like the reference interpreter: it runs both side by side on the same ROM and
