@@ -91,6 +91,9 @@ jobs:
             --change change-1.json --change change-2.json \
             --main base-1.json --main base-2.json \
             ${comment:+--has-comment} > verdict.json
+          # The raw figures and the verdict in the log too, where they can be read back by gh run view.
+          for record in base-1 change-1 change-2 base-2; do echo "$record: $(cat "$record.json" 2>/dev/null)"; done
+          cat verdict.json
           jq -r .summary verdict.json >> "$GITHUB_STEP_SUMMARY"
       - name: Comment on the pull request
         if: github.event_name == 'pull_request'
