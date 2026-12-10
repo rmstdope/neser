@@ -178,8 +178,6 @@ pub fn run_image_watching(
     })
 }
 
-/// CPU cycles in a second of console time.
-
 /// How fast the host ran the console.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpeedReport {
