@@ -12,11 +12,17 @@
 //       console second, {"second": n}, then {"times": [host seconds per console second],
 //       "samples": [[function, samples], ...]}, or {"error": "..."} if it could not.
 //
+//   node scripts/n64_bench_browser.mjs rsp --chrome <path> --tasks <file> --chunks <n>
+//       Replays a scene's recorded RSP tasks (nr-99pa.3) in the page, in <n> chunks, each checked
+//       and timed by the same Rust as natively. Prints {"task": n} as each chunk starts, then
+//       {"total": host seconds, "vector": [[name, count, host seconds each], ...]}, or
+//       {"mismatch": index} if a task did not end as it did in the scene, or {"error": "..."}.
+//
 // Nothing is served over the network: the page, the build and the cartridge are answered from
 // disk through Playwright's routing, so no port is taken.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
@@ -28,10 +34,29 @@ const ORIGIN = "http://n64-bench.invalid";
 const PAGE = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>n64_bench</title></head><body>
 <script type="module">
-import init, { WasmN64Scene } from "/pkg/neser.js";
+import init, { WasmN64RspReplay, WasmN64Scene } from "/pkg/neser.js";
 await init({ module_or_path: "/pkg/neser_bg.wasm" });
 let scene = null;
+let replay = null;
 window.n64Bench = {
+    async loadTasks(size, pieces) {
+        const bytes = new Uint8Array(size);
+        let at = 0;
+        for (let piece = 0; piece < pieces; piece++) {
+            const part = new Uint8Array(await (await fetch("/tasks/" + piece)).arrayBuffer());
+            bytes.set(part, at);
+            at += part.length;
+        }
+        replay = new WasmN64RspReplay(bytes);
+        return replay.tasks();
+    },
+    timeTasks(from, to) {
+        const seconds = replay.time_tasks(from, to);
+        return Number.isNaN(seconds) ? { mismatch: replay.mismatch() } : { seconds };
+    },
+    timeVectorInstructions() {
+        return JSON.parse(replay.time_vector_instructions());
+    },
     async load(name) {
         const rom = new Uint8Array(await (await fetch("/rom")).arrayBuffer());
         scene = new WasmN64Scene(rom, name);
@@ -106,10 +131,15 @@ function samplesByFunction(profile) {
     return [...counts.entries()];
 }
 
-async function play(args) {
-    const chrome = option(args, "--chrome");
-    const rom = readFileSync(option(args, "--rom"));
-    const scene = option(args, "--scene");
+/** A recording is answered in pieces this large: one response of 100 MB or more closes Chrome. */
+const PIECE = 16 * 1024 * 1024;
+
+/**
+ * Opens the page in a hidden Chrome, with `files` (path -> file on disk) answered beside the
+ * build, and runs `use(page)`; a page error is thrown once `use` returns. `/tasks/<n>` answers
+ * the n-th piece of the `/tasks` file.
+ */
+async function withPage(chrome, files, use) {
     const browser = await chromium.launch({ executablePath: chrome, headless: true });
     try {
         const page = await browser.newPage();
@@ -118,8 +148,14 @@ async function play(args) {
             if (path === "/") {
                 return route.fulfill({ contentType: "text/html", body: PAGE });
             }
-            if (path === "/rom") {
-                return route.fulfill({ contentType: "application/octet-stream", body: rom });
+            if (files[path]) {
+                return route.fulfill({ contentType: "application/octet-stream", path: files[path] });
+            }
+            const piece = /^\/tasks\/(\d+)$/.exec(path);
+            if (piece && files["/tasks"]) {
+                const at = Number(piece[1]) * PIECE;
+                const body = readPiece(files["/tasks"], at, PIECE);
+                return route.fulfill({ contentType: "application/octet-stream", body });
             }
             if (path.startsWith("/pkg/")) {
                 const file = path.slice("/pkg/".length);
@@ -138,6 +174,18 @@ async function play(args) {
         await page.waitForFunction(() => window.n64BenchReady === true || null, null, {
             timeout: 60_000,
         });
+        await use(page);
+        if (crashed) throw new Error(crashed);
+    } finally {
+        await browser.close();
+    }
+}
+
+async function play(args) {
+    const chrome = option(args, "--chrome");
+    const files = { "/rom": option(args, "--rom") };
+    const scene = option(args, "--scene");
+    await withPage(chrome, files, async (page) => {
         const seconds = await page.evaluate((name) => window.n64Bench.load(name), scene);
         const cdp = await page.context().newCDPSession(page);
         await cdp.send("Profiler.enable");
@@ -149,11 +197,51 @@ async function play(args) {
             say({ second });
         }
         const { profile } = await cdp.send("Profiler.stop");
-        if (crashed) throw new Error(crashed);
         say({ times, samples: samplesByFunction(profile) });
+    });
+}
+
+/** `length` bytes of `file` from `at`, or fewer at its end. */
+function readPiece(file, at, length) {
+    const fd = openSync(file, "r");
+    try {
+        const buffer = Buffer.alloc(length);
+        const read = readSync(fd, buffer, 0, length, at);
+        return buffer.subarray(0, read);
     } finally {
-        await browser.close();
+        closeSync(fd);
     }
+}
+
+async function replayTasks(args) {
+    const chrome = option(args, "--chrome");
+    const file = option(args, "--tasks");
+    const chunks = Number(option(args, "--chunks"));
+    const bytes = statSync(file).size;
+    // The page asks for it in pieces (see PIECE).
+    await withPage(chrome, { "/tasks": file }, async (page) => {
+        const tasks = await page.evaluate(
+            ([s, p]) => window.n64Bench.loadTasks(s, p),
+            [bytes, Math.ceil(bytes / PIECE)],
+        );
+        const size = Math.max(1, Math.ceil(tasks / chunks));
+        let total = 0;
+        for (let from = 0; from < tasks; from += size) {
+            say({ task: from + 1 });
+            const to = Math.min(from + size, tasks);
+            const timed = await page.evaluate(([f, t]) => window.n64Bench.timeTasks(f, t), [
+                from,
+                to,
+            ]);
+            if (timed.mismatch !== undefined) {
+                say({ mismatch: timed.mismatch });
+                return;
+            }
+            total += timed.seconds;
+        }
+        const vector = await page.evaluate(() => window.n64Bench.timeVectorInstructions());
+        say({ total, vector });
+    });
 }
 
 const [command, ...args] = process.argv.slice(2);
@@ -162,12 +250,16 @@ try {
         build();
     } else if (command === "run") {
         await play(args);
+    } else if (command === "rsp") {
+        await replayTasks(args);
     } else {
-        throw new Error("usage: n64_bench_browser.mjs build | run --chrome <path> --rom <file> --scene <name>");
+        throw new Error(
+            "usage: n64_bench_browser.mjs build | run --chrome <path> --rom <file> --scene <name> | rsp --chrome <path> --tasks <file> --chunks <n>",
+        );
     }
 } catch (error) {
     const message = String(error?.message ?? error).split("\n")[0];
-    if (command === "run") say({ error: message });
+    if (command === "run" || command === "rsp") say({ error: message });
     else console.error(message);
     process.exit(1);
 }
