@@ -1,5 +1,5 @@
-//! `n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--idle-loops] [--native-only] [--json FILE]`:
-//! measures the N64's speed in two fixed scenes, 64Beats and Mario, castle grounds, natively and
+//! `n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--idle-loops] [--native-only]
+//! [--json FILE]`: measures the N64's speed in two fixed scenes, 64Beats and Mario, castle grounds, natively and
 //! in a hidden Chrome, and prints one report: each scene's % of real time and slowest second in
 //! both places, then where the browser's time goes (nr-99pa.1). `--rsp` also records the RSP tasks each scene
 //! runs natively and replays them with the RSP alone in both places: *RSP alone (replayed
@@ -26,7 +26,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-const USAGE: &str = "usage: n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--idle-loops] [--native-only] [--json FILE]";
+const USAGE: &str = concat!(
+    "usage: n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--idle-loops] [--native-only] ",
+    "[--json FILE]"
+);
 /// A scene's tasks are replayed in this many chunks, each timed on its own, so the running line
 /// moves and the browser's clock resolution stays small next to a chunk.
 const CHUNKS: usize = 50;

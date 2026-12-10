@@ -91,6 +91,9 @@ impl IdleLoops {
                     self.counted_until = now;
                 }
             }
+            // A new jump takes the oldest slot, even when that one still repeats: a pass of at
+            // most TIGHT steps holds far fewer than RECENT distinct backward jumps, so a loop
+            // that is waiting keeps its slot.
             None => {
                 self.recent[self.next_slot] = (jump, now);
                 self.next_slot = (self.next_slot + 1) % RECENT;
@@ -212,15 +215,24 @@ mod tests {
     #[test]
     fn an_interrupt_in_the_middle_of_a_wait_is_not_waiting() {
         let mut idle = IdleLoops::default();
-        passes(&mut idle, &POLL, 3);
+        // Two passes: the loop's jump is taken once and repeated once.
+        for _ in 0..2 {
+            idle.step(0x8000_1000, false, 0x8000_1004);
+            idle.step(0x8000_1004, false, 0x8000_1008);
+            idle.step(0x8000_1008, false, 0x8000_1000);
+        }
         let before = idle.idle();
-        // The interrupt: to the vector, a handler that saves registers, and back.
+        assert_eq!(before, 3);
+        // The next pass is interrupted: to the vector, a short handler that saves registers, and
+        // back. The pass is 26 steps, under the length limit, so only its stores keep it out.
         idle.step(0x8000_1000, false, 0x8000_0180);
-        for i in 0..40 {
+        for i in 0..20 {
             let pc = 0x8000_0180 + 4 * i;
             idle.step(pc, true, pc + 4);
         }
-        idle.step(0x8000_0220, false, 0x8000_1000);
+        idle.step(0x8000_01d0, false, 0x8000_1004);
+        idle.step(0x8000_1004, false, 0x8000_1008);
+        idle.step(0x8000_1008, false, 0x8000_1000);
         assert_eq!(idle.idle(), before);
     }
 

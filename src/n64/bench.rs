@@ -175,8 +175,12 @@ impl SceneRun {
 
     /// Runs the next second of console time as [`SceneRun::count_idle_cycles`] does.
     pub fn count_idle_second(&mut self, idle: &mut IdleLoops) {
-        let next = (self.cycles / CPU_HZ + 1) * CPU_HZ;
-        self.count_idle_cycles(next - self.cycles, idle);
+        self.count_idle_cycles(self.to_next_second(), idle);
+    }
+
+    /// The cycles left until the next whole second of console time.
+    fn to_next_second(&self) -> u64 {
+        (self.cycles / CPU_HZ + 1) * CPU_HZ - self.cycles
     }
 
     /// The stepping loop: `before` sees the console before each step and `after` after it, with
@@ -221,8 +225,7 @@ impl SceneRun {
 
     /// Runs the next second of console time.
     pub fn run_second(&mut self) {
-        let next = (self.cycles / CPU_HZ + 1) * CPU_HZ;
-        self.run_cycles(next - self.cycles);
+        self.run_cycles(self.to_next_second());
     }
 
     pub fn cycles(&self) -> u64 {
