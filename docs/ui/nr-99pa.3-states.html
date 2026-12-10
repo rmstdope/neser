@@ -1,0 +1,179 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The states — The ones that matter, with their time each · N64 RSP speed, measured on its own</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.t{font:13px/1.45 ui-monospace,Menlo,monospace;background:#1e1e1e;color:#ddd;border-radius:6px;padding:12px 14px;white-space:pre;overflow-x:auto;max-width:100%}
+.t .c{color:#8ab4f8}.t .d{color:#888}.t .h{color:#fff;font-weight:600}.t .w{color:#f5c26b}.t .e{color:#ff8a80}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">N64 RSP speed, measured on its own</div>
+<h1 class="ux-heading">The states — The ones that matter, with their time each</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="1" id="ux-tab-1" aria-controls="ux-panel-1" aria-selected="true" tabindex="0">Running</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="2" id="ux-tab-2" aria-controls="ux-panel-2" aria-selected="false" tabindex="-1">Without Super Mario 64</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="3" id="ux-tab-3" aria-controls="ux-panel-3" aria-selected="false" tabindex="-1">No Chrome</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="4" id="ux-tab-4" aria-controls="ux-panel-4" aria-selected="false" tabindex="-1">The replay didn&#39;t match</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-1" aria-labelledby="ux-tab-1">
+<div class="ux-intro">
+<h2 class="ux-name">Running</h2>
+<p class="ux-cost">The RSP lines join the running list after the scenes, rewritten in place. Replaying is quick next to playing a scene, so it counts tasks instead of seconds of console time.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="c">$ n64_bench --mario ~/roms/sm64.z64 --rsp</span>
+64Beats, native                           done
+64Beats, browser                          done
+Mario, castle grounds, native             done
+Mario, castle grounds, browser            done
+RSP alone, 64Beats, native                done
+RSP alone, 64Beats, browser               running — task 210 of 640
+RSP alone, Mario, castle grounds, native  waiting
+RSP alone, Mario, castle grounds, browser waiting</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-2" aria-labelledby="ux-tab-2" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Without Super Mario 64</h2>
+<p class="ux-cost">Mario&#39;s tasks come from playing its scene, so without its path only 64Beats is replayed, and the table says whose instructions it ranks.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="c">$ n64_bench --rsp</span>
+<span class="d">… the scene table and Where the browser's time goes, with Mario not run …</span>
+
+<span class="h">RSP alone (replayed tasks)</span>     native     browser (Chrome)
+64Beats                          182 ms      301 ms
+Mario, castle grounds          not run — give its path with --mario &lt;file&gt;
+
+<span class="h">Slowest vector instructions</span>    time each          share of the
+<span class="d">64Beats only</span>                   native   browser   browser's RSP time
+VMADN                           38 ns     64 ns   19%
+VMUDH                           29 ns     47 ns   15%
+<span class="d">…</span>
+<span class="d">and 36 more, each under 1% of the browser's RSP time</span></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-3" aria-labelledby="ux-tab-3" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">No Chrome</h2>
+<p class="ux-cost">The native half still runs. The table ranks by the native RSP time instead, and the same two lines as the scene table say why the browser cells are empty.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="c">$ n64_bench --mario ~/roms/sm64.z64 --rsp</span>
+<span class="d">… the scene table, with the browser cells not run …</span>
+
+<span class="h">RSP alone (replayed tasks)</span>     native     browser (Chrome)
+64Beats                          182 ms     not run
+Mario, castle grounds            640 ms     not run
+
+<span class="h">Slowest vector instructions</span>    time each          share of the
+                               native   browser   native RSP time
+VMADN                           38 ns   not run   20%
+VMUDH                           29 ns   not run   13%
+<span class="d">…</span>
+<span class="d">and 33 more, each under 1% of the native RSP time</span>
+
+Chrome wasn't found, so nothing was measured in the browser.
+Install Chrome, or point to it with --chrome &lt;path&gt;.</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-4" aria-labelledby="ux-tab-4" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">The replay didn&#39;t match</h2>
+<p class="ux-cost">A replayed task must end exactly as it did in the scene. If one doesn&#39;t, its time would be meaningless, so that scene&#39;s cells say not run and two lines say why. The rest of the report is unaffected.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="c">$ n64_bench --mario ~/roms/sm64.z64 --rsp</span>
+<span class="d">… the scene tables …</span>
+
+<span class="h">RSP alone (replayed tasks)</span>     native     browser (Chrome)
+64Beats                          182 ms      301 ms
+Mario, castle grounds            not run    not run
+
+<span class="h">Slowest vector instructions</span>    time each          share of the
+<span class="d">64Beats only</span>                   native   browser   browser's RSP time
+<span class="d">…</span>
+
+<span class="e">Mario, castle grounds: task 1,204 didn't end as it did in the scene, so its RSP time isn't shown.</span>
+<span class="e">That is a fault in the RSP, not in your setup: report it. The scene tables above are not affected.</span></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>

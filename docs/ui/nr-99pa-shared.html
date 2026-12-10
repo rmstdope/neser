@@ -65,14 +65,17 @@
 <tr><td>64Beats · Mario, castle grounds</td><td>The two scenes, by those names</td><td>game jam, gamejam, sm64, SM64</td></tr>
 <tr><td>Where the browser's time goes: CPU, glue, RSP, RDP, VI</td><td>The share of the browser's time in each part of the console</td><td>profile, hotspots, breakdown</td></tr>
 <tr><td>RSP alone (replayed tasks)</td><td>The RSP's own time, replaying tasks taken from both scenes</td><td>RSP benchmark, microbench</td></tr>
+<tr><td>Slowest vector instructions</td><td>The vector instructions taking 1% or more of the RSP's replayed time, each with its time each natively and in the browser; the rest are counted, not named</td><td>top opcodes, hot ops</td></tr>
+<tr><td>time each</td><td>The time one run of a vector instruction takes, in ns</td><td>latency, cost, per-op</td></tr>
 <tr><td>Waiting in idle loops</td><td>The share of each frame's instructions spent in loops that only wait</td><td>idle time, busy-wait, spin</td></tr>
 <tr><td>not run</td><td>A cell with no number, always followed by why</td><td>skipped, n/a, —, empty</td></tr>
 <tr><td>got slower</td><td>The automatic check's warning</td><td>regression, failed, broken</td></tr>
 </table>
 <table>
 <tr><th>State</th><th>Every part shows it like this</th></tr>
-<tr><td>Running</td><td>One line per scene and place, rewritten in place: done, running — &lt;n&gt; s of &lt;m&gt; s console time, waiting</td></tr>
+<tr><td>Running</td><td>One line per scene and place, rewritten in place: done, running — &lt;n&gt; s of &lt;m&gt; s console time, waiting. Replaying RSP tasks counts tasks instead: running — task &lt;n&gt; of &lt;m&gt;</td></tr>
 <tr><td>Not run</td><td>The cell says not run, and a line says why and how to fix it; whatever could run still runs</td></tr>
+<tr><td>The replay didn't match</td><td>A replayed RSP task didn't end as it did in its scene: that scene's RSP cells say not run, and two red lines name the task, say it is a fault in the RSP to report, and that the scene tables are not affected</td></tr>
 <tr><td>Refused</td><td>Nothing runs; two lines say what was wrong and what to give instead</td></tr>
 <tr><td>Got slower</td><td>⚠ &lt;scene&gt; got slower: &lt;before&gt;% → &lt;after&gt;% of real time natively (slowest second &lt;before&gt;% → &lt;after&gt;%). It warns; it never stops a change</td></tr>
 <tr><td>Playing in the browser</td><td>Players see nothing new: loading, playing, pausing, saves, save states, sound and controls work exactly as before</td></tr>
