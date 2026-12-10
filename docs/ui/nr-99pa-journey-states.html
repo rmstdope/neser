@@ -1,0 +1,162 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The states — Extra measurements on request · N64 games at full speed in the browser</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.t{font:13px/1.45 ui-monospace,Menlo,monospace;background:#1e1e1e;color:#ddd;border-radius:6px;padding:12px 14px;white-space:pre;overflow-x:auto;max-width:100%}
+.t .c{color:#8ab4f8}.t .d{color:#888}.t .h{color:#fff;font-weight:600}.t .w{color:#f5c26b}.t .e{color:#ff8a80}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">N64 games at full speed in the browser</div>
+<h1 class="ux-heading">The states — Extra measurements on request</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="1" id="ux-tab-1" aria-controls="ux-panel-1" aria-selected="true" tabindex="0">Running</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="2" id="ux-tab-2" aria-controls="ux-panel-2" aria-selected="false" tabindex="-1">Without Super Mario 64</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="3" id="ux-tab-3" aria-controls="ux-panel-3" aria-selected="false" tabindex="-1">Not Super Mario 64</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="4" id="ux-tab-4" aria-controls="ux-panel-4" aria-selected="false" tabindex="-1">No Chrome</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="5" id="ux-tab-5" aria-controls="ux-panel-5" aria-selected="false" tabindex="-1">Slower than before (automatic check)</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-1" aria-labelledby="ux-tab-1">
+<div class="ux-intro">
+<h2 class="ux-name">Running</h2>
+<p class="ux-cost">One line per scene and place, rewritten in place as it goes. A full run takes several minutes.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="c">$ n64_bench --mario ~/roms/sm64.z64</span>
+64Beats, native                 done
+64Beats, browser                running — 23 s of 80 s console time
+Mario, castle grounds, native   waiting
+Mario, castle grounds, browser  waiting</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-2" aria-labelledby="ux-tab-2" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Without Super Mario 64</h2>
+<p class="ux-cost">Super Mario 64 can&#39;t be shared, so a run without its path still measures 64Beats and says how to add Mario.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="c">$ n64_bench</span>
+<span class="h">Scene                   native              browser (Chrome)</span>
+64Beats                 74%  slowest 44%    51%  slowest 30%
+Mario, castle grounds   <span class="d">not run — give its path with --mario &lt;file&gt;</span>
+
+<span class="h">Where the browser's time goes</span>
+                        CPU   glue  RSP   RDP   VI
+64Beats                 55%   21%   9%    11%   4%</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-3" aria-labelledby="ux-tab-3" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Not Super Mario 64</h2>
+<p class="ux-cost">The file given isn&#39;t the cartridge the scene was recorded on. Nothing is run.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="c">$ n64_bench --mario ~/roms/mario-kart.z64</span>
+<span class="e">~/roms/mario-kart.z64 isn't Super Mario 64 (USA), so its scene can't be played.</span>
+<span class="e">Give the path to Super Mario 64 (USA) with --mario, or leave --mario out to measure 64Beats only.</span></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-4" aria-labelledby="ux-tab-4" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">No Chrome</h2>
+<p class="ux-cost">Chrome isn&#39;t installed where the command looks. The native half still runs; the browser column says why it is empty.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="c">$ n64_bench --mario ~/roms/sm64.z64</span>
+<span class="h">Scene                   native              browser (Chrome)</span>
+64Beats                 74%  slowest 44%    <span class="d">not run</span>
+Mario, castle grounds   46%  slowest 37%    <span class="d">not run</span>
+
+<span class="w">Chrome wasn't found, so nothing was measured in the browser.</span>
+<span class="w">Install Chrome, or point to it with --chrome &lt;path&gt;.</span></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-5" aria-labelledby="ux-tab-5" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">Slower than before (automatic check)</h2>
+<p class="ux-cost">Each change to the code measures 64Beats on its own and warns when it got slower. It warns; it doesn&#39;t stop the change.</p>
+</div>
+<div class="ux-draw">
+<div class="t"><span class="w">⚠ 64Beats got slower: 74% → 69% of real time natively (slowest second 44% → 40%).</span>
+<span class="d">  Measured on this change against the last one on main.</span></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
