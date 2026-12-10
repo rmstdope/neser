@@ -317,7 +317,8 @@ mod tests {
         assert_eq!(presses[7].from, 5_270_000_000);
         assert_eq!(presses[7].state.buttons, button::C_LEFT);
         assert_eq!(presses.len(), 7 + 40);
-        // All of it fits in the scene's 80 s.
+        // All of it fits in the scene's 80 s: presses count steps, and every step takes at least
+        // one cycle, so a step count under the scene's cycles is inside it.
         let last = presses.last().unwrap().to;
         assert!(last < Scene::Beats64.console_seconds() * CPU_HZ);
     }

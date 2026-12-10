@@ -175,7 +175,7 @@ What it shows:
 - **The browser runs at about 70% of the native speed** in both scenes (57/81 and 35/48). Its
   slowest second falls further in Super Mario 64 (21% against 38%).
 - **The browser's mix is close to the native one** (2.2): the CPU and glue carry 64Beats, the VI
-  and RDP carry Super Mario 64, and the VI's 33% is the largest single block anywhere. The web-first
+  and RDP carry Super Mario 64, and the VI's 33% is Super Mario 64's largest block. The web-first
   order of work in section 9 stands.
 - **The RDP weighs more in the browser** than natively in 64Beats (25% against 11%): its per-pixel
   pipeline (`pixel`, `combine_cycle`, `sample`) is where wasm without SIMD loses most.

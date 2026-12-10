@@ -40,6 +40,12 @@ class SpeedCheckJobTest(unittest.TestCase):
         self.assertIn("<!-- n64-speed -->", self.job)
         self.assertIn("-X PATCH", self.job)
 
+    def test_only_a_record_with_a_figure_becomes_mains(self) -> None:
+        self.assertIn("steps.measure.outputs.measured == 'true'", self.job)
+
+    def test_it_edits_only_its_own_comment(self) -> None:
+        self.assertIn('.user.login == "github-actions[bot]"', self.job)
+
     def test_release_never_calls_it(self) -> None:
         # release.yml calls ci.yml, which may not ask for pull-requests: write (nr-9dm1).
         self.assertNotIn("n64-speed", jobs("ci.yml"))
