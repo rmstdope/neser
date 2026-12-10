@@ -141,3 +141,79 @@ fn the_game_jam_plays_a_minigame_with_picture_sound_and_controls() {
         "player one's lane answers the C-buttons"
     );
 }
+
+/// The game keeps its progress in a 4 Kbit EEPROM (`savestate.c`): a "For glory!" round marks it as
+/// under way, and a boot that finds that mark asks "A crash was detected. Would you like to restore
+/// the save?" on black instead of going to its title. That prompt is the game finding its save, as
+/// it does in the browser after a reload (nr-9pbb). Release only: `cargo test --release --lib
+/// the_game_jams_eeprom_save`.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "needs --release: over 3 billion instructions"
+)]
+fn the_game_jams_eeprom_save_is_found_again_on_the_next_boot() {
+    let Some(rom) = game() else { return };
+    let boot = |save: Option<&[u8]>| {
+        let mut console = N64Console::new(AppContext::new());
+        // A name in no directory, so no `.sav` beside it is read.
+        console
+            .load_rom(&rom, "/nonexistent/gamejam2024.z64")
+            .unwrap();
+        if let Some(save) = save {
+            console.restore_cartridge_save(save).unwrap();
+        }
+        Player { console, peak: 0.0 }
+    };
+
+    let mut player = boot(None);
+    player.wait(1600); // the logos, to the title
+    let title = player.console.screen_snapshot();
+    assert!(player.black() < 0.5, "a blank cartridge boots to the title");
+    player.hold(&[button_id::START], 50);
+    player.wait(400); // "I want to play": For glory!
+    player.hold(&[button_id::D_DOWN], 10);
+    player.wait(100);
+    player.hold(&[button_id::A], 30);
+    player.wait(500); // "Press START to join"
+    player.hold(&[button_id::START], 30);
+    player.wait(300);
+    player.hold(&[button_id::A], 300); // hold A when everyone is ready
+    player.wait(300); // AI difficulty
+    player.hold(&[button_id::A], 30);
+    player.wait(500); // Game Setup
+    player.hold(&[button_id::START], 300); // hold START to finish
+    player.wait(1200); // the roulette: "Game selected, press A to begin"
+    let set_up = player.console.cartridge_save().unwrap().to_vec();
+    assert_eq!(&set_up[..4], b"NBGJ", "Game Setup wrote the game's save");
+    player.hold(&[button_id::A], 30);
+    player.wait(300);
+    let under_way = player.console.cartridge_save().unwrap().to_vec();
+    assert_ne!(under_way, set_up, "the round marked the save as under way");
+
+    // The save from before the round holds no mark: the game goes to its title as with none.
+    let mut calm = boot(Some(&set_up));
+    calm.wait(1600);
+    assert_eq!(calm.console.screen_snapshot(), title);
+
+    let mut next = boot(Some(&under_way));
+    next.wait(1600);
+    let prompt = next.console.screen_snapshot();
+    let white = prompt
+        .chunks(3)
+        .filter(|p| p.iter().all(|&c| c > 200))
+        .count();
+    assert!(
+        next.black() > 0.8 && white > 300,
+        "the crash prompt is white text on black: {} black, {white} white pixels",
+        next.black()
+    );
+    // It is the prompt waiting for an answer, not a hang: A answers it.
+    next.hold(&[button_id::A], 30);
+    next.wait(300);
+    assert_ne!(
+        next.console.screen_snapshot(),
+        prompt,
+        "A answers the prompt"
+    );
+}

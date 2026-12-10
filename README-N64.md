@@ -26,7 +26,7 @@ The Nintendo 64 game NESER is built to play is [N64brew Game Jam 2024](https://g
 neser roms/n64/homebrew/gamejam2024.z64
 ```
 
-The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides and keeps (a reset keeps it; see above for where). Tests that need the ROM skip when it is absent.
+The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides and keeps (a reset keeps it; see above for where). A release-only test plays a "For glory!" round, which the game marks in its EEPROM, and boots again with that save: the game asks whether to restore it (`cargo test --release --lib the_game_jams_eeprom_save`). Tests that need the ROM skip when it is absent.
 
 The game plays: its first minigame, 64Beats, has picture, sound and controls (the others have not been tried). NESER does not run it at full speed yet. From the title to a minigame, with the default keys:
 
