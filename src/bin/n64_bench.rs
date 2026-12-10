@@ -45,10 +45,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     Ok(parsed)
 }
 
-/// Where Chrome is: the path given (if it is a file), else where it is installed.
+/// Where Chrome is: the path given (if it is a file), else where it is installed: the macOS app
+/// under one of `app_roots` (`/` and the home folder), or a Linux name on `path_var`.
 fn find_chrome(
     given: Option<&str>,
-    home: Option<&Path>,
+    app_roots: &[PathBuf],
     path_var: Option<&str>,
 ) -> Option<PathBuf> {
     if let Some(given) = given {
@@ -56,8 +57,7 @@ fn find_chrome(
         return given.is_file().then_some(given);
     }
     const MAC_APP: &str = "Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-    let mut candidates = vec![Path::new("/").join(MAC_APP)];
-    candidates.extend(home.map(|h| h.join(MAC_APP)));
+    let mut candidates: Vec<PathBuf> = app_roots.iter().map(|root| root.join(MAC_APP)).collect();
     for dir in std::env::split_paths(path_var.unwrap_or_default()) {
         for name in [
             "google-chrome",
@@ -159,7 +159,8 @@ fn main() {
     } else {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let path = std::env::var("PATH").ok();
-        let found = find_chrome(args.chrome.as_deref(), home.as_deref(), path.as_deref());
+        let roots: Vec<PathBuf> = std::iter::once(PathBuf::from("/")).chain(home).collect();
+        let found = find_chrome(args.chrome.as_deref(), &roots, path.as_deref());
         if found.is_none() {
             notes.extend(NO_CHROME.map(String::from));
         }
@@ -369,18 +370,25 @@ mod tests {
         let chrome = dir.join("google-chrome");
         std::fs::write(&chrome, "").unwrap();
         let on_path = dir.to_str().unwrap();
-        let nowhere = Path::new("/nonexistent-home");
+        let app = dir.join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
         assert_eq!(
-            find_chrome(None, Some(nowhere), Some(on_path)).as_deref(),
+            find_chrome(None, &[], Some(on_path)).as_deref(),
             Some(chrome.as_path())
         );
         assert_eq!(
-            find_chrome(Some(chrome.to_str().unwrap()), None, None).as_deref(),
+            find_chrome(Some(chrome.to_str().unwrap()), &[], None).as_deref(),
             Some(chrome.as_path())
+        );
+        // The macOS app comes before a name on PATH.
+        std::fs::create_dir_all(app.parent().unwrap()).unwrap();
+        std::fs::write(&app, "").unwrap();
+        assert_eq!(
+            find_chrome(None, std::slice::from_ref(&dir), Some(on_path)).as_deref(),
+            Some(app.as_path())
         );
         // A path given that names nothing is no Chrome, whatever is installed.
         assert_eq!(
-            find_chrome(Some("/nonexistent/chrome"), None, Some(on_path)),
+            find_chrome(Some("/nonexistent/chrome"), &[], Some(on_path)),
             None
         );
         std::fs::remove_dir_all(&dir).unwrap();
