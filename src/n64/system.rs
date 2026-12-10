@@ -268,6 +268,35 @@ impl SystemBus {
         }
     }
 
+    /// The cartridge's own save, whatever keeps it: the EEPROM's bytes, else the SRAM's; `None`
+    /// for a cartridge that keeps no save.
+    pub fn cartridge_save(&self) -> Option<&[u8]> {
+        self.si
+            .pif
+            .eeprom_contents()
+            .or((!self.sram.is_empty()).then_some(&self.sram[..]))
+    }
+
+    /// Puts a kept save back on the cartridge; refused, and nothing changed, when the cartridge
+    /// keeps no save or the save is not its size.
+    pub fn restore_cartridge_save(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.si.pif.eeprom_contents().is_some() {
+            return self.si.pif.restore_eeprom(bytes);
+        }
+        if self.sram.is_empty() {
+            return Err("the cartridge keeps no save".to_string());
+        }
+        if bytes.len() != self.sram.len() {
+            return Err(format!(
+                "the save is {} bytes, the cartridge's SRAM {}",
+                bytes.len(),
+                self.sram.len()
+            ));
+        }
+        self.sram.copy_from_slice(bytes);
+        Ok(())
+    }
+
     /// Where in the SRAM a PI bus address lands: 0x08000000..0x0FFFFFFF, the SRAM repeating
     /// through it; `None` outside it or with no SRAM.
     fn sram_offset(&self, pi_addr: u32) -> Option<usize> {

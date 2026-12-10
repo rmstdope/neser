@@ -135,10 +135,10 @@ impl N64Console {
             .map(|path| path.with_extension("state"))
     }
 
-    /// The game's own save on its cartridge (its EEPROM), as the game has written it; `None`
-    /// with no game, or a cartridge that keeps no save.
+    /// The game's own save on its cartridge (its EEPROM or SRAM), as the game has written it;
+    /// `None` with no game, or a cartridge that keeps no save.
     pub fn cartridge_save(&self) -> Option<&[u8]> {
-        self.machine.as_ref()?.bus.si.pif.eeprom_contents()
+        self.machine.as_ref()?.bus.cartridge_save()
     }
 
     /// Puts a kept cartridge save back, as the cartridge would have kept it; refused, and nothing
@@ -147,7 +147,7 @@ impl N64Console {
         let Some(machine) = self.machine.as_mut() else {
             return Err("No ROM loaded".to_string());
         };
-        machine.bus.si.pif.restore_eeprom(bytes)
+        machine.bus.restore_cartridge_save(bytes)
     }
 
     /// The controller as the game will read it.
@@ -418,6 +418,7 @@ impl Emulator for N64Console {
         // A damaged or edited file must not leave memory the core indexes past.
         if state.machine.bus.rdram.len() != machine.bus.rdram.len()
             || state.machine.bus.sp_mem.len() != machine.bus.sp_mem.len()
+            || state.machine.bus.sram.len() != machine.bus.sram.len()
             || !state.machine.cpu.caches_are_whole()
             || state.picture.len() != self.picture.len()
         {
@@ -444,9 +445,9 @@ impl Emulator for N64Console {
             let cartridge = machine.bus.cartridge.clone();
             let mut fresh = N64::new(cartridge);
             // The cartridge keeps its save through a reset, as the real one does.
-            // The same cartridge has the same EEPROM, so the restore always fits.
-            if let Some(save) = machine.bus.si.pif.eeprom_contents() {
-                let _ = fresh.bus.si.pif.restore_eeprom(save);
+            // The same cartridge has the same EEPROM or SRAM, so the restore always fits.
+            if let Some(save) = machine.bus.cartridge_save() {
+                let _ = fresh.bus.restore_cartridge_save(save);
             }
             simulate_boot(&mut fresh);
             fresh.set_controller(0, Some(self.controller));
@@ -779,6 +780,60 @@ mod tests {
         c.restore_cartridge_save(&[2; 512]).unwrap();
         c.load_state_bytes(&state).unwrap();
         assert_eq!(c.cartridge_save(), Some(&[1; 512][..]));
+    }
+
+    /// The looping game, declaring a 256 Kbit SRAM in libdragon's header.
+    fn sram_console() -> N64Console {
+        let mut rom = looping_rom();
+        rom[0x3C..0x3E].copy_from_slice(b"ED");
+        rom[0x3F] = 0x30;
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&rom, "sram.z64").unwrap();
+        c
+    }
+
+    #[test]
+    fn an_sram_game_gives_out_and_takes_back_its_save() {
+        let mut c = sram_console();
+        assert_eq!(c.cartridge_save(), Some(&[0xFF; 0x8000][..]));
+        let kept: Vec<u8> = (0..0x8000).map(|i| i as u8).collect();
+        c.restore_cartridge_save(&kept).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&kept[..]));
+        assert!(c.restore_cartridge_save(&[0; 512]).is_err());
+        assert_eq!(c.cartridge_save(), Some(&kept[..]));
+    }
+
+    #[test]
+    fn a_reset_keeps_the_sram() {
+        for soft in [true, false] {
+            let mut c = sram_console();
+            let kept = vec![0x5A; 0x8000];
+            c.restore_cartridge_save(&kept).unwrap();
+            run(&mut c, 100);
+            c.reset(soft);
+            assert_eq!(c.cartridge_save(), Some(&kept[..]), "soft reset: {soft}");
+        }
+    }
+
+    #[test]
+    fn a_save_state_carries_the_sram_of_its_moment() {
+        let mut c = sram_console();
+        c.restore_cartridge_save(&[1; 0x8000]).unwrap();
+        let state = c.save_state_bytes().unwrap();
+        c.restore_cartridge_save(&[2; 0x8000]).unwrap();
+        c.load_state_bytes(&state).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&[1; 0x8000][..]));
+    }
+
+    #[test]
+    fn a_state_whose_sram_is_the_wrong_size_is_refused() {
+        let mut c = sram_console();
+        c.machine.as_mut().unwrap().bus.sram.truncate(16);
+        let cut = c.save_state_bytes().unwrap();
+        let mut c = sram_console();
+        c.restore_cartridge_save(&[7; 0x8000]).unwrap();
+        assert!(c.load_state_bytes(&cut).is_err());
+        assert_eq!(c.cartridge_save(), Some(&[7; 0x8000][..]));
     }
 
     #[test]
