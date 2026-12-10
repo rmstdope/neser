@@ -136,9 +136,10 @@ pub(super) struct Cursor {
 }
 
 impl Cursor {
-    pub(super) fn new(task: &Task) -> Cursor {
+    /// A cursor over a task's reads, which it holds until [`Rsp::end_replay`] gives them back.
+    pub(super) fn new(reads: Vec<(u32, u32)>) -> Cursor {
         Cursor {
-            reads: task.reads.clone(),
+            reads,
             run: 0,
             used: 0,
             writes_hash: FNV_OFFSET,
@@ -187,10 +188,12 @@ impl Rsp {
     /// Starts recording every task the RSP runs from now on.
     pub fn record_tasks(&mut self) {
         self.probe = Some(Box::new(Probe::Recording(Recorder::default())));
+        self.recording = true;
     }
 
     /// Stops recording and hands over the tasks that ended; a task still running is dropped.
     pub fn take_recording(&mut self) -> Recording {
+        self.recording = false;
         match self.probe.take().map(|probe| *probe) {
             Some(Probe::Recording(r)) => Recording {
                 blobs: r.pool.blobs,
@@ -206,7 +209,8 @@ impl Rsp {
     /// The RSP's state with no probe, as a task's start keeps it.
     fn bare(&mut self) -> Rsp {
         let probe = self.probe.take();
-        let copy = self.clone();
+        let mut copy = self.clone();
+        copy.recording = false;
         self.probe = probe;
         copy
     }
@@ -341,6 +345,14 @@ impl Rsp {
                 spaddr,
                 data,
             });
+        }
+    }
+
+    /// Ends a replay, handing back the reads its cursor held.
+    pub(super) fn end_replay(&mut self) -> Vec<(u32, u32)> {
+        match self.probe.take().map(|probe| *probe) {
+            Some(Probe::Replaying(c)) => c.reads,
+            _ => Vec::new(),
         }
     }
 
@@ -486,6 +498,54 @@ pub(super) mod tests {
             .count();
         assert_eq!(shared, 0x2000 / PAGE - 1);
         assert_eq!(recording.tasks[0].copies, recording.tasks[1].copies);
+    }
+
+    #[test]
+    fn a_copy_queued_behind_another_is_recorded_at_the_step_it_started() {
+        // Two SP_DMA_RDLEN writes back to back: the second waits for the first, and starts from
+        // the DMA engine's tick, between steps. Then a wait, then a load of what it brought.
+        let mut program = vec![
+            addiu(1, 0, 0x100),
+            mtc0(1, 0),
+            addiu(1, 0, 0x200),
+            mtc0(1, 1),
+            addiu(2, 0, 7),
+            mtc0(2, 2),
+            addiu(1, 0, 0x300),
+            mtc0(1, 0),
+            addiu(1, 0, 0x208),
+            mtc0(1, 1),
+            mtc0(2, 2),
+        ];
+        program.extend([0; 40]);
+        program.extend([0x8C05_0300, BREAK]); // lw r5, 0x300(r0)
+        let mut rig = Rig::new(&program);
+        rig.rsp.record_tasks();
+        rig.rsp.set_pc(0);
+        rig.cpu_write(4, 1);
+        for _ in 0..200 {
+            rig.tick(3);
+        }
+        let recording = rig.rsp.take_recording();
+        let task = &recording.tasks[0];
+        let [first, second] = &task.copies[..] else {
+            panic!("two copies: {:?}", task.copies)
+        };
+        assert_eq!(first.before_step, 5);
+        assert_eq!(second.spaddr, 0x300);
+        assert!(
+            (11..51).contains(&second.before_step),
+            "after its write, before the load: {}",
+            second.before_step
+        );
+        assert_eq!(task.end.gpr[5], 0x0809_0A0B);
+        let mut replay = super::super::replay::Replay::new(recording);
+        let mut t = 0.0;
+        let matched = replay.time_tasks(0, 1, &mut || {
+            t += 1.0;
+            t
+        });
+        assert!(matched.is_ok());
     }
 
     #[test]

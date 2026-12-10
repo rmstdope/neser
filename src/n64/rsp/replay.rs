@@ -130,39 +130,52 @@ impl Replay {
 
     /// Every vector instruction the checked tasks ran, in function order, with the host time one
     /// run of it takes: its samples run on copies of their vector units, enough times to take at
-    /// least [`MIN_TIMED`], the fastest of three.
+    /// least [`MIN_TIMED`], the fastest of three. The three rounds go through every instruction in
+    /// turn, so a slow start (a clock ramping up, cold caches) cannot fall on one instruction only.
     pub fn time_vector_instructions(&mut self, now: &mut dyn FnMut() -> f64) -> Vec<VectorTime> {
-        let mut times = Vec::new();
-        for (op, name) in VECTOR_NAMES.into_iter().enumerate() {
-            let samples = &self.counter.samples[op];
-            if samples.is_empty() {
-                continue;
-            }
-            let mut work = samples.clone();
-            let mut timed = |reps: u64, work: &mut Vec<(u32, Vu)>| {
-                work.clone_from(samples);
-                let began = now();
-                for (word, vu) in work.iter_mut() {
-                    for _ in 0..reps {
-                        vu.execute(std::hint::black_box(*word));
-                    }
+        let ops: Vec<usize> = (0..64)
+            .filter(|&op| !self.counter.samples[op].is_empty())
+            .collect();
+        let mut work: Vec<Vec<(u32, Vu)>> = ops
+            .iter()
+            .map(|&op| self.counter.samples[op].clone())
+            .collect();
+        let samples = &self.counter.samples;
+        let mut timed = |op: usize, work: &mut Vec<(u32, Vu)>, reps: u64| {
+            work.clone_from(&samples[op]);
+            let began = now();
+            for (word, vu) in work.iter_mut() {
+                for _ in 0..reps {
+                    vu.execute(std::hint::black_box(*word));
                 }
-                now() - began
-            };
-            let mut reps = 1;
-            while timed(reps, &mut work) < MIN_TIMED {
-                reps *= 2;
             }
-            let fastest = (0..TIMINGS)
-                .map(|_| timed(reps, &mut work))
-                .fold(f64::INFINITY, f64::min);
-            times.push(VectorTime {
-                name,
-                count: self.counter.counts[op],
-                each: fastest / (reps * samples.len() as u64) as f64,
-            });
+            now() - began
+        };
+        let reps: Vec<u64> = ops
+            .iter()
+            .zip(work.iter_mut())
+            .map(|(&op, work)| {
+                let mut reps = 1;
+                while timed(op, work, reps) < MIN_TIMED {
+                    reps *= 2;
+                }
+                reps
+            })
+            .collect();
+        let mut fastest = vec![f64::INFINITY; ops.len()];
+        for _ in 0..TIMINGS {
+            for (i, &op) in ops.iter().enumerate() {
+                fastest[i] = fastest[i].min(timed(op, &mut work[i], reps[i]));
+            }
         }
-        times
+        ops.iter()
+            .enumerate()
+            .map(|(i, &op)| VectorTime {
+                name: VECTOR_NAMES[op],
+                count: self.counter.counts[op],
+                each: fastest[i] / (reps[i] * self.counter.samples[op].len() as u64) as f64,
+            })
+            .collect()
     }
 
     /// Replays one task; when checking, counts its vector instructions and says whether it ended
@@ -175,10 +188,12 @@ impl Replay {
             dp,
             counter,
         } = self;
+        // The cursor holds the task's reads while it runs, and gives them back after.
+        let reads = std::mem::take(&mut recording.tasks[index].reads);
         let task = &recording.tasks[index];
         let blob = |index: u32| recording.blobs[index as usize].as_slice();
         rsp.clone_from(&task.start);
-        rsp.probe = Some(Box::new(Probe::Replaying(Cursor::new(task))));
+        rsp.probe = Some(Box::new(Probe::Replaying(Cursor::new(reads))));
         for (page, &index) in sp.chunks_mut(PAGE).zip(&task.sp) {
             page.copy_from_slice(blob(index));
         }
@@ -208,11 +223,13 @@ impl Replay {
             }
         }
         ok &= run(rsp, &mut env, task.steps - ran, counter);
-        !check
+        let matched = !check
             || (ok
                 && rsp
                     .replay_matched()
-                    .is_some_and(|writes| rsp.end(env.sp, writes) == task.end))
+                    .is_some_and(|writes| rsp.end(env.sp, writes) == task.end));
+        recording.tasks[index].reads = rsp.end_replay();
+        matched
     }
 }
 
@@ -261,6 +278,14 @@ mod tests {
         // The DMA's data comes from the recording: the replay has no RDRAM at all.
         let mut replay = Replay::new(recorded(&dma_program()));
         assert_eq!(replay.tasks(), 1);
+        assert_eq!(replay.time_tasks(0, 1, &mut ticking()), Ok(TICK));
+    }
+
+    #[test]
+    fn a_task_still_matches_after_its_timed_replays() {
+        // The timed replays lend the recorded reads to the RSP and must give them back.
+        let mut replay = Replay::new(recorded(&dma_program()));
+        assert_eq!(replay.time_tasks(0, 1, &mut ticking()), Ok(TICK));
         assert_eq!(replay.time_tasks(0, 1, &mut ticking()), Ok(TICK));
     }
 
@@ -352,6 +377,24 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn the_timing_rounds_go_through_every_instruction_in_turn() {
+        let mut replay = Replay::new(recorded(&[vop(0x00, 1, 2, 3), vop(0x10, 1, 2, 3), BREAK]));
+        replay.time_tasks(0, 1, &mut ticking()).unwrap();
+        // Calibrating VMULF, then VADD (8 ms each: one run is enough); then three rounds of
+        // VMULF, VADD: 10 and 20, 6 and 30, 9 and 25 ms.
+        let mut readings = [
+            0.0, 0.008, 0.0, 0.008, //
+            0.0, 0.010, 0.0, 0.020, //
+            0.0, 0.006, 0.0, 0.030, //
+            0.0, 0.009, 0.0, 0.025,
+        ]
+        .into_iter();
+        let times = replay.time_vector_instructions(&mut || readings.next().unwrap());
+        let each: Vec<(&str, f64)> = times.iter().map(|t| (t.name, t.each)).collect();
+        assert_eq!(each, [("VMULF", 0.006), ("VADD", 0.020)]);
     }
 
     #[test]

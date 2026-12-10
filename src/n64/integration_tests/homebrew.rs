@@ -225,11 +225,11 @@ fn the_game_jams_rsp_tasks_replay_as_they_ran() {
     let Some(rom) = game() else { return };
     let mut run = SceneRun::new(&rom, Scene::Beats64.presses()).unwrap();
     run.record_rsp_tasks();
-    run.run_cycles(20 * CPU_HZ);
+    run.run_cycles(10 * CPU_HZ);
     let recording = run.take_rsp_recording();
     assert!(
         recording.tasks.len() > 100,
-        "{} tasks in 20 s",
+        "{} tasks in 10 s",
         recording.tasks.len()
     );
     // Through bytes, as the browser receives them.

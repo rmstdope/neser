@@ -13,7 +13,6 @@ pub enum RspCell {
         task: usize,
         of: usize,
     },
-    Done,
     /// Host seconds to replay all the scene's tasks.
     Measured(f64),
     NotRun,

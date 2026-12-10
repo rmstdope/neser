@@ -47,6 +47,10 @@ pub struct Rsp {
     /// Recording tasks, or replaying one ([`tape`]); never part of a save state.
     #[serde(skip)]
     probe: Option<Box<tape::Probe>>,
+    /// Recording tasks: each step is counted. Kept apart from `probe` so a replay's steps pay
+    /// nothing the game's do not.
+    #[serde(skip)]
+    recording: bool,
 }
 
 impl Default for Rsp {
@@ -72,6 +76,7 @@ impl Rsp {
             vu: Vu::new(),
             budget: 0,
             probe: None,
+            recording: false,
         }
     }
 
@@ -259,7 +264,7 @@ impl Rsp {
         if self.sstep {
             self.halted = true;
         }
-        if self.probe.is_some() {
+        if self.recording {
             self.probe_stepped(env.sp);
         }
     }

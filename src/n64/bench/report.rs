@@ -125,7 +125,7 @@ fn rsp_progress(cell: RspCell) -> String {
             thousands(task as u64),
             thousands(of as u64)
         ),
-        RspCell::Done | RspCell::Measured(_) => "done".to_string(),
+        RspCell::Measured(_) => "done".to_string(),
         RspCell::NotRun => "not run".to_string(),
     }
 }
