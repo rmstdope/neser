@@ -17,7 +17,7 @@ use neser::n64::bench::report::{
 use neser::n64::bench::rsp::{RspCell, RspRow};
 use neser::n64::bench::{Scene, SceneRun, Speed, is_super_mario_64_usa, shares};
 use neser::n64::rsp::replay::{Replay, VECTOR_NAMES, VectorTime};
-use neser::n64::rsp::tape::Task;
+use neser::n64::rsp::tape::Recording;
 use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -206,7 +206,7 @@ fn main() {
             None
         }
     });
-    let mut tasks = vec![Vec::new(); rows.len()];
+    let mut recordings = vec![Recording::default(); rows.len()];
     for index in 0..rows.len() {
         let Some(image) = images[index].clone() else {
             continue;
@@ -214,7 +214,7 @@ fn main() {
         let (native, recorded) =
             measure_native(&image, index, &mut rows, &rsp_rows, &mut progress, args.rsp);
         rows[index].native = native;
-        tasks[index] = recorded;
+        recordings[index] = recorded;
         let Some(chrome) = &chrome else { continue };
         match measure_browser(chrome, &image, index, &mut rows, &rsp_rows, &mut progress) {
             Ok((speed, browser_shares)) => {
@@ -241,20 +241,32 @@ fn main() {
             rsp_rows[index].browser = RspCell::NotRun;
             continue;
         }
-        let recorded = std::mem::take(&mut tasks[index]);
-        replay_native(&recorded, index, &rows, &mut rsp_rows, &mut progress);
-        if rsp_rows[index].mismatch.is_some() {
-            continue;
-        }
-        let Some(chrome) = &chrome else { continue };
-        if let Err(e) = replay_browser(
-            chrome,
-            &recorded,
-            index,
-            &rows,
-            &mut rsp_rows,
-            &mut progress,
-        ) {
+        let recording = std::mem::take(&mut recordings[index]);
+        let of = recording.tasks.len();
+        // The browser's copy is written before the native replay takes the recording.
+        let file =
+            std::env::temp_dir().join(format!("n64_bench_rsp_{}_{index}.bin", std::process::id()));
+        let written = chrome.as_ref().map(|_| {
+            std::fs::write(&file, Replay::to_bytes(&recording)).map_err(|e| e.to_string())
+        });
+        replay_native(recording, index, &rows, &mut rsp_rows, &mut progress);
+        let browser = match (&chrome, written) {
+            (Some(chrome), Some(written)) if rsp_rows[index].mismatch.is_none() => written
+                .and_then(|()| {
+                    replay_browser(
+                        chrome,
+                        &file,
+                        of,
+                        index,
+                        &rows,
+                        &mut rsp_rows,
+                        &mut progress,
+                    )
+                }),
+            _ => Ok(()),
+        };
+        let _ = std::fs::remove_file(&file);
+        if let Err(e) = browser {
             rsp_rows[index].browser = RspCell::NotRun;
             rsp_rows[index].browser_vector.clear();
             let first = e.lines().next().unwrap_or("it stopped").to_string();
@@ -294,13 +306,13 @@ fn chunks(tasks: usize) -> impl Iterator<Item = (usize, usize)> {
 
 /// Replays a scene's recorded tasks natively: checked, timed and counted.
 fn replay_native(
-    recorded: &[Task],
+    recording: Recording,
     index: usize,
     rows: &[Row],
     rsp_rows: &mut [RspRow],
     progress: &mut Progress,
 ) {
-    let mut replay = Replay::new(recorded.to_vec());
+    let mut replay = Replay::new(recording);
     let of = replay.tasks();
     let mut now = clock();
     let mut total = 0.0;
@@ -328,19 +340,16 @@ enum BrowserRsp {
     Mismatch(usize),
 }
 
-/// Replays a scene's recorded tasks in Chrome, as natively.
+/// Replays a scene's `of` recorded tasks, written to `file`, in Chrome, as natively.
 fn replay_browser(
     chrome: &Path,
-    recorded: &[Task],
+    file: &Path,
+    of: usize,
     index: usize,
     rows: &[Row],
     rsp_rows: &mut [RspRow],
     progress: &mut Progress,
 ) -> Result<(), String> {
-    let file =
-        std::env::temp_dir().join(format!("n64_bench_rsp_{}_{index}.bin", std::process::id()));
-    std::fs::write(&file, Replay::to_bytes(recorded)).map_err(|e| e.to_string())?;
-    let of = recorded.len();
     rsp_rows[index].browser = RspCell::Running { task: 1, of };
     progress.show(rows, rsp_rows);
     let result = (|| {
@@ -376,7 +385,6 @@ fn replay_browser(
         })?;
         browser_rsp_figures(&message)
     })();
-    let _ = std::fs::remove_file(&file);
     match result? {
         BrowserRsp::Measured(total, vector) => {
             rsp_rows[index].browser = RspCell::Measured(total);
@@ -425,13 +433,13 @@ fn measure_native(
     rsp_rows: &[RspRow],
     progress: &mut Progress,
     record: bool,
-) -> (Cell, Vec<Task>) {
+) -> (Cell, Recording) {
     let scene = rows[index].scene;
     let Ok(bytes) = std::fs::read(image) else {
-        return (Cell::NotRun, Vec::new());
+        return (Cell::NotRun, Recording::default());
     };
     let Ok(mut run) = SceneRun::new(&bytes, scene.presses()) else {
-        return (Cell::NotRun, Vec::new());
+        return (Cell::NotRun, Recording::default());
     };
     if record {
         run.record_rsp_tasks();
@@ -447,7 +455,7 @@ fn measure_native(
     }
     rows[index].native = Cell::Done;
     let cell = Speed::from_second_times(&times).map_or(Cell::NotRun, Cell::Measured);
-    (cell, run.take_rsp_tasks())
+    (cell, run.take_rsp_recording())
 }
 
 fn browser_runner() -> Command {

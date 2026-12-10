@@ -5,7 +5,7 @@
 //! Nothing here reads a clock: whoever replays passes its own (`Instant` natively,
 //! `performance.now()` in the browser) as `now`, in seconds, so both places share one formula.
 
-use super::tape::{Cursor, Probe, Task, lay_down, still_holds};
+use super::tape::{Cursor, Data, PAGE, Probe, Recording, lay_down, still_holds};
 use super::vector::Vu;
 use super::{Env, Rsp};
 use crate::n64::rdp::Rdp;
@@ -65,7 +65,7 @@ impl Counter {
 
 /// A scene's recorded tasks, ready to replay.
 pub struct Replay {
-    tasks: Vec<Task>,
+    recording: Recording,
     rsp: Rsp,
     sp: Vec<u8>,
     /// Never written: a replay runs no RDP command.
@@ -74,9 +74,9 @@ pub struct Replay {
 }
 
 impl Replay {
-    pub fn new(tasks: Vec<Task>) -> Replay {
+    pub fn new(recording: Recording) -> Replay {
         Replay {
-            tasks,
+            recording,
             rsp: Rsp::new(),
             sp: vec![0; 0x2000],
             dp: Rdp::new(),
@@ -87,19 +87,19 @@ impl Replay {
         }
     }
 
-    /// Tasks as [`Replay::to_bytes`] wrote them.
+    /// A recording as [`Replay::to_bytes`] wrote it.
     pub fn from_bytes(bytes: &[u8]) -> Result<Replay, String> {
         postcard::from_bytes(bytes)
             .map(Replay::new)
             .map_err(|e| format!("the recorded RSP tasks could not be read: {e}"))
     }
 
-    pub fn to_bytes(tasks: &[Task]) -> Vec<u8> {
-        postcard::to_allocvec(tasks).expect("tasks serialize")
+    pub fn to_bytes(recording: &Recording) -> Vec<u8> {
+        postcard::to_allocvec(recording).expect("a recording serializes")
     }
 
     pub fn tasks(&self) -> usize {
-        self.tasks.len()
+        self.recording.tasks.len()
     }
 
     /// Replays tasks `from..to` once, checking that each ends exactly as it did in the scene and
@@ -169,16 +169,19 @@ impl Replay {
     /// exactly as it did.
     fn replay(&mut self, index: usize, check: bool) -> bool {
         let Replay {
-            tasks,
+            recording,
             rsp,
             sp,
             dp,
             counter,
         } = self;
-        let task = &tasks[index];
+        let task = &recording.tasks[index];
+        let blob = |index: u32| recording.blobs[index as usize].as_slice();
         rsp.clone_from(&task.start);
         rsp.probe = Some(Box::new(Probe::Replaying(Cursor::new(task))));
-        sp.copy_from_slice(&task.sp);
+        for (page, &index) in sp.chunks_mut(PAGE).zip(&task.sp) {
+            page.copy_from_slice(blob(index));
+        }
         let mut env = Env {
             sp,
             rdram: &mut [],
@@ -196,14 +199,20 @@ impl Replay {
                 counter.as_deref_mut(),
             );
             ran = copy.before_step;
-            if copy.to_sp {
-                lay_down(copy, env.sp);
-            } else if check {
-                ok &= still_holds(copy, env.sp);
+            match copy.data {
+                Data::In(index) => lay_down(copy.spaddr, blob(index), env.sp),
+                Data::Out { len, hash } if check => {
+                    ok &= still_holds(copy.spaddr, len, hash, env.sp);
+                }
+                Data::Out { .. } => {}
             }
         }
         ok &= run(rsp, &mut env, task.steps - ran, counter);
-        !check || (ok && rsp.replay_matched() && rsp.end(env.sp) == task.end)
+        !check
+            || (ok
+                && rsp
+                    .replay_matched()
+                    .is_some_and(|writes| rsp.end(env.sp, writes) == task.end))
     }
 }
 
@@ -230,11 +239,11 @@ mod tests {
         0x4A00_0000 | vt << 16 | vs << 11 | vd << 6 | op
     }
 
-    fn recorded(program: &[u32]) -> Vec<Task> {
+    fn recorded(program: &[u32]) -> Recording {
         let mut rig = Rig::new(program);
         rig.rsp.record_tasks();
         rig.run_task();
-        rig.rsp.take_tasks()
+        rig.rsp.take_recording()
     }
 
     /// A clock that moves 1/64 s on every reading (exact in binary).
@@ -265,31 +274,55 @@ mod tests {
 
     #[test]
     fn a_task_that_runs_differently_does_not_match() {
-        let mut tasks = recorded(&dma_program());
-        tasks[0].sp[0x1000 + 4 * 7 + 3] = 0x04; // lw r5, 0x104(r0): another word
-        assert_eq!(Replay::new(tasks).time_tasks(0, 1, &mut ticking()), Err(0));
+        let mut recording = recorded(&dma_program());
+        // lw r5, 0x104(r0): another word.
+        let imem = recording.tasks[0].sp[0x1000 / PAGE] as usize;
+        recording.blobs[imem][4 * 7 + 3] = 0x04;
+        assert_eq!(
+            Replay::new(recording).time_tasks(0, 1, &mut ticking()),
+            Err(0)
+        );
     }
 
     #[test]
     fn a_task_reading_another_value_does_not_match() {
-        let mut tasks = recorded(&dma_program());
-        tasks[0].reads[0] = 1;
-        assert_eq!(Replay::new(tasks).time_tasks(0, 1, &mut ticking()), Err(0));
+        let mut recording = recorded(&dma_program());
+        recording.tasks[0].reads[0] = (1, 1);
+        assert_eq!(
+            Replay::new(recording).time_tasks(0, 1, &mut ticking()),
+            Err(0)
+        );
     }
 
     #[test]
     fn a_task_reading_more_than_was_recorded_does_not_match() {
-        let mut tasks = recorded(&[mfc0(1, 4), BREAK]);
-        tasks[0].reads.clear();
-        tasks[0].end.gpr[1] = 0;
-        assert_eq!(Replay::new(tasks).time_tasks(0, 1, &mut ticking()), Err(0));
+        let mut recording = recorded(&[mfc0(1, 4), BREAK]);
+        recording.tasks[0].reads.clear();
+        recording.tasks[0].end.gpr[1] = 0;
+        assert_eq!(
+            Replay::new(recording).time_tasks(0, 1, &mut ticking()),
+            Err(0)
+        );
     }
 
     #[test]
     fn a_task_halting_early_does_not_match() {
-        let mut tasks = recorded(&[addiu(1, 0, 1), BREAK]);
-        tasks[0].steps += 1;
-        assert_eq!(Replay::new(tasks).time_tasks(0, 1, &mut ticking()), Err(0));
+        let mut recording = recorded(&[addiu(1, 0, 1), BREAK]);
+        recording.tasks[0].steps += 1;
+        assert_eq!(
+            Replay::new(recording).time_tasks(0, 1, &mut ticking()),
+            Err(0)
+        );
+    }
+
+    #[test]
+    fn a_task_writing_another_value_does_not_match() {
+        let mut recording = recorded(&dma_program());
+        recording.tasks[0].end.writes_hash ^= 1;
+        assert_eq!(
+            Replay::new(recording).time_tasks(0, 1, &mut ticking()),
+            Err(0)
+        );
     }
 
     #[test]

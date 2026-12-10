@@ -3,14 +3,47 @@
 //! A task runs from the CPU clearing the RSP's halt to the RSP halting. While recording, the RSP
 //! keeps what it needs to run the task again on its own: its state and DMEM+IMEM at the start,
 //! every value it read from outside itself (MFC0 of the SP and DP registers, which depend on the
-//! CPU, the RDP and the DMA engine's timing), every MTC0 it made, every DMA copy into or out of
-//! DMEM/IMEM with the step it came before, and how it ended. Replaying feeds the recorded reads
-//! back and lays each copy down before its step, so the task runs exactly as it did, with nothing
-//! but the RSP: no RDP command is run and no DMA is programmed. [`super::replay`] runs them.
+//! CPU, the RDP and the DMA engine's timing), every DMA copy into DMEM/IMEM with the step it came
+//! before, and how it ended. Replaying feeds the recorded reads back and lays each copy down
+//! before its step, so the task runs exactly as it did, with nothing but the RSP: no RDP command
+//! is run and no DMA is programmed. [`super::replay`] runs them.
+//!
+//! A scene runs thousands of tasks that poll and copy the same things over and over, so the
+//! recording is kept small: what only a replay's check needs (the MTC0s, the copies out of
+//! DMEM/IMEM, the end of DMEM/IMEM) is kept as a hash, the reads as runs of one value, and the
+//! bytes copied in and DMEM/IMEM at each start (in 256-byte pages) once each, in a pool of blobs.
 
 use super::Rsp;
 use super::dma::Transfer;
 use super::vector::Vu;
+use std::collections::HashMap;
+
+/// DMEM/IMEM at a task's start is kept in pages of this many bytes.
+pub const PAGE: usize = 256;
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
+
+/// FNV-1a, 64-bit.
+pub(super) fn hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(FNV_OFFSET, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(FNV_PRIME)
+    })
+}
+
+/// Adds an MTC0 to the hash of the ones before it.
+pub(super) fn hash_write(h: u64, reg: u32, value: u32) -> u64 {
+    (h ^ (u64::from(reg) << 32 | u64::from(value))).wrapping_mul(FNV_PRIME)
+}
+
+/// What a DMA copy carried.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Data {
+    /// Into DMEM/IMEM: the blob holding the bytes, as they lay there right after the copy.
+    In(u32),
+    /// Out of DMEM/IMEM, which a replay only checks: how many bytes, and their hash.
+    Out { len: u32, hash: u64 },
+}
 
 /// A DMA copy made during a task.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -19,10 +52,7 @@ pub struct Copy {
     pub before_step: u64,
     /// Bit 12 selects IMEM, bits 11..0 the first address; the copy wraps inside its bank.
     pub spaddr: u32,
-    /// Into DMEM/IMEM (from RDRAM) rather than out of it.
-    pub to_sp: bool,
-    /// The bytes as they lay in DMEM/IMEM right after the copy.
-    pub bytes: Vec<u8>,
+    pub data: Data,
 }
 
 /// How a task ended, which a replay must match exactly.
@@ -31,8 +61,10 @@ pub struct End {
     pub gpr: [u32; 32],
     pub pc: u32,
     pub vu: Vu,
-    /// FNV-1a of DMEM then IMEM.
+    /// DMEM then IMEM.
     pub sp_hash: u64,
+    /// Every MTC0, in order.
+    pub writes_hash: u64,
 }
 
 /// One recorded task.
@@ -40,16 +72,41 @@ pub struct End {
 pub struct Task {
     /// The RSP as the halt was cleared.
     pub start: Rsp,
-    /// DMEM then IMEM, as the halt was cleared.
-    pub sp: Vec<u8>,
-    /// What each MFC0 read, in order.
-    pub reads: Vec<u32>,
-    /// Each MTC0: the register and the value.
-    pub writes: Vec<(u8, u32)>,
+    /// DMEM then IMEM as the halt was cleared: the blob of each page.
+    pub sp: Vec<u32>,
+    /// What the MFC0s read, in order, as runs: a value and how many reads in a row read it.
+    pub reads: Vec<(u32, u32)>,
     pub copies: Vec<Copy>,
     /// Instructions run.
     pub steps: u64,
     pub end: End,
+}
+
+/// The tasks of a stretch of play, and the blobs they share.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Recording {
+    pub blobs: Vec<Vec<u8>>,
+    pub tasks: Vec<Task>,
+}
+
+/// Keeps each distinct blob once.
+#[derive(Debug, Clone, Default)]
+struct Pool {
+    blobs: Vec<Vec<u8>>,
+    by_hash: HashMap<u64, Vec<u32>>,
+}
+
+impl Pool {
+    fn add(&mut self, bytes: Vec<u8>) -> u32 {
+        let same = self.by_hash.entry(hash(bytes.iter().copied())).or_default();
+        if let Some(&found) = same.iter().find(|&&i| self.blobs[i as usize] == bytes) {
+            return found;
+        }
+        let index = self.blobs.len() as u32;
+        self.blobs.push(bytes);
+        same.push(index);
+        index
+    }
 }
 
 /// What the RSP does with its outside accesses besides running.
@@ -61,18 +118,20 @@ pub(super) enum Probe {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Recorder {
+    pool: Pool,
     open: Option<Box<Task>>,
     done: Vec<Task>,
 }
 
-/// A replay's place in its task's recorded reads and writes.
+/// A replay's place in its task's recorded reads, and the hash of its writes so far.
 #[derive(Debug, Clone)]
 pub(super) struct Cursor {
-    reads: Vec<u32>,
-    next_read: usize,
-    writes: Vec<(u8, u32)>,
-    next_write: usize,
-    /// A read past the recorded ones, or a write unlike the recorded one.
+    reads: Vec<(u32, u32)>,
+    run: usize,
+    /// Reads made of the current run.
+    used: u32,
+    writes_hash: u64,
+    /// A read past the recorded ones.
     diverged: bool,
 }
 
@@ -80,52 +139,48 @@ impl Cursor {
     pub(super) fn new(task: &Task) -> Cursor {
         Cursor {
             reads: task.reads.clone(),
-            next_read: 0,
-            writes: task.writes.clone(),
-            next_write: 0,
+            run: 0,
+            used: 0,
+            writes_hash: FNV_OFFSET,
             diverged: false,
         }
     }
 
-    /// Every recorded read and write was made, and nothing else.
-    pub(super) fn matched(&self) -> bool {
-        !self.diverged && self.next_read == self.reads.len() && self.next_write == self.writes.len()
+    fn next_read(&mut self) -> Option<u32> {
+        let &(value, times) = self.reads.get(self.run)?;
+        self.used += 1;
+        if self.used == times {
+            self.run += 1;
+            self.used = 0;
+        }
+        Some(value)
+    }
+
+    /// Every recorded read was made, and no more.
+    fn matched(&self) -> bool {
+        !self.diverged && self.run == self.reads.len()
     }
 }
 
-/// FNV-1a, 64-bit.
-pub(super) fn hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
-    })
-}
-
 /// The bytes a transfer covers in DMEM/IMEM, in transfer order.
-fn covered(t: &Transfer, sp: &[u8]) -> Vec<u8> {
-    let bank = (t.spaddr & 0x1000) as usize;
-    let first = (t.spaddr & 0xFF8) as usize;
-    (0..t.total_bytes() as usize)
-        .map(|i| sp[bank + ((first + i) & 0xFFF)])
-        .collect()
+fn covered(spaddr: u32, len: usize, sp: &[u8]) -> impl Iterator<Item = u8> + '_ {
+    let bank = (spaddr & 0x1000) as usize;
+    let first = (spaddr & 0xFFF) as usize;
+    (0..len).map(move |i| sp[bank + ((first + i) & 0xFFF)])
 }
 
 /// Writes a copy's bytes back where they were, wrapping inside the bank.
-pub(super) fn lay_down(copy: &Copy, sp: &mut [u8]) {
-    let bank = (copy.spaddr & 0x1000) as usize;
-    let first = (copy.spaddr & 0xFFF) as usize;
-    for (i, &b) in copy.bytes.iter().enumerate() {
+pub(super) fn lay_down(spaddr: u32, bytes: &[u8], sp: &mut [u8]) {
+    let bank = (spaddr & 0x1000) as usize;
+    let first = (spaddr & 0xFFF) as usize;
+    for (i, &b) in bytes.iter().enumerate() {
         sp[bank + ((first + i) & 0xFFF)] = b;
     }
 }
 
 /// Whether DMEM/IMEM still hold what a copy out of them carried.
-pub(super) fn still_holds(copy: &Copy, sp: &[u8]) -> bool {
-    let bank = (copy.spaddr & 0x1000) as usize;
-    let first = (copy.spaddr & 0xFFF) as usize;
-    copy.bytes
-        .iter()
-        .enumerate()
-        .all(|(i, &b)| sp[bank + ((first + i) & 0xFFF)] == b)
+pub(super) fn still_holds(spaddr: u32, len: u32, expected: u64, sp: &[u8]) -> bool {
+    hash(covered(spaddr, len as usize, sp)) == expected
 }
 
 impl Rsp {
@@ -134,12 +189,17 @@ impl Rsp {
         self.probe = Some(Box::new(Probe::Recording(Recorder::default())));
     }
 
-    /// The tasks that ended since recording started (or since the last call); a task still
-    /// running is kept for the next.
-    pub fn take_tasks(&mut self) -> Vec<Task> {
-        match self.probe.as_deref_mut() {
-            Some(Probe::Recording(r)) => std::mem::take(&mut r.done),
-            _ => Vec::new(),
+    /// Stops recording and hands over the tasks that ended; a task still running is dropped.
+    pub fn take_recording(&mut self) -> Recording {
+        match self.probe.take().map(|probe| *probe) {
+            Some(Probe::Recording(r)) => Recording {
+                blobs: r.pool.blobs,
+                tasks: r.done,
+            },
+            other => {
+                self.probe = other.map(Box::new);
+                Recording::default()
+            }
         }
     }
 
@@ -151,60 +211,67 @@ impl Rsp {
         copy
     }
 
-    /// A CPU write changed the halt: a task opens or closes.
-    #[cold]
-    pub(super) fn probe_halt_changed(&mut self, sp: &[u8]) {
-        let halted = self.halted;
-        let start = (!halted).then(|| self.bare());
-        let end = halted.then(|| self.end(sp));
-        if let Some(Probe::Recording(r)) = self.probe.as_deref_mut() {
-            if let Some(end) = end
-                && let Some(mut task) = r.open.take()
-            {
-                task.end = end;
-                r.done.push(*task);
-            }
-            if let Some(start) = start {
-                let end = End {
-                    gpr: [0; 32],
-                    pc: 0,
-                    vu: Vu::new(),
-                    sp_hash: 0,
-                };
-                r.open = Some(Box::new(Task {
-                    start,
-                    sp: sp.to_vec(),
-                    reads: Vec::new(),
-                    writes: Vec::new(),
-                    copies: Vec::new(),
-                    steps: 0,
-                    end,
-                }));
-            }
-        }
-    }
-
-    pub(super) fn end(&self, sp: &[u8]) -> End {
+    pub(super) fn end(&self, sp: &[u8], writes_hash: u64) -> End {
         End {
             gpr: self.gpr,
             pc: self.pc,
             vu: self.vu.clone(),
-            sp_hash: hash(sp),
+            sp_hash: hash(sp.iter().copied()),
+            writes_hash,
+        }
+    }
+
+    /// A CPU write changed the halt: a task opens or closes.
+    #[cold]
+    pub(super) fn probe_halt_changed(&mut self, sp: &[u8]) {
+        let start = (!self.halted).then(|| self.bare());
+        if self.halted {
+            self.close_task(sp);
+        }
+        if let Some(start) = start
+            && let Some(Probe::Recording(r)) = self.probe.as_deref_mut()
+        {
+            let pages = sp.chunks(PAGE).map(|p| r.pool.add(p.to_vec())).collect();
+            r.open = Some(Box::new(Task {
+                start,
+                sp: pages,
+                reads: Vec::new(),
+                copies: Vec::new(),
+                steps: 0,
+                end: End {
+                    gpr: [0; 32],
+                    pc: 0,
+                    vu: Vu::new(),
+                    sp_hash: 0,
+                    writes_hash: FNV_OFFSET,
+                },
+            }));
+        }
+    }
+
+    fn close_task(&mut self, sp: &[u8]) {
+        let Some(Probe::Recording(r)) = self.probe.as_deref_mut() else {
+            return;
+        };
+        let Some(mut task) = r.open.take() else {
+            return;
+        };
+        let writes_hash = task.end.writes_hash;
+        task.end = self.end(sp, writes_hash);
+        if let Some(Probe::Recording(r)) = self.probe.as_deref_mut() {
+            r.done.push(*task);
         }
     }
 
     /// After each step: count it, and close the task if the RSP halted itself.
     #[cold]
     pub(super) fn probe_stepped(&mut self, sp: &[u8]) {
-        let end = self.halted.then(|| self.end(sp));
         if let Some(Probe::Recording(r)) = self.probe.as_deref_mut()
             && let Some(task) = r.open.as_mut()
         {
             task.steps += 1;
-            if let Some(end) = end {
-                let mut task = r.open.take().unwrap();
-                task.end = end;
-                r.done.push(*task);
+            if self.halted {
+                self.close_task(sp);
             }
         }
     }
@@ -214,8 +281,7 @@ impl Rsp {
     #[cold]
     pub(super) fn probe_mfc0(&mut self, reg: u32, env: &mut super::Env) -> u32 {
         if let Some(Probe::Replaying(c)) = self.probe.as_deref_mut() {
-            let value = c.reads.get(c.next_read).copied();
-            c.next_read += 1;
+            let value = c.next_read();
             c.diverged |= value.is_none();
             return value.unwrap_or(0);
         }
@@ -223,19 +289,21 @@ impl Rsp {
         if let Some(Probe::Recording(r)) = self.probe.as_deref_mut()
             && let Some(task) = r.open.as_mut()
         {
-            task.reads.push(value);
+            match task.reads.last_mut() {
+                Some((last, times)) if *last == value => *times += 1,
+                _ => task.reads.push((value, 1)),
+            }
         }
         value
     }
 
-    /// An MTC0: recorded (and made), or, replaying, compared with the recorded one and made only
+    /// An MTC0: recorded (and made), or, replaying, hashed like the recorded ones and made only
     /// when it is to SP_STATUS. True when the replay took it.
     #[cold]
     pub(super) fn probe_mtc0(&mut self, reg: u32, value: u32) -> bool {
         match self.probe.as_deref_mut() {
             Some(Probe::Replaying(c)) => {
-                c.diverged |= c.writes.get(c.next_write) != Some(&(reg as u8, value));
-                c.next_write += 1;
+                c.writes_hash = hash_write(c.writes_hash, reg, value);
                 if reg == 4 {
                     self.write_status(value);
                 }
@@ -243,7 +311,7 @@ impl Rsp {
             }
             Some(Probe::Recording(r)) => {
                 if let Some(task) = r.open.as_mut() {
-                    task.writes.push((reg as u8, value));
+                    task.end.writes_hash = hash_write(task.end.writes_hash, reg, value);
                 }
                 false
             }
@@ -257,20 +325,30 @@ impl Rsp {
         if let Some(Probe::Recording(r)) = self.probe.as_deref_mut()
             && let Some(task) = r.open.as_mut()
         {
+            let spaddr = t.spaddr & 0x1FF8;
+            let len = t.total_bytes();
+            let bytes = covered(spaddr, len as usize, sp);
+            let data = if t.to_sp {
+                Data::In(r.pool.add(bytes.collect()))
+            } else {
+                Data::Out {
+                    len,
+                    hash: hash(bytes),
+                }
+            };
             task.copies.push(Copy {
                 before_step: task.steps,
-                spaddr: t.spaddr & 0x1FF8,
-                to_sp: t.to_sp,
-                bytes: covered(t, sp),
+                spaddr,
+                data,
             });
         }
     }
 
-    /// Whether a replay's reads and writes matched the recording.
-    pub(super) fn replay_matched(&self) -> bool {
+    /// Whether a replay's reads matched the recording; the hash of its writes.
+    pub(super) fn replay_matched(&self) -> Option<u64> {
         match self.probe.as_deref() {
-            Some(Probe::Replaying(c)) => c.matched(),
-            _ => false,
+            Some(Probe::Replaying(c)) if c.matched() => Some(c.writes_hash),
+            _ => None,
         }
     }
 }
@@ -363,27 +441,79 @@ pub(super) mod tests {
         rig.sp[0x100] = 0xEE;
         rig.rsp.record_tasks();
         rig.run_task();
-        let tasks = rig.rsp.take_tasks();
-        assert_eq!(tasks.len(), 1);
-        let task = &tasks[0];
-        assert_eq!(task.sp[0x100], 0xEE, "DMEM as the task started");
+        let recording = rig.rsp.take_recording();
+        assert_eq!(recording.tasks.len(), 1);
+        let task = &recording.tasks[0];
+        let page = |n: usize| &recording.blobs[task.sp[n] as usize];
+        assert_eq!(task.sp.len(), 0x2000 / PAGE);
+        assert_eq!(page(1)[0], 0xEE, "DMEM as the task started");
+        assert_eq!(page(16)[..4], dma_program()[0].to_be_bytes(), "IMEM");
         assert!(!task.start.is_halted());
-        assert_eq!(task.reads, [0], "SP_STATUS: running, nothing set");
-        assert_eq!(task.writes, [(0, 0x100), (1, 0x200), (2, 7)]);
-        assert_eq!(
-            task.copies,
-            [Copy {
-                before_step: 6,
-                spaddr: 0x100,
-                to_sp: true,
-                bytes: rig.rdram[0x200..0x208].to_vec(),
-            }]
-        );
+        assert_eq!(task.reads, [(0, 1)], "SP_STATUS: running, nothing set");
+        let writes = [(0, 0x100), (1, 0x200), (2, 7)]
+            .into_iter()
+            .fold(FNV_OFFSET, |h, (r, v)| hash_write(h, r, v));
+        assert_eq!(task.end.writes_hash, writes);
+        let [copy] = &task.copies[..] else {
+            panic!("one copy: {:?}", task.copies)
+        };
+        assert_eq!((copy.before_step, copy.spaddr), (6, 0x100));
+        let Data::In(blob) = copy.data else {
+            panic!("a copy in")
+        };
+        assert_eq!(recording.blobs[blob as usize], rig.rdram[0x200..0x208]);
         assert_eq!(task.steps, 9);
         assert_eq!(task.end.gpr[5], 0x0001_0203);
         assert_eq!(task.end.pc, 9 * 4);
-        assert_eq!(task.end.sp_hash, hash(&rig.sp));
-        assert!(rig.rsp.take_tasks().is_empty(), "taken once");
+        assert_eq!(task.end.sp_hash, hash(rig.sp.iter().copied()));
+        assert!(
+            rig.rsp.take_recording().tasks.is_empty(),
+            "recording stopped"
+        );
+    }
+
+    #[test]
+    fn the_same_bytes_are_kept_once() {
+        let mut rig = Rig::new(&dma_program());
+        rig.rsp.record_tasks();
+        rig.run_task();
+        rig.run_task();
+        let recording = rig.rsp.take_recording();
+        assert_eq!(recording.tasks.len(), 2);
+        // The second task starts from what the first left: only the DMA's page differs.
+        let shared = (0..recording.tasks[0].sp.len())
+            .filter(|&n| recording.tasks[0].sp[n] == recording.tasks[1].sp[n])
+            .count();
+        assert_eq!(shared, 0x2000 / PAGE - 1);
+        assert_eq!(recording.tasks[0].copies, recording.tasks[1].copies);
+    }
+
+    #[test]
+    fn repeated_reads_are_kept_as_runs() {
+        // mfc0 r1,c6 (DMA busy) three times, then c4.
+        let program = [mfc0(1, 6), mfc0(1, 6), mfc0(1, 6), mfc0(1, 4), BREAK];
+        let mut rig = Rig::new(&program);
+        rig.rsp.record_tasks();
+        rig.run_task();
+        assert_eq!(rig.rsp.take_recording().tasks[0].reads, [(0, 4)]);
+    }
+
+    #[test]
+    fn a_copy_out_of_dmem_is_kept_as_a_hash() {
+        // SP_DMA_WRLEN: 8 bytes of DMEM 0 out to RDRAM 0.
+        let program = [mtc0(0, 0), mtc0(0, 1), addiu(1, 0, 7), mtc0(1, 3), BREAK];
+        let mut rig = Rig::new(&program);
+        rig.sp[..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        rig.rsp.record_tasks();
+        rig.run_task();
+        let copies = &rig.rsp.take_recording().tasks[0].copies;
+        assert_eq!(
+            copies[0].data,
+            Data::Out {
+                len: 8,
+                hash: hash([1, 2, 3, 4, 5, 6, 7, 8])
+            }
+        );
     }
 
     #[test]
@@ -392,17 +522,24 @@ pub(super) mod tests {
         let mut rig = Rig::new(&[0x0800_0000, 0]);
         rig.rsp.record_tasks();
         rig.run_task();
-        assert!(rig.rsp.take_tasks().is_empty(), "still running");
         rig.cpu_write(4, 2); // SET_HALT
-        let tasks = rig.rsp.take_tasks();
-        assert_eq!(tasks.len(), 1);
-        assert!(tasks[0].steps > 0);
+        let recording = rig.rsp.take_recording();
+        assert_eq!(recording.tasks.len(), 1);
+        assert!(recording.tasks[0].steps > 0);
+    }
+
+    #[test]
+    fn a_task_still_running_when_the_recording_is_taken_is_dropped() {
+        let mut rig = Rig::new(&[0x0800_0000, 0]);
+        rig.rsp.record_tasks();
+        rig.run_task();
+        assert!(rig.rsp.take_recording().tasks.is_empty());
     }
 
     #[test]
     fn nothing_is_recorded_unless_asked() {
         let mut rig = Rig::new(&dma_program());
         rig.run_task();
-        assert!(rig.rsp.take_tasks().is_empty());
+        assert!(rig.rsp.take_recording().tasks.is_empty());
     }
 }

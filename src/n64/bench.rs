@@ -173,9 +173,9 @@ impl SceneRun {
         self.console.record_rsp_tasks();
     }
 
-    /// The RSP tasks that ended since recording started, or since the last call.
-    pub fn take_rsp_tasks(&mut self) -> Vec<crate::n64::rsp::tape::Task> {
-        self.console.take_rsp_tasks()
+    /// Stops recording and hands over the RSP tasks that ended.
+    pub fn take_rsp_recording(&mut self) -> crate::n64::rsp::tape::Recording {
+        self.console.take_rsp_recording()
     }
 
     /// Runs the next second of console time.

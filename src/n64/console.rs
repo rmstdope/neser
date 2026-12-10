@@ -135,11 +135,12 @@ impl N64Console {
         }
     }
 
-    /// The RSP tasks that ended since the last call, once recording.
-    pub fn take_rsp_tasks(&mut self) -> Vec<crate::n64::rsp::tape::Task> {
+    /// Stops recording and hands over the RSP tasks that ended.
+    pub fn take_rsp_recording(&mut self) -> crate::n64::rsp::tape::Recording {
         self.machine
             .as_mut()
-            .map_or_else(Vec::new, |machine| machine.bus.rsp.take_tasks())
+            .map(|machine| machine.bus.rsp.take_recording())
+            .unwrap_or_default()
     }
 
     /// Where this game's save state is kept: beside the ROM, as for the other consoles.
