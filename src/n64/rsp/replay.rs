@@ -1,0 +1,337 @@
+//! Recorded RSP tasks ([`super::tape`]) replayed with the RSP alone and timed (nr-99pa.3), so
+//! the RSP's speed can be measured on its own, natively and in the browser, per vector
+//! instruction.
+//!
+//! Nothing here reads a clock: whoever replays passes its own (`Instant` natively,
+//! `performance.now()` in the browser) as `now`, in seconds, so both places share one formula.
+
+use super::tape::{Cursor, Probe, Task, lay_down, still_holds};
+use super::vector::Vu;
+use super::{Env, Rsp};
+use crate::n64::rdp::Rdp;
+
+/// The vector unit's instructions (COP2 computational ops), by their function field.
+pub const VECTOR_NAMES: [&str; 64] = [
+    "VMULF", "VMULU", "VRNDP", "VMULQ", "VMUDL", "VMUDM", "VMUDN", "VMUDH", // 0x00
+    "VMACF", "VMACU", "VRNDN", "VMACQ", "VMADL", "VMADM", "VMADN", "VMADH", // 0x08
+    "VADD", "VSUB", "VSUT", "VABS", "VADDC", "VSUBC", "VADDB", "VSUBB", // 0x10
+    "VACCB", "VSUCB", "VSAD", "VSAC", "VSUM", "VSAR", "VACC", "VSUC", // 0x18
+    "VLT", "VEQ", "VNE", "VGE", "VCL", "VCH", "VCR", "VMRG", // 0x20
+    "VAND", "VNAND", "VOR", "VNOR", "VXOR", "VNXOR", "V056", "V057", // 0x28
+    "VRCP", "VRCPL", "VRCPH", "VMOV", "VRSQ", "VRSQL", "VRSQH", "VNOP", // 0x30
+    "VEXTT", "VEXTQ", "VEXTN", "V073", "VINST", "VINSQ", "VINSN", "VNULL", // 0x38
+];
+
+/// How many samples of real operands each vector instruction keeps for its timing.
+const SAMPLES: usize = 16;
+/// The shortest stretch a vector instruction's timing may take, in seconds: well above the
+/// browser's clock resolution.
+const MIN_TIMED: f64 = 0.005;
+/// Timings are taken this many times and the fastest kept.
+const TIMINGS: usize = 3;
+
+/// A vector instruction the replayed tasks ran.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorTime {
+    pub name: &'static str,
+    /// How many times the tasks ran it.
+    pub count: u64,
+    /// Host seconds one run takes.
+    pub each: f64,
+}
+
+/// The vector instructions seen while checking, with samples of their operands.
+struct Counter {
+    counts: [u64; 64],
+    /// The instruction word and the vector unit just before it ran, at its 1st, 2nd, 4th, 8th …
+    /// run, so the samples spread over the whole replay.
+    samples: Vec<Vec<(u32, Vu)>>,
+}
+
+impl Counter {
+    fn see(&mut self, rsp: &Rsp, sp: &[u8]) {
+        let word = Rsp::imem_word(sp, rsp.pc);
+        // COP2 with bit 25 set: a computational vector instruction.
+        if word >> 25 != 0x25 {
+            return;
+        }
+        let op = (word & 0x3F) as usize;
+        self.counts[op] += 1;
+        if self.counts[op].is_power_of_two() && self.samples[op].len() < SAMPLES {
+            self.samples[op].push((word, rsp.vu.clone()));
+        }
+    }
+}
+
+/// A scene's recorded tasks, ready to replay.
+pub struct Replay {
+    tasks: Vec<Task>,
+    rsp: Rsp,
+    sp: Vec<u8>,
+    /// Never written: a replay runs no RDP command.
+    dp: Rdp,
+    counter: Counter,
+}
+
+impl Replay {
+    pub fn new(tasks: Vec<Task>) -> Replay {
+        Replay {
+            tasks,
+            rsp: Rsp::new(),
+            sp: vec![0; 0x2000],
+            dp: Rdp::new(),
+            counter: Counter {
+                counts: [0; 64],
+                samples: vec![Vec::new(); 64],
+            },
+        }
+    }
+
+    /// Tasks as [`Replay::to_bytes`] wrote them.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Replay, String> {
+        postcard::from_bytes(bytes)
+            .map(Replay::new)
+            .map_err(|e| format!("the recorded RSP tasks could not be read: {e}"))
+    }
+
+    pub fn to_bytes(tasks: &[Task]) -> Vec<u8> {
+        postcard::to_allocvec(tasks).expect("tasks serialize")
+    }
+
+    pub fn tasks(&self) -> usize {
+        self.tasks.len()
+    }
+
+    /// Replays tasks `from..to` once, checking that each ends exactly as it did in the scene and
+    /// counting its vector instructions, then times them replayed again: the fastest of three, in
+    /// host seconds. `Err` is the index of the first task that did not end as it did. Each task
+    /// is to be passed once.
+    pub fn time_tasks(
+        &mut self,
+        from: usize,
+        to: usize,
+        now: &mut dyn FnMut() -> f64,
+    ) -> Result<f64, usize> {
+        for index in from..to {
+            if !self.replay(index, true) {
+                return Err(index);
+            }
+        }
+        let mut fastest = f64::INFINITY;
+        for _ in 0..TIMINGS {
+            let began = now();
+            for index in from..to {
+                self.replay(index, false);
+            }
+            fastest = fastest.min(now() - began);
+        }
+        Ok(fastest)
+    }
+
+    /// Every vector instruction the checked tasks ran, in function order, with the host time one
+    /// run of it takes: its samples run on copies of their vector units, enough times to take at
+    /// least [`MIN_TIMED`], the fastest of three.
+    pub fn time_vector_instructions(&mut self, now: &mut dyn FnMut() -> f64) -> Vec<VectorTime> {
+        let mut times = Vec::new();
+        for (op, name) in VECTOR_NAMES.into_iter().enumerate() {
+            let samples = &self.counter.samples[op];
+            if samples.is_empty() {
+                continue;
+            }
+            let mut work = samples.clone();
+            let mut timed = |reps: u64, work: &mut Vec<(u32, Vu)>| {
+                work.clone_from(samples);
+                let began = now();
+                for (word, vu) in work.iter_mut() {
+                    for _ in 0..reps {
+                        vu.execute(std::hint::black_box(*word));
+                    }
+                }
+                now() - began
+            };
+            let mut reps = 1;
+            while timed(reps, &mut work) < MIN_TIMED {
+                reps *= 2;
+            }
+            let fastest = (0..TIMINGS)
+                .map(|_| timed(reps, &mut work))
+                .fold(f64::INFINITY, f64::min);
+            times.push(VectorTime {
+                name,
+                count: self.counter.counts[op],
+                each: fastest / (reps * samples.len() as u64) as f64,
+            });
+        }
+        times
+    }
+
+    /// Replays one task; when checking, counts its vector instructions and says whether it ended
+    /// exactly as it did.
+    fn replay(&mut self, index: usize, check: bool) -> bool {
+        let Replay {
+            tasks,
+            rsp,
+            sp,
+            dp,
+            counter,
+        } = self;
+        let task = &tasks[index];
+        rsp.clone_from(&task.start);
+        rsp.probe = Some(Box::new(Probe::Replaying(Cursor::new(task))));
+        sp.copy_from_slice(&task.sp);
+        let mut env = Env {
+            sp,
+            rdram: &mut [],
+            dp,
+            dp_synced: false,
+        };
+        let mut counter = check.then_some(counter);
+        let mut ran = 0;
+        let mut ok = true;
+        for copy in &task.copies {
+            ok &= run(
+                rsp,
+                &mut env,
+                copy.before_step - ran,
+                counter.as_deref_mut(),
+            );
+            ran = copy.before_step;
+            if copy.to_sp {
+                lay_down(copy, env.sp);
+            } else if check {
+                ok &= still_holds(copy, env.sp);
+            }
+        }
+        ok &= run(rsp, &mut env, task.steps - ran, counter);
+        !check || (ok && rsp.replay_matched() && rsp.end(env.sp) == task.end)
+    }
+}
+
+/// Runs `steps` instructions; false if the RSP halted first.
+fn run(rsp: &mut Rsp, env: &mut Env, steps: u64, mut counter: Option<&mut Counter>) -> bool {
+    for _ in 0..steps {
+        if rsp.halted {
+            return false;
+        }
+        if let Some(counter) = counter.as_deref_mut() {
+            counter.see(rsp, env.sp);
+        }
+        rsp.step(env);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tape::tests::{BREAK, Rig, addiu, dma_program, mfc0};
+    use super::*;
+
+    fn vop(op: u32, vt: u32, vs: u32, vd: u32) -> u32 {
+        0x4A00_0000 | vt << 16 | vs << 11 | vd << 6 | op
+    }
+
+    fn recorded(program: &[u32]) -> Vec<Task> {
+        let mut rig = Rig::new(program);
+        rig.rsp.record_tasks();
+        rig.run_task();
+        rig.rsp.take_tasks()
+    }
+
+    /// A clock that moves 1/64 s on every reading (exact in binary).
+    const TICK: f64 = 0.015_625;
+    fn ticking() -> impl FnMut() -> f64 {
+        let mut t = 0.0;
+        move || {
+            t += TICK;
+            t
+        }
+    }
+
+    #[test]
+    fn a_recorded_task_replays_and_ends_as_it_did() {
+        // The DMA's data comes from the recording: the replay has no RDRAM at all.
+        let mut replay = Replay::new(recorded(&dma_program()));
+        assert_eq!(replay.tasks(), 1);
+        assert_eq!(replay.time_tasks(0, 1, &mut ticking()), Ok(TICK));
+    }
+
+    #[test]
+    fn tasks_survive_the_trip_through_bytes() {
+        let bytes = Replay::to_bytes(&recorded(&dma_program()));
+        let mut replay = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(replay.time_tasks(0, 1, &mut ticking()), Ok(TICK));
+        assert!(Replay::from_bytes(b"\xFF\xFF\xFF").is_err());
+    }
+
+    #[test]
+    fn a_task_that_runs_differently_does_not_match() {
+        let mut tasks = recorded(&dma_program());
+        tasks[0].sp[0x1000 + 4 * 7 + 3] = 0x04; // lw r5, 0x104(r0): another word
+        assert_eq!(Replay::new(tasks).time_tasks(0, 1, &mut ticking()), Err(0));
+    }
+
+    #[test]
+    fn a_task_reading_another_value_does_not_match() {
+        let mut tasks = recorded(&dma_program());
+        tasks[0].reads[0] = 1;
+        assert_eq!(Replay::new(tasks).time_tasks(0, 1, &mut ticking()), Err(0));
+    }
+
+    #[test]
+    fn a_task_reading_more_than_was_recorded_does_not_match() {
+        let mut tasks = recorded(&[mfc0(1, 4), BREAK]);
+        tasks[0].reads.clear();
+        tasks[0].end.gpr[1] = 0;
+        assert_eq!(Replay::new(tasks).time_tasks(0, 1, &mut ticking()), Err(0));
+    }
+
+    #[test]
+    fn a_task_halting_early_does_not_match() {
+        let mut tasks = recorded(&[addiu(1, 0, 1), BREAK]);
+        tasks[0].steps += 1;
+        assert_eq!(Replay::new(tasks).time_tasks(0, 1, &mut ticking()), Err(0));
+    }
+
+    #[test]
+    fn vector_instructions_are_counted_and_timed_per_run() {
+        // VMULF twice, VADD once.
+        let program = [
+            vop(0x00, 1, 2, 3),
+            vop(0x10, 1, 2, 3),
+            vop(0x00, 2, 1, 4),
+            BREAK,
+        ];
+        let mut replay = Replay::new(recorded(&program));
+        replay.time_tasks(0, 1, &mut ticking()).unwrap();
+        // Each instruction's samples are run once per timing, which the clock makes one tick.
+        assert_eq!(
+            replay.time_vector_instructions(&mut ticking()),
+            [
+                VectorTime {
+                    name: "VMULF",
+                    count: 2,
+                    each: TICK / 2.0,
+                },
+                VectorTime {
+                    name: "VADD",
+                    count: 1,
+                    each: TICK,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_timing_doubles_the_runs_until_they_take_5_ms_and_keeps_the_fastest_of_three() {
+        let mut replay = Replay::new(recorded(&[vop(0x10, 1, 2, 3), BREAK]));
+        replay.time_tasks(0, 1, &mut ticking()).unwrap();
+        // 1, 2, 4 and 8 runs read 1, 2, 4 and 8 ms; at 8 runs the three timings read 9, 8, 10.
+        let mut readings = [
+            0.0, 0.001, 0.0, 0.002, 0.0, 0.004, 0.0, 0.008, 0.0, 0.009, 0.0, 0.008, 0.0, 0.010,
+        ]
+        .into_iter();
+        let times = replay.time_vector_instructions(&mut || readings.next().unwrap());
+        assert_eq!(times.len(), 1);
+        assert!((times[0].each - 0.008 / 8.0).abs() < 1e-15);
+    }
+}

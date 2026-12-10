@@ -61,7 +61,7 @@ pub(super) enum Probe {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Recorder {
-    open: Option<Task>,
+    open: Option<Box<Task>>,
     done: Vec<Task>,
 }
 
@@ -162,7 +162,7 @@ impl Rsp {
                 && let Some(mut task) = r.open.take()
             {
                 task.end = end;
-                r.done.push(task);
+                r.done.push(*task);
             }
             if let Some(start) = start {
                 let end = End {
@@ -171,7 +171,7 @@ impl Rsp {
                     vu: Vu::new(),
                     sp_hash: 0,
                 };
-                r.open = Some(Task {
+                r.open = Some(Box::new(Task {
                     start,
                     sp: sp.to_vec(),
                     reads: Vec::new(),
@@ -179,12 +179,12 @@ impl Rsp {
                     copies: Vec::new(),
                     steps: 0,
                     end,
-                });
+                }));
             }
         }
     }
 
-    fn end(&self, sp: &[u8]) -> End {
+    pub(super) fn end(&self, sp: &[u8]) -> End {
         End {
             gpr: self.gpr,
             pc: self.pc,
@@ -204,7 +204,7 @@ impl Rsp {
             if let Some(end) = end {
                 let mut task = r.open.take().unwrap();
                 task.end = end;
-                r.done.push(task);
+                r.done.push(*task);
             }
         }
     }
@@ -276,7 +276,7 @@ impl Rsp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::Env;
     use super::*;
     use crate::n64::rdp::Rdp;

@@ -8,6 +8,7 @@
 //! (DMEM at 0, IMEM at 0x1000), so every call that touches them receives [`Env`].
 
 pub mod dma;
+pub mod replay;
 pub mod tape;
 mod vector;
 mod vmem;

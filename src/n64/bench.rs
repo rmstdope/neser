@@ -167,6 +167,16 @@ impl SceneRun {
         }
     }
 
+    /// Starts recording every task the RSP runs, for `n64_bench --rsp`.
+    pub fn record_rsp_tasks(&mut self) {
+        self.console.record_rsp_tasks();
+    }
+
+    /// The RSP tasks that ended since recording started, or since the last call.
+    pub fn take_rsp_tasks(&mut self) -> Vec<crate::n64::rsp::tape::Task> {
+        self.console.take_rsp_tasks()
+    }
+
     /// Runs the next second of console time.
     pub fn run_second(&mut self) {
         let next = (self.cycles / CPU_HZ + 1) * CPU_HZ;
