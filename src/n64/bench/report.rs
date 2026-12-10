@@ -1,6 +1,7 @@
 //! The words `n64_bench` prints, as agreed in docs/ui/nr-99pa-journey.html and
 //! docs/ui/nr-99pa-journey-states.html. Every string a developer reads is made here.
 
+use super::rsp::{RspCell, RspRow, ranking};
 use super::{Scene, Speed};
 
 /// Where a scene's measurement in one place stands.
@@ -92,22 +93,175 @@ fn line(parts: &[(String, usize)]) -> String {
     joined.trim_end().to_string()
 }
 
-/// The running lines: one per scene and place, in the order they run.
-pub fn render_progress(rows: &[Row]) -> String {
-    let mut out = String::new();
+/// The running lines: one per scene and place, in the order they run, then the RSP's replays.
+pub fn render_progress(rows: &[Row], rsp: &[RspRow]) -> String {
+    let mut lines = Vec::new();
     for row in rows.iter().filter(|r| r.missing.is_none()) {
         for (place, state) in [("native", row.native), ("browser", row.browser)] {
-            let label = format!("{}, {place}", row.scene.name());
-            out += &line(&[(label, LABEL), (cell(state), 0)]);
-            out.push('\n');
+            lines.push((format!("{}, {place}", row.scene.name()), cell(state)));
+        }
+    }
+    for row in rsp.iter().filter(|r| r.missing.is_none()) {
+        for (place, state) in [("native", row.native), ("browser", row.browser)] {
+            let label = format!("RSP alone, {}, {place}", row.scene.name());
+            lines.push((label, rsp_progress(state)));
+        }
+    }
+    let width = lines
+        .iter()
+        .map(|(label, _)| label.chars().count() + 1)
+        .fold(LABEL, usize::max);
+    lines
+        .into_iter()
+        .map(|(label, state)| line(&[(label, width), (state, 0)]) + "\n")
+        .collect()
+}
+
+fn rsp_progress(cell: RspCell) -> String {
+    match cell {
+        RspCell::Waiting => "waiting".to_string(),
+        RspCell::Running { task, of } => format!(
+            "running — task {} of {}",
+            thousands(task as u64),
+            thousands(of as u64)
+        ),
+        RspCell::Measured(_) => "done".to_string(),
+        RspCell::NotRun => "not run".to_string(),
+    }
+}
+
+/// A whole number with its thousands separated by commas.
+pub fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Seconds as whole milliseconds.
+pub fn millis(seconds: f64) -> String {
+    format!("{} ms", thousands((seconds * 1e3).round() as u64))
+}
+
+/// Seconds as whole nanoseconds.
+pub fn nanos(seconds: f64) -> String {
+    format!("{} ns", thousands((seconds * 1e9).round() as u64))
+}
+
+/// The second of the two lines that say a replay did not match.
+pub const RSP_FAULT: &str = "That is a fault in the RSP, not in your setup: report it. The scene tables above are not affected.";
+
+const RSP_NAME: usize = 31;
+
+fn right(text: &str, width: usize) -> String {
+    format!("{text:>width$}")
+}
+
+/// Wraps `text` in an ANSI style when `styled`.
+fn styled(text: &str, code: &str, styled: bool) -> String {
+    if styled {
+        format!("\x1b[{code}m{text}\x1b[0m")
+    } else {
+        text.to_string()
+    }
+}
+
+/// *RSP alone (replayed tasks)* and *Slowest vector instructions*, the lines that say why a
+/// replay did not match after them. `terminal` dims the scope and closing lines and reddens the
+/// fault.
+pub fn render_rsp(rows: &[RspRow], terminal: bool) -> String {
+    let ms = |cell: RspCell| match cell {
+        RspCell::Measured(seconds) => millis(seconds),
+        _ => "not run".to_string(),
+    };
+    let mut out = "\n".to_string();
+    out += &(line(&[
+        ("RSP alone (replayed tasks)".to_string(), RSP_NAME),
+        ("native".to_string(), 11),
+        ("browser (Chrome)".to_string(), 0),
+    ]) + "\n");
+    // As drawn, 8 wide; a longer time widens it, so the rows stay aligned.
+    let native_width = rows
+        .iter()
+        .map(|r| ms(r.native).chars().count())
+        .fold(8, usize::max);
+    for row in rows {
+        let name = (row.scene.name().to_string(), RSP_NAME);
+        out += &match &row.missing {
+            Some(why) => line(&[name, (format!("not run — {why}"), 0)]),
+            None => line(&[
+                name,
+                (right(&ms(row.native), native_width), 0),
+                (right(&ms(row.browser), 12), 0),
+            ]),
+        };
+        out.push('\n');
+    }
+    if let Some(ranking) = ranking(rows) {
+        let place = if ranking.by_browser {
+            "browser's RSP time"
+        } else {
+            "native RSP time"
+        };
+        out += "\n";
+        out += &(line(&[
+            ("Slowest vector instructions".to_string(), RSP_NAME),
+            ("time each".to_string(), 19),
+            ("share of the".to_string(), 0),
+        ]) + "\n");
+        let scope = ranking
+            .only
+            .map(|scene| format!("{} only", scene.name()))
+            .unwrap_or_default();
+        let gap = " ".repeat(RSP_NAME.saturating_sub(scope.chars().count()));
+        let headings = line(&[
+            ("native".to_string(), 9),
+            ("browser".to_string(), 10),
+            (place.to_string(), 0),
+        ]);
+        out += &styled(&scope, "2", terminal && !scope.is_empty());
+        out += &gap;
+        out += &headings;
+        out.push('\n');
+        for r in &ranking.rows {
+            let browser = r.browser_each.map_or("not run".to_string(), nanos);
+            out += &(line(&[
+                (r.name.to_string(), RSP_NAME),
+                (right(&nanos(r.native_each), 6), 0),
+                (right(&browser, 10), 0),
+                (right(&percent(r.share), 6), 0),
+            ]) + "\n");
+        }
+        if ranking.under > 0 {
+            let closing = format!("and {} more, each under 1% of the {place}", ranking.under);
+            out += &(styled(&closing, "2", terminal) + "\n");
+        }
+    }
+    let faults: Vec<&RspRow> = rows.iter().filter(|r| r.mismatch.is_some()).collect();
+    if !faults.is_empty() {
+        out += "\n";
+        for row in faults {
+            let task = thousands(row.mismatch.unwrap() as u64 + 1);
+            let why = format!(
+                "{}: task {task} didn't end as it did in the scene, so its RSP time isn't shown.",
+                row.scene.name()
+            );
+            out += &(styled(&why, "31", terminal) + "\n");
+            out += &(styled(RSP_FAULT, "31", terminal) + "\n");
         }
     }
     out
 }
 
-/// The report: the scene table, *Where the browser's time goes* for the scenes that have it, and
-/// then `notes`, the lines that say why something was not run.
-pub fn render_report(rows: &[Row], notes: &[String]) -> String {
+/// The report: the scene table, *Where the browser's time goes* for the scenes that have it, the
+/// `sections` asked for (each starting with its blank line), and then `notes`, the lines that say
+/// why something was not run.
+pub fn render_report(rows: &[Row], sections: &[String], notes: &[String]) -> String {
     let mut out = line(&[
         ("Scene".to_string(), NAME),
         ("native".to_string(), PLACE),
@@ -133,6 +287,9 @@ pub fn render_report(rows: &[Row], notes: &[String]) -> String {
             out += &(line(&parts) + "\n");
         }
     }
+    for section in sections {
+        out += section;
+    }
     if !notes.is_empty() {
         out.push('\n');
         for note in notes {
@@ -146,6 +303,7 @@ pub fn render_report(rows: &[Row], notes: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::n64::rsp::replay::VectorTime;
 
     fn measured(percent: f64, slowest: f64) -> Cell {
         Cell::Measured(Speed { percent, slowest })
@@ -178,7 +336,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            render_report(&rows, &[]),
+            render_report(&rows, &[], &[]),
             "\
 Scene                   native              browser (Chrome)
 64Beats                 74%  slowest 44%    51%  slowest 30%
@@ -206,7 +364,7 @@ Mario, castle grounds   20%   14%   15%   20%   31%
             mario,
         ];
         assert_eq!(
-            render_report(&rows, &[]),
+            render_report(&rows, &[], &[]),
             "\
 Scene                   native              browser (Chrome)
 64Beats                 74%  slowest 44%    51%  slowest 30%
@@ -232,7 +390,7 @@ Where the browser's time goes
         ];
         let notes = NO_CHROME.map(String::from);
         assert_eq!(
-            render_report(&rows, &notes),
+            render_report(&rows, &[], &notes),
             "\
 Scene                   native              browser (Chrome)
 64Beats                 74%  slowest 44%    not run
@@ -256,7 +414,7 @@ Install Chrome, or point to it with --chrome <path>.
             Row::new(Scene::MarioCastleGrounds),
         ];
         assert_eq!(
-            render_progress(&rows),
+            render_progress(&rows, &[]),
             "\
 64Beats, native                 done
 64Beats, browser                running — 23 s of 80 s console time
@@ -272,7 +430,7 @@ Mario, castle grounds, browser  waiting
         mario.missing = Some(MARIO_NOT_GIVEN.to_string());
         let rows = [Row::new(Scene::Beats64), mario];
         assert_eq!(
-            render_progress(&rows),
+            render_progress(&rows, &[]),
             "64Beats, native                 waiting\n64Beats, browser                waiting\n"
         );
     }
@@ -293,5 +451,206 @@ Mario, castle grounds, browser  waiting
         assert_eq!(percent(73.5), "74%");
         assert_eq!(percent(74.49), "74%");
         assert_eq!(percent(8.5), "9%");
+    }
+
+    fn vt(name: &'static str, count: u64, each_ns: f64) -> VectorTime {
+        VectorTime {
+            name,
+            count,
+            each: each_ns * 1e-9,
+        }
+    }
+
+    /// 64Beats replayed in 182 ms natively and 301 ms in the browser; Mario in 640 and 1,090.
+    fn rsp_rows(browser: bool) -> Vec<RspRow> {
+        let scene = |scene, native: f64, in_browser: f64, vector: Vec<VectorTime>| RspRow {
+            native: RspCell::Measured(native),
+            browser: if browser {
+                RspCell::Measured(in_browser)
+            } else {
+                RspCell::NotRun
+            },
+            browser_vector: if browser {
+                vector
+                    .iter()
+                    .map(|t| VectorTime {
+                        each: t.each * 1.7,
+                        ..t.clone()
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            native_vector: vector,
+            ..RspRow::new(scene)
+        };
+        vec![
+            scene(
+                Scene::Beats64,
+                0.182,
+                0.301,
+                vec![vt("VMADN", 1_000_000, 38.0), vt("VADD", 500_000, 12.0)],
+            ),
+            scene(
+                Scene::MarioCastleGrounds,
+                0.640,
+                1.090,
+                vec![
+                    vt("VMADN", 3_000_000, 38.0),
+                    vt("VMUDH", 2_000_000, 29.0),
+                    vt("VXOR", 1_000, 10.0),
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_rsp_section_prints_both_tables() {
+        assert_eq!(
+            render_rsp(&rsp_rows(true), false),
+            "
+RSP alone (replayed tasks)     native     browser (Chrome)
+64Beats                          182 ms      301 ms
+Mario, castle grounds            640 ms    1,090 ms
+
+Slowest vector instructions    time each          share of the
+                               native   browser   browser's RSP time
+VMADN                           38 ns     65 ns   19%
+VMUDH                           29 ns     49 ns    7%
+and 2 more, each under 1% of the browser's RSP time
+"
+        );
+    }
+
+    #[test]
+    fn a_time_wider_than_the_column_widens_it_and_the_rows_stay_aligned() {
+        let mut rows = rsp_rows(true);
+        rows[1].native = RspCell::Measured(13.384);
+        rows[1].browser = RspCell::Measured(17.384);
+        let text = render_rsp(&rows, false);
+        let table: Vec<&str> = text.lines().skip(1).take(3).collect();
+        assert_eq!(
+            table,
+            [
+                "RSP alone (replayed tasks)     native     browser (Chrome)",
+                "64Beats                           182 ms      301 ms",
+                "Mario, castle grounds          13,384 ms   17,384 ms",
+            ]
+        );
+    }
+
+    #[test]
+    fn without_mario_the_rsp_section_ranks_64beats_only() {
+        let mut rows = rsp_rows(true);
+        rows[1] = RspRow::new(Scene::MarioCastleGrounds);
+        rows[1].missing = Some(MARIO_NOT_GIVEN.to_string());
+        assert_eq!(
+            render_rsp(&rows, false),
+            "
+RSP alone (replayed tasks)     native     browser (Chrome)
+64Beats                          182 ms      301 ms
+Mario, castle grounds          not run — give its path with --mario <file>
+
+Slowest vector instructions    time each          share of the
+64Beats only                   native   browser   browser's RSP time
+VMADN                           38 ns     65 ns   21%
+VADD                            12 ns     20 ns    3%
+"
+        );
+    }
+
+    #[test]
+    fn without_chrome_the_rsp_section_ranks_by_the_native_time() {
+        assert_eq!(
+            render_rsp(&rsp_rows(false), false),
+            "
+RSP alone (replayed tasks)     native     browser (Chrome)
+64Beats                          182 ms     not run
+Mario, castle grounds            640 ms     not run
+
+Slowest vector instructions    time each          share of the
+                               native   browser   native RSP time
+VMADN                           38 ns   not run   18%
+VMUDH                           29 ns   not run    7%
+and 2 more, each under 1% of the native RSP time
+"
+        );
+    }
+
+    #[test]
+    fn a_replay_that_did_not_match_is_not_run_and_said_in_two_lines() {
+        let mut rows = rsp_rows(true);
+        rows[1].did_not_match(1203);
+        assert_eq!(
+            render_rsp(&rows, false),
+            "
+RSP alone (replayed tasks)     native     browser (Chrome)
+64Beats                          182 ms      301 ms
+Mario, castle grounds           not run     not run
+
+Slowest vector instructions    time each          share of the
+64Beats only                   native   browser   browser's RSP time
+VMADN                           38 ns     65 ns   21%
+VADD                            12 ns     20 ns    3%
+
+Mario, castle grounds: task 1,204 didn't end as it did in the scene, so its RSP time isn't shown.
+That is a fault in the RSP, not in your setup: report it. The scene tables above are not affected.
+"
+        );
+    }
+
+    #[test]
+    fn on_a_terminal_the_scope_and_closing_lines_are_dim_and_the_fault_red() {
+        let mut rows = rsp_rows(true);
+        rows[0].did_not_match(0);
+        let text = render_rsp(&rows, true);
+        assert!(text.contains("\x1b[2mMario, castle grounds only\x1b[0m     native"));
+        assert!(text.contains("\x1b[2mand 1 more, each under 1% of the browser's RSP time\x1b[0m"));
+        assert!(text.contains("\x1b[31m64Beats: task 1 didn't end as it did in the scene"));
+    }
+
+    #[test]
+    fn with_no_scene_replayed_there_is_no_instruction_table() {
+        let mut rows = rsp_rows(true);
+        rows[0].did_not_match(0);
+        rows[1].did_not_match(0);
+        assert!(!render_rsp(&rows, false).contains("Slowest vector instructions"));
+    }
+
+    #[test]
+    fn the_rsp_running_lines_follow_the_scenes_and_count_tasks() {
+        let rows = [
+            row(Scene::Beats64, Cell::Done, Cell::Done, None),
+            row(Scene::MarioCastleGrounds, Cell::Done, Cell::Done, None),
+        ];
+        let mut rsp = vec![
+            RspRow::new(Scene::Beats64),
+            RspRow::new(Scene::MarioCastleGrounds),
+        ];
+        rsp[0].native = RspCell::Measured(0.182);
+        rsp[0].browser = RspCell::Running { task: 210, of: 640 };
+        assert_eq!(
+            render_progress(&rows, &rsp),
+            "\
+64Beats, native                           done
+64Beats, browser                          done
+Mario, castle grounds, native             done
+Mario, castle grounds, browser            done
+RSP alone, 64Beats, native                done
+RSP alone, 64Beats, browser               running — task 210 of 640
+RSP alone, Mario, castle grounds, native  waiting
+RSP alone, Mario, castle grounds, browser waiting
+"
+        );
+    }
+
+    #[test]
+    fn times_are_whole_with_thousands_separated() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_090), "1,090");
+        assert_eq!(thousands(12_345_678), "12,345,678");
+        assert_eq!(millis(1.0895), "1,090 ms");
+        assert_eq!(nanos(37.5e-9), "38 ns");
     }
 }

@@ -128,6 +128,21 @@ impl N64Console {
         }
     }
 
+    /// Starts recording every task the RSP runs (`n64_bench --rsp`); nothing without a cartridge.
+    pub fn record_rsp_tasks(&mut self) {
+        if let Some(machine) = self.machine.as_mut() {
+            machine.bus.rsp.record_tasks();
+        }
+    }
+
+    /// Stops recording and hands over the RSP tasks that ended.
+    pub fn take_rsp_recording(&mut self) -> crate::n64::rsp::tape::Recording {
+        self.machine
+            .as_mut()
+            .map(|machine| machine.bus.rsp.take_recording())
+            .unwrap_or_default()
+    }
+
     /// Where this game's save state is kept: beside the ROM, as for the other consoles.
     pub fn state_path(&self) -> Option<PathBuf> {
         self.rom_path

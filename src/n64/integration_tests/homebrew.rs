@@ -217,3 +217,27 @@ fn the_game_jams_eeprom_save_is_found_again_on_the_next_boot() {
         "A answers the prompt"
     );
 }
+
+#[test]
+fn the_game_jams_rsp_tasks_replay_as_they_ran() {
+    use crate::n64::bench::{CPU_HZ, Scene, SceneRun};
+    use crate::n64::rsp::replay::Replay;
+    let Some(rom) = game() else { return };
+    let mut run = SceneRun::new(&rom, Scene::Beats64.presses()).unwrap();
+    run.record_rsp_tasks();
+    run.run_cycles(10 * CPU_HZ);
+    let recording = run.take_rsp_recording();
+    assert!(
+        recording.tasks.len() > 100,
+        "{} tasks in 10 s",
+        recording.tasks.len()
+    );
+    // Through bytes, as the browser receives them.
+    let mut replay = Replay::from_bytes(&Replay::to_bytes(&recording)).unwrap();
+    let mut clock = 0.0;
+    let checked = replay.time_tasks(0, replay.tasks(), &mut || {
+        clock += 1.0;
+        clock
+    });
+    assert_eq!(checked, Ok(1.0), "every task ends as it did");
+}

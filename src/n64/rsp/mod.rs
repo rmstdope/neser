@@ -8,6 +8,8 @@
 //! (DMEM at 0, IMEM at 0x1000), so every call that touches them receives [`Env`].
 
 pub mod dma;
+pub mod replay;
+pub mod tape;
 mod vector;
 mod vmem;
 
@@ -42,6 +44,13 @@ pub struct Rsp {
     pub vu: Vu,
     /// RSP clock fraction left over: the RSP runs 2 cycles per 3 CPU cycles.
     budget: u64,
+    /// Recording tasks, or replaying one ([`tape`]); never part of a save state.
+    #[serde(skip)]
+    probe: Option<Box<tape::Probe>>,
+    /// Recording tasks: each step is counted. Kept apart from `probe` so a replay's steps pay
+    /// nothing the game's do not.
+    #[serde(skip)]
+    recording: bool,
 }
 
 impl Default for Rsp {
@@ -66,6 +75,8 @@ impl Rsp {
             dma: Dma::default(),
             vu: Vu::new(),
             budget: 0,
+            probe: None,
+            recording: false,
         }
     }
 
@@ -111,16 +122,52 @@ impl Rsp {
             | (self.sig as u32) << 7
     }
 
+    /// A CPU write to an RSP register.
     pub fn write_reg(&mut self, reg: u32, v: u32, env: &mut Env) {
-        match reg & 7 {
-            0 => self.dma.pending_spaddr = v & 0x1FF8,
-            1 => self.dma.pending_ramaddr = v & 0x00FF_FFF8,
+        let halted = self.halted;
+        self.write_own_reg(reg, v, env);
+        if self.probe.is_some() && halted != self.halted {
+            self.probe_halt_changed(env.sp);
+        }
+    }
+
+    /// A write to an RSP register, by the CPU or by the RSP's own MTC0.
+    fn write_own_reg(&mut self, reg: u32, v: u32, env: &mut Env) {
+        let started = match reg & 7 {
+            0 => {
+                self.dma.pending_spaddr = v & 0x1FF8;
+                None
+            }
+            1 => {
+                self.dma.pending_ramaddr = v & 0x00FF_FFF8;
+                None
+            }
             2 => self.dma.program(v, true, env.sp, env.rdram),
             3 => self.dma.program(v, false, env.sp, env.rdram),
-            4 => self.write_status(v),
+            4 => {
+                self.write_status(v);
+                None
+            }
             // Any write releases the semaphore, whatever the value (nemu64-test).
-            7 => self.semaphore = false,
-            _ => {}
+            7 => {
+                self.semaphore = false;
+                None
+            }
+            _ => None,
+        };
+        if let Some(t) = started
+            && self.probe.is_some()
+        {
+            self.probe_copied(&t, env.sp);
+        }
+    }
+
+    /// What the RSP's MFC0 of COP0 register `reg` reads: the SP registers, then the DP ones.
+    fn mfc0(&mut self, reg: u32, env: &mut Env) -> u32 {
+        if reg < 8 {
+            self.read_reg(reg)
+        } else {
+            env.dp.read(0x0410_0000 + (reg & 7) * 4)
         }
     }
 
@@ -176,7 +223,11 @@ impl Rsp {
 
     /// Runs the RSP for `cpu_cycles` of the VR4300's clock, and the DMA engine alongside.
     pub fn tick(&mut self, cpu_cycles: u64, env: &mut Env) {
-        self.dma.tick(cpu_cycles, env.sp, env.rdram);
+        if let Some(t) = self.dma.tick(cpu_cycles, env.sp, env.rdram)
+            && self.probe.is_some()
+        {
+            self.probe_copied(&t, env.sp);
+        }
         if self.halted {
             self.budget = 0;
             return;
@@ -212,6 +263,9 @@ impl Rsp {
         self.gpr[0] = 0;
         if self.sstep {
             self.halted = true;
+        }
+        if self.recording {
+            self.probe_stepped(env.sp);
         }
     }
 
@@ -292,15 +346,17 @@ impl Rsp {
                 let reg = rd as u32;
                 match rs {
                     0 => {
-                        self.gpr[rt] = if reg < 8 {
-                            self.read_reg(reg)
+                        self.gpr[rt] = if self.probe.is_some() {
+                            self.probe_mfc0(reg, env)
                         } else {
-                            env.dp.read(0x0410_0000 + (reg & 7) * 4)
+                            self.mfc0(reg, env)
                         }
                     }
                     4 => {
-                        if reg < 8 {
-                            self.write_reg(reg, b, env);
+                        if self.probe.is_some() && self.probe_mtc0(reg, b) {
+                            // Replaying: compared with the recording, and nothing else is made.
+                        } else if reg < 8 {
+                            self.write_own_reg(reg, b, env);
                         } else if reg < 16 {
                             let addr = 0x0410_0000 + (reg & 7) * 4;
                             env.dp_synced |= env.dp.write(addr, b, env.rdram, env.sp);

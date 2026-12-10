@@ -8,6 +8,7 @@
 //! functions into the parts of the console the report names.
 
 pub mod report;
+pub mod rsp;
 
 use crate::n64::cartridge::Cartridge;
 use crate::n64::console::N64Console;
@@ -165,6 +166,16 @@ impl SceneRun {
                 while self.console.get_stereo_sample().is_some() {}
             }
         }
+    }
+
+    /// Starts recording every task the RSP runs, for `n64_bench --rsp`.
+    pub fn record_rsp_tasks(&mut self) {
+        self.console.record_rsp_tasks();
+    }
+
+    /// Stops recording and hands over the RSP tasks that ended.
+    pub fn take_rsp_recording(&mut self) -> crate::n64::rsp::tape::Recording {
+        self.console.take_rsp_recording()
     }
 
     /// Runs the next second of console time.
