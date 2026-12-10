@@ -7,6 +7,7 @@
 //! report shows, so both places share one formula. [`Block`] sorts the browser profiler's
 //! functions into the parts of the console the report names.
 
+pub mod idle;
 pub mod report;
 pub mod rsp;
 
@@ -14,8 +15,10 @@ use crate::n64::cartridge::Cartridge;
 use crate::n64::console::N64Console;
 use crate::n64::headless::Press;
 use crate::n64::si::{ControllerState, button};
+use crate::n64::system::N64;
 use crate::platform::app_context::AppContext;
 use crate::platform::emulator::Emulator;
+use idle::{IdleLoops, is_store};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -150,6 +153,42 @@ impl SceneRun {
 
     /// Runs until `cycles` more CPU cycles have passed (an instruction can overshoot a little).
     pub fn run_cycles(&mut self, cycles: u64) {
+        self.play(cycles, |_| (), |_, ()| ());
+    }
+
+    /// Runs as [`SceneRun::run_cycles`] does, feeding every step to `idle`
+    /// (`n64_bench --idle-loops`).
+    pub fn count_idle_cycles(&mut self, cycles: u64, idle: &mut IdleLoops) {
+        self.play(
+            cycles,
+            |console| {
+                console
+                    .machine()
+                    .map_or((0, false), |n64| (n64.cpu.pc(), stores(n64)))
+            },
+            |console, (pc, store)| {
+                let next = console.machine().map_or(pc, |n64| n64.cpu.pc());
+                idle.step(pc, store, next);
+            },
+        );
+    }
+
+    /// Runs the next second of console time as [`SceneRun::count_idle_cycles`] does.
+    pub fn count_idle_second(&mut self, idle: &mut IdleLoops) {
+        let next = (self.cycles / CPU_HZ + 1) * CPU_HZ;
+        self.count_idle_cycles(next - self.cycles, idle);
+    }
+
+    /// The stepping loop: `before` sees the console before each step and `after` after it, with
+    /// what `before` returned. The timed runs pass closures that do nothing, so they compile to
+    /// the plain loop.
+    #[inline(always)]
+    fn play<T>(
+        &mut self,
+        cycles: u64,
+        mut before: impl FnMut(&N64Console) -> T,
+        mut after: impl FnMut(&N64Console, T),
+    ) {
         let until = self.cycles + cycles;
         while self.cycles < until {
             if self.steps.is_multiple_of(1024) && !self.presses.is_empty() {
@@ -159,7 +198,9 @@ impl SceneRun {
                     self.console.set_controller_state(wanted);
                 }
             }
+            let seen = before(&self.console);
             self.cycles += u64::from(self.console.run_tick());
+            after(&self.console, seen);
             self.steps += 1;
             if self.console.is_ready_to_render() {
                 self.console.clear_ready_to_render();
@@ -200,6 +241,19 @@ impl SceneRun {
     pub fn controller(&self) -> ControllerState {
         self.held
     }
+}
+
+/// Whether the instruction at the CPU's pc stores to memory. It is read straight from RDRAM, with
+/// no bus access, so nothing changes; an instruction outside RDRAM counts as no store.
+fn stores(n64: &N64) -> bool {
+    let Ok((paddr, _)) = n64.cpu.translate(n64.cpu.pc(), false) else {
+        return false;
+    };
+    let at = paddr as usize;
+    n64.bus
+        .rdram
+        .get(at..at + 4)
+        .is_some_and(|word| is_store(u32::from_be_bytes(word.try_into().unwrap())))
 }
 
 /// What the controller is doing at `step`.
@@ -432,6 +486,45 @@ mod tests {
         rom[8..12].copy_from_slice(&0x8000_0400u32.to_be_bytes());
         rom[0x1000..0x1004].copy_from_slice(&0x0800_0100u32.to_be_bytes()); // j 0x80000400
         rom
+    }
+
+    /// A ROM whose boot code stores to RDRAM in a loop for ever.
+    fn storing_rom() -> Vec<u8> {
+        let mut rom = looping_rom();
+        let code: [u32; 4] = [
+            0x3C08_8000, // lui t0, 0x8000
+            0xAD00_0100, // sw zero, 0x100(t0)
+            0x0800_0101, // j 0x80000404
+            0x0000_0000, // nop
+        ];
+        for (i, word) in code.iter().enumerate() {
+            rom[0x1000 + 4 * i..0x1004 + 4 * i].copy_from_slice(&word.to_be_bytes());
+        }
+        rom
+    }
+
+    #[test]
+    fn a_scene_that_waits_in_a_loop_counts_nearly_every_instruction() {
+        let mut run = SceneRun::new(&looping_rom(), Vec::new()).unwrap();
+        let mut idle = IdleLoops::default();
+        run.count_idle_cycles(100_000, &mut idle);
+        assert!(run.cycles() >= 100_000);
+        assert_eq!(idle.all(), run.steps());
+        assert!(
+            idle.idle() + 10 >= idle.all(),
+            "{} of {}",
+            idle.idle(),
+            idle.all()
+        );
+    }
+
+    #[test]
+    fn a_loop_that_stores_is_not_waiting_in_a_scene() {
+        let mut run = SceneRun::new(&storing_rom(), Vec::new()).unwrap();
+        let mut idle = IdleLoops::default();
+        run.count_idle_cycles(100_000, &mut idle);
+        assert!(idle.all() > 10_000);
+        assert_eq!(idle.idle(), 0);
     }
 
     #[test]

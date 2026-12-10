@@ -1,6 +1,7 @@
 //! The words `n64_bench` prints, as agreed in docs/ui/nr-99pa-journey.html and
 //! docs/ui/nr-99pa-journey-states.html. Every string a developer reads is made here.
 
+use super::idle::{IdleCell, IdleRow};
 use super::rsp::{RspCell, RspRow, ranking};
 use super::{Scene, Speed};
 
@@ -93,8 +94,9 @@ fn line(parts: &[(String, usize)]) -> String {
     joined.trim_end().to_string()
 }
 
-/// The running lines: one per scene and place, in the order they run, then the RSP's replays.
-pub fn render_progress(rows: &[Row], rsp: &[RspRow]) -> String {
+/// The running lines: one per scene and place, in the order they run, then the RSP's replays,
+/// then the idle-loop counts.
+pub fn render_progress(rows: &[Row], rsp: &[RspRow], idle: &[IdleRow]) -> String {
     let mut lines = Vec::new();
     for row in rows.iter().filter(|r| r.missing.is_none()) {
         for (place, state) in [("native", row.native), ("browser", row.browser)] {
@@ -106,6 +108,16 @@ pub fn render_progress(rows: &[Row], rsp: &[RspRow]) -> String {
             let label = format!("RSP alone, {}, {place}", row.scene.name());
             lines.push((label, rsp_progress(state)));
         }
+    }
+    for row in idle.iter().filter(|r| r.missing.is_none()) {
+        let label = format!("{IDLE}, {}", row.scene.name());
+        let state = match row.cell {
+            IdleCell::Waiting => "waiting".to_string(),
+            IdleCell::Running { second, of } => cell(Cell::Running { second, of }),
+            IdleCell::Counted { .. } => "done".to_string(),
+            IdleCell::NotRun => "not run".to_string(),
+        };
+        lines.push((label, state));
     }
     let width = lines
         .iter()
@@ -258,6 +270,65 @@ pub fn render_rsp(rows: &[RspRow], terminal: bool) -> String {
     out
 }
 
+/// The idle-loop section's name, which its running lines start with.
+const IDLE: &str = "Waiting in idle loops";
+const IDLE_NAME: usize = 28;
+const IDLE_COUNT: usize = 17;
+
+/// An average count of instructions: millions with one decimal, rounded half away from zero as
+/// the percentages are, and zero as a plain `0`.
+pub fn count(instructions: f64) -> String {
+    if instructions == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{:.1} M", (instructions / 1e5).round() / 10.0)
+    }
+}
+
+/// *Waiting in idle loops*: per scene, the instructions in idle loops and all instructions, each
+/// averaged per frame, and the share of the first in the second.
+pub fn render_idle(rows: &[IdleRow]) -> String {
+    let mut out = "\n".to_string();
+    out += &(line(&[
+        (IDLE.to_string(), IDLE_NAME),
+        ("per frame, on average".to_string(), 0),
+    ]) + "\n");
+    out += &(line(&[
+        (String::new(), IDLE_NAME),
+        ("in idle loops".to_string(), 16),
+        ("all instructions".to_string(), 19),
+        ("share".to_string(), 0),
+    ]) + "\n");
+    for row in rows {
+        let name = (row.scene.name().to_string(), IDLE_NAME);
+        let figures = match row.cell {
+            IdleCell::Counted { idle, all, frames } if frames > 0 && all > 0 => Some((
+                count(idle as f64 / frames as f64),
+                count(all as f64 / frames as f64),
+                percent(100.0 * idle as f64 / all as f64),
+            )),
+            _ => None,
+        };
+        out += &match (&row.missing, figures) {
+            (Some(why), _) => line(&[name, (format!("not run — {why}"), 0)]),
+            (None, Some((idle, all, share))) => line(&[
+                name,
+                (format!("  {idle}"), IDLE_COUNT + 2),
+                (all, IDLE_COUNT),
+                (right(&share, 3), 0),
+            ]),
+            (None, None) => line(&[
+                name,
+                ("  not run".to_string(), IDLE_COUNT + 2),
+                ("not run".to_string(), IDLE_COUNT),
+                ("not run".to_string(), 0),
+            ]),
+        };
+        out.push('\n');
+    }
+    out
+}
+
 /// The report: the scene table, *Where the browser's time goes* for the scenes that have it, the
 /// `sections` asked for (each starting with its blank line), and then `notes`, the lines that say
 /// why something was not run.
@@ -302,6 +373,7 @@ pub fn render_report(rows: &[Row], sections: &[String], notes: &[String]) -> Str
 
 #[cfg(test)]
 mod tests {
+    use super::super::idle::IdleRow;
     use super::*;
     use crate::n64::rsp::replay::VectorTime;
 
@@ -414,7 +486,7 @@ Install Chrome, or point to it with --chrome <path>.
             Row::new(Scene::MarioCastleGrounds),
         ];
         assert_eq!(
-            render_progress(&rows, &[]),
+            render_progress(&rows, &[], &[]),
             "\
 64Beats, native                 done
 64Beats, browser                running — 23 s of 80 s console time
@@ -430,7 +502,7 @@ Mario, castle grounds, browser  waiting
         mario.missing = Some(MARIO_NOT_GIVEN.to_string());
         let rows = [Row::new(Scene::Beats64), mario];
         assert_eq!(
-            render_progress(&rows, &[]),
+            render_progress(&rows, &[], &[]),
             "64Beats, native                 waiting\n64Beats, browser                waiting\n"
         );
     }
@@ -630,7 +702,7 @@ That is a fault in the RSP, not in your setup: report it. The scene tables above
         rsp[0].native = RspCell::Measured(0.182);
         rsp[0].browser = RspCell::Running { task: 210, of: 640 };
         assert_eq!(
-            render_progress(&rows, &rsp),
+            render_progress(&rows, &rsp, &[]),
             "\
 64Beats, native                           done
 64Beats, browser                          done
@@ -642,6 +714,121 @@ RSP alone, Mario, castle grounds, native  waiting
 RSP alone, Mario, castle grounds, browser waiting
 "
         );
+    }
+
+    fn counted(idle: f64, all: f64) -> IdleCell {
+        // Over a scene of 4,800 frames, per-frame figures in millions.
+        IdleCell::Counted {
+            idle: (idle * 1e6 * 4800.0) as u64,
+            all: (all * 1e6 * 4800.0) as u64,
+            frames: 4800,
+        }
+    }
+
+    fn idle_rows(beats: IdleCell, mario: IdleCell) -> Vec<IdleRow> {
+        vec![
+            IdleRow {
+                cell: beats,
+                ..IdleRow::new(Scene::Beats64)
+            },
+            IdleRow {
+                cell: mario,
+                ..IdleRow::new(Scene::MarioCastleGrounds)
+            },
+        ]
+    }
+
+    #[test]
+    fn the_idle_section_prints_the_agreed_table() {
+        let rows = idle_rows(counted(1.1, 9.3), counted(3.5, 9.2));
+        assert_eq!(
+            render_idle(&rows),
+            "
+Waiting in idle loops       per frame, on average
+                            in idle loops   all instructions   share
+64Beats                       1.1 M            9.3 M            12%
+Mario, castle grounds         3.5 M            9.2 M            38%
+"
+        );
+    }
+
+    #[test]
+    fn without_mario_the_idle_row_says_how_to_give_it() {
+        let mut rows = idle_rows(counted(1.1, 9.3), IdleCell::Waiting);
+        rows[1].missing = Some(MARIO_NOT_GIVEN.to_string());
+        assert_eq!(
+            render_idle(&rows),
+            "
+Waiting in idle loops       per frame, on average
+                            in idle loops   all instructions   share
+64Beats                       1.1 M            9.3 M            12%
+Mario, castle grounds       not run — give its path with --mario <file>
+"
+        );
+    }
+
+    #[test]
+    fn a_scene_with_no_idle_loop_shows_zero() {
+        let rows = idle_rows(counted(0.0, 9.3), counted(3.5, 9.2));
+        assert_eq!(
+            render_idle(&rows),
+            "
+Waiting in idle loops       per frame, on average
+                            in idle loops   all instructions   share
+64Beats                       0                9.3 M             0%
+Mario, castle grounds         3.5 M            9.2 M            38%
+"
+        );
+    }
+
+    #[test]
+    fn a_scene_that_could_not_be_counted_says_not_run() {
+        let rows = idle_rows(IdleCell::NotRun, counted(3.5, 9.2));
+        let text = render_idle(&rows);
+        assert!(text.contains(
+            "\n64Beats                       not run          not run          not run\n"
+        ));
+    }
+
+    #[test]
+    fn counts_are_millions_with_one_decimal_and_zero_is_plain() {
+        assert_eq!(count(0.0), "0");
+        assert_eq!(count(1_149_999.0), "1.1 M");
+        assert_eq!(count(9_250_000.0), "9.3 M");
+        assert_eq!(count(12_345_678.0), "12.3 M");
+        assert_eq!(count(30_000.0), "0.0 M");
+    }
+
+    #[test]
+    fn the_idle_running_lines_follow_the_rsp_lines() {
+        let rows = [
+            row(Scene::Beats64, Cell::Done, Cell::Done, None),
+            row(Scene::MarioCastleGrounds, Cell::Done, Cell::Done, None),
+        ];
+        let mut rsp = vec![
+            RspRow::new(Scene::Beats64),
+            RspRow::new(Scene::MarioCastleGrounds),
+        ];
+        rsp[0].native = RspCell::Measured(0.1);
+        let idle = idle_rows(IdleCell::Running { second: 23, of: 80 }, IdleCell::Waiting);
+        let text = render_progress(&rows, &rsp, &idle);
+        let tail: Vec<&str> = text.lines().skip(4).collect();
+        assert_eq!(
+            tail,
+            [
+                "RSP alone, 64Beats, native                   done",
+                "RSP alone, 64Beats, browser                  waiting",
+                "RSP alone, Mario, castle grounds, native     waiting",
+                "RSP alone, Mario, castle grounds, browser    waiting",
+                "Waiting in idle loops, 64Beats               running — 23 s of 80 s console time",
+                "Waiting in idle loops, Mario, castle grounds waiting",
+            ]
+        );
+        let done = idle_rows(counted(1.0, 2.0), IdleCell::NotRun);
+        let text = render_progress(&rows, &[], &done);
+        assert!(text.ends_with(
+            "Waiting in idle loops, 64Beats               done\nWaiting in idle loops, Mario, castle grounds not run\n"
+        ));
     }
 
     #[test]
