@@ -20,8 +20,13 @@ use crate::n64::vi::{Frame, Region, Vi};
 /// RDRAM as the console boots with it: the 4 MiB on the board plus the Expansion Pak's 4 MiB.
 pub const RDRAM_SIZE: usize = 8 * 1024 * 1024;
 const DMEM_SIZE: usize = 0x2000;
+/// CP0 Cause's IP2, the interrupt line MI drives.
+const CAUSE_IP2: u32 = 1 << 10;
 /// Where the registers start: below are RDRAM and nothing a timed device owns.
 const DEVICE_BASE: u32 = 0x0430_0000;
+/// Where the RSP's and RDP's registers start, below the timed devices': an access from here up can
+/// start the RSP or change MI's interrupt line, so it makes the devices due (see [`N64::run`]).
+const RCP_REGISTERS: u32 = 0x0404_0000;
 const ISVIEWER_BASE: u32 = 0x13FF_0000;
 
 /// ISViewer: the debug window homebrew prints through (libdragon's `isviewer`): a 512-byte text
@@ -181,6 +186,19 @@ impl SystemBus {
             self.mi.raise(Source::Dp);
         }
         self.sync_sp_interrupt();
+    }
+
+    /// Before a register access: a timed device's are caught up ([`Self::catch_up`]); the RSP's and
+    /// RDP's leave the devices be but make them due at once all the same, so the step that made it
+    /// ends with the whole of [`Self::tick`] (see [`N64::run`]). Advancing the devices at any
+    /// cycle is exact, so an early due changes nothing.
+    #[inline]
+    fn touch_registers(&mut self, addr: u32) {
+        if addr >= DEVICE_BASE {
+            self.catch_up();
+        } else {
+            self.due = 0;
+        }
     }
 
     /// Before a register access: the devices are brought up to this instruction, and looked at
@@ -471,8 +489,8 @@ impl Bus for SystemBus {
     #[allow(clippy::match_overlapping_arm)]
     fn read32(&mut self, addr: u32) -> u32 {
         let a = (addr & !3) as usize;
-        if addr >= DEVICE_BASE {
-            self.catch_up();
+        if addr >= RCP_REGISTERS {
+            self.touch_registers(addr);
         }
         match addr {
             0..=0x007F_FFFF => u32::from_be_bytes(self.rdram[a..a + 4].try_into().unwrap()),
@@ -513,8 +531,8 @@ impl Bus for SystemBus {
     #[allow(clippy::match_overlapping_arm)]
     fn write32(&mut self, addr: u32, value: u32) {
         let a = (addr & !3) as usize;
-        if addr >= DEVICE_BASE {
-            self.catch_up();
+        if addr >= RCP_REGISTERS {
+            self.touch_registers(addr);
         }
         match addr {
             0..=0x007F_FFFF if self.mi.repeat() => {
@@ -679,6 +697,9 @@ impl N64 {
     }
 
     /// One CPU step, then the RCP catches up and MI drives the CPU's interrupt line.
+    ///
+    /// Inlined into [`Self::run`]'s loop, so a batch pays no call per instruction around the CPU's.
+    #[inline(always)]
     pub fn step(&mut self) {
         let before = self.cpu.cycles();
         self.cpu.step(&mut self.bus);
@@ -698,11 +719,41 @@ impl N64 {
         let had_audio = self.has_audio();
         let mut ran = 0;
         while ran < steps && self.cpu.cycles() < until_cycle {
-            self.step();
-            ran += 1;
+            let line_shown = self.cpu.cp0().cause() & CAUSE_IP2 != 0;
+            if self.bus.rsp.needs_tick() || line_shown != self.bus.mi.line() {
+                self.step();
+                ran += 1;
+            } else {
+                let most = (steps - ran).min(until_cycle - self.cpu.cycles());
+                ran += self.run_cpu(most);
+            }
             if self.bus.vi.frames() != frames || (!had_audio && self.has_audio()) {
                 break;
             }
+        }
+        ran
+    }
+
+    /// Up to `most` steps (at least one) while only the CPU has anything to do: the RSP is idle,
+    /// the CPU's interrupt line already shows MI's, and no device is due. Each such step is
+    /// [`Self::step`] less what cannot change: the RSP stays idle and MI's line stays put until a
+    /// step touches an RSP, RDP or device register, and that makes the devices due
+    /// ([`SystemBus::touch_registers`]). The step that makes them due, by time or by a register,
+    /// is finished as `step` finishes it, and ends the run.
+    #[inline(always)]
+    fn run_cpu(&mut self, most: u64) -> u64 {
+        let mut ran = 0;
+        while ran < most {
+            let before = self.cpu.cycles();
+            self.cpu.step(&mut self.bus);
+            let cycles = self.cpu.cycles() - before;
+            ran += 1;
+            if self.bus.owed + cycles >= self.bus.due {
+                self.bus.tick(cycles);
+                self.cpu.set_interrupt_line(0, self.bus.mi.line());
+                break;
+            }
+            self.bus.owed += cycles;
         }
         ran
     }
@@ -1324,6 +1375,35 @@ mod tests {
         b.write32(0x0450_0008, 1);
         b.write32(0x0450_0000, 0x1000);
         b.write32(0x0450_0004, 0x1000);
+    }
+
+    #[test]
+    fn an_rsp_or_rdp_register_access_makes_the_devices_due_and_memory_does_not() {
+        let mut b = bus();
+        b.tick(0);
+        assert_eq!(b.due, u64::MAX, "nothing is on");
+        b.read32(0x0000_1000);
+        b.write32(0x0400_0000, 1);
+        assert_eq!(b.due, u64::MAX, "RDRAM and SP memory");
+        b.read32(0x0404_0010);
+        assert_eq!(b.due, 0, "SP_STATUS");
+        b.tick(0);
+        b.write32(0x0410_000C, 0);
+        assert_eq!(b.due, 0, "DPC_STATUS");
+    }
+
+    #[test]
+    fn run_shows_the_cpu_an_mi_line_set_before_it_as_a_step_would() {
+        // MI's line rises while nothing steps (a test, a loaded state): the CPU sees it after the
+        // first step, not before it.
+        let mut stepped = spinning();
+        stepped.bus.write32(0x0430_000C, 1 << 9); // MI_MASK: PI on
+        stepped.bus.mi.raise(Source::Pi);
+        let mut batched = stepped.clone();
+        stepped.step();
+        assert_eq!(batched.run(1, u64::MAX), 1);
+        assert_eq!(batched.cpu.cp0().cause(), stepped.cpu.cp0().cause());
+        assert_ne!(batched.cpu.cp0().cause() & CAUSE_IP2, 0);
     }
 
     #[test]

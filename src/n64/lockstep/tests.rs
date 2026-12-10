@@ -277,3 +277,34 @@ fn the_batched_candidate_runs_frames_and_sound_exactly_as_the_interpreter() {
         "frames ended inside the run"
     );
 }
+
+#[test]
+fn the_batched_candidate_follows_an_interrupt_the_cpu_raises_through_the_rsp_registers() {
+    // SP_STATUS's set and clear interrupt, with MI's SP interrupt unmasked: MI's line, and the
+    // CPU's, rise and fall on stores no timed device sees.
+    let mut rom = vec![0u8; 0x2000];
+    rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    let mut booted = N64::new(Cartridge::from_bytes(&rom).unwrap());
+    let program: [u32; 8] = [
+        0x3C0A_A404, // lui t2, 0xA404
+        0x340B_0010, // ori t3, zero, 0x10 (set interrupt)
+        0xAD4B_0010, // sw t3, 0x10(t2): SP_STATUS
+        0x340B_0008, // ori t3, zero, 0x08 (clear interrupt)
+        0x2508_0001, // addiu t0, t0, 1
+        0xAD4B_0010, // sw t3, 0x10(t2): SP_STATUS
+        0x0800_0400, // j 0x80001000
+        0x0000_0000, // nop
+    ];
+    for (i, word) in program.iter().enumerate() {
+        let at = 0x1000 + i * 4;
+        booted.bus.rdram[at..at + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    booted.bus.write32(0x0430_000C, 0b10); // MI_MASK: SP on
+    booted.cpu.reset_to(CODE);
+    let mut lockstep = Lockstep::new(booted, Candidate::Batched.runner(), Vec::new(), 1000);
+    assert_eq!(
+        lockstep.run(20_000, |_| false),
+        Outcome::Identical { steps: 20_000 }
+    );
+    assert!(lockstep.candidate().cpu.gpr(8) > 1000, "the loop ran");
+}
