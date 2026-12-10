@@ -1,0 +1,85 @@
+name: N64 speed
+
+# The automatic speed check (nr-99pa.1): measures 64Beats natively on every pull request and on
+# main, keeps main's record as the n64-speed-main artifact, and when a pull request is more than 5%
+# slower than main's last record (scripts/n64_speed_check.py decides) writes one comment, edited on
+# later pushes. It only warns: the job is continue-on-error and every step tolerates a missing
+# record, so it never fails a change. Its details are the job summary.
+#
+# A workflow of its own, not a ci.yml job: release.yml calls ci.yml, and a called workflow's jobs
+# cannot ask for more than the caller grants, so a ci.yml job commenting on pull requests would make
+# every release grant pull-requests: write.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+# A newer push to a pull request cancels its older measurement; every run on main gets its own
+# group, so main's record is always written.
+concurrency:
+  group: n64-speed-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  n64-speed:
+    runs-on: ubuntu-latest
+    # A fat-LTO release build (about 10 min) and 80 s of console time (about 3 min).
+    timeout-minutes: 40
+    continue-on-error: true
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - name: Cache Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: n64-speed
+      - name: Fetch the game jam
+        run: scripts/fetch_n64_homebrew.sh
+      - name: Build n64_bench
+        run: cargo build --release --no-default-features --bin n64_bench
+      - name: Measure 64Beats natively
+        run: ./target/release/n64_bench --native-only --json n64-speed.json || true
+      - name: Keep main's record
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: n64-speed-main
+          path: n64-speed.json
+          retention-days: 90
+          if-no-files-found: ignore
+      - name: Compare with main and comment
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          id="$(gh api "repos/$REPO/actions/artifacts?name=n64-speed-main&per_page=50" \
+            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main")][0].id // empty' || true)"
+          main_args=()
+          if [ -n "$id" ] && gh api "repos/$REPO/actions/artifacts/$id/zip" > main-record.zip \
+             && unzip -o -q main-record.zip -d main-record && [ -f main-record/n64-speed.json ]; then
+            main_args=(--main main-record/n64-speed.json)
+          fi
+          comment="$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq '.[] | select(.body | startswith("<!-- n64-speed -->")) | .id' | head -n 1 || true)"
+          python3 scripts/n64_speed_check.py --change n64-speed.json "${main_args[@]}" \
+            ${comment:+--has-comment} > verdict.json
+          jq -r .summary verdict.json >> "$GITHUB_STEP_SUMMARY"
+          body="$(jq -r .comment verdict.json)"
+          case "$(jq -r .action verdict.json)" in
+            create) gh api "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null || true ;;
+            edit) gh api -X PATCH "repos/$REPO/issues/comments/$comment" -f body="$body" > /dev/null || true ;;
+          esac
