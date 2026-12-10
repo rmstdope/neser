@@ -1,0 +1,215 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What does the library say when a console button finds nothing? · Saying which console came up empty in the game library</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>.a-wrap{background:#0b1524;color:#e6eef8;font-family:Inter,system-ui,sans-serif;padding:16px;border-radius:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.a-cap{font-size:12px;color:#7d8fa6;font-weight:600;letter-spacing:.04em;margin:0 0 6px}
+.a-side{background:rgba(20,32,50,.72);border:1px solid rgba(130,170,215,.14);border-radius:12px;padding:12px}
+.a-head{display:flex;justify-content:space-between;align-items:center;font-size:14px;margin-bottom:8px}
+.a-count{background:#2a3a52;color:#cfe0f5;border-radius:999px;padding:1px 8px;font-size:12px}
+.a-search{display:flex;justify-content:space-between;border:1px solid #2f4360;border-radius:8px;padding:5px 8px;font-size:13px;margin-bottom:8px}
+.a-ph{color:#6b7f99} .a-kbd{color:#6b7f99;border:1px solid #2f4360;border-radius:4px;padding:0 5px;font-size:11px}
+.a-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px}
+.a-chip{font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid #2f4360;color:#b6c6da}
+.a-chip.on{background:#4f8fe0;border-color:#4f8fe0;color:#06101c;font-weight:600}
+.a-list{min-height:90px;border-top:1px solid #1d2b40;padding-top:10px}
+.a-empty{margin:0;font-size:13px;color:#9fb0c6}
+.a-hl .a-empty{color:#e6eef8;background:rgba(79,143,224,.16);outline:1px dashed #4f8fe0;border-radius:4px;padding:2px 4px}
+.a-btn{margin-top:8px;font-size:12px;padding:3px 10px;border-radius:6px;border:1px solid #4f8fe0;color:#9cc3f5;display:inline-block}
+.a-note{font-size:12px;color:#7d8fa6;margin:4px 0 0}
+.b-wrap{background:#0b1524;color:#e6eef8;font-family:Inter,system-ui,sans-serif;padding:16px;border-radius:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.b-cap{font-size:12px;color:#7d8fa6;font-weight:600;letter-spacing:.04em;margin:0 0 6px}
+.b-side{background:rgba(20,32,50,.72);border:1px solid rgba(130,170,215,.14);border-radius:12px;padding:12px}
+.b-head{display:flex;justify-content:space-between;align-items:center;font-size:14px;margin-bottom:8px}
+.b-count{background:#2a3a52;color:#cfe0f5;border-radius:999px;padding:1px 8px;font-size:12px}
+.b-search{display:flex;justify-content:space-between;border:1px solid #2f4360;border-radius:8px;padding:5px 8px;font-size:13px;margin-bottom:8px}
+.b-ph{color:#6b7f99} .b-kbd{color:#6b7f99;border:1px solid #2f4360;border-radius:4px;padding:0 5px;font-size:11px}
+.b-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px}
+.b-chip{font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid #2f4360;color:#b6c6da}
+.b-chip.on{background:#4f8fe0;border-color:#4f8fe0;color:#06101c;font-weight:600}
+.b-list{min-height:90px;border-top:1px solid #1d2b40;padding-top:10px}
+.b-empty{margin:0;font-size:13px;color:#9fb0c6}
+.b-hl .b-empty{color:#e6eef8;background:rgba(79,143,224,.16);outline:1px dashed #4f8fe0;border-radius:4px;padding:2px 4px}
+.b-btn{margin-top:8px;font-size:12px;padding:3px 10px;border-radius:6px;border:1px solid #4f8fe0;color:#9cc3f5;display:inline-block}
+.b-note{font-size:12px;color:#7d8fa6;margin:4px 0 0}
+.c-wrap{background:#0b1524;color:#e6eef8;font-family:Inter,system-ui,sans-serif;padding:16px;border-radius:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.c-cap{font-size:12px;color:#7d8fa6;font-weight:600;letter-spacing:.04em;margin:0 0 6px}
+.c-side{background:rgba(20,32,50,.72);border:1px solid rgba(130,170,215,.14);border-radius:12px;padding:12px}
+.c-head{display:flex;justify-content:space-between;align-items:center;font-size:14px;margin-bottom:8px}
+.c-count{background:#2a3a52;color:#cfe0f5;border-radius:999px;padding:1px 8px;font-size:12px}
+.c-search{display:flex;justify-content:space-between;border:1px solid #2f4360;border-radius:8px;padding:5px 8px;font-size:13px;margin-bottom:8px}
+.c-ph{color:#6b7f99} .c-kbd{color:#6b7f99;border:1px solid #2f4360;border-radius:4px;padding:0 5px;font-size:11px}
+.c-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px}
+.c-chip{font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid #2f4360;color:#b6c6da}
+.c-chip.on{background:#4f8fe0;border-color:#4f8fe0;color:#06101c;font-weight:600}
+.c-list{min-height:90px;border-top:1px solid #1d2b40;padding-top:10px}
+.c-empty{margin:0;font-size:13px;color:#9fb0c6}
+.c-hl .c-empty{color:#e6eef8;background:rgba(79,143,224,.16);outline:1px dashed #4f8fe0;border-radius:4px;padding:2px 4px}
+.c-btn{margin-top:8px;font-size:12px;padding:3px 10px;border-radius:6px;border:1px solid #4f8fe0;color:#9cc3f5;display:inline-block}
+.c-note{font-size:12px;color:#7d8fa6;margin:4px 0 0}</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Saying which console came up empty in the game library</div>
+<h1 class="ux-heading">What does the library say when a console button finds nothing?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Short name, as on the button<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Full console name</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — Short name, plus a way back</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Short name, as on the button<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">The player sees “N64”, not the full console name.</p>
+<p class="ux-why">Recommended: Uses the very word on the button the player just pressed, so the cause is obvious at a glance.</p>
+</div>
+<div class="ux-draw">
+<div class="a-wrap">
+<div class="a-hl"><p class="a-cap">N64 PRESSED, NO SEARCH</p><div class="a-side"><div class="a-head"><b>Bundled test ROMs</b><span class="a-count">695</span></div>
+<div class="a-search"><span class="a-ph">Search…</span><span class="a-kbd">/</span></div>
+<div class="a-chips"><span class="a-chip">All</span><span class="a-chip">NES</span><span class="a-chip">GB</span><span class="a-chip">GBA</span><span class="a-chip">SNES</span><span class="a-chip on">N64</span></div>
+<div class="a-list"><p class="a-empty">No N64 test ROMs are bundled with this build.</p></div></div></div>
+<div class="a-hl"><p class="a-cap">N64 PRESSED, SEARCHING “mario”</p><div class="a-side"><div class="a-head"><b>Bundled test ROMs</b><span class="a-count">695</span></div>
+<div class="a-search"><span class="a-q">mario</span><span class="a-kbd">/</span></div>
+<div class="a-chips"><span class="a-chip">All</span><span class="a-chip">NES</span><span class="a-chip">GB</span><span class="a-chip">GBA</span><span class="a-chip">SNES</span><span class="a-chip on">N64</span></div>
+<div class="a-list"><p class="a-empty">No N64 test ROMs match “mario”.</p></div></div><p class="a-note">Today this says: No test ROMs match “mario”.</p></div>
+<div class="a-hl"><p class="a-cap">GB PRESSED (ALSO HOLDS GAME BOY COLOR)</p><div class="a-side"><div class="a-head"><b>Bundled test ROMs</b><span class="a-count">695</span></div>
+<div class="a-search"><span class="a-ph">Search…</span><span class="a-kbd">/</span></div>
+<div class="a-chips"><span class="a-chip">All</span><span class="a-chip">NES</span><span class="a-chip on">GB</span><span class="a-chip">GBA</span><span class="a-chip">SNES</span><span class="a-chip">N64</span></div>
+<div class="a-list"><p class="a-empty">No GB test ROMs are bundled with this build.</p></div></div><p class="a-note">Same wording on every console button, should one ever be empty.</p></div>
+<div><p class="a-cap">ALL — UNCHANGED</p><div class="a-side"><div class="a-head"><b>Bundled test ROMs</b><span class="a-count">695</span></div>
+<div class="a-search"><span class="a-ph">Search…</span><span class="a-kbd">/</span></div>
+<div class="a-chips"><span class="a-chip on">All</span><span class="a-chip">NES</span><span class="a-chip">GB</span><span class="a-chip">GBA</span><span class="a-chip">SNES</span><span class="a-chip">N64</span></div>
+<div class="a-list"><p class="a-empty">No test ROMs are bundled with this build.</p></div></div><p class="a-note">Only when the build truly has none. Searching with All stays “No test ROMs match …”.</p></div>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Full console name</h2>
+<p class="ux-cost">A longer line; the word differs from the button the player pressed.</p>
+</div>
+<div class="ux-draw">
+<div class="b-wrap">
+<div class="b-hl"><p class="b-cap">N64 PRESSED, NO SEARCH</p><div class="b-side"><div class="b-head"><b>Bundled test ROMs</b><span class="b-count">695</span></div>
+<div class="b-search"><span class="b-ph">Search…</span><span class="b-kbd">/</span></div>
+<div class="b-chips"><span class="b-chip">All</span><span class="b-chip">NES</span><span class="b-chip">GB</span><span class="b-chip">GBA</span><span class="b-chip">SNES</span><span class="b-chip on">N64</span></div>
+<div class="b-list"><p class="b-empty">No Nintendo 64 test ROMs are bundled with this build.</p></div></div></div>
+<div class="b-hl"><p class="b-cap">N64 PRESSED, SEARCHING “mario”</p><div class="b-side"><div class="b-head"><b>Bundled test ROMs</b><span class="b-count">695</span></div>
+<div class="b-search"><span class="b-q">mario</span><span class="b-kbd">/</span></div>
+<div class="b-chips"><span class="b-chip">All</span><span class="b-chip">NES</span><span class="b-chip">GB</span><span class="b-chip">GBA</span><span class="b-chip">SNES</span><span class="b-chip on">N64</span></div>
+<div class="b-list"><p class="b-empty">No Nintendo 64 test ROMs match “mario”.</p></div></div><p class="b-note">Today this says: No test ROMs match “mario”.</p></div>
+<div class="b-hl"><p class="b-cap">GB PRESSED (ALSO HOLDS GAME BOY COLOR)</p><div class="b-side"><div class="b-head"><b>Bundled test ROMs</b><span class="b-count">695</span></div>
+<div class="b-search"><span class="b-ph">Search…</span><span class="b-kbd">/</span></div>
+<div class="b-chips"><span class="b-chip">All</span><span class="b-chip">NES</span><span class="b-chip on">GB</span><span class="b-chip">GBA</span><span class="b-chip">SNES</span><span class="b-chip">N64</span></div>
+<div class="b-list"><p class="b-empty">No Game Boy test ROMs are bundled with this build.</p></div></div><p class="b-note">Same wording on every console button, should one ever be empty.</p></div>
+<div><p class="b-cap">ALL — UNCHANGED</p><div class="b-side"><div class="b-head"><b>Bundled test ROMs</b><span class="b-count">695</span></div>
+<div class="b-search"><span class="b-ph">Search…</span><span class="b-kbd">/</span></div>
+<div class="b-chips"><span class="b-chip on">All</span><span class="b-chip">NES</span><span class="b-chip">GB</span><span class="b-chip">GBA</span><span class="b-chip">SNES</span><span class="b-chip">N64</span></div>
+<div class="b-list"><p class="b-empty">No test ROMs are bundled with this build.</p></div></div><p class="b-note">Only when the build truly has none. Searching with All stays “No test ROMs match …”.</p></div>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — Short name, plus a way back</h2>
+<p class="ux-cost">Adds a button under the line, one more stop when moving through the library with Tab.</p>
+</div>
+<div class="ux-draw">
+<div class="c-wrap">
+<div class="c-hl"><p class="c-cap">N64 PRESSED, NO SEARCH</p><div class="c-side"><div class="c-head"><b>Bundled test ROMs</b><span class="c-count">695</span></div>
+<div class="c-search"><span class="c-ph">Search…</span><span class="c-kbd">/</span></div>
+<div class="c-chips"><span class="c-chip">All</span><span class="c-chip">NES</span><span class="c-chip">GB</span><span class="c-chip">GBA</span><span class="c-chip">SNES</span><span class="c-chip on">N64</span></div>
+<div class="c-list"><p class="c-empty">No N64 test ROMs are bundled with this build.</p><span class="c-btn">Show all consoles</span></div></div></div>
+<div class="c-hl"><p class="c-cap">N64 PRESSED, SEARCHING “mario”</p><div class="c-side"><div class="c-head"><b>Bundled test ROMs</b><span class="c-count">695</span></div>
+<div class="c-search"><span class="c-q">mario</span><span class="c-kbd">/</span></div>
+<div class="c-chips"><span class="c-chip">All</span><span class="c-chip">NES</span><span class="c-chip">GB</span><span class="c-chip">GBA</span><span class="c-chip">SNES</span><span class="c-chip on">N64</span></div>
+<div class="c-list"><p class="c-empty">No N64 test ROMs match “mario”.</p><span class="c-btn">Show all consoles</span></div></div><p class="c-note">Today this says: No test ROMs match “mario”.</p></div>
+<div class="c-hl"><p class="c-cap">GB PRESSED (ALSO HOLDS GAME BOY COLOR)</p><div class="c-side"><div class="c-head"><b>Bundled test ROMs</b><span class="c-count">695</span></div>
+<div class="c-search"><span class="c-ph">Search…</span><span class="c-kbd">/</span></div>
+<div class="c-chips"><span class="c-chip">All</span><span class="c-chip">NES</span><span class="c-chip on">GB</span><span class="c-chip">GBA</span><span class="c-chip">SNES</span><span class="c-chip">N64</span></div>
+<div class="c-list"><p class="c-empty">No GB test ROMs are bundled with this build.</p><span class="c-btn">Show all consoles</span></div></div><p class="c-note">Same wording on every console button, should one ever be empty.</p></div>
+<div><p class="c-cap">ALL — UNCHANGED</p><div class="c-side"><div class="c-head"><b>Bundled test ROMs</b><span class="c-count">695</span></div>
+<div class="c-search"><span class="c-ph">Search…</span><span class="c-kbd">/</span></div>
+<div class="c-chips"><span class="c-chip on">All</span><span class="c-chip">NES</span><span class="c-chip">GB</span><span class="c-chip">GBA</span><span class="c-chip">SNES</span><span class="c-chip">N64</span></div>
+<div class="c-list"><p class="c-empty">No test ROMs are bundled with this build.</p></div></div><p class="c-note">Only when the build truly has none. Searching with All stays “No test ROMs match …”.</p></div>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
