@@ -1033,14 +1033,16 @@ second scene).
   exactly as it did (registers, PC, vector unit, DMEM/IMEM, every MTC0 and every copy out), or the
   scene is reported, not timed. The tasks are replayed in 50 chunks: each chunk once checked and
   counted, then timed three times, the fastest kept. A replay's steps pay nothing the game's do
-  not: the step hook runs only while recording (before that fix, the replay's totals read 6–8%
-  higher natively).
+  not: the step hook runs only while recording. Before that fix, and in a baseline taken before
+  this one, the native totals read about 9% (64Beats) and 6% (Mario) higher and the browser's
+  about 2%; part of that is run-to-run noise.
 - **Time each.** Each vector instruction (the COP2 computational ops) keeps samples of the real
   instruction words and vector unit states it ran on (its 1st, 2nd, 4th, 8th … run, up to 16);
   its time each is those samples run on copies of their vector units, enough times to take at
-  least 5 ms, the fastest of three rounds that go through every instruction in turn. Its share of the RSP time is its count × its time each over
-  the scenes' total replay time. It times the vector unit's own work, not the interpreter's fetch
-  and decode, which is what a SIMD route changes.
+  least 5 ms, the fastest of three rounds that go through every instruction in turn. Its share of
+  the RSP time is its count × its time each over the scenes' total replay time. It times the
+  vector unit's own work, not the interpreter's fetch and decode, which is what a SIMD route
+  changes.
 - **In the browser** the page receives the recording in 16 MB pieces (a single response of 100 MB
   or more closes Chrome under Playwright) and replays it through the same Rust, timed with
   `performance.now()`.
