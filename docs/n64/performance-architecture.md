@@ -1063,12 +1063,12 @@ VMULF                           17 ns      8 ns    1%
 and 27 more, each under 1% of the browser's RSP time
 ```
 
-What it says for the SIMD evaluation: the vector unit's own work is about a quarter of the RSP's
-replay time (the seven named instructions 22%, the other 27 under 1% each). The rest is the
-interpreter: fetch, decode and the scalar core, the vector loads and stores, and the MFC0/MTC0
-polling. Even a SIMD route that made every vector instruction free would leave about three
-quarters of the RSP's time, which points at the pre-decoded RSP (nr-99pa.15) as at least as large
-a win. The multiply-accumulate family (VMADN, VMADH, VMADM, VMUDL, VMUDN) is where a SIMD route
+What it says for the SIMD evaluation: the vector unit's own work is under half of the RSP's
+replay time (the seven named instructions 22%, the other 27 under 1% each, so at most 49%). The
+rest is the interpreter: fetch, decode and the scalar core, the vector loads and stores, and the
+MFC0/MTC0 polling. Even a SIMD route that made every vector instruction free would leave more than
+half of the RSP's time, which points at the pre-decoded RSP (nr-99pa.15) as at least as large a
+win. The multiply-accumulate family (VMADN, VMADH, VMADM, VMUDL, VMUDN) is where a SIMD route
 pays most. The browser is about 1.3 times slower than native here, much closer than on whole
 scenes.
 
