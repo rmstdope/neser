@@ -22,4 +22,4 @@
 
 **Prevent by.** A user-visible string change searches the whole tree for the old wording, `web/integration/specs/` included (`grep -rn "<old text>" web/`), and lists every hit in the plan's *The test plan*. The fix here also extends that spec to press All and expect today's line, so the system test pins both states.
 
-**Seen before.** Not under this symptom in `docs/retrospectives/`.
+**Seen before.** nr-n8gn (three specs still asserted the old default keys) and nr-yjxh.3 (a spec pinned the panel's chips). This is the third time. Both proposed the same grep, or putting `test:integration:web` into `gate-full.sh` when `web/` changes, and neither has landed.
