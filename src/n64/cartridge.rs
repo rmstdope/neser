@@ -202,6 +202,24 @@ impl Cartridge {
         }
     }
 
+    /// How many bytes of Flash the cartridge carries: 128 KiB (1 Mbit) when libdragon's header
+    /// declares it (save type 5, n64brew `ROM Header`) or the game is one of the commercial titles
+    /// known to carry it, else none. Known by game id, as `sram_size` is.
+    pub fn flash_size(&self) -> usize {
+        const SIZE: usize = 128 * 1024;
+        if self.rom.get(0x3C..0x3E) == Some(b"ED") {
+            return if self.rom.get(0x3F).map(|b| b >> 4) == Some(5) {
+                SIZE
+            } else {
+                0
+            };
+        }
+        match self.rom.get(0x3B..0x3E) {
+            Some(id) if FLASH_GAME_IDS.iter().any(|known| known[..] == *id) => SIZE,
+            _ => 0,
+        }
+    }
+
     pub fn header(&self) -> &Header {
         &self.header
     }
@@ -291,6 +309,31 @@ const SRAM_GAME_IDS: &[[u8; 3]] = &[
     *b"NWL", // Waialae Country Club: True Golf Classics
     *b"NW2", // WCW-nWo Revenge
     *b"NWX", // WWF WrestleMania 2000
+];
+
+/// The commercial games with a 1 Mbit Flash, by game id. The list is the one ares keeps
+/// (`mia/medium/nintendo-64.cpp`, its "128KB Flash" entries); n64brew has none.
+const FLASH_GAME_IDS: &[[u8; 3]] = &[
+    *b"NCC", // Command & Conquer
+    *b"NCV", // Cubivore
+    *b"NDA", // Derby Stallion 64
+    *b"NAF", // Doubutsu no Mori
+    *b"NJF", // Jet Force Gemini
+    *b"NKJ", // Ken Griffey Jr.'s Slugfest
+    *b"NZS", // The Legend of Zelda: Majora's Mask
+    *b"NM6", // Mega Man 64
+    *b"NCK", // NBA Courtside 2 featuring Kobe Bryant
+    *b"NMQ", // Paper Mario
+    *b"NPN", // Pokemon Puzzle League
+    *b"NPF", // Pokemon Snap
+    *b"NPO", // Pokemon Stadium
+    *b"CP2", // Pocket Monsters Stadium 2 (J)
+    *b"NP3", // Pokemon Stadium 2
+    *b"NRH", // Rockman Dash - Hagane no Boukenshin (J)
+    *b"NSQ", // StarCraft 64
+    *b"NT9", // Tigger's Honey Hunt
+    *b"NW4", // WWF No Mercy
+    *b"NDP", // Dinosaur Planet
 ];
 
 /// Finds the CIC from the IPL3 boot code by its CRC-32. An unrecognised boot code (homebrew with its
@@ -485,6 +528,29 @@ mod tests {
         // Majora's Mask keeps its save in FlashRAM, which is not SRAM.
         rom[0x3B..0x3E].copy_from_slice(b"NZS");
         assert_eq!(Cartridge::from_bytes(&rom).unwrap().sram_size(), 0);
+    }
+
+    #[test]
+    fn flash_is_found_by_the_libdragon_header_and_by_game_id() {
+        let mut rom = z64();
+        assert_eq!(Cartridge::from_bytes(&rom).unwrap().flash_size(), 0);
+        rom[0x3C..0x3E].copy_from_slice(b"ED");
+        for (byte, size) in [(0x50, 128 * 1024), (0x30, 0), (0x10, 0), (0x60, 0)] {
+            rom[0x3F] = byte;
+            assert_eq!(Cartridge::from_bytes(&rom).unwrap().flash_size(), size);
+        }
+        // Commercial images declare nothing: Majora's Mask and Pokemon Snap are known by id.
+        for id in [*b"NZS", *b"NPF"] {
+            rom[0x3B..0x3E].copy_from_slice(&id);
+            rom[0x3F] = 0;
+            assert_eq!(
+                Cartridge::from_bytes(&rom).unwrap().flash_size(),
+                128 * 1024
+            );
+        }
+        // Ocarina of Time keeps its save in SRAM, which is not Flash.
+        rom[0x3B..0x3E].copy_from_slice(b"NZL");
+        assert_eq!(Cartridge::from_bytes(&rom).unwrap().flash_size(), 0);
     }
 
     #[test]
