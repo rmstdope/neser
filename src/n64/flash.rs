@@ -48,7 +48,7 @@ enum EraseSetup {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Flash {
     /// The data array; empty when the cartridge has no Flash.
-    pub array: Vec<u8>,
+    pub(crate) array: Vec<u8>,
     mode: Mode,
     status: u8,
     erase_setup: EraseSetup,

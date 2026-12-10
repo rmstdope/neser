@@ -949,6 +949,15 @@ mod tests {
     }
 
     #[test]
+    fn an_sram_read_straight_after_a_write_is_the_srams_and_not_the_written_word() {
+        // The SRAM drives the bus, so the latch (the open bus's held value) is not what comes back.
+        let mut b = sram_bus();
+        b.sram[0x20..0x24].copy_from_slice(&[1, 2, 3, 4]);
+        b.write32(0x0800_0010, 0x1122_3344);
+        assert_eq!(b.read32(0x0800_0020), 0x0102_0304);
+    }
+
+    #[test]
     fn a_pi_rd_len_dma_writes_rdram_into_sram_and_wr_len_reads_it_back() {
         let mut b = sram_bus();
         for i in 0..0x40u32 {
