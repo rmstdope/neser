@@ -1,0 +1,127 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared words and states — N64 games at full speed in the browser · N64 games at full speed in the browser</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">N64 games at full speed in the browser</div>
+<h1 class="ux-heading">Shared words and states — N64 games at full speed in the browser</h1>
+</header>
+<div class="ux-draw">
+
+<!--
+  The shared words and states page (cb-lsbk.2; the agreed look is docs/ui/cb-lsbk.2-shared.html,
+  option A). `agree-epic` copies this spec to its scratchpad as `<epic-id>-shared.sheet`, sets
+  `work:` to the family in the product's words and `heading:` to `Shared words and states — <the
+  family>`, and replaces only the rows. The columns are exactly these. `Never` lists the words a
+  part must not use instead. States cover empty, couldn't load, loading or saving, and any other
+  state more than one part shows.
+-->
+<style>
+.sw{font:14px system-ui,sans-serif;max-width:760px}
+.sw table{border-collapse:collapse;width:100%;margin-bottom:12px}
+.sw td,.sw th{border:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}
+.sw th{background:#f3f3f3;font-size:12px}
+.sw .empty{color:#666;font-style:italic}.sw .err{color:#c92a2a}
+</style>
+<div class="sw">
+<table>
+<tr><th>Word</th><th>Means</th><th>Never</th></tr>
+<tr><td>% of real time</td><td>Console time over the time it took: 100% is the real console's pace</td><td>fps, speed-up, ×</td></tr>
+<tr><td>slowest second</td><td>The speed over the slowest whole second of console time in a scene</td><td>minimum, worst frame, low</td></tr>
+<tr><td>native</td><td>Measured with the desktop build</td><td>desktop, computer, host</td></tr>
+<tr><td>browser (Chrome)</td><td>Measured with the browser build, in Chrome</td><td>wasm, web, online</td></tr>
+<tr><td>scene</td><td>A fixed stretch of play, with the same presses every time</td><td>run, test, level</td></tr>
+<tr><td>64Beats · Mario, castle grounds</td><td>The two scenes, by those names</td><td>game jam, gamejam, sm64, SM64</td></tr>
+<tr><td>Where the browser's time goes: CPU, glue, RSP, RDP, VI</td><td>The share of the browser's time in each part of the console</td><td>profile, hotspots, breakdown</td></tr>
+<tr><td>RSP alone (replayed tasks)</td><td>The RSP's own time, replaying tasks taken from both scenes</td><td>RSP benchmark, microbench</td></tr>
+<tr><td>Waiting in idle loops</td><td>The share of each frame's instructions spent in loops that only wait</td><td>idle time, busy-wait, spin</td></tr>
+<tr><td>not run</td><td>A cell with no number, always followed by why</td><td>skipped, n/a, —, empty</td></tr>
+<tr><td>got slower</td><td>The automatic check's warning</td><td>regression, failed, broken</td></tr>
+</table>
+<table>
+<tr><th>State</th><th>Every part shows it like this</th></tr>
+<tr><td>Running</td><td>One line per scene and place, rewritten in place: done, running — &lt;n&gt; s of &lt;m&gt; s console time, waiting</td></tr>
+<tr><td>Not run</td><td>The cell says not run, and a line says why and how to fix it; whatever could run still runs</td></tr>
+<tr><td>Refused</td><td>Nothing runs; two lines say what was wrong and what to give instead</td></tr>
+<tr><td>Got slower</td><td>⚠ &lt;scene&gt; got slower: &lt;before&gt;% → &lt;after&gt;% of real time natively (slowest second &lt;before&gt;% → &lt;after&gt;%). It warns; it never stops a change</td></tr>
+<tr><td>Playing in the browser</td><td>Players see nothing new: loading, playing, pausing, saves, save states, sound and controls work exactly as before</td></tr>
+</table>
+</div>
+</div>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
