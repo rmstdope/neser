@@ -67,7 +67,7 @@ describe("a Nintendo 64 game in the browser (nr-yjxh.1)", () => {
 
     it("has a card whose badge says N64 and which names the Nintendo 64 in words", () => {
         const list = document.createElement("div");
-        renderLibrary(list, filterLibrary(n64, { query: "", system: "N64" }), "", () => {});
+        renderLibrary(list, filterLibrary(n64, { query: "", system: "N64" }), "", "N64", () => {});
         const badge = list.querySelector<HTMLElement>(".sys-badge")!;
         expect(badge.textContent).toBe("N64");
         expect(list.querySelector(".library-item-console")!.textContent).toBe("Nintendo 64");
@@ -86,7 +86,7 @@ describe("renderLibrary", () => {
     it("Given groups, When rendered, Then each folder is a heading over one button per game, and pressing one picks it", () => {
         const list = document.createElement("div");
         const onPick = vi.fn();
-        renderLibrary(list, groupLibrary(entries.slice(0, 2), kindFor), "", onPick);
+        renderLibrary(list, groupLibrary(entries.slice(0, 2), kindFor), "", "all", onPick);
         expect(list.querySelector(".library-group-title")!.textContent).toBe("automated_tests/blargg_apu");
         const items = [...list.querySelectorAll<HTMLButtonElement>("button.library-item")];
         expect(items.map((b) => b.querySelector(".library-item-name")!.textContent)).toEqual(["01.len_ctr", "02.len_table"]);
@@ -97,8 +97,30 @@ describe("renderLibrary", () => {
 
     it("Given no match for a search, When rendered, Then it says so in words", () => {
         const list = document.createElement("div");
-        renderLibrary(list, [], "zzz", () => {});
+        renderLibrary(list, [], "zzz", "all", () => {});
         expect(list.textContent).toBe("No test ROMs match “zzz”.");
+    });
+
+    it("Given All and no search, When nothing matches, Then the line is unchanged", () => {
+        const list = document.createElement("div");
+        renderLibrary(list, [], "  ", "all", () => {});
+        expect(list.textContent).toBe("No test ROMs are bundled with this build.");
+    });
+
+    it.each(["NES", "GB", "GBA", "SNES", "N64"] as const)(
+        "Given the %s button and no search, When nothing matches, Then the line names that console by the button's word",
+        (system) => {
+            const list = document.createElement("div");
+            renderLibrary(list, [], "", system, () => {});
+            expect(list.textContent).toBe(`No ${system} test ROMs are bundled with this build.`);
+            expect(list.querySelector("p.library-empty")).not.toBeNull();
+        }
+    );
+
+    it("Given a console button and a search, When nothing matches, Then the line names the console and the trimmed search", () => {
+        const list = document.createElement("div");
+        renderLibrary(list, [], "  mario ", "N64", () => {});
+        expect(list.textContent).toBe("No N64 test ROMs match “mario”.");
     });
 });
 
