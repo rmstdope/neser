@@ -1,4 +1,5 @@
 use super::*;
+use crate::n64::bus::Bus;
 use crate::n64::cartridge::Cartridge;
 use crate::n64::si::{ControllerState, button};
 
@@ -245,4 +246,34 @@ fn candidates_are_found_by_name() {
     for candidate in Candidate::ALL {
         assert_eq!(Candidate::from_name(candidate.name()), Some(candidate));
     }
+}
+
+#[test]
+fn the_batched_candidate_is_found_by_name() {
+    assert_eq!(Candidate::from_name("batched"), Some(Candidate::Batched));
+}
+
+#[test]
+fn the_batched_candidate_runs_frames_and_sound_exactly_as_the_interpreter() {
+    // The video interface and the audio interface on, so batches end on frames and on sound
+    // inside every interval, and the VI interrupt reaches the CPU.
+    let mut booted = looping();
+    booted.bus.write32(0x0430_000C, 0b10 << 6 | 0b10 << 4);
+    booted.bus.write32(0x0440_0000, 3);
+    booted.bus.write32(0x0440_0018, 525);
+    booted.bus.write32(0x0440_001C, 3093);
+    booted.bus.write32(0x0440_000C, 2);
+    booted.bus.write32(0x0450_0010, 1103);
+    booted.bus.write32(0x0450_0008, 1);
+    booted.bus.write32(0x0450_0000, 0x4000);
+    booted.bus.write32(0x0450_0004, 0x2_0000);
+    let mut lockstep = Lockstep::new(booted, Candidate::Batched.runner(), Vec::new(), 100_000);
+    assert_eq!(
+        lockstep.run(5_000_000, |_| false),
+        Outcome::Identical { steps: 5_000_000 }
+    );
+    assert!(
+        lockstep.candidate().bus.vi.frames() >= 2,
+        "frames ended inside the run"
+    );
 }

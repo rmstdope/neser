@@ -64,6 +64,8 @@ impl Scene {
 }
 
 const MILLION: u64 = 1_000_000;
+/// A scene's presses are read every this many steps.
+const PRESS_GRID: u64 = 1024;
 
 fn held(buttons: u16, from: u64, to: u64) -> Press {
     Press {
@@ -125,7 +127,7 @@ fn mario_presses() -> Vec<Press> {
 }
 
 /// A scene being played, a stretch of console time at a time, the way the desktop runs a game:
-/// one run tick per instruction, the picture taken each frame and the sound drained.
+/// in batches of instructions, the picture taken each frame and the sound drained.
 pub struct SceneRun {
     console: N64Console,
     presses: Vec<Press>,
@@ -151,13 +153,28 @@ impl SceneRun {
         })
     }
 
-    /// Runs until `cycles` more CPU cycles have passed (an instruction can overshoot a little).
+    /// Runs until `cycles` more CPU cycles have passed (an instruction can overshoot a little),
+    /// in batches (nr-99pa.6), the way the desktop and the page now run a game. A batch ends where
+    /// the presses are read, so they land on the steps they did a step at a time.
     pub fn run_cycles(&mut self, cycles: u64) {
-        self.play(cycles, |_| (), |_, ()| ());
+        let until = self.cycles + cycles;
+        while self.cycles < until {
+            self.hold_presses();
+            // A step runs at least one cycle, so this many steps never pass `until` by more
+            // than the last instruction.
+            let mut steps = until - self.cycles;
+            if !self.presses.is_empty() {
+                steps = steps.min(PRESS_GRID - self.steps % PRESS_GRID);
+            }
+            let batch = self.console.run_batch(steps);
+            self.cycles += batch.cycles;
+            self.steps += batch.steps;
+            self.take_frame();
+        }
     }
 
-    /// Runs as [`SceneRun::run_cycles`] does, feeding every step to `idle`
-    /// (`n64_bench --idle-loops`).
+    /// Runs the steps [`SceneRun::run_cycles`] runs, but one at a time, feeding every step to
+    /// `idle` (`n64_bench --idle-loops`).
     pub fn count_idle_cycles(&mut self, cycles: u64, idle: &mut IdleLoops) {
         self.play(
             cycles,
@@ -183,10 +200,8 @@ impl SceneRun {
         (self.cycles / CPU_HZ + 1) * CPU_HZ - self.cycles
     }
 
-    /// The stepping loop: `before` sees the console before each step and `after` after it, with
-    /// what `before` returned. The timed runs pass closures that do nothing, so they compile to
-    /// the plain loop.
-    #[inline(always)]
+    /// The loop an instruction at a time, for runs that look at every step: `before` sees the
+    /// console before each step and `after` after it, with what `before` returned.
     fn play<T>(
         &mut self,
         cycles: u64,
@@ -195,21 +210,31 @@ impl SceneRun {
     ) {
         let until = self.cycles + cycles;
         while self.cycles < until {
-            if self.steps.is_multiple_of(1024) && !self.presses.is_empty() {
-                let wanted = held_at(&self.presses, self.steps);
-                if wanted != self.held {
-                    self.held = wanted;
-                    self.console.set_controller_state(wanted);
-                }
-            }
+            self.hold_presses();
             let seen = before(&self.console);
             self.cycles += u64::from(self.console.run_tick());
             after(&self.console, seen);
             self.steps += 1;
-            if self.console.is_ready_to_render() {
-                self.console.clear_ready_to_render();
-                while self.console.get_stereo_sample().is_some() {}
+            self.take_frame();
+        }
+    }
+
+    /// On the steps the presses are read on, holds what they say.
+    fn hold_presses(&mut self) {
+        if self.steps.is_multiple_of(PRESS_GRID) && !self.presses.is_empty() {
+            let wanted = held_at(&self.presses, self.steps);
+            if wanted != self.held {
+                self.held = wanted;
+                self.console.set_controller_state(wanted);
             }
+        }
+    }
+
+    /// Takes a finished frame and drains its sound, as a frontend does.
+    fn take_frame(&mut self) {
+        if self.console.is_ready_to_render() {
+            self.console.clear_ready_to_render();
+            while self.console.get_stereo_sample().is_some() {}
         }
     }
 
@@ -539,5 +564,31 @@ mod tests {
         assert_eq!(run.controller().buttons, button::A);
         run.run_cycles(3000);
         assert_eq!(run.controller().buttons, 0);
+    }
+
+    #[test]
+    fn a_scene_run_in_batches_plays_exactly_as_one_stepped_an_instruction_at_a_time() {
+        // Press edges off the 1024-step grid the presses are read on, and long enough for the
+        // blank-screen fallback to make a frame.
+        let presses = vec![
+            held(button::A, 1500, 5000),
+            held(button::B, 70_000, 3_000_000),
+        ];
+        let mut batched = SceneRun::new(&looping_rom(), presses.clone()).unwrap();
+        let mut stepped = SceneRun::new(&looping_rom(), presses).unwrap();
+        for cycles in [4_000, 100_000, 3_200_000] {
+            batched.run_cycles(cycles);
+            stepped.count_idle_cycles(cycles, &mut IdleLoops::default());
+            assert_eq!(batched.steps(), stepped.steps());
+            assert_eq!(batched.cycles(), stepped.cycles());
+            assert_eq!(batched.controller(), stepped.controller());
+            let (b, s) = (
+                batched.console.machine().unwrap(),
+                stepped.console.machine().unwrap(),
+            );
+            assert_eq!(b.cpu.pc(), s.cpu.pc());
+            assert_eq!(b.bus.si.pif.controller(0), s.bus.si.pif.controller(0));
+        }
+        assert!(batched.console.screen_crc32() == stepped.console.screen_crc32());
     }
 }

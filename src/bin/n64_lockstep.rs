@@ -317,7 +317,7 @@ mod tests {
     fn mistakes_are_named() {
         assert_eq!(
             parse(&["--candidate", "jit", "a"]).unwrap_err(),
-            "jit is not a candidate; known: interpreter"
+            "jit is not a candidate; known: interpreter, batched"
         );
         assert_eq!(
             parse(&["--steps", "many", "a"]).unwrap_err(),

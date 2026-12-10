@@ -78,6 +78,13 @@ fn bit_of(id: u8) -> Option<u16> {
     })
 }
 
+/// What one [`N64Console::run_batch`] ran.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Batch {
+    pub steps: u64,
+    pub cycles: u64,
+}
+
 /// The Nintendo 64 behind the platform's console interface.
 // Only the tests fork a console; a clone shares its app context.
 #[cfg_attr(test, derive(Clone))]
@@ -260,6 +267,55 @@ impl N64Console {
         }
     }
 
+    /// Runs up to `steps` instructions in one go, stopping early where a frontend has something
+    /// to look at: a frame is ready (the video interface ended one, or, while it draws none, the
+    /// blank-screen fallback is due) or sound was played. The frame and the sound are then taken
+    /// once for the whole batch, exactly as a step at a time would have taken them (nr-99pa.6).
+    /// A console with no game runs nothing.
+    pub fn run_batch(&mut self, steps: u64) -> Batch {
+        let Some(machine) = self.machine.as_mut() else {
+            return Batch::default();
+        };
+        let before = machine.cpu.cycles();
+        // At least one cycle, so a batch always makes progress, as a single step always did.
+        let fallback_at = before
+            + MAX_CYCLES_PER_FRAME
+                .saturating_sub(self.cycles_since_frame)
+                .max(1);
+        let ran_steps = machine.run(steps, fallback_at);
+        let ran = machine.cpu.cycles() - before;
+        let frames = machine.bus.vi.frames();
+        self.cycles_since_frame += ran;
+        if frames != self.frames_seen {
+            self.frames_seen = frames;
+            self.frame_ready = true;
+            self.cycles_since_frame = 0;
+            self.capture_picture();
+        } else if self.cycles_since_frame >= MAX_CYCLES_PER_FRAME {
+            // The video interface is off (a game still starting up) and draws no frames: show
+            // what it shows, a black screen, so the window stays alive and the game's input is
+            // read.
+            self.frame_ready = true;
+            self.cycles_since_frame = 0;
+            self.capture_picture();
+        }
+        self.queue_audio();
+        Batch {
+            steps: ran_steps,
+            cycles: ran,
+        }
+    }
+
+    /// Runs batches until a frame is ready (or, with no game, not at all). The sound played on
+    /// the way is left queued for the caller.
+    pub fn run_frame(&mut self) {
+        while !self.frame_ready {
+            if self.run_batch(u64::MAX).steps == 0 {
+                return;
+            }
+        }
+    }
+
     fn capture_picture(&mut self) {
         let Some(frame) = self.machine.as_ref().and_then(N64::frame) else {
             self.picture.fill(0);
@@ -359,31 +415,12 @@ impl Emulator for N64Console {
         Ok(())
     }
 
+    /// One instruction: a batch of one step (see [`N64Console::run_batch`]).
     fn run_tick(&mut self) -> u8 {
-        let Some(machine) = self.machine.as_mut() else {
+        if self.machine.is_none() {
             return 0;
-        };
-        let before = machine.cpu.cycles();
-        machine.step();
-        let ran = machine.cpu.cycles() - before;
-        let cycles = ran.clamp(1, 255) as u8;
-        let frames = machine.bus.vi.frames();
-        self.cycles_since_frame += ran;
-        if frames != self.frames_seen {
-            self.frames_seen = frames;
-            self.frame_ready = true;
-            self.cycles_since_frame = 0;
-            self.capture_picture();
-        } else if self.cycles_since_frame >= MAX_CYCLES_PER_FRAME {
-            // The video interface is off (a game still starting up) and draws no frames: show
-            // what it shows, a black screen, so the window stays alive and the game's input is
-            // read.
-            self.frame_ready = true;
-            self.cycles_since_frame = 0;
-            self.capture_picture();
         }
-        self.queue_audio();
-        cycles
+        self.run_batch(1).cycles.clamp(1, 255) as u8
     }
 
     fn is_ready_to_render(&self) -> bool {
@@ -566,6 +603,7 @@ impl Emulator for N64Console {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::n64::bus::Bus;
     use crate::platform::app_context::AppContext;
 
     /// A cartridge image whose boot code loops forever (`j .`), in the z64 byte order.
@@ -1138,6 +1176,108 @@ mod tests {
         let burst = vec![(1000i16, -1000i16); 100_000];
         c.resample_into_queue(&burst, 48_000.0);
         assert_eq!(c.audio.len(), MAX_PENDING_SAMPLES);
+    }
+
+    /// The looping game with the video interface drawing (its interrupt off, so the loop runs on)
+    /// and the audio interface playing.
+    fn drawing_and_playing() -> N64Console {
+        let mut c = console();
+        c.set_audio_sample_rate(48_000.0);
+        let bus = &mut c.machine.as_mut().unwrap().bus;
+        bus.write32(0x0440_0000, 3);
+        bus.write32(0x0440_0018, 525);
+        bus.write32(0x0440_001C, 3093);
+        bus.write32(0x0450_0010, 1103);
+        bus.write32(0x0450_0008, 1);
+        bus.write32(0x0450_0000, 0x10_0000);
+        bus.write32(0x0450_0004, 0x2_0000);
+        c
+    }
+
+    /// Runs `c` to its next frame one `run_tick` at a time, as the frontends did before batches,
+    /// taking the sound after every tick: (steps, sound).
+    fn ticked_to_a_frame(c: &mut N64Console) -> (u64, Vec<(f32, f32)>) {
+        let (mut steps, mut sound) = (0, Vec::new());
+        while !c.is_ready_to_render() {
+            c.run_tick();
+            steps += 1;
+            while let Some(s) = c.get_stereo_sample() {
+                sound.push(s);
+            }
+        }
+        (steps, sound)
+    }
+
+    /// Runs `c` to its next frame in batches, taking the sound after every batch.
+    fn batched_to_a_frame(c: &mut N64Console) -> (u64, Vec<(f32, f32)>) {
+        let (mut steps, mut sound) = (0, Vec::new());
+        while !c.is_ready_to_render() {
+            steps += c.run_batch(u64::MAX).steps;
+            while let Some(s) = c.get_stereo_sample() {
+                sound.push(s);
+            }
+        }
+        (steps, sound)
+    }
+
+    #[test]
+    fn a_batch_ends_with_the_frame_and_sound_a_tick_loop_ends_with() {
+        let mut ticked = drawing_and_playing();
+        let mut batched = ticked.clone();
+        for _ in 0..2 {
+            let (steps, sound) = ticked_to_a_frame(&mut ticked);
+            assert!(!sound.is_empty(), "the frame played sound");
+            assert_eq!(batched_to_a_frame(&mut batched), (steps, sound));
+            assert_eq!(batched.screen_crc32(), ticked.screen_crc32());
+            assert_eq!(batched.fields(), ticked.fields());
+            ticked.clear_ready_to_render();
+            batched.clear_ready_to_render();
+        }
+    }
+
+    #[test]
+    fn a_batch_on_a_blank_screen_ends_where_the_fallback_does() {
+        let mut ticked = console();
+        let mut batched = ticked.clone();
+        let (steps, _) = ticked_to_a_frame(&mut ticked);
+        assert_eq!(steps, MAX_CYCLES_PER_FRAME);
+        assert_eq!(batched.run_batch(u64::MAX).steps, steps);
+        assert!(batched.is_ready_to_render());
+    }
+
+    #[test]
+    fn a_batch_runs_no_more_steps_than_asked() {
+        let mut c = console();
+        assert_eq!(
+            c.run_batch(1000),
+            Batch {
+                steps: 1000,
+                cycles: 1000
+            }
+        );
+        assert!(!c.is_ready_to_render());
+    }
+
+    #[test]
+    fn a_batch_with_no_game_runs_nothing() {
+        let mut c = N64Console::new(AppContext::new());
+        assert_eq!(c.run_batch(u64::MAX), Batch::default());
+        c.run_frame();
+        assert!(!c.is_ready_to_render());
+    }
+
+    #[test]
+    fn run_frame_stops_with_a_frame_ready_and_its_sound_queued() {
+        let mut ticked = drawing_and_playing();
+        let mut framed = ticked.clone();
+        let (_, sound) = ticked_to_a_frame(&mut ticked);
+        framed.run_frame();
+        assert!(framed.is_ready_to_render());
+        let mut queued = Vec::new();
+        while let Some(s) = framed.get_stereo_sample() {
+            queued.push(s);
+        }
+        assert_eq!(queued, sound);
     }
 
     #[test]

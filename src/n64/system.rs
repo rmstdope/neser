@@ -685,6 +685,27 @@ impl N64 {
         self.bus.tick(self.cpu.cycles() - before);
         self.cpu.set_interrupt_line(0, self.bus.mi.line());
     }
+
+    /// Runs up to `steps` steps, each exactly [`Self::step`], and returns how many ran. It stops
+    /// early after the step in which the video interface ended a frame or the audio interface
+    /// played the first sound since it was last taken, and before any step that would start at
+    /// or past CPU cycle `until_cycle`: the moments a frontend has something to look at.
+    ///
+    /// A frontend runs this once per batch instead of a step per call (nr-99pa.6); what the
+    /// machine does is the same either way.
+    pub fn run(&mut self, steps: u64, until_cycle: u64) -> u64 {
+        let frames = self.bus.vi.frames();
+        let had_audio = self.has_audio();
+        let mut ran = 0;
+        while ran < steps && self.cpu.cycles() < until_cycle {
+            self.step();
+            ran += 1;
+            if self.bus.vi.frames() != frames || (!had_audio && self.has_audio()) {
+                break;
+            }
+        }
+        ran
+    }
 }
 
 #[cfg(test)]
@@ -1287,6 +1308,74 @@ mod tests {
         assert!(!early.mi.line());
         early.tick(1);
         assert!(early.mi.line());
+    }
+
+    /// A console whose CPU loops for ever (`j .` at 0x80001000, cached), with nothing else on.
+    fn spinning() -> N64 {
+        let mut n = N64::new(cart(|_| {}));
+        n.bus.rdram[0x1000..0x1004].copy_from_slice(&0x0800_0400u32.to_be_bytes());
+        n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
+        n
+    }
+
+    /// The AI playing a buffer at 0x1000 at the DAC rate the ai tests use (about 2126 cycles a frame).
+    fn sound_on(b: &mut SystemBus) {
+        b.write32(0x0450_0010, 1103);
+        b.write32(0x0450_0008, 1);
+        b.write32(0x0450_0000, 0x1000);
+        b.write32(0x0450_0004, 0x1000);
+    }
+
+    #[test]
+    fn run_runs_every_step_asked_when_nothing_happens() {
+        let mut n = spinning();
+        let before = n.cpu.cycles();
+        assert_eq!(n.run(10_000, u64::MAX), 10_000);
+        assert_eq!(n.cpu.cycles() - before, 10_000);
+    }
+
+    #[test]
+    fn run_stops_after_the_step_that_ends_a_vi_frame() {
+        let mut stepped = spinning();
+        video_on(&mut stepped.bus);
+        let mut batched = stepped.clone();
+        let mut steps = 0;
+        while stepped.bus.vi.frames() == 0 {
+            stepped.step();
+            steps += 1;
+        }
+        assert_eq!(batched.run(u64::MAX, u64::MAX), steps);
+        assert_eq!(batched.bus.vi.frames(), 1);
+        assert_eq!(batched.cpu.cycles(), stepped.cpu.cycles());
+    }
+
+    #[test]
+    fn run_stops_after_the_step_that_first_makes_sound() {
+        let mut stepped = spinning();
+        sound_on(&mut stepped.bus);
+        let mut batched = stepped.clone();
+        let mut steps = 0;
+        while !stepped.has_audio() {
+            stepped.step();
+            steps += 1;
+        }
+        assert_eq!(batched.run(u64::MAX, u64::MAX), steps);
+        assert!(batched.has_audio());
+        // Sound already waiting is not a reason to stop again.
+        assert_eq!(batched.run(100, u64::MAX), 100);
+    }
+
+    #[test]
+    fn run_stops_at_the_cycle_asked() {
+        let mut n = spinning();
+        let until = n.cpu.cycles() + 777;
+        assert_eq!(n.run(u64::MAX, until), 777);
+        assert_eq!(n.cpu.cycles(), until);
+        assert_eq!(
+            n.run(u64::MAX, until),
+            0,
+            "nothing runs at or past the cycle"
+        );
     }
 
     #[test]
