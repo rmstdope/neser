@@ -1,12 +1,14 @@
 """The automatic speed check (nr-99pa.1): did 64Beats get slower than the last measurement on main?
 
-CI measures 64Beats natively on every pull request (`n64_bench --native-only --json`) and runs this
-with that record, main's last record and whether the pull request already has the check's comment.
+CI measures 64Beats natively on every pull request (`n64_bench --native-only --json`), twice with the
+change and twice with main's code on the same runner (nr-5srn), and runs this with those records and
+whether the pull request already has the check's comment. Each side's best figures are compared: a
+runner only ever slows a run down, so the fastest one is the least disturbed.
 It prints one JSON object: what to do with the comment (`none`, `create` or `edit`), the comment's
 text, and the check's details (the job summary). The words are docs/ui/nr-99pa.1-check.html's.
 It never fails the change: every state, including a missing record, exits 0.
 
-    python scripts/n64_speed_check.py --change change.json [--main main.json] [--has-comment]
+    python scripts/n64_speed_check.py --change change.json... [--main main.json...] [--has-comment]
 
 Standard library only.
 """
@@ -87,19 +89,28 @@ def decide(change: Figures | None, main: Figures | None, has_comment: bool) -> V
     return Verdict("none", None, figures_lines)
 
 
-def _read(path: str | None) -> Figures | None:
-    if path is None:
+def best(records: list[Figures | None]) -> Figures | None:
+    """The highest of each figure among the records that hold figures, or None if none does."""
+    measured = [record for record in records if record is not None]
+    if not measured:
         return None
-    try:
-        return figures(Path(path).read_text(encoding="utf-8"))
-    except OSError:
-        return None
+    return {key: max(record[key] for record in measured) for key in ("percent", "slowest")}
+
+
+def _read(paths: list[str] | None) -> Figures | None:
+    records = []
+    for path in paths or []:
+        try:
+            records.append(figures(Path(path).read_text(encoding="utf-8")))
+        except OSError:
+            records.append(None)
+    return best(records)
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--change", help="this change's n64_bench --json record")
-    parser.add_argument("--main", help="the last record measured on main")
+    parser.add_argument("--change", action="append", help="a record of this change (repeatable)")
+    parser.add_argument("--main", action="append", help="a record of main's code (repeatable)")
     parser.add_argument("--has-comment", action="store_true", help="the check already commented")
     args = parser.parse_args(argv)
     verdict = decide(_read(args.change), _read(args.main), args.has_comment)

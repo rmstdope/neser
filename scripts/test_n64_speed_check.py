@@ -78,5 +78,53 @@ class ReadingTest(unittest.TestCase):
         self.assertIsNone(figures("not json"))
 
 
+class SeveralRecordsTest(unittest.TestCase):
+    """Main is measured beside the change on the same runner, twice each (nr-5srn)."""
+
+    def run_check(self, change: list[str], main: list[str]) -> dict[str, object]:
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from scripts.n64_speed_check import main as check
+
+        with tempfile.TemporaryDirectory() as folder:
+            args: list[str] = []
+            for flag, texts in (("--change", change), ("--main", main)):
+                for index, text in enumerate(texts):
+                    path = Path(folder) / f"{flag[2:]}-{index}.json"
+                    path.write_text(text, encoding="utf-8")
+                    args += [flag, str(path)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(check(args), 0)
+        result: dict[str, object] = json.loads(out.getvalue())
+        return result
+
+    def test_the_best_of_each_figure_is_compared(self) -> None:
+        verdict = self.run_check(
+            ['{"64Beats":{"percent":60.0,"slowest":30.0}}', '{"64Beats":{"percent":62.0,"slowest":29.0}}'],
+            ['{"64Beats":{"percent":63.0,"slowest":28.0}}', '{"64Beats":{"percent":61.0,"slowest":31.0}}'],
+        )
+        self.assertEqual(verdict["action"], "none")
+        self.assertEqual(
+            verdict["summary"],
+            "64Beats: 62% of real time natively (slowest second 30%).\n\nLast on main: 63% (slowest second 31%).\n",
+        )
+
+    def test_a_record_without_figures_is_left_out(self) -> None:
+        verdict = self.run_check(
+            ['{"64Beats":null}', '{"64Beats":{"percent":50.0,"slowest":25.0}}'],
+            ['{"64Beats":{"percent":62.0,"slowest":31.0}}', "not json"],
+        )
+        self.assertEqual(verdict["action"], "create")
+
+    def test_no_record_with_figures_on_main_says_not_run(self) -> None:
+        verdict = self.run_check(['{"64Beats":{"percent":50.0,"slowest":25.0}}'], ['{"64Beats":null}', ""])
+        self.assertEqual(verdict["summary"], "64Beats: not run — there is no earlier measurement on main yet.\n")
+
+
 if __name__ == "__main__":
     unittest.main()
