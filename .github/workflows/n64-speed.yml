@@ -53,20 +53,26 @@ jobs:
       - name: Fetch the game jam
         run: scripts/fetch_n64_homebrew.sh
       # In the same checkout and target folder as the change, so both builds share the cache and
-      # the ROM. A base without n64_bench (from before nr-99pa.1) gives no record of main.
+      # the ROM. On a pull request main is the merge commit's first parent, the main the change was
+      # merged with (the event's base sha can lag behind it). A base that cannot be fetched or built
+      # (one from before nr-99pa.1 has no n64_bench) gives no record of main.
       - name: Build n64_bench with main's code
         env:
-          BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
+          BASE: ${{ inputs.base }}
         run: |
           head="$(git rev-parse HEAD)"
-          git fetch --no-tags --depth=1 origin "$BASE"
-          git checkout --quiet FETCH_HEAD
-          git submodule update --init --recursive
-          if cargo build --release --no-default-features --bin n64_bench; then
-            cp target/release/n64_bench n64_bench-base
+          base="$BASE"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)"
           fi
-          git checkout --quiet "$head"
-          git submodule update --init --recursive
+          if git fetch --no-tags --depth=1 origin "$base" && git checkout --quiet FETCH_HEAD; then
+            git submodule update --init --recursive
+            if cargo build --release --no-default-features --bin n64_bench; then
+              cp target/release/n64_bench n64_bench-base
+            fi
+            git checkout --quiet "$head"
+            git submodule update --init --recursive
+          fi
       - name: Build n64_bench with the change
         run: cargo build --release --no-default-features --bin n64_bench
       - name: Measure 64Beats natively, main and the change in turn

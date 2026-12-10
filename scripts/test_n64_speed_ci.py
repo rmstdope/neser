@@ -31,7 +31,7 @@ class SpeedCheckJobTest(unittest.TestCase):
         workflow = workflow_text()
         self.assertIn("pull_request:", workflow)
         self.assertIn("workflow_dispatch:", workflow)
-        self.assertNotIn("push:", workflow)
+        self.assertNotRegex(workflow, r"(?m)^  push:")
 
     def test_it_measures_64beats_natively(self) -> None:
         self.assertIn("scripts/fetch_n64_homebrew.sh", self.job)
@@ -40,7 +40,10 @@ class SpeedCheckJobTest(unittest.TestCase):
     def test_mains_code_is_built_on_the_same_runner(self) -> None:
         # A record kept from another runner differed by 15% with no change (nr-5srn).
         self.assertNotIn("n64-speed-main", self.job)
-        self.assertIn("github.event.pull_request.base.sha", self.job)
+        # Main as the change was merged with it: the merge commit's first parent, which cannot lag
+        # behind as the event's base sha can (review of #3720).
+        self.assertIn("git cat-file -p HEAD", self.job)
+        self.assertNotIn("github.event.pull_request.base.sha", self.job)
         self.assertIn("inputs.base", self.job)
 
     def test_main_and_the_change_are_measured_in_abba_order(self) -> None:
@@ -58,6 +61,9 @@ class SpeedCheckJobTest(unittest.TestCase):
         self.assertIn("scripts/n64_speed_check.py", self.job)
         self.assertIn("<!-- n64-speed -->", self.job)
         self.assertIn("-X PATCH", self.job)
+
+    def test_a_base_that_cannot_be_fetched_still_gives_a_verdict(self) -> None:
+        self.assertIn('if git fetch --no-tags --depth=1 origin "$base"', self.job)
 
     def test_only_a_pull_request_is_commented_on(self) -> None:
         self.assertIn("if: github.event_name == 'pull_request'", self.job)
