@@ -464,6 +464,10 @@ impl Emulator for N64Console {
         if state.rom_crc32 != machine.bus.cartridge.crc32() {
             return Err("the save state is of another game".to_string());
         }
+        // A state saved before the core had SRAM carries none: the cartridge keeps what it holds.
+        if state.machine.bus.sram.is_empty() {
+            state.machine.bus.sram.clone_from(&machine.bus.sram);
+        }
         // A damaged or edited file must not leave memory the core indexes past.
         if state.machine.bus.rdram.len() != machine.bus.rdram.len()
             || state.machine.bus.sp_mem.len() != machine.bus.sp_mem.len()
@@ -875,6 +879,18 @@ mod tests {
         c.restore_cartridge_save(&[2; 0x8000]).unwrap();
         c.load_state_bytes(&state).unwrap();
         assert_eq!(c.cartridge_save(), Some(&[1; 0x8000][..]));
+    }
+
+    #[test]
+    fn a_state_from_before_sram_keeps_the_cartridges_sram() {
+        // A state saved before the core had SRAM carries none: the cartridge keeps what it holds.
+        let mut c = sram_console();
+        c.machine.as_mut().unwrap().bus.sram.clear();
+        let old = c.save_state_bytes().unwrap();
+        let mut c = sram_console();
+        c.restore_cartridge_save(&[7; 0x8000]).unwrap();
+        c.load_state_bytes(&old).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&[7; 0x8000][..]));
     }
 
     #[test]
