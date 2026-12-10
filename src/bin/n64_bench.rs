@@ -1,9 +1,11 @@
-//! `n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--native-only] [--json FILE]`: measures the
-//! N64's speed in two fixed scenes, 64Beats and Mario, castle grounds, natively and in a hidden
-//! Chrome, and prints one report: each scene's % of real time and slowest second in both places,
-//! then where the browser's time goes (nr-99pa.1). `--rsp` also records the RSP tasks each scene
+//! `n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--idle-loops] [--native-only]
+//! [--json FILE]`: measures the N64's speed in two fixed scenes, 64Beats and Mario, castle grounds, natively and
+//! in a hidden Chrome, and prints one report: each scene's % of real time and slowest second in
+//! both places, then where the browser's time goes (nr-99pa.1). `--rsp` also records the RSP tasks each scene
 //! runs natively and replays them with the RSP alone in both places: *RSP alone (replayed
-//! tasks)* and *Slowest vector instructions* (nr-99pa.3).
+//! tasks)* and *Slowest vector instructions* (nr-99pa.3). `--idle-loops` plays each scene once
+//! more, natively, counting the instructions executed inside tight idle loops: *Waiting in idle
+//! loops* (nr-99pa.4).
 //!
 //! 64Beats needs `scripts/fetch_n64_homebrew.sh` run once; Super Mario 64 (USA) cannot be
 //! committed and is given with `--mario`. The browser half is `scripts/n64_bench_browser.mjs`,
@@ -11,6 +13,7 @@
 //! Playwright. `--native-only` and `--json` are the automatic check's: it measures 64Beats
 //! natively and keeps the figures as JSON.
 
+use neser::n64::bench::idle::{IdleCell, IdleLoops, IdleRow};
 use neser::n64::bench::report::{
     self, BEATS_NOT_FETCHED, Cell, MARIO_NOT_GIVEN, NO_CHROME, Row, not_mario,
 };
@@ -23,8 +26,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-const USAGE: &str =
-    "usage: n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--native-only] [--json FILE]";
+const USAGE: &str = concat!(
+    "usage: n64_bench [--mario FILE] [--chrome PATH] [--rsp] [--idle-loops] [--native-only] ",
+    "[--json FILE]"
+);
 /// A scene's tasks are replayed in this many chunks, each timed on its own, so the running line
 /// moves and the browser's clock resolution stays small next to a chunk.
 const CHUNKS: usize = 50;
@@ -37,6 +42,7 @@ struct Args {
     native_only: bool,
     json: Option<String>,
     rsp: bool,
+    idle_loops: bool,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -50,6 +56,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--json" => parsed.json = Some(value("a file to write")?),
             "--native-only" => parsed.native_only = true,
             "--rsp" => parsed.rsp = true,
+            "--idle-loops" => parsed.idle_loops = true,
             other => return Err(format!("unknown option {other}\n{USAGE}")),
         }
     }
@@ -99,10 +106,12 @@ fn check_json(rows: &[Row]) -> String {
     serde_json::Value::Object(scenes).to_string()
 }
 
-/// The running lines on a terminal, rewritten in place; nothing when piped.
+/// The running lines on a terminal, rewritten in place; nothing when piped. The idle-loop rows
+/// are kept here, since they change only after every other line is done.
 struct Progress {
     shown: usize,
     terminal: bool,
+    idle: Vec<IdleRow>,
 }
 
 impl Progress {
@@ -110,7 +119,7 @@ impl Progress {
         if !self.terminal {
             return;
         }
-        let text = report::render_progress(rows, rsp);
+        let text = report::render_progress(rows, rsp, &self.idle);
         let mut out = std::io::stdout().lock();
         if self.shown > 0 {
             let _ = write!(out, "\x1b[{}A\x1b[J", self.shown);
@@ -192,7 +201,21 @@ fn main() {
     }
 
     let terminal = std::io::stdout().is_terminal();
-    let mut progress = Progress { shown: 0, terminal };
+    let idle = if args.idle_loops {
+        rows.iter()
+            .map(|row| IdleRow {
+                missing: row.missing.clone(),
+                ..IdleRow::new(row.scene)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut progress = Progress {
+        shown: 0,
+        terminal,
+        idle,
+    };
     progress.show(&rows, &rsp_rows);
     let chrome = chrome.and_then(|chrome| match build_browser_bench() {
         Ok(()) => Some(chrome),
@@ -277,17 +300,60 @@ fn main() {
         }
         progress.show(&rows, &rsp_rows);
     }
+    if args.idle_loops {
+        for (index, image) in images.iter().enumerate() {
+            if let Some(image) = image {
+                count_idle_loops(image, index, &rows, &rsp_rows, &mut progress);
+            }
+        }
+    }
     progress.clear();
-    let sections: Vec<String> = if args.rsp {
-        vec![report::render_rsp(&rsp_rows, terminal)]
-    } else {
-        Vec::new()
-    };
+    let mut sections = Vec::new();
+    if args.rsp {
+        sections.push(report::render_rsp(&rsp_rows, terminal));
+    }
+    if args.idle_loops {
+        sections.push(report::render_idle(&progress.idle));
+    }
     print!("{}", report::render_report(&rows, &sections, &notes));
     if let Some(file) = &args.json {
         std::fs::write(file, check_json(&rows) + "\n")
             .unwrap_or_else(|e| fail(&format!("{file}: {e}")));
     }
+}
+
+/// Plays the scene once more, natively and untimed, counting the instructions executed inside
+/// tight idle loops.
+fn count_idle_loops(
+    image: &Path,
+    index: usize,
+    rows: &[Row],
+    rsp_rows: &[RspRow],
+    progress: &mut Progress,
+) {
+    let scene = rows[index].scene;
+    let run = std::fs::read(image)
+        .ok()
+        .and_then(|bytes| SceneRun::new(&bytes, scene.presses()).ok());
+    let Some(mut run) = run else {
+        progress.idle[index].cell = IdleCell::NotRun;
+        progress.show(rows, rsp_rows);
+        return;
+    };
+    let mut idle = IdleLoops::default();
+    let of = scene.console_seconds();
+    let frames = run.fields();
+    for second in 0..of {
+        progress.idle[index].cell = IdleCell::Running { second, of };
+        progress.show(rows, rsp_rows);
+        run.count_idle_second(&mut idle);
+    }
+    progress.idle[index].cell = IdleCell::Counted {
+        idle: idle.idle(),
+        all: idle.all(),
+        frames: run.fields() - frames,
+    };
+    progress.show(rows, rsp_rows);
 }
 
 /// A clock in seconds, for the replay's timings.
@@ -570,9 +636,11 @@ mod tests {
             "--json",
             "out.json",
             "--rsp",
+            "--idle-loops",
         ])
         .unwrap();
         assert!(all.rsp);
+        assert!(all.idle_loops);
         assert_eq!(all.mario.as_deref(), Some("sm64.z64"));
         assert_eq!(all.chrome.as_deref(), Some("/opt/chrome"));
         assert!(all.native_only);

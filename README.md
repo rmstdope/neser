@@ -196,6 +196,11 @@ scene plays natively and replayed with the RSP alone, natively and in Chrome, an
 the time one run of each vector instruction takes and its share of the RSP's time, both scenes
 together. A replayed task that does not end exactly as it did in its scene is reported, never
 timed.
+`--idle-loops` plays each scene once more, natively and untimed, and adds *Waiting in idle loops*:
+per frame, on average, the instructions executed inside tight loops that only wait (a backward
+jump whose passes are at most 32 instructions and store nothing), all instructions, and the share.
+A short loop that only computes in registers counts too, so the share is an upper bound on the
+waiting a skip could remove.
 
 `cargo run --release --bin n64_lockstep -- <ROM>...` shows that a faster way of running the N64
 behaves exactly like the reference interpreter: it runs both side by side on the same ROM and

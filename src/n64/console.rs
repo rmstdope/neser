@@ -128,6 +128,11 @@ impl N64Console {
         }
     }
 
+    /// The machine, once a cartridge is loaded: the speed benchmark watches its CPU between steps.
+    pub(crate) fn machine(&self) -> Option<&N64> {
+        self.machine.as_ref()
+    }
+
     /// Starts recording every task the RSP runs (`n64_bench --rsp`); nothing without a cartridge.
     pub fn record_rsp_tasks(&mut self) {
         if let Some(machine) = self.machine.as_mut() {
