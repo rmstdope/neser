@@ -10,7 +10,7 @@ use crate::n64::bus::Bus;
 use crate::n64::cartridge::Cartridge;
 use crate::n64::cpu::Vr4300;
 use crate::n64::mi::{Mi, Source};
-use crate::n64::pi::{Pi, plan_dma};
+use crate::n64::pi::{Pi, in_domain_2, plan_dma};
 use crate::n64::rdp::Rdp;
 use crate::n64::rsp::{Env, Rsp};
 use crate::n64::si::{Completed, ControllerState, Si};
@@ -61,6 +61,10 @@ pub struct SystemBus {
     /// PIF RAM, 0x1FC007C0..0x1FC00800.
     #[serde_as(as = "[_; 64]")]
     pub pif_ram: [u8; 64],
+    /// The cartridge's SRAM, at PI 0x08000000 and mirrored through to 0x0FFFFFFF; empty when the
+    /// cartridge has none. Part of a save state, as the EEPROM is.
+    #[serde(default)]
+    pub sram: Vec<u8>,
     /// RI, AI, RDP and the RSP's registers: reads return what was last written until the hardware
     /// behind them is built (nr-qwhh.6, .7, .9, .10).
     /// The RDRAM chip's registers as the console leaves them after boot: device type, delay and RAS
@@ -85,6 +89,7 @@ impl SystemBus {
         };
         let mut si = Si::default();
         si.pif.set_eeprom(cartridge.eeprom_size());
+        let sram_size = cartridge.sram_size();
         Self {
             rdram: vec![0; RDRAM_SIZE],
             sp_mem: vec![0; DMEM_SIZE],
@@ -98,6 +103,9 @@ impl SystemBus {
             cart_latch: None,
             cart_write_busy: 0,
             pif_ram: [0; 64],
+            // What a blank SRAM holds is unknown; games check their own saves, so it is 0xFF,
+            // as the EEPROM is.
+            sram: vec![0xFF; sram_size],
             rdram_regs: [
                 0xB419_0010,
                 0,
@@ -199,12 +207,23 @@ impl SystemBus {
             self.mi.raise(Source::Ai);
         }
         if let Some(t) = self.pi.tick(cycles) {
-            for chunk in plan_dma(t.dram_addr, t.cart_addr, t.length).chunks {
-                for i in 0..chunk.len {
-                    let byte = self.cart_byte(chunk.cart.wrapping_add(i));
-                    let at = ((chunk.dram + i) & 0x00FF_FFFF) as usize;
-                    if let Some(slot) = self.rdram.get_mut(at) {
+            if t.to_cart {
+                // RDRAM to the cartridge bus: the SRAM keeps the bytes, the ROM ignores them.
+                for i in 0..t.length {
+                    let at = (t.dram_addr.wrapping_add(i) & 0x00FF_FFFF) as usize;
+                    let byte = self.rdram.get(at).copied().unwrap_or(0);
+                    if let Some(slot) = self.sram_slot(t.cart_addr.wrapping_add(i)) {
                         *slot = byte;
+                    }
+                }
+            } else {
+                for chunk in plan_dma(t.dram_addr, t.cart_addr, t.length).chunks {
+                    for i in 0..chunk.len {
+                        let byte = self.cart_byte(chunk.cart.wrapping_add(i));
+                        let at = ((chunk.dram + i) & 0x00FF_FFFF) as usize;
+                        if let Some(slot) = self.rdram.get_mut(at) {
+                            *slot = byte;
+                        }
                     }
                 }
             }
@@ -249,8 +268,58 @@ impl SystemBus {
         }
     }
 
-    /// The byte at a PI bus address: the cartridge ROM from 0x10000000, else the open bus's.
+    /// The cartridge's own save, whatever keeps it: the EEPROM's bytes, else the SRAM's; `None`
+    /// for a cartridge that keeps no save.
+    pub fn cartridge_save(&self) -> Option<&[u8]> {
+        self.si
+            .pif
+            .eeprom_contents()
+            .or((!self.sram.is_empty()).then_some(&self.sram[..]))
+    }
+
+    /// Puts a kept save back on the cartridge; refused, and nothing changed, when the cartridge
+    /// keeps no save or the save is not its size.
+    pub fn restore_cartridge_save(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.si.pif.eeprom_contents().is_some() {
+            return self.si.pif.restore_eeprom(bytes);
+        }
+        if self.sram.is_empty() {
+            return Err("the cartridge keeps no save".to_string());
+        }
+        if bytes.len() != self.sram.len() {
+            return Err(format!(
+                "the save is {} bytes, the cartridge's SRAM {}",
+                bytes.len(),
+                self.sram.len()
+            ));
+        }
+        self.sram.copy_from_slice(bytes);
+        Ok(())
+    }
+
+    /// Where in the SRAM a PI bus address lands: 0x08000000..0x0FFFFFFF, the SRAM repeating
+    /// through it; `None` outside it or with no SRAM.
+    fn sram_offset(&self, pi_addr: u32) -> Option<usize> {
+        let len = self.sram.len();
+        (len > 0 && (0x0800_0000..=0x0FFF_FFFF).contains(&pi_addr))
+            .then(|| (pi_addr - 0x0800_0000) as usize % len)
+    }
+
+    fn sram_slot(&mut self, pi_addr: u32) -> Option<&mut u8> {
+        let at = self.sram_offset(pi_addr)?;
+        self.sram.get_mut(at)
+    }
+
+    fn sram_byte(&self, pi_addr: u32) -> Option<u8> {
+        self.sram_offset(pi_addr).map(|at| self.sram[at])
+    }
+
+    /// The byte at a PI bus address: the SRAM, the cartridge ROM from 0x10000000, else the open
+    /// bus's.
     fn cart_byte(&self, pi_addr: u32) -> u8 {
+        if let Some(byte) = self.sram_byte(pi_addr) {
+            return byte;
+        }
         match pi_addr
             .checked_sub(0x1000_0000)
             .and_then(|a| self.cartridge.rom().get(a as usize))
@@ -291,6 +360,9 @@ impl SystemBus {
     /// bytes on, so a read that is not word-aligned returns the word *starting there*.
     fn read_cart(&self, addr: u32) -> u32 {
         let a = addr & !1;
+        if self.sram_byte(a).is_some() {
+            return u32::from_be_bytes(std::array::from_fn(|i| self.cart_byte(a + i as u32)));
+        }
         match (a - 0x1000_0000) as usize {
             offset if offset + 4 <= self.cartridge.rom().len() => {
                 u32::from_be_bytes(self.cartridge.rom()[offset..offset + 4].try_into().unwrap())
@@ -392,6 +464,7 @@ impl Bus for SystemBus {
             }
             // A read completes a pending write: it sees the latched word once, then the bus is free.
             0x1000_0000..=0x1FBF_FFFF => self.read32_at(addr),
+            0x0800_0000..=0x0FFF_FFFF if !self.sram.is_empty() => self.read32_at(addr),
             0x1FC0_07C0..=0x1FC0_07FF => {
                 let a = (addr - 0x1FC0_07C0) as usize & !3;
                 u32::from_be_bytes(self.pif_ram[a..a + 4].try_into().unwrap())
@@ -479,7 +552,17 @@ impl Bus for SystemBus {
             // The PI latches a write to the cartridge bus and is busy with it a while; the ROM
             // itself ignores it. A write while busy is ignored.
             0x0500_0000..=0x1FBF_FFFF | 0x1FD0_0000..=0x7FFF_FFFF if self.cart_write_busy == 0 => {
-                let d = self.pi.dom1;
+                let d = if in_domain_2(addr) {
+                    self.pi.dom2
+                } else {
+                    self.pi.dom1
+                };
+                // The SRAM keeps the word; every other device here ignores it.
+                for (i, byte) in value.to_be_bytes().into_iter().enumerate() {
+                    if let Some(slot) = self.sram_slot((addr & !3) + i as u32) {
+                        *slot = byte;
+                    }
+                }
                 let rcp = 2 * (d.lat + 1 + d.pwd + 1 + d.rls + 1) as u64;
                 self.cart_write_busy = rcp * 3 / 2;
                 self.cart_latch = Some((value, CART_LATCH_CYCLES.max(self.cart_write_busy)));
@@ -791,6 +874,67 @@ mod tests {
     fn mi_registers_are_reached_through_the_bus() {
         let mut b = bus();
         assert_eq!(b.read32(0x0430_0004), 0x0202_0102);
+    }
+
+    /// A bus whose cartridge carries 32 KiB of SRAM (libdragon's header, save type 3).
+    fn sram_bus() -> SystemBus {
+        SystemBus::new(cart(|r| {
+            r[0x3C..0x3E].copy_from_slice(b"ED");
+            r[0x3F] = 0x30;
+        }))
+    }
+
+    #[test]
+    fn sram_reads_back_what_the_cpu_wrote_and_mirrors() {
+        let mut b = sram_bus();
+        assert_eq!(b.sram.len(), 0x8000);
+        b.write32(0x0800_0010, 0x1122_3344);
+        b.tick(1_000);
+        assert_eq!(b.read32(0x0800_0010), 0x1122_3344);
+        assert_eq!(b.read32(0x0800_8010), 0x1122_3344, "32 KiB mirrors");
+        assert_eq!(&b.sram[0x10..0x14], &[0x11, 0x22, 0x33, 0x44]);
+        let mut none = bus();
+        assert!(none.sram.is_empty());
+        assert_eq!(
+            none.read32(0x0800_0010),
+            0x0010_0010,
+            "open bus without SRAM"
+        );
+    }
+
+    #[test]
+    fn a_pi_rd_len_dma_writes_rdram_into_sram_and_wr_len_reads_it_back() {
+        let mut b = sram_bus();
+        for i in 0..0x40u32 {
+            b.write8(0x2000 + i, i as u8 + 1);
+        }
+        b.write32(0x0460_0000, 0x2000);
+        b.write32(0x0460_0004, 0x0800_0100);
+        b.write32(0x0460_0008, 0x3F);
+        b.tick(1_000_000);
+        assert_eq!(b.read32(0x0430_0008) & 0x10, 0x10, "the PI interrupt");
+        assert_eq!(b.sram[0x100], 1);
+        assert_eq!(b.sram[0x13F], 0x40);
+        b.write32(0x0460_0010, 2);
+        b.write32(0x0460_0000, 0x3000);
+        b.write32(0x0460_0004, 0x0800_0100);
+        b.write32(0x0460_000C, 0x3F);
+        b.tick(1_000_000);
+        assert_eq!(b.read32(0x3000), 0x0102_0304);
+        assert_eq!(b.read32(0x3000 + 0x3C), 0x3D3E_3F40);
+    }
+
+    #[test]
+    fn a_pi_rd_len_dma_to_the_rom_changes_nothing() {
+        let mut b = bus();
+        b.write32(0x2000, 0xDEAD_BEEF);
+        let before = b.cartridge.rom().to_vec();
+        b.write32(0x0460_0000, 0x2000);
+        b.write32(0x0460_0004, 0x1000_0000);
+        b.write32(0x0460_0008, 3);
+        b.tick(1_000_000);
+        assert_eq!(b.cartridge.rom(), &before[..]);
+        assert_eq!(b.read32(0x0430_0008) & 0x10, 0x10);
     }
 
     #[test]

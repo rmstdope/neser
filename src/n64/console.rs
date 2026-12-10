@@ -135,10 +135,10 @@ impl N64Console {
             .map(|path| path.with_extension("state"))
     }
 
-    /// The game's own save on its cartridge (its EEPROM), as the game has written it; `None`
-    /// with no game, or a cartridge that keeps no save.
+    /// The game's own save on its cartridge (its EEPROM or SRAM), as the game has written it;
+    /// `None` with no game, or a cartridge that keeps no save.
     pub fn cartridge_save(&self) -> Option<&[u8]> {
-        self.machine.as_ref()?.bus.si.pif.eeprom_contents()
+        self.machine.as_ref()?.bus.cartridge_save()
     }
 
     /// Puts a kept cartridge save back, as the cartridge would have kept it; refused, and nothing
@@ -147,7 +147,54 @@ impl N64Console {
         let Some(machine) = self.machine.as_mut() else {
             return Err("No ROM loaded".to_string());
         };
-        machine.bus.si.pif.restore_eeprom(bytes)
+        machine.bus.restore_cartridge_save(bytes)
+    }
+
+    /// Where the desktop keeps the game's cartridge save: a `.sav` beside the ROM, as for the
+    /// other consoles.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sav_path(&self) -> Option<PathBuf> {
+        self.rom_path
+            .as_ref()
+            .map(|path| path.with_extension("sav"))
+    }
+
+    /// Puts the cartridge save kept beside the ROM back, if there is one that fits.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_cartridge_save_from_disk(&mut self) {
+        let Some(path) = self.sav_path() else {
+            return;
+        };
+        if self.cartridge_save().is_none() || !path.exists() {
+            return;
+        }
+        let outcome = std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| self.restore_cartridge_save(&bytes));
+        if let Err(e) = outcome {
+            crate::platform::debugging::log_info(format!(
+                "Warning: ignoring save file {}: {e}",
+                path.display()
+            ));
+        }
+    }
+
+    /// Writes the cartridge save beside the ROM, through a temporary file so a crash mid-write
+    /// leaves the old one whole.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_cartridge_save_to_disk(&self) -> Result<(), String> {
+        let (Some(save), Some(path)) = (self.cartridge_save(), self.sav_path()) else {
+            return Ok(());
+        };
+        let temp = path.with_extension(format!("sav.tmp.{}", std::process::id()));
+        std::fs::write(&temp, save)
+            .map_err(|e| format!("failed to write {}: {e}", temp.display()))?;
+        // Windows will not rename over an existing file.
+        if path.exists() {
+            let _ = std::fs::remove_file(&path);
+        }
+        std::fs::rename(&temp, &path)
+            .map_err(|e| format!("failed to rename to {}: {e}", path.display()))
     }
 
     /// The controller as the game will read it.
@@ -280,6 +327,8 @@ impl Emulator for N64Console {
         machine.set_controller(0, Some(self.controller));
         self.machine = Some(machine);
         self.rom_path = Some(PathBuf::from(name));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.load_cartridge_save_from_disk();
         self.frames_seen = 0;
         self.frame_ready = false;
         self.audio.clear();
@@ -415,9 +464,14 @@ impl Emulator for N64Console {
         if state.rom_crc32 != machine.bus.cartridge.crc32() {
             return Err("the save state is of another game".to_string());
         }
+        // A state saved before the core had SRAM carries none: the cartridge keeps what it holds.
+        if state.machine.bus.sram.is_empty() {
+            state.machine.bus.sram.clone_from(&machine.bus.sram);
+        }
         // A damaged or edited file must not leave memory the core indexes past.
         if state.machine.bus.rdram.len() != machine.bus.rdram.len()
             || state.machine.bus.sp_mem.len() != machine.bus.sp_mem.len()
+            || state.machine.bus.sram.len() != machine.bus.sram.len()
             || !state.machine.cpu.caches_are_whole()
             || state.picture.len() != self.picture.len()
         {
@@ -444,9 +498,9 @@ impl Emulator for N64Console {
             let cartridge = machine.bus.cartridge.clone();
             let mut fresh = N64::new(cartridge);
             // The cartridge keeps its save through a reset, as the real one does.
-            // The same cartridge has the same EEPROM, so the restore always fits.
-            if let Some(save) = machine.bus.si.pif.eeprom_contents() {
-                let _ = fresh.bus.si.pif.restore_eeprom(save);
+            // The same cartridge has the same EEPROM or SRAM, so the restore always fits.
+            if let Some(save) = machine.bus.cartridge_save() {
+                let _ = fresh.bus.restore_cartridge_save(save);
             }
             simulate_boot(&mut fresh);
             fresh.set_controller(0, Some(self.controller));
@@ -461,6 +515,9 @@ impl Emulator for N64Console {
     }
 
     fn save_ram(&self) -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.save_cartridge_save_to_disk();
+        #[cfg(target_arch = "wasm32")]
         Ok(())
     }
 
@@ -779,6 +836,120 @@ mod tests {
         c.restore_cartridge_save(&[2; 512]).unwrap();
         c.load_state_bytes(&state).unwrap();
         assert_eq!(c.cartridge_save(), Some(&[1; 512][..]));
+    }
+
+    /// The looping game, declaring a 256 Kbit SRAM in libdragon's header.
+    fn sram_console() -> N64Console {
+        let mut rom = looping_rom();
+        rom[0x3C..0x3E].copy_from_slice(b"ED");
+        rom[0x3F] = 0x30;
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&rom, "sram.z64").unwrap();
+        c
+    }
+
+    #[test]
+    fn an_sram_game_gives_out_and_takes_back_its_save() {
+        let mut c = sram_console();
+        assert_eq!(c.cartridge_save(), Some(&[0xFF; 0x8000][..]));
+        let kept: Vec<u8> = (0..0x8000).map(|i| i as u8).collect();
+        c.restore_cartridge_save(&kept).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&kept[..]));
+        assert!(c.restore_cartridge_save(&[0; 512]).is_err());
+        assert_eq!(c.cartridge_save(), Some(&kept[..]));
+    }
+
+    #[test]
+    fn a_reset_keeps_the_sram() {
+        for soft in [true, false] {
+            let mut c = sram_console();
+            let kept = vec![0x5A; 0x8000];
+            c.restore_cartridge_save(&kept).unwrap();
+            run(&mut c, 100);
+            c.reset(soft);
+            assert_eq!(c.cartridge_save(), Some(&kept[..]), "soft reset: {soft}");
+        }
+    }
+
+    #[test]
+    fn a_save_state_carries_the_sram_of_its_moment() {
+        let mut c = sram_console();
+        c.restore_cartridge_save(&[1; 0x8000]).unwrap();
+        let state = c.save_state_bytes().unwrap();
+        c.restore_cartridge_save(&[2; 0x8000]).unwrap();
+        c.load_state_bytes(&state).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&[1; 0x8000][..]));
+    }
+
+    #[test]
+    fn a_state_from_before_sram_keeps_the_cartridges_sram() {
+        // A state saved before the core had SRAM carries none: the cartridge keeps what it holds.
+        let mut c = sram_console();
+        c.machine.as_mut().unwrap().bus.sram.clear();
+        let old = c.save_state_bytes().unwrap();
+        let mut c = sram_console();
+        c.restore_cartridge_save(&[7; 0x8000]).unwrap();
+        c.load_state_bytes(&old).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&[7; 0x8000][..]));
+    }
+
+    #[test]
+    fn a_state_whose_sram_is_the_wrong_size_is_refused() {
+        let mut c = sram_console();
+        c.machine.as_mut().unwrap().bus.sram.truncate(16);
+        let cut = c.save_state_bytes().unwrap();
+        let mut c = sram_console();
+        c.restore_cartridge_save(&[7; 0x8000]).unwrap();
+        assert!(c.load_state_bytes(&cut).is_err());
+        assert_eq!(c.cartridge_save(), Some(&[7; 0x8000][..]));
+    }
+
+    /// The SRAM game, as the desktop opens it from `dir`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sram_game_in(dir: &std::path::Path) -> (Vec<u8>, String) {
+        let mut rom = looping_rom();
+        rom[0x3C..0x3E].copy_from_slice(b"ED");
+        rom[0x3F] = 0x30;
+        (rom, dir.join("game.z64").to_str().unwrap().to_string())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_cartridge_save_is_written_beside_the_rom_and_read_back_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rom, path) = sram_game_in(dir.path());
+        let kept: Vec<u8> = (0..0x8000).map(|i| (i * 7) as u8).collect();
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&rom, &path).unwrap();
+        c.restore_cartridge_save(&kept).unwrap();
+        c.save_ram().unwrap();
+        assert_eq!(std::fs::read(dir.path().join("game.sav")).unwrap(), kept);
+        let mut again = N64Console::new(AppContext::new());
+        again.load_rom(&rom, &path).unwrap();
+        assert_eq!(again.cartridge_save(), Some(&kept[..]));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_sav_of_the_wrong_size_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rom, path) = sram_game_in(dir.path());
+        std::fs::write(dir.path().join("game.sav"), [1u8; 512]).unwrap();
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&rom, &path).unwrap();
+        assert_eq!(c.cartridge_save(), Some(&[0xFF; 0x8000][..]));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_game_without_a_cartridge_save_writes_no_sav() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("loop.z64");
+        let mut c = N64Console::new(AppContext::new());
+        c.load_rom(&looping_rom(), path.to_str().unwrap()).unwrap();
+        c.save_ram().unwrap();
+        assert!(!dir.path().join("loop.sav").exists());
+        assert!(N64Console::new(AppContext::new()).save_ram().is_ok());
     }
 
     #[test]

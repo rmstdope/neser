@@ -2,7 +2,7 @@
 
 This file covers Nintendo 64-specific usage. For installation, generic build/run commands, configuration file locations, and development setup, see [README.md](README.md).
 
-The Nintendo 64 is emulated low-level on the native desktop frontend: the VR4300 processor, the RSP running each game's own microcode, the RDP, and the video, audio and serial interfaces. NESER boots a game without a PIF (boot) file. The web frontend opens Nintendo 64 games (`.z64`, `.v64`, `.n64`) and shows their picture and plays their sound, below full frame rate (the sound keeps the game's pitch, in short pieces with quiet gaps while it runs behind); it is played with the keyboard and a gamepad as on the desktop; saves are not there yet, and the page says the support is experimental.
+The Nintendo 64 is emulated low-level on the native desktop frontend: the VR4300 processor, the RSP running each game's own microcode, the RDP, and the video, audio and serial interfaces. NESER boots a game without a PIF (boot) file. The web frontend opens Nintendo 64 games (`.z64`, `.v64`, `.n64`) and shows their picture and plays their sound, below full frame rate (the sound keeps the game's pitch, in short pieces with quiet gaps while it runs behind); it is played with the keyboard and a gamepad as on the desktop; save states work and the game's own save is kept in the browser, and the page says the support is experimental.
 
 ## Running Nintendo 64 games
 
@@ -15,7 +15,7 @@ cargo run --release --bin neser -- path/to/game.z64
 
 If a game cannot start, the game browser shows **\<game\> can't start.** and the reason; from the command line the same two lines are printed.
 
-The debugger (`F5`) and palettes (`F8`) are not available for the N64 yet: their keys show a short notice in the game window. Save states (`F6` saves, `F7` loads, kept as `<rom name>.state` beside the ROM) and every other common hotkey (pause, reset, fullscreen, FPS, volume, shader, quit) work as on every other console.
+The debugger (`F5`) and palettes (`F8`) are not available for the N64 yet: their keys show a short notice in the game window. A game that saves to its cartridge keeps that save as `<rom name>.sav` beside the ROM, written when NESER quits and read when the game opens: a 4 or 16 Kbit EEPROM declared in a libdragon header, or a 256 Kbit SRAM, declared there or known by the game's id (Ocarina of Time, F-Zero X, Super Smash Bros. and the other commercial SRAM games). FlashRAM and the larger SRAMs are not emulated yet. Save states (`F6` saves, `F7` loads, kept as `<rom name>.state` beside the ROM) and every other common hotkey (pause, reset, fullscreen, FPS, volume, shader, quit) work as on every other console.
 
 ## The homebrew game
 
@@ -26,7 +26,7 @@ The Nintendo 64 game NESER is built to play is [N64brew Game Jam 2024](https://g
 neser roms/n64/homebrew/gamejam2024.z64
 ```
 
-The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides (kept in memory: saves are not written to disk yet, and a reset or quit clears them). Tests that need the ROM skip when it is absent.
+The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides and keeps (a reset keeps it; see above for where). Tests that need the ROM skip when it is absent.
 
 The game plays: its first minigame, 64Beats, has picture, sound and controls (the others have not been tried). NESER does not run it at full speed yet. From the title to a minigame, with the default keys:
 
