@@ -16,7 +16,7 @@ pub struct WasmN64 {
     /// The one RGBA frame buffer `render_frame_rgba` writes into and returns a view of.
     frame_rgba_buffer: Vec<u8>,
     /// The cartridge save as last handed to the page or restored from it, so only a change the
-    /// game made is handed out (and a blank EEPROM or SRAM never overwrites a kept save).
+    /// game made is handed out (and a blank EEPROM, SRAM or Flash never overwrites a kept save).
     cartridge_save_seen: Option<Vec<u8>>,
 }
 

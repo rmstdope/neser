@@ -13,6 +13,7 @@ pub mod bus;
 pub mod cartridge;
 pub mod console;
 pub mod cpu;
+pub mod flash;
 pub mod headless;
 #[cfg(test)]
 mod integration_tests;

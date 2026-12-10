@@ -1,6 +1,6 @@
 /**
  * The game's own save, kept by the browser as the game writes it (nr-yjxh.4): a Nintendo 64
- * cartridge's EEPROM or SRAM (nr-7mwy). Nothing is shown about it. When the browser refuses storage the game plays
+ * cartridge's EEPROM, SRAM (nr-7mwy) or Flash (nr-2ibk). Nothing is shown about it. When the browser refuses storage the game plays
  * on and its save lasts this visit only.
  */
 import { loadState, saveState } from "./save_state_storage";
