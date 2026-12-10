@@ -9,6 +9,7 @@ use crate::n64::ai::Ai;
 use crate::n64::bus::Bus;
 use crate::n64::cartridge::Cartridge;
 use crate::n64::cpu::Vr4300;
+use crate::n64::flash::{CIR_OFFSET, Flash};
 use crate::n64::mi::{Mi, Source};
 use crate::n64::pi::{Pi, in_domain_2, plan_dma};
 use crate::n64::rdp::Rdp;
@@ -65,6 +66,10 @@ pub struct SystemBus {
     /// cartridge has none. Part of a save state, as the EEPROM is.
     #[serde(default)]
     pub sram: Vec<u8>,
+    /// The cartridge's Flash chip, at PI 0x08000000 (nr-2ibk); absent (an empty array) when the
+    /// cartridge has none. Part of a save state, as the SRAM is.
+    #[serde(default)]
+    pub flash: Flash,
     /// RI, AI, RDP and the RSP's registers: reads return what was last written until the hardware
     /// behind them is built (nr-qwhh.6, .7, .9, .10).
     /// The RDRAM chip's registers as the console leaves them after boot: device type, delay and RAS
@@ -90,6 +95,7 @@ impl SystemBus {
         let mut si = Si::default();
         si.pif.set_eeprom(cartridge.eeprom_size());
         let sram_size = cartridge.sram_size();
+        let flash = Flash::new(cartridge.flash_size());
         Self {
             rdram: vec![0; RDRAM_SIZE],
             sp_mem: vec![0; DMEM_SIZE],
@@ -106,6 +112,7 @@ impl SystemBus {
             // What a blank SRAM holds is unknown; games check their own saves, so it is 0xFF,
             // as the EEPROM is.
             sram: vec![0xFF; sram_size],
+            flash,
             rdram_regs: [
                 0xB419_0010,
                 0,
@@ -208,12 +215,16 @@ impl SystemBus {
         }
         if let Some(t) = self.pi.tick(cycles) {
             if t.to_cart {
-                // RDRAM to the cartridge bus: the SRAM keeps the bytes, the ROM ignores them.
+                // RDRAM to the cartridge bus: the SRAM keeps the bytes, the Flash takes them as its
+                // mode says, the ROM ignores them.
                 for i in 0..t.length {
                     let at = (t.dram_addr.wrapping_add(i) & 0x00FF_FFFF) as usize;
                     let byte = self.rdram.get(at).copied().unwrap_or(0);
-                    if let Some(slot) = self.sram_slot(t.cart_addr.wrapping_add(i)) {
+                    let pi_addr = t.cart_addr.wrapping_add(i);
+                    if let Some(slot) = self.sram_slot(pi_addr) {
                         *slot = byte;
+                    } else if let Some(offset) = self.flash_offset(pi_addr) {
+                        self.flash.write_byte(offset, byte);
                     }
                 }
             } else {
@@ -268,13 +279,14 @@ impl SystemBus {
         }
     }
 
-    /// The cartridge's own save, whatever keeps it: the EEPROM's bytes, else the SRAM's; `None`
-    /// for a cartridge that keeps no save.
+    /// The cartridge's own save, whatever keeps it: the EEPROM's bytes, else the SRAM's, else the
+    /// Flash's; `None` for a cartridge that keeps no save.
     pub fn cartridge_save(&self) -> Option<&[u8]> {
         self.si
             .pif
             .eeprom_contents()
             .or((!self.sram.is_empty()).then_some(&self.sram[..]))
+            .or(self.flash.is_present().then_some(&self.flash.array[..]))
     }
 
     /// Puts a kept save back on the cartridge; refused, and nothing changed, when the cartridge
@@ -284,6 +296,9 @@ impl SystemBus {
             return self.si.pif.restore_eeprom(bytes);
         }
         if self.sram.is_empty() {
+            if self.flash.is_present() {
+                return self.flash.restore(bytes);
+            }
             return Err("the cartridge keeps no save".to_string());
         }
         if bytes.len() != self.sram.len() {
@@ -314,11 +329,26 @@ impl SystemBus {
         self.sram_offset(pi_addr).map(|at| self.sram[at])
     }
 
-    /// The byte at a PI bus address: the SRAM, the cartridge ROM from 0x10000000, else the open
-    /// bus's.
+    /// Where in the Flash chip's address space a PI bus address lands: 0x08000000..0x0FFFFFFF,
+    /// repeating every 128 KiB; `None` outside it or with no Flash.
+    fn flash_offset(&self, pi_addr: u32) -> Option<u32> {
+        (self.flash.is_present() && (0x0800_0000..=0x0FFF_FFFF).contains(&pi_addr))
+            .then(|| (pi_addr - 0x0800_0000) & 0x1_FFFF)
+    }
+
+    /// Whether a device on the cartridge bus (the SRAM or the Flash) answers a read at `pi_addr`.
+    fn device_answers(&self, pi_addr: u32) -> bool {
+        self.sram_offset(pi_addr).is_some() || self.flash_offset(pi_addr).is_some()
+    }
+
+    /// The byte at a PI bus address: the SRAM, the Flash, the cartridge ROM from 0x10000000, else
+    /// the open bus's.
     fn cart_byte(&self, pi_addr: u32) -> u8 {
         if let Some(byte) = self.sram_byte(pi_addr) {
             return byte;
+        }
+        if let Some(offset) = self.flash_offset(pi_addr) {
+            return self.flash.read_byte(offset);
         }
         match pi_addr
             .checked_sub(0x1000_0000)
@@ -347,6 +377,12 @@ impl SystemBus {
     fn read32_at(&mut self, addr: u32) -> u32 {
         self.catch_up();
         match self.cart_latch.take() {
+            // A device that drives the bus answers itself: the latch is the open bus's held value.
+            Some(_) if self.device_answers(addr & !1) => {
+                self.cart_write_busy = 0;
+                self.pi.set_io_busy(false);
+                self.read_cart(addr)
+            }
             Some((value, _)) => {
                 self.cart_write_busy = 0;
                 self.pi.set_io_busy(false);
@@ -360,7 +396,7 @@ impl SystemBus {
     /// bytes on, so a read that is not word-aligned returns the word *starting there*.
     fn read_cart(&self, addr: u32) -> u32 {
         let a = addr & !1;
-        if self.sram_byte(a).is_some() {
+        if self.device_answers(a) {
             return u32::from_be_bytes(std::array::from_fn(|i| self.cart_byte(a + i as u32)));
         }
         match (a - 0x1000_0000) as usize {
@@ -464,7 +500,7 @@ impl Bus for SystemBus {
             }
             // A read completes a pending write: it sees the latched word once, then the bus is free.
             0x1000_0000..=0x1FBF_FFFF => self.read32_at(addr),
-            0x0800_0000..=0x0FFF_FFFF if !self.sram.is_empty() => self.read32_at(addr),
+            0x0800_0000..=0x0FFF_FFFF if self.device_answers(addr) => self.read32_at(addr),
             0x1FC0_07C0..=0x1FC0_07FF => {
                 let a = (addr - 0x1FC0_07C0) as usize & !3;
                 u32::from_be_bytes(self.pif_ram[a..a + 4].try_into().unwrap())
@@ -557,7 +593,17 @@ impl Bus for SystemBus {
                 } else {
                     self.pi.dom1
                 };
-                // The SRAM keeps the word; every other device here ignores it.
+                // The SRAM keeps the word, the Flash takes it as a command or as its mode says;
+                // every other device here ignores it.
+                if let Some(offset) = self.flash_offset(addr & !3) {
+                    if offset == CIR_OFFSET {
+                        self.flash.command(value);
+                    } else {
+                        for (i, byte) in value.to_be_bytes().into_iter().enumerate() {
+                            self.flash.write_byte(offset + i as u32, byte);
+                        }
+                    }
+                }
                 for (i, byte) in value.to_be_bytes().into_iter().enumerate() {
                     if let Some(slot) = self.sram_slot((addr & !3) + i as u32) {
                         *slot = byte;
@@ -922,6 +968,92 @@ mod tests {
         b.tick(1_000_000);
         assert_eq!(b.read32(0x3000), 0x0102_0304);
         assert_eq!(b.read32(0x3000 + 0x3C), 0x3D3E_3F40);
+    }
+
+    /// A bus whose cartridge carries a 1 Mbit Flash (libdragon's header, save type 5).
+    fn flash_bus() -> SystemBus {
+        SystemBus::new(cart(|r| {
+            r[0x3C..0x3E].copy_from_slice(b"ED");
+            r[0x3F] = 0x50;
+        }))
+    }
+
+    /// A CIR write, as libultra's `osEPiWriteIo` makes it, then the bus left until the PI is free.
+    fn flash_command(b: &mut SystemBus, command: u32) {
+        b.write32(0x0801_0000, command);
+        b.tick(100);
+        assert_eq!(b.read32(0x0460_0010) & 3, 0, "the PI is free again");
+    }
+
+    /// A PI DMA, `to_cart` from RDRAM to the cartridge bus (PI_RD_LEN) or back, run to its end.
+    fn pi_dma(b: &mut SystemBus, dram: u32, cart: u32, len: u32, to_cart: bool) {
+        b.write32(0x0460_0000, dram);
+        b.write32(0x0460_0004, cart);
+        b.write32(if to_cart { 0x0460_0008 } else { 0x0460_000C }, len - 1);
+        b.tick(1_000_000);
+        b.write32(0x0460_0010, 2);
+    }
+
+    #[test]
+    fn a_flash_game_erases_programs_and_reads_back_a_page_as_libultra_does() {
+        let mut b = flash_bus();
+        assert_eq!(b.flash.array.len(), 128 * 1024);
+        b.flash.restore(&vec![0; 128 * 1024]).unwrap();
+        // osFlashReadId: the silicon id by an 8-byte DMA.
+        flash_command(&mut b, 0xE100_0000);
+        pi_dma(&mut b, 0x1000, 0x0800_0000, 8, false);
+        assert_eq!(b.read32(0x1000), 0x1111_8001);
+        assert_eq!(b.read32(0x1004), 0x00C2_001D);
+        // osFlashSectorErase(0x80): sector 1.
+        flash_command(&mut b, 0x4B00_0080);
+        flash_command(&mut b, 0x7800_0000);
+        assert!(b.flash.array[0x4000..0x8000].iter().all(|&x| x == 0xFF));
+        assert_eq!(b.flash.array[0x3FFF], 0);
+        // osFlashWriteBuffer, then osFlashWriteArray(0x80).
+        for i in 0..128u32 {
+            b.write8(0x2000 + i, i as u8 ^ 0x5A);
+        }
+        flash_command(&mut b, 0xB400_0000);
+        pi_dma(&mut b, 0x2000, 0x0800_0000, 128, true);
+        flash_command(&mut b, 0xA500_0080);
+        // osFlashReadArray: page 0x80 by DMA.
+        flash_command(&mut b, 0xF000_0000);
+        pi_dma(&mut b, 0x3000, 0x0800_4000, 128, false);
+        for i in 0..128u32 {
+            assert_eq!(b.read8(0x3000 + i), i as u8 ^ 0x5A, "byte {i}");
+        }
+        assert_eq!(b.cartridge_save().map(|s| s.len()), Some(128 * 1024));
+        assert_eq!(b.cartridge_save().unwrap()[0x4000], 0x5A);
+    }
+
+    #[test]
+    fn a_flash_status_read_is_the_chips_and_not_the_written_command() {
+        // osFlashReadStatus writes 0xD2 to the CIR and reads at once: the chip drives the bus,
+        // so the word just written is not what comes back.
+        let mut b = flash_bus();
+        b.write32(0x0801_0000, 0xD200_0000);
+        b.tick(20);
+        assert_eq!(b.read32(0x0800_0000), 0x008C_008C);
+    }
+
+    #[test]
+    fn flash_and_the_cartridge_save_are_absent_without_a_declaring_cartridge() {
+        let mut b = bus();
+        assert!(!b.flash.is_present());
+        assert_eq!(b.cartridge_save(), None);
+        b.write32(0x0801_0000, 0xE100_0000);
+        b.tick(1_000);
+        assert_eq!(b.read32(0x0800_0000), 0x0000_0000, "open bus");
+    }
+
+    #[test]
+    fn the_cartridge_save_of_a_flash_game_is_its_flash() {
+        let mut b = flash_bus();
+        let kept: Vec<u8> = (0..128 * 1024).map(|i| (i * 3) as u8).collect();
+        b.restore_cartridge_save(&kept).unwrap();
+        assert_eq!(b.cartridge_save(), Some(&kept[..]));
+        assert!(b.restore_cartridge_save(&[0; 0x8000]).is_err());
+        assert_eq!(b.cartridge_save(), Some(&kept[..]));
     }
 
     #[test]
