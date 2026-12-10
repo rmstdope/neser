@@ -105,6 +105,12 @@ impl Ai {
         !self.samples.is_empty()
     }
 
+    /// A sample as if the DAC had played it, for tests that need some waiting.
+    #[cfg(test)]
+    pub(crate) fn push_sample(&mut self, sample: (i16, i16)) {
+        self.samples.push(sample);
+    }
+
     /// Hands over the stereo frames played since the last call.
     pub fn take_samples(&mut self) -> Vec<(i16, i16)> {
         std::mem::take(&mut self.samples)

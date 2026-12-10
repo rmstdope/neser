@@ -130,6 +130,8 @@ jobs:
               - 'src/snes/**'
             n64:
               - 'src/n64/**'
+              - 'src/bin/n64_lockstep.rs'
+              - 'scripts/fetch_n64_homebrew.sh'
             nes_test_assets:
               - 'roms/nes/automated_tests/**'
             gb_test_assets:
@@ -373,6 +375,37 @@ jobs:
         run: cargo test --doc
       - name: Check formatting
         run: cargo fmt -- --check
+
+  # The lockstep check (nr-99pa.2): every N64 test ROM and the game jam's 64Beats scene run on the
+  # reference interpreter and on each faster way of running the N64 side by side; a difference
+  # fails the job. A release build without fat LTO keeps the build to minutes; exit 2 (a ROM or
+  # the scene could not run) fails it too, so a failed fetch cannot pass for a check.
+  n64-lockstep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: changes
+    if: needs.changes.outputs.n64 == 'true' || needs.changes.outputs.n64_test_assets == 'true' || needs.changes.outputs.root_rust == 'true' || needs.changes.outputs.platform == 'true' || github.event_name == 'workflow_call'
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - name: Cache Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: n64-lockstep
+      - name: Fetch the game jam
+        run: scripts/fetch_n64_homebrew.sh
+      - name: Build n64_lockstep
+        run: cargo build --release --no-default-features --bin n64_lockstep
+      - name: nemu64-test
+        run: ./target/release/n64_lockstep --steps 400000000 --until "Finished in " roms/n64/automated_tests/nemu64_test/n64-systemtest.z64
+      - name: Krom's tests
+        run: ./target/release/n64_lockstep --steps 20000000 roms/n64/automated_tests/krom_*/*.[nN]64
+      - name: The game jam's 64Beats scene
+        run: ./target/release/n64_lockstep --scene 64Beats
 
   wasm:
     runs-on: ubuntu-latest
@@ -641,7 +674,7 @@ jobs:
     # Every other check gates publishing, as web-container once did for both (nr-0dac). Path
     # filtering skips some of them, which the implicit success() would treat as a reason to skip
     # this job, so the condition names failure and cancellation instead.
-    needs: [changes, python-tests, rust-test-build, rust-test-run, rust-lint, wasm, web, web-integration, web-container]
+    needs: [changes, python-tests, rust-test-build, rust-test-run, rust-lint, wasm, web, web-integration, web-container, n64-lockstep]
     if: >-
       !cancelled() && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')

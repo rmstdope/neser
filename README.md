@@ -190,6 +190,14 @@ second in both places, then where the browser's time goes (CPU, glue, RSP, RDP, 
 half needs `pnpm install` and builds its own copy of the web build. CI's `n64-speed` job measures
 64Beats natively on every pull request and comments when it got more than 5% slower than on main.
 
+`cargo run --release --bin n64_lockstep -- <ROM>...` shows that a faster way of running the N64
+behaves exactly like the reference interpreter: it runs both side by side on the same ROM and
+presses, compares the whole machines every million steps, and prints either `identical` or the
+first step after which they differ, the instruction that ran in it and what differs.
+`--scene 64Beats` and `--mario <file>` run the benchmark's scenes; `--until TEXT`, `--steps` and
+`--press` work as for `n64_run`, and `--interval` sets how many steps run between comparisons. CI
+runs it on nemu64-test, Krom's tests and 64Beats whenever the N64 core changes.
+
 ### Timing traces against Mesen2
 
 When an NES or SNES game drifts from Mesen2, `timing_trace` (`cargo build --release

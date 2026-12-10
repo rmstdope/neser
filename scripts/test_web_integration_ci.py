@@ -146,7 +146,7 @@ class WebContainerPublicationTest(unittest.TestCase):
         """publish-web, not web-container, waits for every job: only publishing must (nr-0dac)."""
 
         ci = CI_YML.read_text(encoding="utf-8")
-        jobs = set(re.findall(r"^  ([a-z][a-z-]+):$", ci, re.MULTILINE))
+        jobs = set(re.findall(r"^  ([a-z][a-z0-9-]+):$", ci, re.MULTILINE))
         _, publish = ci.split("  web-container:\n", 1)[1].split("  publish-web:\n")
         needs = re.search(r"needs: \[([^\]]+)\]", publish)
         assert needs is not None, "publish-web lists no needs"

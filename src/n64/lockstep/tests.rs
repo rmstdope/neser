@@ -1,0 +1,248 @@
+use super::*;
+use crate::n64::cartridge::Cartridge;
+use crate::n64::si::{ControllerState, button};
+
+/// KSEG0, where the test program runs (cached), and KSEG1, where it stores (uncached, so every
+/// store lands in RDRAM at once).
+const CODE: u64 = 0xFFFF_FFFF_8000_1000;
+const DATA: u64 = 0xFFFF_FFFF_A000_2000;
+
+/// A console whose CPU loops for ever: `t0 += 1; *t1 = t0`, with `t1` at [`DATA`].
+fn looping() -> N64 {
+    let mut rom = vec![0u8; 0x2000];
+    rom[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    let mut n64 = N64::new(Cartridge::from_bytes(&rom).unwrap());
+    let program: [u32; 4] = [
+        0x2508_0001, // addiu t0, t0, 1
+        0xAD28_0000, // sw t0, 0(t1)
+        0x0800_0400, // j 0x80001000
+        0x0000_0000, // nop
+    ];
+    for (i, word) in program.iter().enumerate() {
+        let at = 0x1000 + i * 4;
+        n64.bus.rdram[at..at + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    n64.cpu.set_gpr(9, DATA);
+    n64.cpu.reset_to(CODE);
+    n64
+}
+
+fn interpreter() -> Runner {
+    Candidate::Interpreter.runner()
+}
+
+/// The interpreter, but at step `at` (counting from 1) it also adds one to `t0`.
+fn wrong_at(at: u64) -> Runner {
+    Box::new(move |n64: &mut N64, first: u64, steps: u64| {
+        for step in first + 1..=first + steps {
+            n64.step();
+            if step == at {
+                n64.cpu.set_gpr(8, n64.cpu.gpr(8) + 1);
+            }
+        }
+    })
+}
+
+#[test]
+fn identical_machines_have_no_differences() {
+    let mut a = looping();
+    let mut b = a.clone();
+    assert!(compare(&mut a, &mut b).is_empty());
+}
+
+#[test]
+fn a_changed_register_is_named_with_both_values() {
+    let mut a = looping();
+    let mut b = a.clone();
+    b.cpu.set_gpr(8, 0x2A);
+    assert_eq!(
+        compare(&mut a, &mut b),
+        vec![Difference {
+            path: "cpu.gpr[8]".to_string(),
+            reference: "0x0".to_string(),
+            candidate: "0x2a".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn a_changed_rdram_byte_is_named_by_its_address() {
+    let mut a = looping();
+    let mut b = a.clone();
+    b.bus.rdram[0x12_3456] = 7;
+    assert_eq!(
+        compare(&mut a, &mut b),
+        vec![Difference {
+            path: "bus.rdram[0x123456]".to_string(),
+            reference: "0x0".to_string(),
+            candidate: "0x7".to_string(),
+        }]
+    );
+    // The comparison leaves both machines whole.
+    assert_eq!(a.bus.rdram.len(), b.bus.rdram.len());
+    assert_eq!(b.bus.rdram[0x12_3456], 7);
+}
+
+#[test]
+fn no_more_than_twenty_differences_are_listed() {
+    let mut a = looping();
+    let mut b = a.clone();
+    for i in 0..100 {
+        b.bus.rdram[0x4000 + i] = 1;
+    }
+    assert_eq!(compare(&mut a, &mut b).len(), MAX_DIFFERENCES);
+}
+
+#[test]
+fn the_interpreter_is_identical_to_itself_over_many_intervals() {
+    let mut lockstep = Lockstep::new(looping(), interpreter(), Vec::new(), 1000);
+    assert_eq!(
+        lockstep.run(10_500, |_| false),
+        Outcome::Identical { steps: 10_500 }
+    );
+    assert_eq!(lockstep.steps(), 10_500);
+    // Both really ran: the loop stored its counter.
+    assert_ne!(lockstep.reference().bus.rdram[0x2000..0x2004], [0, 0, 0, 0]);
+}
+
+fn diverged_at(at: u64, interval: u64) -> Divergence {
+    let mut lockstep = Lockstep::new(looping(), wrong_at(at), Vec::new(), interval);
+    match lockstep.run(10_000, |_| false) {
+        Outcome::Diverged(divergence) => divergence,
+        other => panic!("expected a divergence at step {at}, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_candidate_that_goes_wrong_is_caught_at_the_step_it_went_wrong() {
+    for (at, interval) in [
+        (1, 1000),
+        (17, 1000),
+        (999, 1000),
+        (1000, 1000),
+        (1001, 1000),
+    ] {
+        assert_eq!(diverged_at(at, interval).step, at, "interval {interval}");
+    }
+    assert_eq!(diverged_at(7_777, 1000).step, 7_777);
+    assert_eq!(diverged_at(5, 1).step, 5);
+}
+
+#[test]
+fn the_divergence_names_the_instruction_that_ran_and_what_differs() {
+    // Step 1 is the addiu at CODE; the loop is four instructions long.
+    let divergence = diverged_at(1, 1000);
+    assert_eq!(divergence.pc, CODE);
+    assert_eq!(divergence.cycles, 1);
+    assert_eq!(
+        divergence.differences,
+        vec![Difference {
+            path: "cpu.gpr[8]".to_string(),
+            reference: "0x1".to_string(),
+            candidate: "0x2".to_string(),
+        }]
+    );
+    assert_eq!(diverged_at(6, 1000).pc, CODE + 4);
+}
+
+#[test]
+fn a_run_continues_where_the_last_one_stopped() {
+    let mut lockstep = Lockstep::new(looping(), wrong_at(2_500), Vec::new(), 1000);
+    assert_eq!(
+        lockstep.run(2_000, |_| false),
+        Outcome::Identical { steps: 2_000 }
+    );
+    match lockstep.run(2_000, |_| false) {
+        Outcome::Diverged(divergence) => assert_eq!(divergence.step, 2_500),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn run_stops_at_the_first_checkpoint_the_stop_accepts() {
+    let mut lockstep = Lockstep::new(looping(), interpreter(), Vec::new(), 1000);
+    let outcome = lockstep.run(1_000_000, |reference| reference.cpu.gpr(8) >= 1500);
+    assert_eq!(outcome, Outcome::Identical { steps: 6_000 });
+}
+
+fn press(buttons: u16, from: u64, to: u64) -> Press {
+    Press {
+        from,
+        to,
+        state: ControllerState {
+            buttons,
+            ..ControllerState::default()
+        },
+    }
+}
+
+#[test]
+fn presses_split_the_runs_at_their_edges() {
+    let pieces = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = pieces.clone();
+    let runner: Runner = Box::new(move |n64: &mut N64, first: u64, steps: u64| {
+        seen.borrow_mut().push((first, steps));
+        for _ in 0..steps {
+            n64.step();
+        }
+    });
+    let presses = vec![press(button::A, 150, 400), press(button::START, 900, 1200)];
+    let mut lockstep = Lockstep::new(looping(), runner, presses, 1000);
+    assert_eq!(
+        lockstep.run(2000, |_| false),
+        Outcome::Identical { steps: 2000 }
+    );
+    assert_eq!(
+        *pieces.borrow(),
+        vec![
+            (0, 150),
+            (150, 250),
+            (400, 500),
+            (900, 100),
+            (1000, 200),
+            (1200, 800)
+        ]
+    );
+}
+
+#[test]
+fn both_machines_hold_the_controller_the_presses_give() {
+    // The test program never reads the controller, so the two would compare equal whatever they
+    // held: read what each side holds instead.
+    let a = press(button::A, 0, 500);
+    let mut lockstep = Lockstep::new(looping(), interpreter(), vec![a.clone()], 100);
+    lockstep.run(300, |_| false);
+    assert_eq!(lockstep.reference().bus.si.pif.controller(0), Some(a.state));
+    assert_eq!(lockstep.candidate().bus.si.pif.controller(0), Some(a.state));
+    lockstep.run(300, |_| false);
+    let released = Some(ControllerState::default());
+    assert_eq!(lockstep.reference().bus.si.pif.controller(0), released);
+    assert_eq!(lockstep.candidate().bus.si.pif.controller(0), released);
+}
+
+#[test]
+fn each_checkpoint_drains_the_sound_both_sides_played() {
+    // Stepped without a frontend, nothing else takes the samples, and every checkpoint would copy
+    // and compare a buffer that grows for the whole run.
+    let mut booted = looping();
+    booted.bus.ai.push_sample((1, -1));
+    let mut lockstep = Lockstep::new(booted, interpreter(), Vec::new(), 1000);
+    assert_eq!(
+        lockstep.run(1000, |_| false),
+        Outcome::Identical { steps: 1000 }
+    );
+    assert!(!lockstep.reference().has_audio());
+    assert!(!lockstep.candidate().has_audio());
+}
+
+#[test]
+fn candidates_are_found_by_name() {
+    assert_eq!(
+        Candidate::from_name("interpreter"),
+        Some(Candidate::Interpreter)
+    );
+    assert_eq!(Candidate::from_name("jit"), None);
+    for candidate in Candidate::ALL {
+        assert_eq!(Candidate::from_name(candidate.name()), Some(candidate));
+    }
+}

@@ -122,6 +122,10 @@ path = "src/bin/n64_run.rs"
 name = "n64_bench"
 path = "src/bin/n64_bench.rs"
 
+[[bin]]
+name = "n64_lockstep"
+path = "src/bin/n64_lockstep.rs"
+
 # Not shipped: the run scripts/build_pgo.py records to optimise the release build.
 [[bin]]
 name = "pgo_train"
