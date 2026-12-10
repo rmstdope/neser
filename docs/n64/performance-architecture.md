@@ -790,6 +790,60 @@ This is how ares, parallel-rsp (its vector fuzzer and compare scripts) and Dillo
 (`rsp_dynarec_compare.c`) keep their fast paths honest. It turns "exact by construction" into
 "shown exact on these ROMs". It belongs in CI on the nemu64-test, Krom and game jam ROMs.
 
+**Built in nr-99pa.2** as `n64_lockstep` (`src/n64/lockstep/`, `src/bin/n64_lockstep.rs`):
+
+```bash
+cargo run --release --bin n64_lockstep -- --candidate interpreter <ROM>...
+cargo run --release --bin n64_lockstep -- --scene 64Beats --mario <Super Mario 64 (USA)>
+```
+
+- **What is compared.** Everything a save state holds: the whole `N64` as it serialises (the CPU
+  with CP0, FPU, TLB and both caches; RDRAM, DMEM and IMEM, the RSP, the RDP, MI, PI, SI with the
+  PIF and EEPROM, AI, VI, SRAM, Flash and the bus's own counters). RDRAM is compared as a slice,
+  the rest as postcard bytes, every interval (1,000,000 steps unless `--interval` says otherwise).
+  It is stricter than the list above: a later fast path that legitimately ticks the devices at
+  other moments narrows the comparison in its own bead.
+- **The first instruction.** Both machines are copied at the start of every interval. When they
+  differ at its end, the interval is replayed from the copies and halved until the step that made
+  the difference is found; the tool prints that step, the instruction that ran in it, and up to 20
+  differing places with both values (`cpu.gpr[8]  reference 0x1  candidate 0x2`). Presses are
+  applied at absolute steps, identically on both sides, so the replay is exact.
+- **Candidates.** `Candidate` lists the fast paths; until the first optimisation it holds only the
+  interpreter, so today the check shows its own replay exact. Each optimisation bead adds its
+  candidate and runs the check with it.
+- **In CI.** The `n64-lockstep` job in `ci.yml` runs on every change to the N64 core or its test
+  ROMs: nemu64-test to its end, every Krom ROM for 20 million steps, and the 64Beats scene. Any
+  difference fails it, and so does a ROM or scene that could not run.
+
+The check's own cost, 2026-12-10, Apple M5 Pro, interpreter against interpreter:
+
+| Run | Console time | % of real time | n64_bench, same scene, native |
+|---|---|---|---|
+| 64Beats | 80 s | 33% | 84% |
+| Mario, castle grounds | 80 s | 26% | 50% |
+| nemu64-test, to its end | 3.3 s | 59% | |
+| Krom's 124 ROMs, 20 M steps each | 26 s | 36 s in all | |
+
+Two machines run where one did, so half of a single machine's speed is the ceiling: 64Beats
+reaches 33% against a ceiling of 42%, Mario 26% against 25%. The two are not measured alike: the
+check steps `N64` directly, without the desktop's per-instruction glue that `n64_bench` pays, and
+adds a copy and a comparison of the whole machine every interval. How the cost divides between
+those was not measured; it does not matter for a check that runs in CI and not in play.
+
+`n64_bench` before and after this bead (main at a28080ff, then the branch; nothing in the emulated
+machine changed):
+
+```text
+                        before                          after
+Scene                   native        browser (Chrome)  native        browser (Chrome)
+64Beats                 76%  slow 30%  61%  slow 34%    84%  slow 47%  62%  slow 34%
+Mario, castle grounds   45%  slow 25%  36%  slow 30%    50%  slow 40%  37%  slow 30%
+```
+
+The browser figures agree within 1%. The native ones differ by the machine's load, not by the
+change: the run before was made while other builds ran (load average about 6), the run after on a
+quieter machine (about 2.5), as section 2.4 warns.
+
 ### 5.2 A performance benchmark in CI
 
 Built in nr-99pa.1 (section 2.4): `n64_bench` measures two fixed scenes, 64Beats and Mario,
@@ -1018,7 +1072,7 @@ That runs on WebGPU in the browser and on Metal or Vulkan natively.
 Web first, no recompilers (section 8). Each step is a small bead. (The area-label vocabulary in
 CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
 
-1. **Benchmark scenes and the lockstep harness (5.1, 5.2).**
+1. **Benchmark scenes and the lockstep harness (5.1, 5.2).** Both built: nr-99pa.1 and nr-99pa.2.
    - **Scenes:** the game jam's 64Beats and Super Mario 64's castle grounds. Super Mario 64 cannot
      be committed, so its benchmark runs locally from a path the developer supplies.
    - **The web build:** measure it in the browser, since that is the target.
