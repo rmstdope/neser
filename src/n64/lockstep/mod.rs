@@ -19,7 +19,11 @@ use crate::n64::headless::Press;
 use crate::n64::system::N64;
 
 /// How a candidate runs `steps` more steps, the first of which is step `first` (counted from 0
-/// since the check started). It must run exactly that many.
+/// since the check started). It must run exactly that many, and what it does may depend only on
+/// the machine it is given and on `first`: a search for the first difference replays a stretch
+/// from copies of the machines with the same runner, so state the runner kept for itself (a cache
+/// of decoded instructions, say) would make the replay differ from the run. Such state belongs in
+/// [`N64`], where it is copied with the machine and compared with it.
 pub type Runner = Box<dyn FnMut(&mut N64, u64, u64)>;
 
 /// The fast paths the check compares with the interpreter. Each optimisation adds its own; until
@@ -111,7 +115,8 @@ impl Lockstep {
     }
 
     /// Runs up to `steps` more steps, comparing the machines at every checkpoint, and stops
-    /// early at the first checkpoint where `stop`, shown the reference, says so.
+    /// early at the first checkpoint where `stop`, shown the reference, says so (so a stop may come
+    /// up to one interval after the condition first held).
     pub fn run(&mut self, steps: u64, mut stop: impl FnMut(&N64) -> bool) -> Outcome {
         let end = self.step.saturating_add(steps);
         while self.step < end {
@@ -123,6 +128,10 @@ impl Lockstep {
             if !same(&mut self.reference, &mut self.candidate) {
                 return Outcome::Diverged(self.first_divergence(before, start, len));
             }
+            // The same sound on both sides: hand it over, as a frontend would, so neither buffer
+            // grows for the whole run.
+            self.reference.take_audio();
+            self.candidate.take_audio();
             if stop(&self.reference) {
                 break;
             }

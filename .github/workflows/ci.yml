@@ -131,6 +131,7 @@ jobs:
             n64:
               - 'src/n64/**'
               - 'src/bin/n64_lockstep.rs'
+              - 'scripts/fetch_n64_homebrew.sh'
             nes_test_assets:
               - 'roms/nes/automated_tests/**'
             gb_test_assets:
@@ -383,7 +384,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: changes
-    if: needs.changes.outputs.n64 == 'true' || needs.changes.outputs.n64_test_assets == 'true' || github.event_name == 'workflow_call'
+    if: needs.changes.outputs.n64 == 'true' || needs.changes.outputs.n64_test_assets == 'true' || needs.changes.outputs.root_rust == 'true' || needs.changes.outputs.platform == 'true' || github.event_name == 'workflow_call'
     env:
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"

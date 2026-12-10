@@ -102,7 +102,8 @@ struct Target {
     image: Vec<u8>,
     presses: Vec<Press>,
     steps: u64,
-    /// Seconds of console time, for a scene: it ends there, whatever `steps` says.
+    /// Seconds of console time, for a scene: it ends at the first comparison past them (at most
+    /// one interval more), whatever `steps` says.
     seconds: Option<u64>,
 }
 

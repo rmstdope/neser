@@ -32,6 +32,13 @@ class LockstepJobTest(unittest.TestCase):
         self.assertIn("needs.changes.outputs.n64_test_assets == 'true'", self.job)
         self.assertIn("src/n64/**", filter_paths("n64"))
         self.assertIn("src/bin/n64_lockstep.rs", filter_paths("n64"))
+        self.assertIn("scripts/fetch_n64_homebrew.sh", filter_paths("n64"))
+
+    def test_it_runs_when_the_crate_root_or_platform_change(self) -> None:
+        # A serde or postcard bump changes what the check compares; the platform layer is under
+        # every console.
+        self.assertIn("needs.changes.outputs.root_rust == 'true'", self.job)
+        self.assertIn("needs.changes.outputs.platform == 'true'", self.job)
 
     def test_main_publishes_only_after_it(self) -> None:
         needs = re.search(r"^    needs: \[(.*)\]$", jobs("ci.yml")["publish-web"], re.M)

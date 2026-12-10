@@ -801,6 +801,12 @@ cargo run --release --bin n64_lockstep -- --scene 64Beats --mario <Super Mario 6
   with CP0, FPU, TLB and both caches; RDRAM, DMEM and IMEM, the RSP, the RDP, MI, PI, SI with the
   PIF and EEPROM, AI, VI, SRAM, Flash and the bus's own counters). RDRAM is compared as a slice,
   the rest as postcard bytes, every interval (1,000,000 steps unless `--interval` says otherwise).
+  The sound both sides played is handed over at each checkpoint where they agree, as a frontend
+  would, so neither buffer grows for the whole run. A scene's end and `--until` are seen at a
+  checkpoint, so a run may go up to one interval further.
+- **The runner's contract.** A candidate's result may depend only on the machine it is given: the
+  search for the first difference replays a stretch from copies of the machines with the same
+  runner, so any cache a fast path keeps belongs in `N64`, where it is copied and compared.
   It is stricter than the list above: a later fast path that legitimately ticks the devices at
   other moments narrows the comparison in its own bead.
 - **The first instruction.** Both machines are copied at the start of every interval. When they
@@ -811,8 +817,8 @@ cargo run --release --bin n64_lockstep -- --scene 64Beats --mario <Super Mario 6
 - **Candidates.** `Candidate` lists the fast paths; until the first optimisation it holds only the
   interpreter, so today the check shows its own replay exact. Each optimisation bead adds its
   candidate and runs the check with it.
-- **In CI.** The `n64-lockstep` job in `ci.yml` runs on every change to the N64 core or its test
-  ROMs: nemu64-test to its end, every Krom ROM for 20 million steps, and the 64Beats scene. Any
+- **In CI.** The `n64-lockstep` job in `ci.yml` runs on every change to the N64 core, its test
+  ROMs, the platform layer or the crate root: nemu64-test to its end, every Krom ROM for 20 million steps, and the 64Beats scene. Any
   difference fails it, and so does a ROM or scene that could not run.
 
 The check's own cost, 2026-12-10, Apple M5 Pro, interpreter against interpreter:
@@ -824,10 +830,11 @@ The check's own cost, 2026-12-10, Apple M5 Pro, interpreter against interpreter:
 | nemu64-test, to its end | 3.3 s | 59% | |
 | Krom's 124 ROMs, 20 M steps each | 26 s | 36 s in all | |
 
-Two machines run where one did, so half of a single machine's speed is the ceiling: 64Beats
-reaches 33% against a ceiling of 42%, Mario 26% against 25%. The two are not measured alike: the
-check steps `N64` directly, without the desktop's per-instruction glue that `n64_bench` pays, and
-adds a copy and a comparison of the whole machine every interval. How the cost divides between
+Two machines run where one did, so the check should run at about half the benchmark's speed:
+64Beats reaches 33% where half the benchmark is 42%, and Mario 26% where it is 25%. Mario comes out
+above half because the two are not measured alike: the check steps `N64` directly, without the
+desktop's per-instruction glue that `n64_bench` pays, and adds a copy and a comparison of the whole
+machine every interval. How the cost divides between
 those was not measured; it does not matter for a check that runs in CI and not in play.
 
 `n64_bench` before and after this bead (main at a28080ff, then the branch; nothing in the emulated

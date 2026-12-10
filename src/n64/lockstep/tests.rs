@@ -221,6 +221,21 @@ fn both_machines_hold_the_controller_the_presses_give() {
 }
 
 #[test]
+fn each_checkpoint_drains_the_sound_both_sides_played() {
+    // Stepped without a frontend, nothing else takes the samples, and every checkpoint would copy
+    // and compare a buffer that grows for the whole run.
+    let mut booted = looping();
+    booted.bus.ai.push_sample((1, -1));
+    let mut lockstep = Lockstep::new(booted, interpreter(), Vec::new(), 1000);
+    assert_eq!(
+        lockstep.run(1000, |_| false),
+        Outcome::Identical { steps: 1000 }
+    );
+    assert!(!lockstep.reference().has_audio());
+    assert!(!lockstep.candidate().has_audio());
+}
+
+#[test]
 fn candidates_are_found_by_name() {
     assert_eq!(
         Candidate::from_name("interpreter"),
