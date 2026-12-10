@@ -3,8 +3,11 @@
 //! Specification: n64brew `Parallel Interface`, registers at 0x04600000. A write to PI_WR_LEN
 //! starts a cartridge-to-RDRAM transfer of `length + 1` bytes; PI_STATUS says it is busy, and on
 //! completion sets its interrupt flag and MI's PI bit. Implemented: the transfer's blocks, the
-//! misalignment and odd-length behaviour ([`plan_dma`]). Not modelled: PI_RD_LEN (RDRAM to
-//! cartridge), which no cartridge here can receive.
+//! misalignment and odd-length behaviour ([`plan_dma`]). A write to PI_RD_LEN starts the other
+//! direction, RDRAM to the cartridge bus (the SRAM is the one device here that keeps what it is
+//! sent), of `length + 1` bytes rounded up to whole 16-bit words. Each transfer is timed by the
+//! domain its PI address falls in: domain 2 for 0x05000000..0x05FFFFFF and 0x08000000..0x0FFFFFFF
+//! (the 64DD registers and the SRAM), domain 1 elsewhere (n64brew, "Domains").
 
 const DRAM_ADDR: u32 = 0;
 const CART_ADDR: u32 = 1;
@@ -21,6 +24,9 @@ pub struct Transfer {
     pub cart_addr: u32,
     pub dram_addr: u32,
     pub length: u32,
+    /// Whether the bytes go from RDRAM to the cartridge bus (PI_RD_LEN) rather than back.
+    #[serde(default)]
+    pub to_cart: bool,
     remaining_cycles: u64,
 }
 
@@ -104,6 +110,12 @@ pub fn plan_dma(dram_addr: u32, cart_addr: u32, length: u32) -> DmaPlan {
     }
 }
 
+/// Whether a PI address is timed by domain 2: the 64DD registers and the SRAM (n64brew
+/// `Parallel Interface`, "Domains"; the mapping is fixed in the PI).
+pub fn in_domain_2(pi_addr: u32) -> bool {
+    matches!(pi_addr, 0x0500_0000..=0x05FF_FFFF | 0x0800_0000..=0x0FFF_FFFF)
+}
+
 /// One bus domain's timing registers.
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Domain {
@@ -163,7 +175,9 @@ impl Pi {
         match (addr >> 2) & 0x1F {
             DRAM_ADDR => self.dram_addr = value & 0x00FF_FFFE,
             CART_ADDR => self.cart_addr = value & !1,
-            WR_LEN => self.start(value & 0x00FF_FFFF),
+            // RDRAM to the cartridge moves whole 16-bit words (ares `pi/dma.cpp`).
+            RD_LEN => self.start(((value & 0x00FF_FFFF) | 1) + 1, true),
+            WR_LEN => self.start((value & 0x00FF_FFFF) + 1, false),
             STATUS => {
                 if value & 1 != 0 {
                     self.transfer = None;
@@ -186,20 +200,24 @@ impl Pi {
         std::mem::take(&mut self.pending_clear)
     }
 
-    /// Starts a cartridge-to-RDRAM transfer of `len_minus_one + 1` bytes. Ignored while one runs.
-    fn start(&mut self, len_minus_one: u32) {
+    /// Starts a transfer of `length` bytes, to the cartridge bus or from it. Ignored while one runs.
+    fn start(&mut self, length: u32, to_cart: bool) {
         if self.transfer.is_some() {
             return;
         }
-        let length = len_minus_one + 1;
         // The cost: the latch, then one pulse-and-release per 16-bit word, in RCP clocks (62.5 MHz),
-        // scaled to CPU cycles (93.75 MHz).
-        let d = self.dom1;
+        // scaled to CPU cycles (93.75 MHz), in the timing of the address's domain.
+        let d = if in_domain_2(self.cart_addr) {
+            self.dom2
+        } else {
+            self.dom1
+        };
         let rcp = (d.lat + 1) + (length as u64 / 2) as u32 * (d.pwd + 1 + d.rls + 1);
         self.transfer = Some(Transfer {
             cart_addr: self.cart_addr,
             dram_addr: self.dram_addr,
             length,
+            to_cart,
             remaining_cycles: (rcp as u64 * 3 / 2).max(1),
         });
     }
@@ -214,9 +232,14 @@ impl Pi {
             return None;
         }
         let done = self.transfer.take()?;
-        let plan = plan_dma(done.dram_addr, done.cart_addr, done.length);
-        self.cart_addr = plan.cart_end;
-        self.dram_addr = plan.dram_end & 0x00FF_FFFE;
+        if done.to_cart {
+            self.cart_addr = done.cart_addr.wrapping_add(done.length);
+            self.dram_addr = done.dram_addr.wrapping_add(done.length) & 0x00FF_FFFE;
+        } else {
+            let plan = plan_dma(done.dram_addr, done.cart_addr, done.length);
+            self.cart_addr = plan.cart_end;
+            self.dram_addr = plan.dram_end & 0x00FF_FFFE;
+        }
         self.status_interrupt = true;
         Some(done)
     }
@@ -309,6 +332,40 @@ mod tests {
         );
         assert_eq!(pi.read(BASE), 0x140);
         assert_eq!(pi.read(BASE + 4), 0x1000_1040);
+    }
+
+    #[test]
+    fn rd_len_starts_a_transfer_to_the_cartridge_of_an_even_length() {
+        let mut pi = Pi::new();
+        pi.write(BASE, 0x200);
+        pi.write(BASE + 4, 0x0800_0000);
+        pi.write(BASE + 8, 4); // 5 bytes, taken as 6
+        assert_eq!(pi.read(BASE + 0x10) & 1, 1);
+        let t = run_to_end(&mut pi);
+        assert!(t.to_cart);
+        assert_eq!(
+            (t.cart_addr, t.dram_addr, t.length),
+            (0x0800_0000, 0x200, 6)
+        );
+        assert_eq!(pi.read(BASE + 0x10), STATUS_INTERRUPT);
+        assert_eq!(pi.read(BASE), 0x206);
+        assert_eq!(pi.read(BASE + 4), 0x0800_0006);
+        pi.write(BASE + 12, 3);
+        assert!(!run_to_end(&mut pi).to_cart, "WR_LEN reads the cartridge");
+    }
+
+    #[test]
+    fn domain_2_addresses_take_domain_2_timing() {
+        let cycles = |cart: u32| {
+            let mut pi = Pi::new();
+            pi.write(BASE + 0x24, 0xFF); // domain 2 LAT: slow
+            pi.write(BASE + 4, cart);
+            pi.write(BASE + 12, 1);
+            pi.cycles_to_event()
+        };
+        assert!(cycles(0x0800_0000) > cycles(0x1000_0000));
+        assert!(cycles(0x0500_0000) > cycles(0x1000_0000));
+        assert_eq!(cycles(0x0600_0000), cycles(0x1000_0000));
     }
 
     fn written(dram: u32, len: u32) -> u32 {
