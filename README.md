@@ -190,6 +190,12 @@ second in both places, then where the browser's time goes (CPU, glue, RSP, RDP, 
 half needs `pnpm install` and builds its own copy of the web build. CI's `n64-speed` job measures
 64Beats natively on every pull request, twice with the change and twice with main's code on the same
 runner, and comments when it got more than 5% slower than main.
+`--rsp` also measures the RSP on its own: the tasks it ran in each scene are recorded while the
+scene plays natively and replayed with the RSP alone, natively and in Chrome, and the report adds
+*RSP alone (replayed tasks)*, each scene's time to replay them, and *Slowest vector instructions*,
+the time one run of each vector instruction takes and its share of the RSP's time, both scenes
+together. A replayed task that does not end exactly as it did in its scene is reported, never
+timed.
 
 `cargo run --release --bin n64_lockstep -- <ROM>...` shows that a faster way of running the N64
 behaves exactly like the reference interpreter: it runs both side by side on the same ROM and

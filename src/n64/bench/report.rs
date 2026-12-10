@@ -185,13 +185,18 @@ pub fn render_rsp(rows: &[RspRow], terminal: bool) -> String {
         ("native".to_string(), 11),
         ("browser (Chrome)".to_string(), 0),
     ]) + "\n");
+    // As drawn, 8 wide; a longer time widens it, so the rows stay aligned.
+    let native_width = rows
+        .iter()
+        .map(|r| ms(r.native).chars().count())
+        .fold(8, usize::max);
     for row in rows {
         let name = (row.scene.name().to_string(), RSP_NAME);
         out += &match &row.missing {
             Some(why) => line(&[name, (format!("not run — {why}"), 0)]),
             None => line(&[
                 name,
-                (right(&ms(row.native), 8), 0),
+                (right(&ms(row.native), native_width), 0),
                 (right(&ms(row.browser), 12), 0),
             ]),
         };
@@ -514,6 +519,23 @@ VMADN                           38 ns     65 ns   19%
 VMUDH                           29 ns     49 ns    7%
 and 2 more, each under 1% of the browser's RSP time
 "
+        );
+    }
+
+    #[test]
+    fn a_time_wider_than_the_column_widens_it_and_the_rows_stay_aligned() {
+        let mut rows = rsp_rows(true);
+        rows[1].native = RspCell::Measured(13.384);
+        rows[1].browser = RspCell::Measured(17.384);
+        let text = render_rsp(&rows, false);
+        let table: Vec<&str> = text.lines().skip(1).take(3).collect();
+        assert_eq!(
+            table,
+            [
+                "RSP alone (replayed tasks)     native     browser (Chrome)",
+                "64Beats                           182 ms      301 ms",
+                "Mario, castle grounds          13,384 ms   17,384 ms",
+            ]
         );
     }
 

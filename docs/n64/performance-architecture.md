@@ -1016,6 +1016,62 @@ step 1), then measure the candidates against it. Two levels are needed:
   code generation differs per library.
 - **The scene benchmarks** then confirm that the winner moves the whole game.
 
+**The RSP benchmark, built in nr-99pa.3:** `n64_bench --rsp` (with `--mario <file>` for the
+second scene).
+
+- **Recording.** While a scene plays natively, the RSP records every task it runs, from the CPU
+  clearing its halt to its halting (`src/n64/rsp/tape.rs`): its state and DMEM/IMEM at the start,
+  every MFC0 it read (the SP and DP registers, which depend on the CPU, the RDP and the DMA
+  engine's timing), every DMA copy into DMEM/IMEM with the step it came before, and its end.
+  64Beats' 80 s are 5,349 tasks and 732 million RSP instructions. Kept raw they were 862 MB
+  (3.2 million DMA copies, 51 million MFC0 reads, most of them polling); kept compact (each blob
+  of copied bytes and each 256-byte page of DMEM/IMEM once, reads as runs of one value, and
+  what only the check needs, the MTC0s, the copies out and the end of DMEM/IMEM, as hashes) they
+  are 137 MB.
+- **Replaying.** The RSP alone runs each task again (`src/n64/rsp/replay.rs`): the recorded reads
+  are fed back and each copy laid down before its step, and no RDP command runs. A task must end
+  exactly as it did (registers, PC, vector unit, DMEM/IMEM, every MTC0 and every copy out), or the
+  scene is reported, not timed. The tasks are replayed in 50 chunks: each chunk once checked and
+  counted, then timed three times, the fastest kept.
+- **Time each.** Each vector instruction (the COP2 computational ops) keeps samples of the real
+  instruction words and vector unit states it ran on (its 1st, 2nd, 4th, 8th … run, up to 16);
+  its time each is those samples run on copies of their vector units, enough times to take at
+  least 5 ms, the fastest of three. Its share of the RSP time is its count × its time each over
+  the scenes' total replay time. It times the vector unit's own work, not the interpreter's fetch
+  and decode, which is what a SIMD route changes.
+- **In the browser** the page receives the recording in 16 MB pieces (a single response of 100 MB
+  or more closes Chrome under Playwright) and replays it through the same Rust, timed with
+  `performance.now()`.
+
+The RSP benchmark's baseline, 2026-12-10, Apple M5 Pro, Chrome 158, the build of nr-99pa.3 (Mario's
+80 s are about 4.5 times 64Beats' RSP work; every replayed task matched in both places):
+
+```text
+RSP alone (replayed tasks)     native     browser (Chrome)
+64Beats                        3,013 ms    3,853 ms
+Mario, castle grounds          13,384 ms   17,384 ms
+
+Slowest vector instructions    time each          share of the
+                               native   browser   browser's RSP time
+VMADN                            7 ns     11 ns    6%
+VMADH                           10 ns     10 ns    5%
+VMUDL                           10 ns     12 ns    3%
+VMADM                            9 ns      9 ns    3%
+VMUDN                           10 ns     11 ns    2%
+VADD                             6 ns      8 ns    2%
+VMULF                           17 ns      8 ns    1%
+and 27 more, each under 1% of the browser's RSP time
+```
+
+What it says for the SIMD evaluation: the vector unit's own work is about a quarter of the RSP's
+replay time (the seven named instructions 22%, the other 27 under 1% each). The rest is the
+interpreter: fetch, decode and the scalar core, the vector loads and stores, and the MFC0/MTC0
+polling. Even a SIMD route that made every vector instruction free would leave about three
+quarters of the RSP's time, which points at the pre-decoded RSP (nr-99pa.15) as at least as large
+a win. The multiply-accumulate family (VMADN, VMADH, VMADM, VMUDL, VMUDN) is where a SIMD route
+pays most. The browser is about 1.3 times slower than native here, much closer than on whole
+scenes.
+
 **Keeping the evaluation cheap:**
 - First count which vector opcodes the captured tasks spend their time in.
 - Prototype only those few in each candidate: `core::arch::wasm32`, `wide`, `fearless_simd`, and
@@ -1088,7 +1144,7 @@ CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
    - **An idle-loop counter** (instructions inside tight backward loops per frame), to settle 4.7's
      value and the CPU-cost puzzle in 2.2.
    - **An RSP benchmark** on captured microcode tasks, natively and in the browser, with a count of
-     the time per vector opcode (8.1.1).
+     the time per vector opcode (8.1.1). Built in nr-99pa.3: `n64_bench --rsp`.
 2. **VI line filter (4.10).** The best payoff for effort, self-contained and exact.
 3. **Batched run loop:** N64 first (4.1), then the platform API for every console (7.1).
 4. **SIMD128 in the wasm build (7.3),** and the emulator moved into a Web Worker (8.1.2).
