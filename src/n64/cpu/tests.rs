@@ -794,3 +794,28 @@ fn a_branch_in_a_jumps_delay_slot_adds_its_offset_to_the_jump_target() {
     // The BEQ's slot is the word at 6; its target is 6 + 2 words further on (not word 1 + 1 + 2).
     assert_eq!(cpu.pc(), BASE + 24 + 8);
 }
+
+/// A not-taken BEQL in a jump's delay slot annuls the instruction fetched after it, which is the
+/// one at the jump target (ares `pipeline.skip()`), and execution resumes after that.
+#[test]
+fn a_not_taken_likely_branch_in_a_jumps_delay_slot_annuls_the_instruction_at_the_jump_target() {
+    // 0: J to word 6; 1: BEQL r1,r0 (r1 != 0, not taken); 6: ADDIU r2,r0,1 (annulled);
+    // 7: ADDIU r3,r0,1 (runs).
+    let target = ((BASE + 24) as u32 >> 2) & 0x03FF_FFFF;
+    let mut program = vec![0u32; 16];
+    program[0] = (2 << 26) | target;
+    program[1] = i(0x14, 1, 0, 2);
+    program[6] = i(0x09, 0, 2, 1);
+    program[7] = i(0x09, 0, 3, 1);
+    let (mut cpu, mut ram) = setup(&program);
+    cpu.set_gpr(1, 5);
+    for _ in 0..3 {
+        cpu.step_raw(&mut ram).unwrap();
+    }
+    assert_eq!(
+        cpu.gpr(2),
+        0,
+        "the instruction at the jump target is annulled"
+    );
+    assert_eq!(cpu.gpr(3), 1, "the one after it runs");
+}

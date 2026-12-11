@@ -107,9 +107,9 @@ impl Vr4300 {
         self.in_delay_slot = true;
     }
 
-    /// A conditional relative branch. `pc` is the branch's own address. A likely branch that is not
+    /// A conditional relative branch. A likely branch that is not
     /// taken annuls its delay slot; any other one runs it.
-    fn branch(&mut self, pc: u64, i: u32, condition: bool, likely: bool, link: bool) {
+    fn branch(&mut self, i: u32, condition: bool, likely: bool, link: bool) {
         if link {
             // The address after the delay slot, which is not pc + 8 when this branch itself sits in
             // a delay slot: self.pc is where execution goes next.
@@ -124,8 +124,10 @@ impl Vr4300 {
         } else if likely {
             // The annulled delay slot still takes its cycle in the pipeline.
             self.cycles += 1;
-            self.pc = pc.wrapping_add(8);
-            self.next_pc = pc.wrapping_add(12);
+            // The annulled instruction is the next one fetched (`self.pc`), which is the jump's
+            // target when the branch sits in a jump's delay slot (ares `pipeline.skip()`).
+            self.pc = self.pc.wrapping_add(4);
+            self.next_pc = self.pc.wrapping_add(4);
         } else {
             self.in_delay_slot = true;
         }
@@ -143,7 +145,7 @@ impl Vr4300 {
         let (a, b) = (self.gpr[rs], self.gpr[rt]);
         match i >> 26 {
             0x00 => return self.special(i),
-            0x01 => return self.regimm(i, pc),
+            0x01 => return self.regimm(i),
             0x02 | 0x03 => {
                 if i >> 26 == 3 {
                     self.set_gpr(31, self.pc.wrapping_add(4));
@@ -152,14 +154,14 @@ impl Vr4300 {
                     (pc.wrapping_add(4) & !0x0FFF_FFFF) | (((i & 0x03FF_FFFF) as u64) << 2);
                 self.take_branch(target);
             }
-            0x04 => self.branch(pc, i, a == b, false, false),
-            0x05 => self.branch(pc, i, a != b, false, false),
-            0x06 => self.branch(pc, i, (a as i64) <= 0, false, false),
-            0x07 => self.branch(pc, i, (a as i64) > 0, false, false),
-            0x14 => self.branch(pc, i, a == b, true, false),
-            0x15 => self.branch(pc, i, a != b, true, false),
-            0x16 => self.branch(pc, i, (a as i64) <= 0, true, false),
-            0x17 => self.branch(pc, i, (a as i64) > 0, true, false),
+            0x04 => self.branch(i, a == b, false, false),
+            0x05 => self.branch(i, a != b, false, false),
+            0x06 => self.branch(i, (a as i64) <= 0, false, false),
+            0x07 => self.branch(i, (a as i64) > 0, false, false),
+            0x14 => self.branch(i, a == b, true, false),
+            0x15 => self.branch(i, a != b, true, false),
+            0x16 => self.branch(i, (a as i64) <= 0, true, false),
+            0x17 => self.branch(i, (a as i64) > 0, true, false),
             0x08 => {
                 let r = (a as u32 as i32)
                     .checked_add(imm_s(i) as i32)
@@ -181,7 +183,7 @@ impl Vr4300 {
             }
             0x19 => self.set_gpr(rt, a.wrapping_add(imm_s(i))),
             0x10 => return self.cop0(i),
-            0x11 => return self.cop1(i, pc),
+            0x11 => return self.cop1(i),
             0x31 | 0x35 | 0x39 | 0x3D => return self.fpu_memory(i, bus),
             0x12 | 0x32 | 0x36 | 0x3A | 0x3E => return self.cop2(i),
             0x1A | 0x1B | 0x20..=0x2F | 0x30 | 0x34 | 0x37 | 0x38 | 0x3C | 0x3F => {
@@ -205,7 +207,7 @@ impl Vr4300 {
     }
 
     /// COP1: register moves, the FP branches and the FPU's own operations.
-    fn cop1(&mut self, i: u32, pc: u64) -> Result<(), Exception> {
+    fn cop1(&mut self, i: u32) -> Result<(), Exception> {
         if !self.cp0.coprocessor_usable(1) {
             return Err(Exception::CoprocessorUnusable(1));
         }
@@ -224,7 +226,7 @@ impl Vr4300 {
                 self.fpu.begin_branch();
                 let want = i & (1 << 16) != 0;
                 let likely = i & (1 << 17) != 0;
-                self.branch(pc, i, self.fpu.condition() == want, likely, false);
+                self.branch(i, self.fpu.condition() == want, likely, false);
             }
             // DCFC1 and DCTC1 do not exist on the VR4300: the FPU reports an unimplemented operation.
             _ => return self.fpu_execute(i, fr),
@@ -508,25 +510,25 @@ impl Vr4300 {
         Ok(())
     }
 
-    fn regimm(&mut self, i: u32, pc: u64) -> Result<(), Exception> {
+    fn regimm(&mut self, i: u32) -> Result<(), Exception> {
         let a = self.gpr[rs_of(i)];
         let s = a as i64;
         let imm = imm_s(i) as i64;
         match rt_of(i) {
-            0x00 => self.branch(pc, i, s < 0, false, false),
-            0x01 => self.branch(pc, i, s >= 0, false, false),
-            0x02 => self.branch(pc, i, s < 0, true, false),
-            0x03 => self.branch(pc, i, s >= 0, true, false),
+            0x00 => self.branch(i, s < 0, false, false),
+            0x01 => self.branch(i, s >= 0, false, false),
+            0x02 => self.branch(i, s < 0, true, false),
+            0x03 => self.branch(i, s >= 0, true, false),
             0x08 => return trap(s >= imm),
             0x09 => return trap(a >= imm as u64),
             0x0A => return trap(s < imm),
             0x0B => return trap(a < imm as u64),
             0x0C => return trap(s == imm),
             0x0E => return trap(s != imm),
-            0x10 => self.branch(pc, i, s < 0, false, true),
-            0x11 => self.branch(pc, i, s >= 0, false, true),
-            0x12 => self.branch(pc, i, s < 0, true, true),
-            0x13 => self.branch(pc, i, s >= 0, true, true),
+            0x10 => self.branch(i, s < 0, false, true),
+            0x11 => self.branch(i, s >= 0, false, true),
+            0x12 => self.branch(i, s < 0, true, true),
+            0x13 => self.branch(i, s >= 0, true, true),
             _ => return Err(Exception::ReservedInstruction),
         }
         Ok(())
