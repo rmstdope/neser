@@ -4,22 +4,9 @@
  */
 import { WasmGb, WasmGba, WasmN64, WasmNes, WasmSnes } from "../../pkg/neser";
 import type { ConsoleKind } from "../console/consoles";
-import type { ActiveCore, CreateOptions } from "./game_host";
+import type { CreateOptions } from "./game_host";
 
 export type WasmCore = WasmNes | WasmGb | WasmGba | WasmSnes | WasmN64;
-
-/** The running core, by console, for the escape hatch's typed reads. */
-export type ActiveEmulator =
-    | { kind: "nes"; inst: WasmNes }
-    | { kind: "gb"; inst: WasmGb }
-    | { kind: "gba"; inst: WasmGba }
-    | { kind: "snes"; inst: WasmSnes }
-    | { kind: "n64"; inst: WasmN64 };
-
-/** The host's core as the console-tagged union the page's escape-hatch code narrows on. */
-export function activeEmulator(core: ActiveCore<WasmCore> | null): ActiveEmulator | null {
-    return core as ActiveEmulator | null;
-}
 
 export function makeWasmCore(kind: ConsoleKind, options: CreateOptions): WasmCore {
     switch (kind) {

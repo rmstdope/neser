@@ -499,3 +499,20 @@ describe("the GBA debugger view while a Run to is on its way", () => {
         expect(core.calls).toEqual(["run_to 4", "step_into", "run_to 4", "step_over"]);
     });
 });
+
+describe("an opening panel shows with its drawing (nr-99pa.9.6)", () => {
+    it("is revealed once every answer is in, just before the drawing replaces what it held", async () => {
+        panel.innerHTML = "the last game's panel";
+        let heldWhenRevealed: string | null = null;
+        await view.render(true, () => (heldWhenRevealed = panel.innerHTML));
+        expect(heldWhenRevealed).toBe("the last game's panel");
+        expect(panel.textContent).toContain("Disassembly — ARM");
+    });
+
+    it("is not revealed by a drawing that has nothing to draw", async () => {
+        core.debugger_snapshot_json = () => "not json";
+        let revealed = false;
+        await view.render(true, () => (revealed = true));
+        expect(revealed).toBe(false);
+    });
+});

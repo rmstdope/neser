@@ -76,8 +76,13 @@ export async function setAsideForSharedGame(core: CpuPanelCore): Promise<void> {
 
 /** What the page does with a console's panel. */
 export interface CpuPanelView {
-    /** Draws the panel once the core has answered; `opening` when it was hidden until now. */
-    render(opening?: boolean): Promise<void>;
+    /**
+     * Draws the panel once the core has answered; `opening` when it was hidden until now. `reveal`,
+     * when given, is called once every answer is in, just before the drawing replaces the panel's
+     * content, so an opening panel shows with its drawing (nr-99pa.9.6); a drawing with nothing to
+     * draw calls none.
+     */
+    render(opening?: boolean, reveal?: () => void): Promise<void>;
     opened(): void;
     /** The panel closes; the next opening starts afresh where the console says so. */
     closed(): Promise<void>;
@@ -198,7 +203,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         if (text !== "") await this.core.debugger_restore_text(text);
     }
 
-    async render(): Promise<void> {
+    async render(_opening?: boolean, reveal?: () => void): Promise<void> {
         let snap: Snap | null;
         try {
             snap = JSON.parse(await this.core.debugger_snapshot_json());
@@ -217,6 +222,7 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         const scroll = this.panel.querySelector(PPU_BODY)?.scrollTop ?? 0;
         // The Breakpoints list keeps its scroll too; a breakpoint just added is scrolled into view.
         const bpScroll = this.panel.querySelector(BP_LIST)?.scrollTop ?? 0;
+        reveal?.();
         this.panel.innerHTML = this.html(snap, viewer?.html ?? null);
         this.wire();
         const bpList = this.panel.querySelector(BP_LIST);

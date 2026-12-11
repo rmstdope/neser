@@ -127,3 +127,25 @@ describe("the Game Boy debugger view", () => {
         wait.end();
     });
 });
+
+describe("an opening Game Boy panel shows with its drawing (nr-99pa.9.6)", () => {
+    it("is revealed once every answer is in, just before the drawing replaces what it held", async () => {
+        const { view, panel, core } = setUp();
+        panel.innerHTML = "the last game's panel";
+        let heldWhenRevealed: string | null = null;
+        await view.render(true, () => {
+            heldWhenRevealed = panel.innerHTML;
+            expect(core.debugger_memory).toHaveBeenCalled();
+        });
+        expect(heldWhenRevealed).toBe("the last game's panel");
+        expect(panel.textContent).toContain("Frame: 7");
+    });
+
+    it("is not revealed by a drawing that has nothing to draw", async () => {
+        const { view, core } = setUp();
+        core.debugger_snapshot_json.mockReturnValue("not json");
+        let revealed = false;
+        await view.render(true, () => (revealed = true));
+        expect(revealed).toBe(false);
+    });
+});

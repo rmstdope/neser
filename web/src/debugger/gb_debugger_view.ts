@@ -147,7 +147,8 @@ export class GbDebuggerView implements CpuPanelView {
         return pictures;
     }
 
-    async render(): Promise<void> {
+    /** Draws the panel once the core has answered; `reveal` as `CpuPanelView.render` takes it. */
+    async render(_opening?: boolean, reveal?: () => void): Promise<void> {
         const gb = this.core;
         const panel = this.panel;
         let snap: GbDebuggerSnapshot;
@@ -171,6 +172,7 @@ export class GbDebuggerView implements CpuPanelView {
         const rightScroll = kept(".debugger-regs-scroll");
         const viewerScroll = kept(".gb-ppu-body");
         const viewerHtml = ppuInfo ? buildGbPpuViewerHtml(ppuInfo, this.ppuViewerUi) : null;
+        reveal?.();
         panel.innerHTML = buildGbDebuggerPanelHtml(snap, memory, this.ui, viewerHtml);
         const restore = (selector: string, top: number) => {
             const el = panel.querySelector(selector);

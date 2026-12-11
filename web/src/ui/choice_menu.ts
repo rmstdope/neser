@@ -20,7 +20,9 @@ export function closeOpenChoiceMenus(): void {
  * A short list that opens above its button: every choice of a setting with the current one
  * ticked (`kind: "settings"`), or a few actions (`kind: "actions"`). Arrow keys move between the
  * entries, Enter or a click picks one, and Esc or a click anywhere else closes it. Focus returns
- * to the button whenever it closes. The list is built afresh on every opening from `choices()`.
+ * to the button whenever it closes. The list is built afresh on every opening from `choices()`,
+ * which may answer later, when the game host is asked for it (nr-99pa.9.6): the list then opens
+ * once the answer is in, and a press meanwhile opens nothing more.
  */
 export function createChoiceMenu({
     anchor,
@@ -32,7 +34,7 @@ export function createChoiceMenu({
     kind = "settings",
 }: {
     anchor: HTMLButtonElement;
-    choices: () => Choice[];
+    choices: () => Choice[] | Promise<Choice[]>;
     onPick: (index: number) => void;
     title?: string | (() => string);
     footer?: string;
@@ -40,6 +42,8 @@ export function createChoiceMenu({
     kind?: "settings" | "actions";
 }) {
     let menu: HTMLElement | null = null;
+    /** Choices asked for and not yet answered. */
+    let asking = false;
     anchor.setAttribute("aria-haspopup", "menu");
     anchor.setAttribute("aria-expanded", "false");
 
@@ -79,7 +83,25 @@ export function createChoiceMenu({
     }
 
     function open() {
+        if (menu || asking) return;
         const list = choices();
+        if (Array.isArray(list)) {
+            show(list);
+            return;
+        }
+        asking = true;
+        void list.then(
+            (answered) => {
+                asking = false;
+                if (!menu) show(answered);
+            },
+            () => {
+                asking = false;
+            },
+        );
+    }
+
+    function show(list: Choice[]) {
         menu = document.createElement("div");
         menu.className = "choice-menu";
         menu.setAttribute("role", "menu");

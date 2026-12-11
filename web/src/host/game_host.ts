@@ -44,6 +44,18 @@ export interface DebuggerFacts {
     irqTimerOff: boolean;
 }
 
+/** The picture settings' answers the page shows at once: empty or false where a console has none. */
+export interface PictureFacts {
+    /** The palette in use, in the Palette button's words (the NES and Game Boy); else "". */
+    paletteLabel: string;
+    /** The colour correction in the Colors button's words (the Game Boy and GBA); else "". */
+    colorLabel: string;
+    /** The colour correction is on (the Game Boy and GBA). */
+    colorCorrection: boolean;
+    /** A Game Boy game made for the original Game Boy. */
+    isOriginalGame: boolean;
+}
+
 /** What the page may read at once: the core's answers as of the host's last reply or input. */
 export interface CoreFacts {
     kind: ConsoleKind;
@@ -62,6 +74,8 @@ export interface CoreFacts {
     devices: Record<string, boolean>;
     /** The debugger's answers; all false on a core without a debugger. */
     debugger: DebuggerFacts;
+    /** The picture settings' answers (nr-99pa.9.6). */
+    picture: PictureFacts;
 }
 
 export interface PlaybackAudio {
@@ -133,7 +147,21 @@ export type HostRequest =
     /** Ends the run with nothing kept. */
     | { type: "clearRun" }
     /** One of the debugger panel's calls on the core; answered with what it returned. */
-    | { type: "debug"; method: DebugMethod; args: DebugArg[] };
+    | { type: "debug"; method: DebugMethod; args: DebugArg[] }
+    /** The Game Boy LCD filter starts with a game (its starting palette) or is switched; answers its palette as RGBA. */
+    | { type: "lcdFilter"; starting: boolean; on: boolean }
+    /** F8: the running core decides what it changes; answers its corner message, "" when nothing changed. */
+    | { type: "cyclePalette" }
+    /** The palettes F8 steps through, from the one in use, which stays in use. */
+    | { type: "palettes" }
+    /** Steps to the palette named `name`; false, back where it began, when there is none. */
+    | { type: "paletteTo"; name: string }
+    /** The Colours list: the correction off and on in the core's words, and whether it is on. */
+    | { type: "colorChoices" }
+    /** Turns the colour correction on or off (the Game Boy and GBA). */
+    | { type: "setColorCorrection"; on: boolean }
+    /** "Game Boy games run on": the Color when `on`. */
+    | { type: "setOriginalGamesOnColor"; on: boolean };
 
 export interface HostReplies {
     create: CoreFacts;
@@ -160,6 +188,13 @@ export interface HostReplies {
     stopRun: Uint8Array;
     clearRun: CoreFacts;
     debug: DebugValue;
+    lcdFilter: Uint8Array;
+    cyclePalette: string;
+    palettes: string[];
+    paletteTo: boolean;
+    colorChoices: { labels: string[]; on: boolean };
+    setColorCorrection: CoreFacts;
+    setOriginalGamesOnColor: void;
 }
 
 export type ReplyTo<R extends HostRequest> = HostReplies[R["type"]];
@@ -286,8 +321,8 @@ export interface GameHost<Inst = unknown> {
     post(input: HostInput): void;
     /** The facts as of the last reply or input; null with no core. */
     facts(): CoreFacts | null;
-    /** The escape hatch: the core itself, for what has not moved onto messages yet. */
-    core(): ActiveCore<Inst> | null;
+    /** Which core the page's calls go to: changes whenever a core is created or dropped. */
+    generation(): number;
 }
 
 /** The core's input surface as the input helpers see it: questions from the facts, setters as messages. */
@@ -334,9 +369,27 @@ export type HostDebugger<C> = {
     [K in keyof C]: C[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<R> : never;
 };
 
-/** The host's debugger as a core-shaped object, so a panel calls it as it called the core. */
-export function hostDebugger<C>(host: Pick<GameHost, "request">): HostDebugger<C> {
-    const call = (method: DebugMethod) => (...args: DebugArg[]) => host.request({ type: "debug", method, args });
+/** A promise that never settles: the answer to a call meant for a core that is gone. */
+const NEVER: Promise<never> = new Promise<never>(() => {});
+
+/**
+ * The host's debugger as a core-shaped object, so a panel calls it as it called the core. It is
+ * bound to the core running when it is made (nr-99pa.9.6): a call made, or answered, once another
+ * core took its place never settles, so a drawing still waiting when the game changes stops there
+ * and never draws the old console's panel, and nothing is left uncaught.
+ */
+export function hostDebugger<C>(host: Pick<GameHost, "request" | "generation">): HostDebugger<C> {
+    const made = host.generation();
+    const live = () => host.generation() === made;
+    const call =
+        (method: DebugMethod) =>
+        (...args: DebugArg[]): Promise<DebugValue> => {
+            if (!live()) return NEVER;
+            return host.request({ type: "debug", method, args }).then(
+                (value) => (live() ? value : NEVER),
+                (error: unknown) => (live() ? Promise.reject(error) : NEVER),
+            );
+        };
     return Object.fromEntries(DEBUG_METHODS.map((method) => [method, call(method)])) as unknown as HostDebugger<C>;
 }
 

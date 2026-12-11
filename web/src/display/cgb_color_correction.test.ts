@@ -35,18 +35,21 @@ describe("cgbColorButtonVisible", () => {
 });
 
 describe("createCgbColorControl", () => {
+    /** The running game's colour correction as the game host offers it: read from its facts, set by a message. */
     function setup() {
         const events: string[] = [];
         let coreState = false;
+        const label = () => (coreState ? "core:on" : "core:off");
         const core = {
-            set_cgb_color_correction: (enabled: boolean) => {
+            colorCorrection: () => coreState,
+            setColorCorrection: async (enabled: boolean) => {
+                events.push(`set:${enabled}`);
                 coreState = enabled;
+                return label();
             },
-            cgb_color_correction: () => coreState,
-            color_label: () => (coreState ? "core:on" : "core:off")
         };
         const control = createCgbColorControl({
-            refreshButton: () => events.push(`button:${core.color_label()}`),
+            refreshButton: () => events.push(`button:${label()}`),
             showMessage: (message) => events.push(`message:${message}`)
         });
         return { control, core, events, setCore: (enabled: boolean) => (coreState = enabled) };
@@ -56,30 +59,29 @@ describe("createCgbColorControl", () => {
         expect(setup().control.enabled()).toBe(false);
     });
 
-    it("a button click switches the running game, relabels and shows the core's words", () => {
+    it("a button click switches the running game, then relabels and shows the core's words", async () => {
         const { control, core, events } = setup();
-        control.click(core);
-        expect(core.cgb_color_correction()).toBe(true);
+        await control.click(core);
+        expect(core.colorCorrection()).toBe(true);
         expect(control.enabled()).toBe(true);
-        expect(events).toEqual(["button:core:on", "message:core:on"]);
-        control.click(core);
-        expect(core.cgb_color_correction()).toBe(false);
-        expect(events.slice(2)).toEqual(["button:core:off", "message:core:off"]);
+        expect(events).toEqual(["set:true", "button:core:on", "message:core:on"]);
+        await control.click(core);
+        expect(core.colorCorrection()).toBe(false);
+        expect(events.slice(3)).toEqual(["set:false", "button:core:off", "message:core:off"]);
     });
 
     it("follows the game's state without a message, so F8's choice carries to the next game", () => {
-        const { control, core, events, setCore } = setup();
-        setCore(true);
-        control.follow(core);
+        const { control, events } = setup();
+        control.follow(true);
         expect(control.enabled()).toBe(true);
         expect(events).toEqual([]);
     });
 
-    it("a click switches from the game's state, even one F8 changed", () => {
+    it("a click switches from the game's state, even one F8 changed", async () => {
         const { control, core, setCore } = setup();
         setCore(true);
-        control.click(core);
-        expect(core.cgb_color_correction()).toBe(false);
+        await control.click(core);
+        expect(core.colorCorrection()).toBe(false);
         expect(control.enabled()).toBe(false);
     });
 

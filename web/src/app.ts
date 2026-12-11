@@ -16,7 +16,7 @@ import init, {
 import { createInPageHost } from "./host/in_page_host";
 import { hostCartridgeSave, hostDebugger, hostSaveState, inputCore, type HostDebugger, type InputCore, type PlaybackAudio, type RunFacts } from "./host/game_host";
 import { createFramePump } from "./host/frame_pump";
-import { activeEmulator, makeWasmCore, type ActiveEmulator } from "./host/wasm_cores";
+import { makeWasmCore } from "./host/wasm_cores";
 import { createFirmwareSidebar, obtainSnesFirmware, requestSnesFirmware } from "./firmware/snes_firmware_dialog";
 import { createSnesFirmwareStore } from "./firmware/snes_firmware_store";
 import {
@@ -175,7 +175,7 @@ import {
 } from "./display/filter_selection";
 import { createGbaPipeline, isGbaLook } from "./display/gba_pipeline";
 import { cgbColorButtonVisible, createCgbColorControl } from "./display/cgb_color_correction";
-import { cyclePaletteTo, listPalettes, paletteButtonVisible, stablePaletteOrder } from "./display/palette_button";
+import { paletteButtonVisible, stablePaletteOrder } from "./display/palette_button";
 import { SCREEN_CONTEXT_ATTRIBUTES, selectRenderPipeline } from "./display/render_pipeline";
 import commonVertGlsl from "./shaders/common.vert.glsl?raw";
 import stockFragGlsl from "./shaders/stock.frag.glsl?raw";
@@ -770,12 +770,11 @@ function uploadGbPaletteTexture(rgba: Uint8Array) {
 function syncGbPaletteWithFilter(starting: boolean) {
     if (emulator?.kind !== "gb") return;
     const filterOn = filters[currentFilter]?.type === "gb";
-    if (starting) {
-        emulator.inst.start_lcd_filter(filterOn);
-    } else {
-        emulator.inst.set_lcd_filter_active(filterOn);
-    }
-    uploadGbPaletteTexture(emulator.inst.lcd_filter_palette_rgba());
+    // Asked before the next frame, so the answer is in before that frame is drawn.
+    host.request({ type: "lcdFilter", starting, on: filterOn }).then(uploadGbPaletteTexture, (error: unknown) => {
+        // A core that panicked answers nothing more; its game has stopped.
+        console.error("Could not set the LCD filter:", error);
+    });
 }
 
 function setupGbPrograms() {
@@ -1008,13 +1007,11 @@ const host = createInPageHost(makeWasmCore);
 /** The host's input as a core-shaped object: device questions from its facts, setters as messages. */
 const hostInput = inputCore(host);
 
-/**
- * The host's core, for what still reaches it directly (playing together, picture settings) until
- * those parts move onto messages. Set by `createEmulatorInstance` from `host.core()`.
- */
+/** The console the game host runs, of the game that last started; null before one. */
+type ActiveEmulator = { kind: ConsoleKind };
 let emulator: ActiveEmulator | null = null;
-/** Convenience alias for NES-specific code paths. Non-null only when emulator.kind === "nes". */
-let nes: WasmNes | null = null;
+/** The running console is the NES, for NES-specific code paths. */
+let nes = false;
 /**
  * A game's CPU debugger panel and the core it drives through the game host, of any console; made
  * when the game starts, gone with its core.
@@ -1143,55 +1140,43 @@ const cgbColorToggleBtn = document.getElementById("cgb-color-toggle") as HTMLBut
  * next game starts from it.
  */
 function updateCgbColorButton() {
+    const facts = host.facts();
     if (emulator?.kind === "gb") {
-        cgbColor.follow(emulator.inst);
+        cgbColor.follow(facts?.picture.colorCorrection ?? false);
     } else if (emulator?.kind === "gba") {
-        gbaColorCorrection = emulator.inst.color_correction();
+        gbaColorCorrection = facts?.picture.colorCorrection ?? false;
     }
     if (!cgbColorToggleBtn) return;
     const visible = cgbColorButtonVisible({
         kind: emulator?.kind ?? null,
-        isColor: emulator?.kind === "gb" && emulator.inst.is_color(),
+        isColor: facts?.isColor ?? false,
         running,
         paused,
     });
     cgbColorToggleBtn.style.display = visible ? "" : "none";
     cgbColorToggleBtn.disabled = paused;
-    if (emulator?.kind === "gb" || emulator?.kind === "gba") cgbColorToggleBtn.textContent = emulator.inst.color_label();
+    if ((emulator?.kind === "gb" || emulator?.kind === "gba") && facts) cgbColorToggleBtn.textContent = facts.picture.colorLabel;
 }
+
+/** The running Game Boy game's colour correction, through the game host. */
+const cgbColorCore = {
+    colorCorrection: () => host.facts()?.picture.colorCorrection ?? false,
+    setColorCorrection: async (on: boolean) => (await host.request({ type: "setColorCorrection", on })).picture.colorLabel,
+};
 
 /** Switch the running game's colour correction, as F8 does on a GBA and the old button did. */
 function toggleColorCorrection() {
     if (emulator?.kind === "gba") {
         cyclePaletteAction();
     } else if (emulator?.kind === "gb") {
-        cgbColor.click(emulator.inst);
+        cgbColor.click(cgbColorCore).catch((error: unknown) => console.error("Could not switch the colours:", error));
     }
 }
 
 /** The Colors list: the correction off and on, in the core's own words, the current one ticked. */
-function colorChoices(): { labels: string[]; on: boolean } {
-    if (emulator?.kind === "gb") {
-        const inst = emulator.inst;
-        const on = inst.cgb_color_correction();
-        inst.set_cgb_color_correction(false);
-        const off = inst.color_label();
-        inst.set_cgb_color_correction(true);
-        const onLabel = inst.color_label();
-        inst.set_cgb_color_correction(on);
-        return { labels: [off, onLabel], on };
-    }
-    if (emulator?.kind === "gba") {
-        const inst = emulator.inst;
-        const on = inst.color_correction();
-        inst.set_color_correction(false);
-        const off = inst.color_label();
-        inst.set_color_correction(true);
-        const onLabel = inst.color_label();
-        inst.set_color_correction(on);
-        return { labels: [off, onLabel], on };
-    }
-    return { labels: [], on: false };
+async function colorChoices(): Promise<{ labels: string[]; on: boolean }> {
+    if (emulator?.kind !== "gb" && emulator?.kind !== "gba") return { labels: [], on: false };
+    return host.request({ type: "colorChoices" });
 }
 
 if (cgbColorToggleBtn) {
@@ -1200,12 +1185,12 @@ if (cgbColorToggleBtn) {
         title: "Colours",
         footer: "Switch with",
         footerKeys: ["F8"],
-        choices: () => {
-            const { labels, on } = colorChoices();
+        choices: async () => {
+            const { labels, on } = await colorChoices();
             return labels.map((label, index) => ({ label: label.replace(/^Colors: /, ""), selected: (index === 1) === on }));
         },
         onPick: (index) => {
-            if ((index === 1) !== colorChoices().on) toggleColorCorrection();
+            if ((index === 1) !== (host.facts()?.picture.colorCorrection ?? false)) toggleColorCorrection();
         },
     });
 }
@@ -1216,18 +1201,21 @@ const paletteCycleBtn = document.getElementById("palette-cycle") as HTMLButtonEl
 /** Show the Palette button only where F8 changes something; its label is the core's. */
 function updatePaletteButton() {
     if (!paletteCycleBtn) return;
-    const label = emulator?.kind === "nes" || emulator?.kind === "gb" ? emulator.inst.palette_label() : "";
+    const label = emulator?.kind === "nes" || emulator?.kind === "gb" ? (host.facts()?.picture.paletteLabel ?? "") : "";
     const visible = paletteButtonVisible({ kind: emulator?.kind ?? null, label, running, paused });
     paletteCycleBtn.style.display = visible ? "" : "none";
     paletteCycleBtn.disabled = paused;
     if (visible) paletteCycleBtn.textContent = label;
 }
 
-/** The running core's palettes, as a source that can only step to the next one. */
-function paletteSource() {
-    if (emulator?.kind !== "nes" && emulator?.kind !== "gb") return null;
-    const inst = emulator.inst;
-    return { label: () => inst.palette_label(), cycle: () => void inst.cycle_palette() };
+/** Whether the running console has palettes F8 steps through. */
+function hasPalettes(): boolean {
+    return emulator?.kind === "nes" || emulator?.kind === "gb";
+}
+
+/** The palette in use, as the game host's facts last said. */
+function paletteInUse(): string {
+    return host.facts()?.picture.paletteLabel ?? "";
 }
 
 if (paletteCycleBtn) {
@@ -1246,22 +1234,27 @@ if (paletteCycleBtn) {
         title: "Palette",
         footer: "Cycle with",
         footerKeys: ["F8"],
-        choices: () => {
-            const source = paletteSource();
-            const current = source?.label() ?? "";
-            paletteNames = source ? stablePaletteOrder(paletteOrder, listPalettes(source)) : [];
+        choices: async () => {
+            const listed = hasPalettes() ? await host.request({ type: "palettes" }) : [];
+            const current = paletteInUse();
+            paletteNames = listed.length ? stablePaletteOrder(paletteOrder, listed) : [];
             paletteOrder = paletteNames.length ? paletteNames : paletteOrder;
             return paletteNames.map((name) => ({ label: name.replace(/^Palette: /, ""), selected: name === current }));
         },
         onPick: (index) => {
-            const source = paletteSource();
-            if (!source || paused || paletteNames[index] === source.label()) return;
-            if (cyclePaletteTo(source, paletteNames[index])) {
-                toastOverlay.show(paletteNames[index]);
-                syncGbPaletteWithFilter(false);
-            }
-            updateCgbColorButton();
-            updatePaletteButton();
+            const name = paletteNames[index];
+            if (!hasPalettes() || paused || name === paletteInUse()) return;
+            void host.request({ type: "paletteTo", name }).then(
+                (found) => {
+                    if (found) {
+                        toastOverlay.show(name);
+                        syncGbPaletteWithFilter(false);
+                    }
+                    updateCgbColorButton();
+                    updatePaletteButton();
+                },
+                (error: unknown) => console.error("Could not change the palette:", error),
+            );
         },
     });
 }
@@ -1275,12 +1268,12 @@ if (gbHardwareSelect) gbHardwareSelect.value = gbHardware;
 /** Show "Applies when you press Reset" only while an original Game Boy game runs on the other console. */
 function updateGbHardwareNote() {
     if (!gbHardwareNote) return;
-    const gb = emulator?.kind === "gb" ? emulator.inst : null;
+    const facts = emulator?.kind === "gb" ? host.facts() : null;
     const visible = gbHardwareNoteVisible({
         kind: emulator?.kind ?? null,
         running,
-        isOriginalGame: gb?.is_original_game() ?? false,
-        runsOnColor: gb?.is_color() ?? false,
+        isOriginalGame: facts?.picture.isOriginalGame ?? false,
+        runsOnColor: facts?.isColor ?? false,
         choice: gbHardware
     });
     gbHardwareNote.classList.toggle("hidden", !visible);
@@ -1289,7 +1282,11 @@ function updateGbHardwareNote() {
 gbHardwareSelect?.addEventListener("change", () => {
     gbHardware = gbHardwareSelect.value === "cgb" ? "cgb" : "dmg";
     writeGbHardwareChoice(browserStorage(), gbHardware);
-    if (emulator?.kind === "gb") emulator.inst.set_original_games_on_color(gbHardware === "cgb");
+    if (emulator?.kind === "gb") {
+        host.request({ type: "setOriginalGamesOnColor", on: gbHardware === "cgb" }).catch((error: unknown) => {
+            console.error("Could not choose the console Game Boy games run on:", error);
+        });
+    }
     updateGbHardwareNote();
 });
 
@@ -1608,7 +1605,7 @@ function updateGameTitle() {
     const shown = running && emulator !== null && romMetadata !== null;
     gameTitleEl.classList.toggle("hidden", !shown);
     if (!shown) return;
-    const isColor = emulator!.kind === "gb" && emulator!.inst.is_color();
+    const isColor = host.facts()?.isColor ?? false;
     const { system, title, file } = gameTitle(romMetadata!.name, emulator!.kind, isColor);
     const systemEl = document.getElementById("game-system")!;
     systemEl.textContent = system;
@@ -1695,7 +1692,7 @@ async function createEmulatorInstance(kind: ConsoleKind): Promise<void> {
     resetGamepadState();
     // A new console starts with the debugger closed; the old panel belonged to the old game.
     hideDebuggerPanel();
-    nes = null;
+    nes = false;
     emulator = null;
     cpuDebugger = null;
     nesDebug = null;
@@ -1711,8 +1708,8 @@ async function createEmulatorInstance(kind: ConsoleKind): Promise<void> {
             skipGbaBiosIntro: skipGbaBiosIntroForTests(),
         },
     });
-    emulator = activeEmulator(host.core());
-    if (emulator?.kind === "nes") nes = emulator.inst;
+    emulator = { kind };
+    nes = kind === "nes";
     // A fresh controller holds nothing, so the pad's next state is sent whole.
     if (kind === "n64") lastN64GamepadState = emptyN64GamepadState();
     updateNesDisplayDimensions();
@@ -2390,7 +2387,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         if (err instanceof Error && err.message.includes("WebGL")) {
             void host.request({ type: "drop" });
             emulator = null;
-            nes = null;
+            nes = false;
             webglInitialized = false;
         }
         return true;
@@ -2793,24 +2790,24 @@ function syncPpuViewerScrollState() {
  * left. The NES and Game Boy panels are drawn afresh, so focus on the Continue/Pause button or the ×
  * is given back after (the GBA and SNES views keep their own focus).
  */
-async function updateDebuggerPanel(opening = false) {
+async function updateDebuggerPanel(opening = false, reveal?: () => void) {
     const view = cpuDebugger?.view;
     if (!view) return;
     const focused = document.activeElement?.id;
     const kept = focused === "dbg-continue" || focused === DEBUGGER_CLOSE_ID ? focused : null;
-    await view.render(opening);
+    await view.render(opening, reveal);
     if (kept) document.getElementById(kept)?.focus();
 }
 
 /** The NES panel's view: drawn by this page, with nothing kept in the browser or between openings. */
 const nesDebuggerView: CpuPanelView = {
-    render: (opening = false) => drawNesDebuggerPanel(opening),
+    render: (opening = false, reveal) => drawNesDebuggerPanel(opening, reveal),
     opened() {},
     async closed() {},
     async restore() {},
 };
 
-async function drawNesDebuggerPanel(opening: boolean) {
+async function drawNesDebuggerPanel(opening: boolean, reveal?: () => void) {
     const core = nesDebug;
     if (!core || !debuggerPanel) return;
     let snap;
@@ -2839,6 +2836,7 @@ async function drawNesDebuggerPanel(opening: boolean) {
     const ppuViewerButtonText = ppuViewerVisible ? "Hide PPU Viewer" : "Show PPU Viewer";
 
     const hexdumpScrollLeft = hexdumpScrollLeftToKeep(debuggerPanel, opening);
+    reveal?.();
     debuggerPanel.innerHTML =
         debuggerHeaderHtml() +
         `<div class="debugger-controls">` +
@@ -2985,9 +2983,13 @@ async function debuggerWatchUpdateAddress(index: number, value: string) {
  */
 async function showDebuggerPanel() {
     if (!debuggerPanel) return;
-    const opening = debuggerPanel.classList.contains("hidden");
-    debuggerPanel.classList.remove("hidden");
-    await updateDebuggerPanel(opening);
+    const panel = debuggerPanel;
+    const opening = panel.classList.contains("hidden");
+    // An opening panel shows in the same moment as its drawing, never a turn early with the last
+    // game's content or none (nr-99pa.9.6); one whose drawing found nothing to draw shows as before.
+    const reveal = () => panel.classList.remove("hidden");
+    await updateDebuggerPanel(opening, opening ? reveal : undefined);
+    reveal();
     // Fits the picture to the docked debugger, and lets + and - say what that leaves room for.
     updateZoomButtonState();
     // Docked under a picture already at 1x on a short window, it can open below the fold: scroll just
@@ -3231,14 +3233,18 @@ function debuggerStepInto() {
  */
 function cyclePaletteAction() {
     // Paused, no new frame would show the change, so F8 waits as the disabled button does.
-    if (paused) return;
-    const message = emulator?.inst.cycle_palette() ?? "";
-    if (message !== "") {
-        toastOverlay.show(message);
-        syncGbPaletteWithFilter(false);
-    }
-    updateCgbColorButton();
-    updatePaletteButton();
+    if (paused || !emulator) return;
+    host.request({ type: "cyclePalette" }).then(
+        (message) => {
+            if (message !== "") {
+                toastOverlay.show(message);
+                syncGbPaletteWithFilter(false);
+            }
+            updateCgbColorButton();
+            updatePaletteButton();
+        },
+        (error: unknown) => console.error("Could not change the palette:", error),
+    );
 }
 
 /** An NES Run to button: the NES core runs to its event within the call. */
@@ -5607,10 +5613,9 @@ function renderHandheldSheet() {
             return button;
         })
     );
-    const source = paletteSource();
     const paletteRow = document.getElementById("hh-palette") as HTMLButtonElement;
-    paletteRow.hidden = source === null;
-    document.getElementById("hh-palette-name")!.textContent = source ? source.label().replace(/^Palette: /, "") : "";
+    paletteRow.hidden = !hasPalettes();
+    document.getElementById("hh-palette-name")!.textContent = hasPalettes() ? paletteInUse().replace(/^Palette: /, "") : "";
     (document.getElementById("hh-volume") as HTMLInputElement).value = String(volumePercent);
 }
 
@@ -5718,21 +5723,25 @@ document.getElementById("hh-eject")!.addEventListener("click", () => {
     createChoiceMenu({
         anchor: document.getElementById("hh-palette") as HTMLButtonElement,
         title: "Palette",
-        choices: () => {
-            const source = paletteSource();
-            const current = source?.label() ?? "";
-            sheetPaletteNames = source ? stablePaletteOrder(sheetPaletteOrder, listPalettes(source)) : [];
+        choices: async () => {
+            const listed = hasPalettes() ? await host.request({ type: "palettes" }) : [];
+            const current = paletteInUse();
+            sheetPaletteNames = listed.length ? stablePaletteOrder(sheetPaletteOrder, listed) : [];
             sheetPaletteOrder = sheetPaletteNames.length ? sheetPaletteNames : sheetPaletteOrder;
             return sheetPaletteNames.map((name) => ({ label: name.replace(/^Palette: /, ""), selected: name === current }));
         },
         onPick: (index) => {
-            const source = paletteSource();
-            if (!source || sheetPaletteNames[index] === source.label()) return;
-            cyclePaletteTo(source, sheetPaletteNames[index]);
-            toastOverlay.show(source.label());
-            syncGbPaletteWithFilter(false);
-            updatePaletteButton();
-            renderHandheldSheet();
+            const name = sheetPaletteNames[index];
+            if (!hasPalettes() || name === paletteInUse()) return;
+            void host.request({ type: "paletteTo", name }).then(
+                () => {
+                    toastOverlay.show(paletteInUse());
+                    syncGbPaletteWithFilter(false);
+                    updatePaletteButton();
+                    renderHandheldSheet();
+                },
+                (error: unknown) => console.error("Could not change the palette:", error),
+            );
         },
     });
 }

@@ -130,4 +130,20 @@ describe("createChoiceMenu", () => {
         expect(document.activeElement).toBe(other);
         other.remove();
     });
+
+    it("Given choices the game host answers later, When the button is pressed, Then the menu opens once they arrive, and a second press meanwhile opens nothing more (nr-99pa.9.6)", async () => {
+        let answer: (list: Choice[]) => void = () => {};
+        const asked = vi.fn(() => new Promise<Choice[]>((resolve) => (answer = resolve)));
+        make({ choices: asked });
+        anchor.click();
+        anchor.click();
+        expect(menu()).toBeNull();
+        expect(asked).toHaveBeenCalledTimes(1);
+        answer(choices);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(document.querySelectorAll(".choice-menu")).toHaveLength(1);
+        expect(items().map((i) => i.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+        expect(document.activeElement).toBe(items()[1]);
+    });
 });
