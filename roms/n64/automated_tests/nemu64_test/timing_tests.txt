@@ -1,0 +1,26 @@
+Compare (signalling 2)
+Count (overflow)
+Random (decrement)
+Random (masking)
+RSP Timing: Clock CPU vs RDP
+RSP Timing: Clock is just 24 bit
+RSP Timing: Clock must be readonly
+RSP Timing: SLL
+Timing: 4 element write-buffer for uncached memory
+Timing: Cached loads and store (with warm cache)
+Timing: COP1 instruction (32 bit)
+Timing: COP1 instruction (64 bit)
+Timing: COP1 register dependency
+Timing: CPU register dependency
+Timing: Data cache Size
+Timing: Exceptions
+Timing: Half cycle calibration
+Timing: Individual instructions (CPU)
+Timing: Just NOPs
+Timing: Likely branch has to count the skipped instruction
+Timing: Load from uncached (with VI disabled)
+Timing: Load from uncached (with VI enabled)
+Timing: Load Miss (with VI disabled)
+Timing: Load Miss (with VI enabled)
+Timing: MULT/DIV to MFLO interlock
+Timing: Repeated MFC0 COUNT
