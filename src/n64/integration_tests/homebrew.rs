@@ -121,7 +121,6 @@ fn the_game_jam_plays_a_minigame_with_picture_sound_and_controls() {
     let mut player = Player { console, peak: 0.0 };
 
     player.wait(1600); // the logos, to the title
-    let title = player.console.screen_snapshot();
     player.hold(&[button_id::START], 50);
     player.wait(400); // "I want to play": For fun!
     player.hold(&[button_id::A], 30);
@@ -190,6 +189,7 @@ fn the_game_jams_eeprom_save_is_found_again_on_the_next_boot() {
 
     let mut player = boot(None);
     player.wait(1600); // the logos, to the title
+    let title = player.console.screen_snapshot();
     assert!(player.black() < 0.5, "a blank cartridge boots to the title");
     player.hold(&[button_id::START], 50);
     player.wait(400); // "I want to play": For glory!
