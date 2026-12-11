@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConsoleKind } from "../console/consoles";
 import type { KeyBindingRow } from "../input/key_bindings";
-import { hostCartridgeSave, hostSaveState, inputCore, type CreateOptions, type HostInput, type HostRequest } from "./game_host";
+import { hostCartridgeSave, hostDebugger, hostSaveState, inputCore, type CreateOptions, type HostInput, type HostRequest } from "./game_host";
 import { createInPageHost, type HostCore } from "./in_page_host";
 
 /** A core that records every call made on it, with the answers a test gives it. */
@@ -564,6 +564,7 @@ describe("the host's messages", () => {
             { type: "loadReplay", bytes: new Uint8Array([4]), checkpoint: 2, keep: true },
             { type: "stopRun" },
             { type: "clearRun" },
+            { type: "debug", method: "debugger_add_breakpoint", args: [0, "8000"] },
         ];
         const inputs: HostInput[] = [
             { type: "call", method: "set_button", args: [1, 2, true] },
@@ -579,5 +580,66 @@ describe("the host's messages", () => {
         const delivery = await host.request({ type: "runFrame", watchStops: false });
         expect(structuredClone(facts)).toEqual(facts);
         expect(structuredClone(delivery)).toEqual(delivery);
+    });
+});
+
+describe("the debugger through the host", () => {
+    it("calls the core's debugger method with its arguments and answers with what it returned", async () => {
+        const gba = fakeCore({ debugger_add_breakpoint: true, debugger_snapshot_json: '{"heading":"x"}' });
+        const { host } = hostWith({ gba });
+        await host.request({ type: "create", kind: "gba", options: {} });
+        expect(await host.request({ type: "debug", method: "debugger_add_breakpoint", args: [1, "0800"] })).toBe(true);
+        expect(await host.request({ type: "debug", method: "debugger_snapshot_json", args: [] })).toBe('{"heading":"x"}');
+        expect(gba.calls).toContain("debugger_add_breakpoint(1,0800)");
+    });
+
+    it("answers a call that returns nothing with null, so the answer can be posted", async () => {
+        const { host } = hostWith({ nes: fakeCore() });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "debug", method: "debugger_step_into", args: [] })).toBeNull();
+    });
+
+    it("refuses a method that is not the debugger's", async () => {
+        const nes = fakeCore();
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const request = { type: "debug", method: "load_state_bytes", args: [] } as unknown as HostRequest;
+        await expect(host.request(request)).rejects.toThrow(/debugger/);
+        expect(nes.calls).not.toContain("load_state_bytes()");
+    });
+
+    it("carries whether the debugger holds the game, the NES PPU viewer is open and the SNES IRQ timer is off in its facts", async () => {
+        let open = false;
+        const snes = fakeCore({
+            is_debugger_open: () => open,
+            debugger_open: () => {
+                open = true;
+            },
+            debugger_irq_timer_off: true,
+        });
+        const { host } = hostWith({ snes });
+        const facts = await host.request({ type: "create", kind: "snes", options: {} });
+        expect(facts.debugger).toEqual({ open: false, ppuViewerOpen: false, irqTimerOff: true });
+        await host.request({ type: "debug", method: "debugger_open", args: [] });
+        expect(host.facts()?.debugger.open).toBe(true);
+    });
+
+    it("has no debugger facts set on a core without a debugger", async () => {
+        const n64 = fakeCore({ is_debugger_open: undefined, debugger_is_ppu_viewer_open: undefined, debugger_irq_timer_off: undefined });
+        const { host } = hostWith({ n64 });
+        const facts = await host.request({ type: "create", kind: "n64", options: {} });
+        expect(facts.debugger).toEqual({ open: false, ppuViewerOpen: false, irqTimerOff: false });
+    });
+
+    it("is a core-shaped object whose every call is a debug message", async () => {
+        const requests: HostRequest[] = [];
+        const debug = hostDebugger<{ debugger_watch_add(address: string, bits: number): boolean }>({
+            request: (request) => {
+                requests.push(request);
+                return Promise.resolve(true as never);
+            },
+        });
+        expect(await debug.debugger_watch_add("0200", 8)).toBe(true);
+        expect(requests).toEqual([{ type: "debug", method: "debugger_watch_add", args: ["0200", 8] }]);
     });
 });

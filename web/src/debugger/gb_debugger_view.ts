@@ -1,9 +1,11 @@
 // The Game Boy debugger panel at work: draws it from the core's snapshot, wires its buttons and
 // boxes to the core, and keeps the game's breakpoints and watches in this browser. The page attaches
 // it as it does the GBA's and SNES's (`CpuPanelView`) and decides when the panel shows; whether the
-// game runs or stops is the page's (`GbDebuggerHooks`).
+// game runs or stops is the page's (`GbDebuggerHooks`). The core is reached through the game host
+// (nr-99pa.9.4): a drawing asks for everything it shows first, then replaces the panel in one go.
 
 import type { WasmGb } from "../../pkg/neser";
+import type { HostDebugger } from "../host/game_host";
 import { holdBeforeRunTo, type CpuPanelView, type PanelStorage } from "./cpu_debugger_view";
 import {
     GB_MEMORY_ROWS,
@@ -41,8 +43,8 @@ import { parseWatchAddressInput } from "./debugger_watch";
 import { drawRgba } from "./ppu_viewer_canvas";
 import type { RunToEvent, RunToWait } from "./run_to_wait";
 
-/** What the panel asks of `WasmGb`. */
-export type GbDebuggerCore = Pick<
+/** What the panel asks of `WasmGb`, through the game host. */
+export type GbDebuggerCore = HostDebugger<Pick<
     WasmGb,
     | "is_debugger_open"
     | "debugger_open"
@@ -63,7 +65,16 @@ export type GbDebuggerCore = Pick<
     | "debugger_saved_breakpoints"
     | "debugger_saved_watches"
     | "debugger_restore"
->;
+>>;
+
+/** The open PPU viewer's pictures, asked of the core before the panel is drawn. */
+type GbPpuPictures = {
+    /** The Tiles tab's banks, one on a Game Boy, two on a Game Boy Color. */
+    tiles: Uint8Array[];
+    map: Uint8Array | null;
+    /** The Sprites tab's sprites on screen, by index. */
+    sprites: Map<number, Uint8Array>;
+};
 
 /** What the panel hands back to the page. */
 export type GbDebuggerHooks = {
@@ -98,42 +109,64 @@ export class GbDebuggerView implements CpuPanelView {
     opened(): void {}
 
     /** Closing the debugger closes the PPU viewer with it. */
-    closed(): void {
+    async closed(): Promise<void> {
         this.ppuViewerOpen = false;
     }
 
     /** Brings back the breakpoints and watches kept for this game. */
-    restore(): void {
+    async restore(): Promise<void> {
         const saved = readGbDebuggerGame(this.storage, this.romName);
-        if (saved) this.core.debugger_restore(saved.breakpoints, saved.watches);
+        if (saved) await this.core.debugger_restore(saved.breakpoints, saved.watches);
     }
 
     /** Keeps this game's breakpoints and watches in this browser. */
-    private save(): void {
+    private async save(): Promise<void> {
         writeGbDebuggerGame(this.storage, this.romName, {
-            breakpoints: this.core.debugger_saved_breakpoints(),
-            watches: this.core.debugger_saved_watches(),
+            breakpoints: await this.core.debugger_saved_breakpoints(),
+            watches: await this.core.debugger_saved_watches(),
         });
     }
 
-    render(): void {
+    /** The open PPU viewer's pictures for its tab, in the order it draws them. */
+    private async readPpuPictures(info: GbPpuInfo): Promise<GbPpuPictures> {
+        const gb = this.core;
+        const ui = this.ppuViewerUi;
+        const pictures: GbPpuPictures = { tiles: [], map: null, sprites: new Map() };
+        if (ui.tab === "tiles") {
+            const palette = resolveGbViewerPalette(ui.palette, info.color).index;
+            for (let bank = 0; bank < (info.color ? 2 : 1); bank++) {
+                pictures.tiles.push(await gb.debugger_ppu_tiles_rgba(bank, palette));
+            }
+        } else if (ui.tab === "backgrounds") {
+            pictures.map = await gb.debugger_ppu_map_rgba(ui.map);
+        } else if (ui.tab === "sprites") {
+            for (const [index, sprite] of info.sprites.entries()) {
+                if (sprite.on_screen) pictures.sprites.set(index, await gb.debugger_ppu_sprite_rgba(index));
+            }
+        }
+        return pictures;
+    }
+
+    async render(): Promise<void> {
         const gb = this.core;
         const panel = this.panel;
         let snap: GbDebuggerSnapshot;
         try {
-            snap = JSON.parse(gb.debugger_snapshot_json());
+            snap = JSON.parse(await gb.debugger_snapshot_json());
         } catch {
             return;
         }
-        const memory = Array.from(gb.debugger_memory(this.ui.memoryBase, GB_MEMORY_ROWS * 16));
+        const memory = Array.from(await gb.debugger_memory(this.ui.memoryBase, GB_MEMORY_ROWS * 16));
         let ppuInfo: GbPpuInfo | null = null;
         if (this.ppuViewerOpen) {
             try {
-                ppuInfo = JSON.parse(gb.debugger_ppu_info_json());
+                ppuInfo = JSON.parse(await gb.debugger_ppu_info_json());
             } catch {
                 ppuInfo = null;
             }
         }
+        const pictures = ppuInfo ? await this.readPpuPictures(ppuInfo) : null;
+        // Everything is in hand: from here the panel is drawn in one go.
         const kept = (selector: string) => panel.querySelector(selector)?.scrollTop ?? 0;
         const rightScroll = kept(".debugger-regs-scroll");
         const viewerScroll = kept(".gb-ppu-body");
@@ -152,19 +185,18 @@ export class GbDebuggerView implements CpuPanelView {
             code.scrollTop = Math.max(0, current.offsetTop - code.offsetTop - (code.clientHeight - current.offsetHeight) / 2);
         }
         this.wire();
-        if (ppuInfo) this.drawPpuViewer(ppuInfo);
+        if (ppuInfo && pictures) this.drawPpuViewer(ppuInfo, pictures);
         this.runToWait?.decorate();
     }
 
     /** Draws the open PPU viewer's pictures and wires its tabs, buttons and read-outs. */
-    private drawPpuViewer(info: GbPpuInfo): void {
-        const gb = this.core;
+    private drawPpuViewer(info: GbPpuInfo, pictures: GbPpuPictures): void {
         const panel = this.panel;
         const ui = this.ppuViewerUi;
         const choose = (change: () => void) => () => {
             change();
             writeGbPpuViewerUi(this.storage, ui);
-            this.render();
+            void this.render();
         };
         const onClick = (id: string, handler: () => void) => panel.querySelector(`#${id}`)?.addEventListener("click", handler);
         const readout = (text: string) => {
@@ -179,10 +211,10 @@ export class GbDebuggerView implements CpuPanelView {
             drawRgba(panel.querySelector<HTMLCanvasElement>(`#${id}`), rgba, width, height);
 
         if (ui.tab === "tiles") {
-            const palette = resolveGbViewerPalette(ui.palette, info.color).index;
             panel.querySelectorAll<HTMLCanvasElement>("canvas.gb-ppu-tiles").forEach((canvas) => {
                 const bank = Number(canvas.dataset.bank);
-                drawRgba(canvas, gb.debugger_ppu_tiles_rgba(bank, palette), GB_TILE_BANK_WIDTH, GB_TILE_BANK_HEIGHT);
+                const tiles = pictures.tiles[bank];
+                if (tiles) drawRgba(canvas, tiles, GB_TILE_BANK_WIDTH, GB_TILE_BANK_HEIGHT);
                 canvas.addEventListener("mousemove", (event) => {
                     const x = (event.offsetX / canvas.clientWidth) * GB_TILE_BANK_WIDTH;
                     const y = (event.offsetY / canvas.clientHeight) * GB_TILE_BANK_HEIGHT;
@@ -193,14 +225,14 @@ export class GbDebuggerView implements CpuPanelView {
             onClick("dbg-gb-ppu-pal-prev", choose(() => { ui.palette = stepGbViewerPalette(ui.palette, info.color, -1); }));
             onClick("dbg-gb-ppu-pal-next", choose(() => { ui.palette = stepGbViewerPalette(ui.palette, info.color, 1); }));
         } else if (ui.tab === "backgrounds") {
-            draw("dbg-gb-ppu-map", gb.debugger_ppu_map_rgba(ui.map), GB_MAP_SIZE, GB_MAP_SIZE);
+            if (pictures.map) draw("dbg-gb-ppu-map", pictures.map, GB_MAP_SIZE, GB_MAP_SIZE);
             onClick("dbg-gb-ppu-map-0", choose(() => { ui.map = 0; }));
             onClick("dbg-gb-ppu-map-1", choose(() => { ui.map = 1; }));
         } else if (ui.tab === "sprites") {
             const height = info.tall_sprites ? 16 : 8;
             info.sprites.forEach((sprite, index) => {
-                if (sprite.on_screen) {
-                    const pixels = gb.debugger_ppu_sprite_rgba(index);
+                const pixels = pictures.sprites.get(index);
+                if (sprite.on_screen && pixels) {
                     draw(`dbg-gb-ppu-sprite-pic-${index}`, pixels, 8, height);
                     if (index === ui.sprite) draw("dbg-gb-ppu-sprite-detail", pixels, 8, height);
                 }
@@ -234,18 +266,18 @@ export class GbDebuggerView implements CpuPanelView {
         const onTyping = (id: string, keep: (text: string) => void) =>
             el<HTMLInputElement>(id)?.addEventListener("input", (event) => keep((event.target as HTMLInputElement).value));
         // Breakpoints and watches change only while the game is held, so their rows match the core's.
-        const held = (handler: () => void) => () => {
-            if (gb.is_debugger_open()) handler();
+        const held = (handler: () => Promise<void>) => async () => {
+            if (await gb.is_debugger_open()) await handler();
         };
         const redraw = () => this.render();
         // Pressed while a step over or run-to is on its way, a run-to takes over from it. Pressed while
         // the game runs freely, the game is held first (`holdBeforeRunTo`); it then runs on from
         // wherever it was.
-        const runTo = (event: RunToEvent, start: () => void) => () => {
+        const runTo = (event: RunToEvent, start: () => Promise<void>) => async () => {
             if (!this.hooks.running()) return;
-            holdBeforeRunTo(gb);
-            start();
-            if (gb.is_debugger_open()) return;
+            await holdBeforeRunTo(gb);
+            await start();
+            if (await gb.is_debugger_open()) return;
             this.runToWait?.start(event);
             this.hooks.resume();
         };
@@ -255,7 +287,7 @@ export class GbDebuggerView implements CpuPanelView {
         onClick("dbg-step-into", this.hooks.stepInto);
         onClick("dbg-toggle-ppu-viewer", () => {
             this.ppuViewerOpen = !this.ppuViewerOpen;
-            redraw();
+            void redraw();
         });
         onClick("dbg-run-next-frame", runTo("frame", () => gb.debugger_run_to_next_frame()));
         onClick("dbg-gb-run-to-vblank", runTo("vblank", () => gb.debugger_run_to_interrupt("vblank")));
@@ -265,33 +297,33 @@ export class GbDebuggerView implements CpuPanelView {
         // ── Breakpoints ──
         panel.querySelectorAll<HTMLInputElement>("input[id^='dbg-gb-bp-on-']").forEach((box) => {
             const index = Number(box.id.slice("dbg-gb-bp-on-".length));
-            box.addEventListener("change", held(() => {
-                gb.debugger_breakpoint_set_enabled(index, box.checked);
-                this.save();
-                redraw();
+            box.addEventListener("change", held(async () => {
+                await gb.debugger_breakpoint_set_enabled(index, box.checked);
+                await this.save();
+                await redraw();
             }));
         });
         panel.querySelectorAll<HTMLButtonElement>("button[id^='dbg-gb-bp-rm-']").forEach((x) => {
             const index = Number(x.id.slice("dbg-gb-bp-rm-".length));
-            x.addEventListener("click", held(() => {
-                gb.debugger_breakpoint_remove(index);
-                this.save();
-                redraw();
+            x.addEventListener("click", held(async () => {
+                await gb.debugger_breakpoint_remove(index);
+                await this.save();
+                await redraw();
             }));
         });
         el<HTMLSelectElement>("dbg-gb-bp-kind")?.addEventListener("change", (event) => {
             this.ui.breakpointKind = (event.target as HTMLSelectElement).value as GbBreakpointKind;
         });
         onTyping("dbg-gb-bp-value", (text) => { this.ui.breakpointDraft = text; });
-        const addBreakpoint = held(() => {
-            if (gb.debugger_breakpoint_add(this.ui.breakpointKind, this.ui.breakpointDraft)) {
+        const addBreakpoint = held(async () => {
+            if (await gb.debugger_breakpoint_add(this.ui.breakpointKind, this.ui.breakpointDraft)) {
                 this.ui.breakpointDraft = "";
                 this.ui.breakpointError = false;
-                this.save();
+                await this.save();
             } else {
                 this.ui.breakpointError = true;
             }
-            redraw();
+            await redraw();
         });
         onClick("dbg-gb-bp-add", addBreakpoint);
         onEnter("dbg-gb-bp-value", addBreakpoint);
@@ -300,42 +332,42 @@ export class GbDebuggerView implements CpuPanelView {
         panel.querySelectorAll<HTMLInputElement>("input[id^='dbg-gb-watch-addr-']").forEach((box) => {
             const index = Number(box.id.slice("dbg-gb-watch-addr-".length));
             box.addEventListener("input", () => this.ui.watchRowDrafts.set(index, box.value));
-            onEnter(box.id, held(() => {
+            onEnter(box.id, held(async () => {
                 const address = parseWatchAddressInput(box.value);
                 if (address === null) {
                     this.ui.watchRowErrors.add(index);
                 } else {
                     this.ui.watchRowErrors.delete(index);
                     this.ui.watchRowDrafts.delete(index);
-                    gb.debugger_watch_update(index, address);
-                    this.save();
+                    await gb.debugger_watch_update(index, address);
+                    await this.save();
                 }
-                redraw();
+                await redraw();
             }));
         });
         panel.querySelectorAll<HTMLButtonElement>("button[id^='dbg-gb-watch-rm-']").forEach((x) => {
             const index = Number(x.id.slice("dbg-gb-watch-rm-".length));
-            x.addEventListener("click", held(() => {
+            x.addEventListener("click", held(async () => {
                 // The rows below move up, so what was typed in them no longer belongs to their place.
                 this.ui.watchRowDrafts.clear();
                 this.ui.watchRowErrors.clear();
-                gb.debugger_watch_remove(index);
-                this.save();
-                redraw();
+                await gb.debugger_watch_remove(index);
+                await this.save();
+                await redraw();
             }));
         });
         onTyping("dbg-gb-watch-add-input", (text) => { this.ui.watchAddDraft = text; });
-        const addWatch = held(() => {
+        const addWatch = held(async () => {
             const address = parseWatchAddressInput(this.ui.watchAddDraft);
             if (address === null) {
                 this.ui.watchAddError = true;
             } else {
-                gb.debugger_watch_add(address);
+                await gb.debugger_watch_add(address);
                 this.ui.watchAddDraft = "";
                 this.ui.watchAddError = false;
-                this.save();
+                await this.save();
             }
-            redraw();
+            await redraw();
         });
         onClick("dbg-gb-watch-add", addWatch);
         onEnter("dbg-gb-watch-add-input", addWatch);
@@ -345,7 +377,7 @@ export class GbDebuggerView implements CpuPanelView {
             this.ui.memoryBase = base;
             this.ui.memoryDraft = null;
             this.ui.memoryError = false;
-            redraw();
+            void redraw();
         };
         el<HTMLSelectElement>("dbg-gb-mem-region")?.addEventListener("change", (event) =>
             showMemoryAt(gbRegionStart((event.target as HTMLSelectElement).value)));
@@ -355,7 +387,7 @@ export class GbDebuggerView implements CpuPanelView {
             if (this.ui.memoryDraft === null) return;
             if (address === null) {
                 this.ui.memoryError = true;
-                redraw();
+                void redraw();
             } else {
                 showMemoryAt(address & 0xfff0);
             }

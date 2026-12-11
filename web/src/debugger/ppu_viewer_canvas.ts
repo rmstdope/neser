@@ -23,17 +23,26 @@ export function picturePoint(el: HTMLElement, event: MouseEvent, width: number, 
 
 /**
  * Fills the read-out line from `read` while a mouse moves over `el` or a finger taps it; a mouse
- * leaving puts `none` back, a finger lifting keeps the reading.
+ * leaving puts `none` back, a finger lifting keeps the reading. The core answers through the game
+ * host, later: only the answer for the newest pointing is shown.
  */
-export function readOut(panel: HTMLElement, el: HTMLElement, none: string, read: (event: MouseEvent) => string) {
+export function readOut(panel: HTMLElement, el: HTMLElement, none: string, read: (event: MouseEvent) => Promise<string>) {
+    let asked = 0;
     const show = (text: string) => {
         const line = panel.querySelector("#gppu-readout");
         if (line) line.textContent = text;
     };
-    const fill = (event: Event) => show(read(event as MouseEvent));
+    const fill = (event: Event) => {
+        const ask = ++asked;
+        void read(event as MouseEvent).then((text) => {
+            if (ask === asked) show(text);
+        });
+    };
     el.addEventListener("pointermove", fill);
     el.addEventListener("pointerdown", fill);
     el.addEventListener("pointerleave", (event) => {
-        if ((event as PointerEvent).pointerType === "mouse") show(none);
+        if ((event as PointerEvent).pointerType !== "mouse") return;
+        asked++;
+        show(none);
     });
 }

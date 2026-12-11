@@ -12,12 +12,14 @@ import { applyJoypadButtonIfAllowed } from "../input/mouse_input";
 import { remapLegacySnesButtonId } from "../input/snes_button_mapping";
 import { shouldSuppressSnesJoypadInput } from "../input/snes_input";
 import {
+    DEBUG_METHODS,
     DEVICE_QUESTIONS,
     INPUT_METHODS,
     deviceKey,
     type ActiveCore,
     type CoreFacts,
     type CreateOptions,
+    type DebuggerFacts,
     type GameHost,
     type HostInput,
     type HostReplies,
@@ -69,6 +71,9 @@ export interface HostCore {
     autorun_total_frames?(): number;
     autorun_crc_mismatches?(): number;
     autorun_checkpoints_verified?(): number;
+    is_debugger_open?(): boolean;
+    debugger_is_ppu_viewer_open?(): boolean;
+    debugger_irq_timer_off?(): boolean;
 }
 
 /** Makes a core of `kind` as `options` say; in a worker this is the only place wasm is touched. */
@@ -94,6 +99,14 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
         };
     }
 
+    function readDebugger(inst: HostCore): DebuggerFacts {
+        return {
+            open: Boolean(inst.is_debugger_open?.()),
+            ppuViewerOpen: Boolean(inst.debugger_is_ppu_viewer_open?.()),
+            irqTimerOff: Boolean(inst.debugger_irq_timer_off?.()),
+        };
+    }
+
     function readFacts(core: ActiveCore<Inst>): CoreFacts {
         const inst = core.inst as unknown as Callable;
         const devices: Record<string, boolean> = {};
@@ -114,6 +127,7 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
             isColor: core.kind === "gb" && Boolean(core.inst.is_color?.()),
             run: readRun(core.inst),
             devices,
+            debugger: readDebugger(core.inst),
         };
     }
 
@@ -293,6 +307,15 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
             case "clearRun":
                 current().inst.clear_autorun?.();
                 return refresh()!;
+            case "debug": {
+                if (!(DEBUG_METHODS as readonly string[]).includes(request.method)) {
+                    throw new Error(`${String(request.method)} is not one of the debugger's calls`);
+                }
+                const inst = current().inst as unknown as Callable;
+                const value = inst[request.method]?.apply(inst, request.args);
+                refresh();
+                return (value ?? null) as HostReplies["debug"];
+            }
         }
     }
 

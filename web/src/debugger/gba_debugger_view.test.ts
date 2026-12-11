@@ -2,14 +2,15 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GbaDebuggerView, type GbaDebuggerCore } from "./gba_debugger_view";
+import { GbaDebuggerView } from "./gba_debugger_view";
 import { gbaDebugStorageKey, type GbaDebuggerSnapshot } from "./gba_debugger_panel";
 import { newGbaPpuViewerUi, type GbaPpuInfo, type GbaPpuViewerUi } from "./gba_ppu_viewer";
 import { RUN_TO_CARD_DELAY_MS, RunToWait } from "./run_to_wait";
 import { agreedWaitWords } from "./run_to_wait_fixture";
+import { settle, throughHost } from "./through_host_fixture";
 
 /** A core that keeps breakpoints and watches as plain lists and records what it was asked. */
-class FakeCore implements GbaDebuggerCore {
+class FakeCore {
     calls: string[] = [];
     breakpoints: { label: string; enabled: boolean }[] = [];
     watches: { address: string; size: number; value: string }[] = [];
@@ -142,168 +143,173 @@ let storage: Storage;
 let continued: number;
 let view: GbaDebuggerView;
 
-function click(selector: string) {
+async function click(selector: string) {
     (panel.querySelector(selector) as HTMLElement).click();
+    await settle();
 }
 
-function type(selector: string, text: string) {
+async function type(selector: string, text: string) {
     const input = panel.querySelector(selector) as HTMLInputElement;
     input.value = text;
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
 }
 
-function enter(selector: string) {
+async function enter(selector: string) {
     panel.querySelector(selector)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
 }
 
-function choose(selector: string, value: string) {
+async function choose(selector: string, value: string) {
     const select = panel.querySelector(selector) as HTMLSelectElement | HTMLInputElement;
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
     document.body.innerHTML = `<div id="panel"></div>`;
     panel = document.getElementById("panel")!;
     core = new FakeCore();
     storage = memoryStorage();
     continued = 0;
-    view = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => continued++);
-    view.render();
+    view = new GbaDebuggerView(panel, throughHost(core), "games/a.gba", storage, () => continued++);
+    await view.render();
 });
 
 describe("the GBA debugger view", () => {
-    it("brings back the game's kept breakpoints and watches", () => {
+    it("brings back the game's kept breakpoints and watches", async () => {
         storage.setItem(gbaDebugStorageKey("games/a.gba"), "pc 0x08000124 enabled");
-        const again = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => {});
-        again.restore();
+        const again = new GbaDebuggerView(panel, throughHost(core), "games/a.gba", storage, () => {});
+        await again.restore();
         expect(core.restored).toBe("pc 0x08000124 enabled");
     });
 
-    it("passes Continue to the page and the steps and run-to buttons to the core", () => {
-        click("#gdbg-continue");
+    it("passes Continue to the page and the steps and run-to buttons to the core", async () => {
+        await click("#gdbg-continue");
         expect(continued).toBe(1);
-        click("#gdbg-step-over");
-        click("#gdbg-step-into");
-        click("[data-gdbg-run='3']");
+        await click("#gdbg-step-over");
+        await click("#gdbg-step-into");
+        await click("[data-gdbg-run='3']");
         expect(core.calls).toEqual(["step_over", "step_into", "run_to 3"]);
     });
 
-    it("holds a running game before a run-to, so it runs on from wherever it is (nr-fqll)", () => {
+    it("holds a running game before a run-to, so it runs on from wherever it is (nr-fqll)", async () => {
         core.held = false;
-        click("[data-gdbg-run='0']");
+        await click("[data-gdbg-run='0']");
         expect(core.calls).toEqual(["open", "run_to 0"]);
     });
 
-    it("opens and folds the Breakpoints row and remembers it for every game", () => {
-        click("#gdbg-bp-toggle");
+    it("opens and folds the Breakpoints row and remembers it for every game", async () => {
+        await click("#gdbg-bp-toggle");
         expect(panel.querySelector("#gdbg-bp-toggle")!.textContent).toBe("▾ Breakpoints (0)");
-        expect(new GbaDebuggerView(panel, core, "games/b.gba", storage, () => {}).ui.breakpointsOpen).toBe(true);
-        click("#gdbg-bp-toggle");
+        expect(new GbaDebuggerView(panel, throughHost(core), "games/b.gba", storage, () => {}).ui.breakpointsOpen).toBe(true);
+        await click("#gdbg-bp-toggle");
         expect(panel.querySelector("#gdbg-bp-toggle")!.textContent).toBe("▸ Breakpoints (0)");
-        expect(new GbaDebuggerView(panel, core, "games/b.gba", storage, () => {}).ui.breakpointsOpen).toBe(false);
+        expect(new GbaDebuggerView(panel, throughHost(core), "games/b.gba", storage, () => {}).ui.breakpointsOpen).toBe(false);
     });
 
-    it("adds a breakpoint with Add or Enter, keeps a bad value with Invalid value, and keeps the list", () => {
-        click("#gdbg-bp-toggle");
-        choose("#gdbg-bp-kind", "2");
-        type("#gdbg-bp-value", "3007FF0");
-        click("#gdbg-bp-add");
+    it("adds a breakpoint with Add or Enter, keeps a bad value with Invalid value, and keeps the list", async () => {
+        await click("#gdbg-bp-toggle");
+        await choose("#gdbg-bp-kind", "2");
+        await type("#gdbg-bp-value", "3007FF0");
+        await click("#gdbg-bp-add");
         expect(panel.querySelector("#gdbg-bp-toggle")!.textContent).toBe("▾ Breakpoints (1)");
         expect((panel.querySelector("#gdbg-bp-value") as HTMLInputElement).value).toBe("");
         expect(storage.getItem(gbaDebugStorageKey("games/a.gba"))).toBe("Write 3007FF0");
 
-        type("#gdbg-bp-value", "nope!");
-        enter("#gdbg-bp-value");
+        await type("#gdbg-bp-value", "nope!");
+        await enter("#gdbg-bp-value");
         expect((panel.querySelector("#gdbg-bp-value") as HTMLInputElement).value).toBe("nope!");
         expect(panel.querySelector(".gba-dbg-error")!.textContent).toBe("Invalid value");
         expect(core.breakpoints).toHaveLength(1);
 
-        type("#gdbg-bp-value", "8000124");
-        enter("#gdbg-bp-value");
+        await type("#gdbg-bp-value", "8000124");
+        await enter("#gdbg-bp-value");
         expect(panel.querySelector(".gba-dbg-error")).toBeNull();
         expect(core.breakpoints).toHaveLength(2);
     });
 
-    it("turns a breakpoint off and removes it, keeping the list each time", () => {
+    it("turns a breakpoint off and removes it, keeping the list each time", async () => {
         core.breakpoints = [{ label: "PC 08000124", enabled: true }];
-        click("#gdbg-bp-toggle");
+        await click("#gdbg-bp-toggle");
         (panel.querySelector("[data-gdbg-bp-enable='0']") as HTMLInputElement).click();
+        await settle();
         expect(core.breakpoints[0].enabled).toBe(false);
-        click("[data-gdbg-bp-remove='0']");
+        await click("[data-gdbg-bp-remove='0']");
         expect(core.breakpoints).toEqual([]);
         expect(storage.getItem(gbaDebugStorageKey("games/a.gba"))).toBeNull();
     });
 
-    it("folds Banked registers closed each time the panel opens", () => {
-        click("#gdbg-banked-toggle");
+    it("folds Banked registers closed each time the panel opens", async () => {
+        await click("#gdbg-banked-toggle");
         expect(panel.querySelectorAll(".gba-dbg-banked")).toHaveLength(5);
         view.opened();
-        view.render();
+        await view.render();
         expect(panel.querySelectorAll(".gba-dbg-banked")).toHaveLength(0);
     });
 
-    it("goes to a memory address, keeps a bad one with Invalid, and nudges and picks regions", () => {
-        type("#gdbg-mem-addr", "zz");
-        click("#gdbg-mem-go");
+    it("goes to a memory address, keeps a bad one with Invalid, and nudges and picks regions", async () => {
+        await type("#gdbg-mem-addr", "zz");
+        await click("#gdbg-mem-go");
         expect((panel.querySelector("#gdbg-mem-addr") as HTMLInputElement).value).toBe("zz");
         expect(panel.querySelector(".gba-dbg-error")!.textContent).toBe("Invalid");
-        type("#gdbg-mem-addr", "4000");
-        enter("#gdbg-mem-addr");
+        await type("#gdbg-mem-addr", "4000");
+        await enter("#gdbg-mem-addr");
         expect((panel.querySelector("#gdbg-mem-addr") as HTMLInputElement).value).toBe("00004000");
         expect(panel.querySelector(".gba-dbg-error")).toBeNull();
-        click("#gdbg-mem-prev");
-        click("#gdbg-mem-next");
+        await click("#gdbg-mem-prev");
+        await click("#gdbg-mem-next");
         expect(core.calls).toEqual(["nudge -16", "nudge 16"]);
-        choose("#gdbg-mem-region", "7");
+        await choose("#gdbg-mem-region", "7");
         expect((panel.querySelector("#gdbg-mem-region") as HTMLSelectElement).value).toBe("7");
     });
 
-    it("adds, edits, resizes and removes watches, keeping them for the game", () => {
-        choose("#gdbg-watch-size", "32");
-        type("#gdbg-watch-addr", "3000000");
-        enter("#gdbg-watch-addr");
+    it("adds, edits, resizes and removes watches, keeping them for the game", async () => {
+        await choose("#gdbg-watch-size", "32");
+        await type("#gdbg-watch-addr", "3000000");
+        await enter("#gdbg-watch-addr");
         expect(core.watches).toEqual([{ address: "3000000", size: 32, value: "= 00" }]);
         expect((panel.querySelector("#gdbg-watch-size") as HTMLSelectElement).value).toBe("8");
         expect(storage.getItem(gbaDebugStorageKey("games/a.gba"))).toBe("3000000");
 
-        type("#gdbg-watch-addr", "x");
-        click("#gdbg-watch-add");
+        await type("#gdbg-watch-addr", "x");
+        await click("#gdbg-watch-add");
         expect((panel.querySelector("#gdbg-watch-addr") as HTMLInputElement).value).toBe("x");
         expect(panel.querySelector(".gba-dbg-error")!.textContent).toBe("Invalid");
 
-        type("[data-gdbg-watch-addr='0']", "q");
-        enter("[data-gdbg-watch-addr='0']");
+        await type("[data-gdbg-watch-addr='0']", "q");
+        await enter("[data-gdbg-watch-addr='0']");
         expect((panel.querySelector("[data-gdbg-watch-addr='0']") as HTMLInputElement).value).toBe("q");
         expect(panel.querySelectorAll(".gba-dbg-error")).toHaveLength(2);
-        type("[data-gdbg-watch-addr='0']", "3000004");
-        enter("[data-gdbg-watch-addr='0']");
+        await type("[data-gdbg-watch-addr='0']", "3000004");
+        await enter("[data-gdbg-watch-addr='0']");
         expect(core.watches[0].address).toBe("3000004");
-        choose("[data-gdbg-watch-size='0']", "16");
+        await choose("[data-gdbg-watch-size='0']", "16");
         expect(core.watches[0].size).toBe(16);
-        click("[data-gdbg-watch-remove='0']");
+        await click("[data-gdbg-watch-remove='0']");
         expect(core.watches).toEqual([]);
     });
 
-    it("leaves a watch row's typed address alone until Enter, so a click elsewhere still lands", () => {
+    it("leaves a watch row's typed address alone until Enter, so a click elsewhere still lands", async () => {
         core.watches = [{ address: "03000000", size: 8, value: "= 00" }];
-        view.render();
+        await view.render();
         const row = panel.querySelector("[data-gdbg-watch-addr='0']") as HTMLInputElement;
-        type("[data-gdbg-watch-addr='0']", "3000004");
+        await type("[data-gdbg-watch-addr='0']", "3000004");
         row.dispatchEvent(new Event("change", { bubbles: true }));
         expect(panel.querySelector("[data-gdbg-watch-addr='0']")).toBe(row);
         expect(core.watches[0].address).toBe("03000000");
-        click("#gdbg-step-into");
+        await click("#gdbg-step-into");
         expect(core.calls).toEqual(["step_into"]);
         expect((panel.querySelector("[data-gdbg-watch-addr='0']") as HTMLInputElement).value).toBe("3000004");
     });
 
-    it("keeps typing in the box it was in when the panel redraws", () => {
-        click("#gdbg-bp-toggle");
+    it("keeps typing in the box it was in when the panel redraws", async () => {
+        await click("#gdbg-bp-toggle");
         const box = panel.querySelector("#gdbg-bp-value") as HTMLInputElement;
         box.focus();
-        type("#gdbg-bp-value", "zz");
-        enter("#gdbg-bp-value");
+        await type("#gdbg-bp-value", "zz");
+        await enter("#gdbg-bp-value");
         expect(document.activeElement?.id).toBe("gdbg-bp-value");
     });
 });
@@ -312,11 +318,12 @@ describe("the GBA PPU viewer in the panel", () => {
     let viewer: GbaPpuViewerUi;
 
     /** A pointer event of `pointerType` at (x, y) in the element's own pixels. */
-    function point(selector: string, type: string, pointerType: string, x = 0, y = 0) {
+    async function point(selector: string, type: string, pointerType: string, x = 0, y = 0) {
         const el = panel.querySelector(selector) as HTMLElement;
         const event = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true });
         Object.defineProperty(event, "pointerType", { value: pointerType });
         el.dispatchEvent(event);
+        await settle();
     }
 
     /** Pictures laid out one screen pixel to a picture pixel, as jsdom lays out nothing. */
@@ -329,114 +336,114 @@ describe("the GBA PPU viewer in the panel", () => {
 
     afterEach(() => vi.restoreAllMocks());
 
-    beforeEach(() => {
+    beforeEach(async () => {
         vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
         viewer = newGbaPpuViewerUi();
-        view = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => continued++, viewer);
-        view.render();
+        view = new GbaDebuggerView(panel, throughHost(core), "games/a.gba", storage, () => continued++, viewer);
+        await view.render();
     });
 
-    it("opens over the code with PPU Viewer lit, and closes again with it", () => {
+    it("opens over the code with PPU Viewer lit, and closes again with it", async () => {
         expect(panel.querySelector(".gppu-overlay")).toBeNull();
-        click("#gdbg-ppu");
+        await click("#gdbg-ppu");
         expect(viewer.open).toBe(true);
         expect(panel.querySelector(".gba-dbg-below .gppu-overlay")).not.toBeNull();
         expect(panel.querySelector("#gdbg-ppu")!.getAttribute("aria-pressed")).toBe("true");
         expect(panel.querySelector("#gppu-tab-tiles")!.getAttribute("aria-selected")).toBe("true");
-        click("#gdbg-ppu");
+        await click("#gdbg-ppu");
         expect(viewer.open).toBe(false);
         expect(panel.querySelector(".gppu-overlay")).toBeNull();
     });
 
-    it("asks the core for the chosen pictures, and a step shows the new state with the choices kept", () => {
-        click("#gdbg-ppu");
-        click("#gppu-colours-256");
+    it("asks the core for the chosen pictures, and a step shows the new state with the choices kept", async () => {
+        await click("#gdbg-ppu");
+        await click("#gppu-colours-256");
         expect(core.ppuAsked).toContain("tiles 1 true 0");
-        click("#gppu-tab-backgrounds");
-        click("#gppu-layer-2");
+        await click("#gppu-tab-backgrounds");
+        await click("#gppu-layer-2");
         expect(viewer).toMatchObject({ tab: "backgrounds", layer: 2, colours256: true });
         expect(core.ppuAsked).toContain("layer 2 0");
         core.ppu = { ...core.ppu, layer: 2, layer_info: "BG2: 128×128 · rotated/scaled · priority 0 · wraps" };
-        click("#gdbg-step-into");
+        await click("#gdbg-step-into");
         expect(core.calls).toEqual(["step_into"]);
         expect(panel.querySelector(".gppu-info")!.textContent).toBe("BG2: 128×128 · rotated/scaled · priority 0 · wraps");
         expect(panel.querySelector("#gppu-layer-2")!.getAttribute("aria-pressed")).toBe("true");
         expect(core.ppuAsked[core.ppuAsked.length - 2]).toBe("json 2 0 0 true 0");
     });
 
-    it("steps the palette and picks frames, layers and sprites", () => {
-        click("#gdbg-ppu");
-        click("#gppu-pal-prev");
+    it("steps the palette and picks frames, layers and sprites", async () => {
+        await click("#gdbg-ppu");
+        await click("#gppu-pal-prev");
         expect(viewer.palette).toBe(31);
-        click("#gppu-pal-next");
-        click("#gppu-pal-next");
+        await click("#gppu-pal-next");
+        await click("#gppu-pal-next");
         expect(viewer.palette).toBe(1);
-        click("#gppu-tab-backgrounds");
-        click("#gppu-layer-3");
+        await click("#gppu-tab-backgrounds");
+        await click("#gppu-layer-3");
         expect(viewer.layer).toBe(0);
         core.ppu = { ...core.ppu, mode_label: "· Mode 4", layer: 2, frames: ["0 (on screen)", "1"] };
-        view.render();
-        click("#gppu-frame-1");
+        await view.render();
+        await click("#gppu-frame-1");
         expect(viewer.frame).toBe(1);
-        click("#gppu-tab-sprites");
-        click("[data-sprite='5']");
+        await click("#gppu-tab-sprites");
+        await click("[data-sprite='5']");
         expect(viewer.sprite).toBe(5);
         expect(panel.querySelector(".gppu-picked")!.getAttribute("data-sprite")).toBe("5");
-        click("#gppu-tab-palettes");
+        await click("#gppu-tab-palettes");
         expect(viewer.tab).toBe("palettes");
     });
 
-    it("comes back as it was in a new panel sharing the page's choices, and keeps nothing in the browser", () => {
-        click("#gdbg-ppu");
-        click("#gppu-tab-sprites");
-        click("[data-sprite='7']");
-        const again = new GbaDebuggerView(panel, core, "games/b.gba", storage, () => {}, viewer);
-        again.render();
+    it("comes back as it was in a new panel sharing the page's choices, and keeps nothing in the browser", async () => {
+        await click("#gdbg-ppu");
+        await click("#gppu-tab-sprites");
+        await click("[data-sprite='7']");
+        const again = new GbaDebuggerView(panel, throughHost(core), "games/b.gba", storage, () => {}, viewer);
+        await again.render();
         expect(panel.querySelector("#gppu-tab-sprites")!.getAttribute("aria-selected")).toBe("true");
         expect(panel.querySelector(".gppu-picked")!.getAttribute("data-sprite")).toBe("7");
         for (let i = 0; i < storage.length; i++) expect(storage.key(i) ?? "").not.toMatch(/ppu/i);
         expect(storage.getItem("neser.gbaPpuViewer")).toBeNull();
     });
 
-    it("sizes the sprite grid by the squares the core draws", () => {
+    it("sizes the sprite grid by the squares the core draws", async () => {
         core.ppu = { ...core.ppu, sprite_cell: 32 };
-        click("#gdbg-ppu");
-        click("#gppu-tab-sprites");
+        await click("#gdbg-ppu");
+        await click("#gppu-tab-sprites");
         const grid = panel.querySelector("#gppu-sprites") as HTMLCanvasElement;
         expect([grid.width, grid.height]).toEqual([512, 256]);
         const detail = panel.querySelector("#gppu-sprite-detail") as HTMLCanvasElement;
         expect([detail.width, detail.height]).toEqual([32, 32]);
     });
 
-    it("reads out the tile under the mouse, and forgets it when the mouse leaves", () => {
-        click("#gdbg-ppu");
+    it("reads out the tile under the mouse, and forgets it when the mouse leaves", async () => {
+        await click("#gdbg-ppu");
         expect(readout()).toBe("Point at a tile to read its address.");
         laidOut("#gppu-tiles-0", 256, 512);
-        point("#gppu-tiles-0", "pointermove", "mouse", 26 * 8 + 3, 2);
+        await point("#gppu-tiles-0", "pointermove", "mouse", 26 * 8 + 3, 2);
         expect(readout()).toBe("tile false 0 211 2");
-        point("#gppu-tiles-0", "pointerleave", "mouse");
+        await point("#gppu-tiles-0", "pointerleave", "mouse");
         expect(readout()).toBe("Point at a tile to read its address.");
     });
 
-    it("keeps a tapped tile's reading until the next tap", () => {
-        click("#gdbg-ppu");
+    it("keeps a tapped tile's reading until the next tap", async () => {
+        await click("#gdbg-ppu");
         laidOut("#gppu-tiles-1", 128, 128);
-        point("#gppu-tiles-1", "pointerdown", "touch", 64, 32);
+        await point("#gppu-tiles-1", "pointerdown", "touch", 64, 32);
         expect(readout()).toBe("tile false 1 128 64");
-        point("#gppu-tiles-1", "pointerleave", "touch");
+        await point("#gppu-tiles-1", "pointerleave", "touch");
         expect(readout()).toBe("tile false 1 128 64");
     });
 
-    it("reads out a colour on hover or tap, keeping a tapped one", () => {
-        click("#gdbg-ppu");
-        click("#gppu-tab-palettes");
+    it("reads out a colour on hover or tap, keeping a tapped one", async () => {
+        await click("#gdbg-ppu");
+        await click("#gppu-tab-palettes");
         expect(readout()).toBe("Point at a colour to read its value.");
-        point(".gppu-swatch[data-bank='1'][data-palette='2'][data-colour='5']", "pointermove", "mouse");
+        await point(".gppu-swatch[data-bank='1'][data-palette='2'][data-colour='5']", "pointermove", "mouse");
         expect(readout()).toBe("colour 1 2 5");
-        point(".gppu-swatch[data-bank='1'][data-palette='2'][data-colour='5']", "pointerleave", "mouse");
+        await point(".gppu-swatch[data-bank='1'][data-palette='2'][data-colour='5']", "pointerleave", "mouse");
         expect(readout()).toBe("Point at a colour to read its value.");
-        point(".gppu-swatch[data-bank='0'][data-palette='0'][data-colour='3']", "pointerdown", "touch");
-        point(".gppu-swatch[data-bank='0'][data-palette='0'][data-colour='3']", "pointerleave", "touch");
+        await point(".gppu-swatch[data-bank='0'][data-palette='0'][data-colour='3']", "pointerdown", "touch");
+        await point(".gppu-swatch[data-bank='0'][data-palette='0'][data-colour='3']", "pointerleave", "touch");
         expect(readout()).toBe("colour 0 0 3");
     });
 });
@@ -446,46 +453,46 @@ describe("the GBA debugger view while a Run to is on its way", () => {
     const card = () => panel.querySelector(".gba-dbg-below > .dbg-wait-card");
     const title = () => card()?.querySelector(".dbg-wait-title")?.textContent;
 
-    beforeEach(() => {
+    beforeEach(async () => {
         vi.useFakeTimers();
         wait = new RunToWait(panel, agreedWaitWords);
-        view = new GbaDebuggerView(panel, core, "games/a.gba", storage, () => continued++, newGbaPpuViewerUi(), wait);
-        view.render();
+        view = new GbaDebuggerView(panel, throughHost(core), "games/a.gba", storage, () => continued++, newGbaPpuViewerUi(), wait);
+        await view.render();
     });
     afterEach(() => vi.useRealTimers());
 
-    it("shows the card half a second after Run to Timer, and keeps it through a redraw", () => {
-        click("[data-gdbg-run='4']");
+    it("shows the card half a second after Run to Timer, and keeps it through a redraw", async () => {
+        await click("[data-gdbg-run='4']");
         expect(card()).toBeNull();
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
         expect(title()).toBe("Running to Timer…");
-        click("#gdbg-bp-toggle");
+        await click("#gdbg-bp-toggle");
         expect(title()).toBe("Running to Timer…");
     });
 
-    it("names each run-to's event", () => {
+    it("names each run-to's event", async () => {
         const names = ["Running to next frame…", null, "Running to VBlank…", "Running to HBlank…", "Running to Timer…"];
-        names.forEach((name, i) => {
-            click(`[data-gdbg-run='${i}']`);
+        for (const [i, name] of names.entries()) {
+            await click(`[data-gdbg-run='${i}']`);
             vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
             expect(title() ?? null).toBe(name);
-        });
+        }
     });
 
-    it("gives Run to next scanline no card, and ends one that shows", () => {
-        click("[data-gdbg-run='4']");
+    it("gives Run to next scanline no card, and ends one that shows", async () => {
+        await click("[data-gdbg-run='4']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
-        click("[data-gdbg-run='1']");
+        await click("[data-gdbg-run='1']");
         vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS * 2);
         expect(card()).toBeNull();
         expect(wait.waiting).toBe(false);
     });
 
-    it("lets Step into and Step over take over", () => {
+    it("lets Step into and Step over take over", async () => {
         for (const step of ["#gdbg-step-into", "#gdbg-step-over"]) {
-            click("[data-gdbg-run='4']");
+            await click("[data-gdbg-run='4']");
             vi.advanceTimersByTime(RUN_TO_CARD_DELAY_MS);
-            click(step);
+            await click(step);
             expect(card()).toBeNull();
             expect(wait.waiting).toBe(false);
         }
