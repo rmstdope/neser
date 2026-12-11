@@ -118,6 +118,17 @@ fn parse_disasm_addrs_and_current_index(json: &str) -> (Vec<u16>, usize) {
     )
 }
 
+/// The browser build requires WebAssembly SIMD128 (`+simd128` in .cargo/config.toml), so LLVM can
+/// vectorise every core's hot loops; web/src/supported_browsers.ts checks every supported browser
+/// has it.
+#[wasm_bindgen_test]
+fn the_wasm_build_requires_simd128() {
+    assert!(
+        cfg!(target_feature = "simd128"),
+        "the wasm build must enable +simd128 in .cargo/config.toml"
+    );
+}
+
 #[wasm_bindgen_test]
 fn wasm_nes_constructs() {
     let _nes = WasmNes::new();
