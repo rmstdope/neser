@@ -302,7 +302,11 @@ and `run_frame` in `src/n64/console.rs`):
   earlier catch-up changes nothing.
 - **Exact.** `n64_lockstep --candidate batched` finds no difference from the interpreter on
   nemu64-test, Krom's 124 ROMs, 64Beats and Mario, castle grounds; CI now runs its lockstep job on
-  this candidate.
+  this candidate. Both sides of that check run on the changed bus, so it proves the batch equals
+  stepping that bus, not that the bus equals the one before. That rests on catching the devices up
+  early being exact, as `catch_up` already assumed (a device event fires only when the owed cycles
+  cross its due cycle, and an early advance crosses none), and on the N64 suites and golden frames,
+  which pass unchanged.
 
 Measured with `n64_bench --mario`, 2026-12-11, Apple M5 Pro, Chrome 158, before (main at
 nr-99pa.5) and after, on the same machine (load average 3–4 before, 2.5–3 after):
@@ -332,6 +336,9 @@ Mario, castle grounds, after    26%   10%   24%   37%   3%
   that often. Taking the call out means a CPU that runs a block of decoded instructions itself (4.2,
   nr-99pa.14); the RSP's pacing per step is the per-access work of nr-99pa.18. Moving the loop into
   `Vr4300` was tried and changed nothing: the compiler inlined it back.
+- **`n64_bench` slightly overstates the loop's cost against the desktop's.** Its scenes also end a
+  batch every 1024 steps, where their presses are read, which the desktop's frame runner does not;
+  batches end at every audio sample (about every 2,100 cycles) anyway, so the difference is small.
 
 ### 4.2 Pre-decoded ("cached") interpreter, for the CPU and the RSP
 
