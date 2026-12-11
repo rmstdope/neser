@@ -4,8 +4,9 @@
 //! the load/store family including the unaligned and linked forms. One [`Vr4300::step`] runs one
 //! instruction and counts one cycle, plus the few the console is measured to spend on top of it
 //! (nr-99pa.10.6): two for MTC0/DMTC0 and ERET, one for the annulled slot of a not-taken likely
-//! branch, one for the first reader of an MFC0 result, and 4 to 6 for an exception's entry. The
-//! rest of the pipeline's hazards and costs are not modelled yet (nr-99pa.10.2 to .5).
+//! branch, one for the first reader of an MFC0 result, and 4 to 6 for an exception's entry; and the
+//! multiply and divide unit's and the FPU's latencies (nr-99pa.10.2). The rest of the pipeline's
+//! hazards and costs are not modelled yet (nr-99pa.10.3 to .5).
 //!
 //! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors, TLB faults
 //! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
@@ -93,6 +94,12 @@ pub struct Vr4300 {
     /// stalls a cycle if it reads it. The seam for the load-use interlock too (nr-99pa.10.5).
     #[serde(default)]
     pending_load: u8,
+    /// The register the last COP1 operation wrote, and the cycle count the next instruction sees
+    /// if it starts right after it: only that one can wait for the result (nr-99pa.10.2).
+    #[serde(default)]
+    fpu_dest: u8,
+    #[serde(default)]
+    fpu_dest_at: u64,
     cp0: Cp0,
     icache: ICache,
     dcache: DCache,
@@ -127,6 +134,8 @@ impl Vr4300 {
             in_delay_slot: false,
             cycles: 0,
             pending_load: 0,
+            fpu_dest: 0,
+            fpu_dest_at: 0,
             cp0: Cp0::new(),
             icache: ICache::new(),
             dcache: DCache::new(),

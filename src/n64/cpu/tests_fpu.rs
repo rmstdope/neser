@@ -705,3 +705,193 @@ fn a_ctc1_exception_takes_cause_ce_from_the_instruction_after_it() {
     assert_eq!(ce(0x4800_0000), 2, "MFC2");
     assert_eq!(ce(0), 0, "NOP");
 }
+
+const SUB_S: f32 = f32::from_bits(1); // the smallest subnormal single
+const SUB_D: f64 = f64::from_bits(1);
+
+/// The cycles one COP1 operation `funct` of format `fmt` takes with F2 = `a` and F4 = `b` (raw
+/// bits), exceptions disabled and FS set, as nemu64-test's COP1 timing tests run it.
+fn op_cycles(fmt: u32, funct: u32, a: u64, b: u64) -> u64 {
+    let (mut cpu, mut ram) = setup(&[cop1(fmt, 4, 2, 0, funct)], true);
+    cpu.set_fpr_raw(2, a);
+    cpu.set_fpr_raw(4, b);
+    cpu.set_fcr31(FS_BIT);
+    // `step_raw` gives back the instruction's own cycle when the operation traps (a NaN
+    // operand), where the exception's entry would count for it.
+    let trapped = cpu.step_raw(&mut ram).is_err();
+    cpu.cycles() + u64::from(trapped)
+}
+
+fn s(x: f32) -> u64 {
+    u64::from(x.to_bits())
+}
+fn d(x: f64) -> u64 {
+    x.to_bits()
+}
+
+/// nemu64-test's `Timing: COP1 instruction (32 bit)` and `(64 bit)` (measured on the console): an
+/// operation takes its full latency, or 2 cycles when an operand makes the result trivial.
+#[test]
+fn fpu_operations_take_their_cycles() {
+    let (add, sub, mul, div, sqrt, abs, mov, neg) = (0, 1, 2, 3, 4, 5, 6, 7);
+    let (round_w, trunc_l, ceil_w, floor_l) = (0x0C, 0x09, 0x0E, 0x0B);
+    let (cvt_s, cvt_d, cvt_w, cvt_l, c_eq) = (0x20, 0x21, 0x24, 0x25, 0x32);
+    let nan_s = s(f32::from_bits(0x7FBF_FFFF));
+    let nan_d = d(f64::from_bits(0x7FF7_FFFF_FFFF_FFFF));
+    let cases: &[(&str, u32, u32, u64, u64, u64)] = &[
+        ("ADD.S", S, add, s(1.0), s(-1000.0), 3),
+        ("ADD.S overflow", S, add, s(3e38), s(8e37), 3),
+        ("ADD.S zero", S, add, s(-0.0), s(-1000.0), 2),
+        ("ADD.S infinity", S, add, s(-1000.0), s(f32::INFINITY), 2),
+        ("ADD.S NaN", S, add, s(123.0), nan_s, 2),
+        ("ADD.S subnormal", S, add, s(1.1), s(SUB_S), 2),
+        ("MUL.D subnormal", D, mul, d(SUB_D), d(1.1), 2),
+        ("DIV.S subnormal", S, div, s(SUB_S), s(1.0), 2),
+        ("ROUND.W.S subnormal", S, round_w, s(SUB_S), 0, 2),
+        (
+            "ROUND.W.S 2^32 is trivial",
+            S,
+            round_w,
+            s(4294967296.0),
+            0,
+            2,
+        ),
+        (
+            "ROUND.W.S below 2^32 is not",
+            S,
+            round_w,
+            s(4294967040.0),
+            0,
+            5,
+        ),
+        (
+            "ROUND.L.D 2^53 is trivial",
+            D,
+            0x08,
+            d(9007199254740992.0),
+            0,
+            2,
+        ),
+        ("SUB.D", D, sub, d(12345678.0), d(0.55), 3),
+        ("SUB.D zero", D, sub, d(0.0), d(-1000.0), 2),
+        ("MUL.S", S, mul, s(123.0), s(0.66), 5),
+        ("MUL.S power of two", S, mul, s(123.0), s(0.125), 2),
+        ("MUL.S power of two first", S, mul, s(0.125), s(123.0), 2),
+        ("MUL.S overflow", S, mul, s(f32::MAX), s(f32::MAX), 5),
+        ("MUL.S underflow", S, mul, s(f32::MIN_POSITIVE), s(0.222), 2),
+        ("MUL.S zero", S, mul, s(0.0), s(123.0), 2),
+        ("MUL.D", D, mul, d(123.0), d(3.0), 8),
+        ("MUL.D power of two", D, mul, d(123.0), d(65536.0), 2),
+        ("MUL.D underflow", D, mul, d(f64::MIN_POSITIVE), d(0.222), 2),
+        ("DIV.S", S, div, s(123.0), s(0.66), 29),
+        (
+            "DIV.S power of two is not trivial",
+            S,
+            div,
+            s(123.0),
+            s(1.0),
+            29,
+        ),
+        ("DIV.S by zero", S, div, s(123.0), s(-0.0), 2),
+        ("DIV.S infinity", S, div, s(f32::INFINITY), s(-1000.0), 2),
+        ("DIV.D", D, div, d(1.0), d(123.0), 58),
+        ("DIV.D NaN", D, div, d(123.0), nan_d, 2),
+        ("SQRT.S", S, sqrt, s(f32::MAX), 0, 29),
+        ("SQRT.S negative", S, sqrt, s(-123.0), 0, 2),
+        ("SQRT.D", D, sqrt, d(16.0), 0, 58),
+        ("SQRT.D zero", D, sqrt, d(-0.0), 0, 2),
+        ("ABS.S", S, abs, s(-123.0), 0, 1),
+        ("MOV.D", D, mov, d(123.0), 0, 1),
+        ("NEG.S", S, neg, s(f32::INFINITY), 0, 1),
+        ("C.EQ.D", D, c_eq, d(1.0), d(1.0), 1),
+        ("ROUND.W.S", S, round_w, s(123.15), 0, 5),
+        ("ROUND.W.S zero is not trivial", S, round_w, s(0.0), 0, 5),
+        ("CEIL.W.D", D, ceil_w, d(-123.15), 0, 5),
+        ("TRUNC.L.S", S, trunc_l, s(100.0), 0, 5),
+        ("FLOOR.L.D", D, floor_l, d(-15.0), 0, 5),
+        ("CVT.W.D", D, cvt_w, d(0.0), 0, 5),
+        ("CVT.L.S", S, cvt_l, s(-1.5), 0, 5),
+        ("CVT.D.S", S, cvt_d, s(0.1111), 0, 1),
+        ("CVT.S.D", D, cvt_s, d(f64::MAX), 0, 2),
+        ("CVT.S.W", W, cvt_s, 1234567891, 0, 5),
+        ("CVT.S.W zero", W, cvt_s, 0, 0, 2),
+        ("CVT.D.L", L, cvt_d, (-2i64) as u64, 0, 5),
+        ("CVT.D.L zero", L, cvt_d, 0, 0, 2),
+    ];
+    for &(name, fmt, funct, a, b, cycles) in cases {
+        assert_eq!(op_cycles(fmt, funct, a, b), cycles, "{name}");
+    }
+}
+
+/// nemu64-test's COP1 timing rows with exceptions on: a DIV.S whose inexact exception is enabled
+/// still spends its 29 cycles before the exception is taken (`DIV.S (inexact)`: 29 plus the
+/// entry), and one trapped on a trivial operand only its 2.
+#[test]
+fn an_fpu_exception_keeps_the_operations_cycles() {
+    const ENABLE_I: u32 = 1 << 7;
+    let div = cop1(S, 4, 2, 0, 3);
+    for (a, b, cycles) in [(0.123_456_79f32, 10.1f32, 29), (15.0, 0.0, 2)] {
+        let (mut cpu, mut ram) = setup(&[div], true);
+        cpu.set_fpr_raw(2, s(a));
+        cpu.set_fpr_raw(4, s(b));
+        cpu.set_fcr31(FS_BIT | ENABLE_I | ENABLE_Z);
+        cpu.step(&mut ram);
+        assert_eq!((cpu.cp0().cause() >> 2) & 31, 15, "{a}/{b} traps");
+        // The exception's entry (5 cycles, nr-99pa.10.6) takes the place of the instruction's own
+        // cycle: nemu64-test's rows are the operation plus 5, the last of them its own MFC0.
+        assert_eq!(cpu.cycles(), cycles - 1 + 5, "{a}/{b}");
+    }
+}
+
+/// nemu64-test's `Timing: COP1 register dependency` (measured on the console): a COP1 operation
+/// whose fs or ft field names the register the operation just before it wrote waits one cycle,
+/// even an ft a one-operand operation does not read. MTC1 and DMTC1 never make it wait.
+#[test]
+fn a_cop1_op_reading_the_previous_ops_result_waits_one_cycle() {
+    let (add, sqrt, mov) = (0, 4, 6);
+    let first = cop1(S, 4, 2, 0, add); // F0 = F2 + F4: 3 cycles
+    let cases: &[(&str, u32, u32, u64)] = &[
+        ("no dependency", first, cop1(S, 4, 2, 6, add), 6),
+        ("same destination", first, cop1(S, 4, 2, 0, add), 6),
+        ("ft", first, cop1(S, 0, 2, 6, add), 7),
+        ("fs", first, cop1(S, 4, 0, 6, add), 7),
+        ("compare after", first, cop1(S, 4, 0, 0, 0x30), 5),
+        (
+            "ft of a one-operand op",
+            cop1(S, 0, 2, 0, mov),
+            cop1(S, 0, 2, 6, mov),
+            3,
+        ),
+        (
+            "ft != 0 of a one-operand op",
+            cop1(S, 0, 2, 0, mov),
+            cop1(S, 2, 2, 6, mov),
+            2,
+        ),
+        (
+            "SQRT reading its result",
+            cop1(S, 0, 2, 0, sqrt),
+            cop1(S, 0, 0, 6, sqrt),
+            59,
+        ),
+        ("MTC1 never", mtc1(4, 0), cop1(S, 0, 2, 6, add), 4),
+        ("DMTC1 never", dmtc1(4, 0), cop1(S, 4, 0, 6, add), 4),
+    ];
+    // R4 holds 0.55, which MTC1 and DMTC1 move into F0.
+    let cycles_of = |program: &[u32]| {
+        let (mut cpu, mut ram) = setup(program, true);
+        cpu.set_gpr(4, s(0.55));
+        cpu.set_fpr_raw(2, s(12345678.0));
+        cpu.set_fpr_raw(4, s(0.55));
+        cpu.set_fcr31(FS_BIT);
+        for _ in program {
+            cpu.step_raw(&mut ram).unwrap();
+        }
+        cpu.cycles()
+    };
+    for &(name, one, two, cycles) in cases {
+        assert_eq!(cycles_of(&[one, two]), cycles, "{name}");
+    }
+    // Only the very next instruction waits: 3 + 1 (the NOP) + 3.
+    assert_eq!(cycles_of(&[first, 0, cop1(S, 4, 0, 6, add)]), 7);
+}

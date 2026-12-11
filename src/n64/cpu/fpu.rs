@@ -42,6 +42,16 @@ pub enum Fmt {
     L,
 }
 
+/// What an FPU operand is, as far as the time an operation takes depends on it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Class {
+    Zero,
+    Subnormal,
+    Normal { power_of_two: bool },
+    Infinite,
+    NaN,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
     Nearest,
@@ -870,6 +880,104 @@ impl Fpu {
     /// Starts a BC1 instruction (clears the causes, like every other FPU instruction).
     pub fn begin_branch(&mut self) {
         self.begin();
+    }
+
+    /// What an operand is, for [`Self::cycles`].
+    fn class(&self, double: bool, n: usize, fr: bool) -> Class {
+        let (exp, fraction, max) = if double {
+            let b = self.dword(n, fr);
+            ((b >> 52) & 0x7FF, b & ((1 << 52) - 1), 0x7FF)
+        } else {
+            let b = u64::from(self.operand_word(n, fr));
+            ((b >> 23) & 0xFF, b & 0x7F_FFFF, 0xFF)
+        };
+        match (exp, fraction) {
+            (0, 0) => Class::Zero,
+            (0, _) => Class::Subnormal,
+            (e, 0) if e == max => Class::Infinite,
+            (e, _) if e == max => Class::NaN,
+            (_, f) => Class::Normal {
+                power_of_two: f == 0,
+            },
+        }
+    }
+
+    /// The cycles COP1 operation `i` takes, read from its operands before it runs. nemu64-test's
+    /// COP1 timing tests (measured on the console, nr-99pa.10.2): each operation has its latency,
+    /// and one whose operands make the result trivial (a zero, infinity, NaN or subnormal, for MUL
+    /// also a power of two or an underflow that is not trapped) takes 2. A conversion to an
+    /// integer is trivial only for an input it cannot convert at all. The cost is spent whether
+    /// or not the operation then raises an exception.
+    pub fn cycles(&self, i: u32, fr: bool) -> u64 {
+        let (ft, fs) = (((i >> 16) & 31) as usize, ((i >> 11) & 31) as usize);
+        let funct = i & 63;
+        let double = match (i >> 21) & 31 {
+            16 => false,
+            17 => true,
+            // CVT.S and CVT.D from a word or a long: trivial for zero and for a long too large.
+            20 if matches!(funct, 0x20 | 0x21) => {
+                return if self.operand_word(fs, fr) == 0 { 2 } else { 5 };
+            }
+            21 if matches!(funct, 0x20 | 0x21) => {
+                let v = self.dword(fs, fr) as i64;
+                return if v == 0 || !(-(1i64 << 55)..(1i64 << 55)).contains(&v) {
+                    2
+                } else {
+                    5
+                };
+            }
+            _ => return 1,
+        };
+        let (a, b) = (self.class(double, fs, fr), self.class(double, ft, fr));
+        let normal = |c: Class| matches!(c, Class::Normal { .. });
+        let power_of_two = |c: Class| matches!(c, Class::Normal { power_of_two: true });
+        match funct {
+            0x00 | 0x01 if normal(a) && normal(b) => 3,
+            0x02 if normal(a) && normal(b) && !power_of_two(a) && !power_of_two(b) => {
+                let p = (self.read(double, fs, fr) * self.read(double, ft, fr)).abs();
+                let min = if double {
+                    f64::MIN_POSITIVE
+                } else {
+                    f32::MIN_POSITIVE as f64
+                };
+                match (p < min && !self.enabled(UNDERFLOW), double) {
+                    (true, _) => 2,
+                    (false, false) => 5,
+                    (false, true) => 8,
+                }
+            }
+            0x03 if normal(a) && normal(b) => {
+                if double {
+                    58
+                } else {
+                    29
+                }
+            }
+            0x04 if normal(a) && self.read(double, fs, fr) > 0.0 => {
+                if double {
+                    58
+                } else {
+                    29
+                }
+            }
+            0x00..=0x04 => 2,
+            // ROUND, TRUNC, CEIL and FLOOR to .L (0x08..=0x0B) and .W, and CVT.W and CVT.L.
+            0x08..=0x0F | 0x24 | 0x25 => {
+                let long = matches!(funct, 0x08..=0x0B | 0x25);
+                let limit = if long {
+                    9007199254740992.0
+                } else {
+                    4294967296.0
+                };
+                match a {
+                    Class::Subnormal | Class::Infinite | Class::NaN => 2,
+                    _ if self.read(double, fs, fr).abs() >= limit => 2,
+                    _ => 5,
+                }
+            }
+            0x20 if double => 2, // CVT.S.D
+            _ => 1,
+        }
     }
 
     /// One COP1 arithmetic, convert or compare instruction (`i` is the whole word).
