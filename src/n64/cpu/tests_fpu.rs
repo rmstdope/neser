@@ -716,9 +716,10 @@ fn op_cycles(fmt: u32, funct: u32, a: u64, b: u64) -> u64 {
     cpu.set_fpr_raw(2, a);
     cpu.set_fpr_raw(4, b);
     cpu.set_fcr31(FS_BIT);
-    // `step`, so an operation that traps (a NaN operand) counts its delivery as its last cycle.
-    cpu.step(&mut ram);
-    cpu.cycles()
+    // `step_raw` gives back the instruction's own cycle when the operation traps (a NaN
+    // operand), where the exception's entry would count for it.
+    let trapped = cpu.step_raw(&mut ram).is_err();
+    cpu.cycles() + u64::from(trapped)
 }
 
 fn s(x: f32) -> u64 {
@@ -808,9 +809,9 @@ fn an_fpu_exception_keeps_the_operations_cycles() {
         cpu.set_fcr31(FS_BIT | ENABLE_I | ENABLE_Z);
         cpu.step(&mut ram);
         assert_eq!((cpu.cp0().cause() >> 2) & 31, 15, "{a}/{b} traps");
-        // The delivery takes the place of the instruction's own cycle; its real cost
-        // (nemu64-test: 5 more) is nr-99pa.10.6's.
-        assert_eq!(cpu.cycles(), cycles, "{a}/{b}");
+        // The exception's entry (5 cycles, nr-99pa.10.6) takes the place of the instruction's own
+        // cycle: nemu64-test's rows are the operation plus 5, the last of them its own MFC0.
+        assert_eq!(cpu.cycles(), cycles - 1 + 5, "{a}/{b}");
     }
 }
 
