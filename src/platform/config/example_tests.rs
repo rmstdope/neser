@@ -32,6 +32,7 @@ const PARSERS: &[(&str, &str)] = &[
         "snes/console/config.rs",
         include_str!("../../snes/console/config.rs"),
     ),
+    ("n64/config.rs", include_str!("../../n64/config.rs")),
 ];
 
 fn indentation(line: &str) -> usize {

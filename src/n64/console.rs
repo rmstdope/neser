@@ -131,8 +131,10 @@ pub struct N64Console {
 
 impl N64Console {
     pub fn new(app_context: impl IntoSharedAppContext) -> Self {
+        let app_context = app_context.into_shared();
+        let join_halves = app_context.borrow().config().n64.join_halves;
         Self {
-            app_context: app_context.into_shared(),
+            app_context,
             machine: None,
             rom_path: None,
             pal: false,
@@ -143,7 +145,7 @@ impl N64Console {
             frame_ready: false,
             cycles_since_frame: 0,
             picture: vec![0; (SCREEN_WIDTH * SCREEN_HEIGHT * 3) as usize],
-            join_halves: true,
+            join_halves,
             field: Vec::new(),
             last_field: None,
             host_rate: 48_000.0,
@@ -1540,6 +1542,16 @@ mod tests {
         c.set_join_halves(true);
         c.show_field(&half(1, 200), Some(1), Some(1), 640);
         assert_eq!(row_greys(&c.picture)[0..2], [Some(100), Some(200)]);
+    }
+
+    #[test]
+    fn the_settings_file_decides_whether_halves_are_joined() {
+        let mut config = crate::platform::config::Config::default();
+        config.n64.join_halves = false;
+        let mut c = N64Console::new(AppContext::new_with_config(config));
+        c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        c.show_field(&half(1, 100), Some(1), Some(0), 640);
+        assert_eq!(row_greys(&c.picture), vec![Some(100); 480]);
     }
 
     #[test]

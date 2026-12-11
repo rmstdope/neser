@@ -114,6 +114,7 @@ impl Config {
         self.gb.apply_config_value(&key, value)?;
         self.gba.apply_config_value(&key, value)?;
         self.snes.apply_config_value(&key, value)?;
+        self.n64.apply_config_value(&key, value)?;
 
         // The filter keys pick the frontend shader, so they are the platform's;
         // each core owns only the list of names it accepts.

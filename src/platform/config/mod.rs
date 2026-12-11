@@ -217,7 +217,8 @@ impl Default for FrontendConfig {
 /// [`NesConfig`](crate::nes::console::NesConfig) (NES hardware-specific settings),
 /// [`GbConfig`](crate::gb::console::config::GbConfig) (Game Boy-specific settings),
 /// [`GbaConfig`](crate::gba::console::config::GbaConfig) (GBA-specific settings),
-/// and [`SnesConfig`](crate::snes::console::config::SnesConfig) (SNES-specific settings).
+/// [`SnesConfig`](crate::snes::console::config::SnesConfig) (SNES-specific settings)
+/// and [`N64Config`](crate::n64::config::N64Config) (Nintendo 64-specific settings).
 /// Parsing from CLI arguments and config files (in `parse.rs`) offers every key
 /// and flag to each sub-config, and each takes only its own.
 #[derive(Debug, Clone, Default)]
@@ -232,6 +233,8 @@ pub struct Config {
     pub gba: crate::gba::console::config::GbaConfig,
     /// SNES-specific hardware configuration.
     pub snes: crate::snes::console::config::SnesConfig,
+    /// Nintendo 64-specific configuration.
+    pub n64: crate::n64::config::N64Config,
 }
 
 impl FrontendConfig {
