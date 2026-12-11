@@ -1,7 +1,7 @@
 //! The Nintendo 64 as a console of the platform layer: the core ([`N64`]) behind the
 //! hardware-agnostic [`Emulator`] interface the frontends program against.
 //!
-//! The wrapper owns what a frontend needs and the core does not: the picture at a fixed size, the
+//! The wrapper owns what a frontend needs and the core does not: the picture on a 4:3 screen, the
 //! audio at the host's rate, the controller the player holds, and the notice F8 shows. Only the
 //! first controller port is plugged in.
 
@@ -18,10 +18,16 @@ use crate::n64::vi::Frame;
 use crate::platform::app_context::{IntoSharedAppContext, SharedAppContext};
 use crate::platform::emulator::{Emulator, SystemType};
 
-/// The picture's fixed size: what a game shows on a standard television, whatever the video
-/// interface is set to, so the window does not change size under the player.
+/// The picture's normal size: what a game shows on a standard television. A high-resolution
+/// picture is shown at [`HIRES_WIDTH`] x [`HIRES_HEIGHT`], the same 4:3 screen, so the window does
+/// not change size under the player either way.
 pub const SCREEN_WIDTH: u32 = 320;
 pub const SCREEN_HEIGHT: u32 = 240;
+
+/// The screen a high-resolution picture is shown on, every pixel it drew (nr-w1pc): the same 4:3
+/// screen as [`SCREEN_WIDTH`] x [`SCREEN_HEIGHT`], with twice the detail.
+pub const HIRES_WIDTH: u32 = 640;
+pub const HIRES_HEIGHT: u32 = 480;
 
 /// How far the analog stick moves the controller's axes at full deflection: the range a real
 /// stick reaches in practice (the byte allows -128..=127).
@@ -103,7 +109,8 @@ pub struct N64Console {
     frame_ready: bool,
     /// CPU cycles run since the last frame was ready.
     cycles_since_frame: u64,
-    /// The picture at [`SCREEN_WIDTH`] x [`SCREEN_HEIGHT`], RGB.
+    /// The picture at [`SCREEN_WIDTH`] x [`SCREEN_HEIGHT`], or at [`HIRES_WIDTH`] x
+    /// [`HIRES_HEIGHT`] while the game draws at high resolution, RGB. Its length says which.
     picture: Vec<u8>,
     host_rate: f32,
     /// Where the next host sample lies between the last frame played and the one after it, in
@@ -133,6 +140,11 @@ impl N64Console {
             last_frame: (0.0, 0.0),
             audio: VecDeque::new(),
         }
+    }
+
+    /// The size of the picture shown, read from its length (one of the two screens).
+    fn screen_size(&self) -> (u32, u32) {
+        screen_size_of(self.picture.len()).unwrap_or((SCREEN_WIDTH, SCREEN_HEIGHT))
     }
 
     /// The machine, once a cartridge is loaded: the speed benchmark watches its CPU between steps.
@@ -314,18 +326,39 @@ impl N64Console {
 
     fn capture_picture(&mut self) {
         let Some(machine) = self.machine.as_ref() else {
-            self.picture.fill(0);
+            self.show_black();
             return;
         };
         let Some(frame) = machine.frame() else {
-            self.picture.fill(0);
+            self.show_black();
             return;
         };
-        scale_to_screen(
-            &frame,
-            machine.bus.vi.serrated_field_row(),
-            &mut self.picture,
-        );
+        let vi = &machine.bus.vi;
+        // The VI's raster is 640 columns whatever the game drew: a 320-pixel line fills it at two
+        // columns a pixel, the odd ones blended by the VI's resample.
+        let columns = frame.width * vi.columns_drawn() / 640;
+        scale_to_screen(&frame, vi.serrated_field_row(), columns, &mut self.picture);
+    }
+
+    /// A black picture at the normal size: what shows before a game draws.
+    fn show_black(&mut self) {
+        self.picture.clear();
+        self.picture
+            .resize((SCREEN_WIDTH * SCREEN_HEIGHT * 3) as usize, 0);
+    }
+
+    /// The VI's own frame, before the screen is made of it (for tests of what the screen shows).
+    #[cfg(test)]
+    pub(crate) fn vi_frame_for_test(&self) -> Option<Frame> {
+        self.machine.as_ref()?.frame()
+    }
+
+    /// Shows `rgb` as the picture, one of the two screens' sizes (for tests of what reaches the
+    /// page).
+    #[cfg(all(test, feature = "wasm"))]
+    pub(crate) fn show_picture_for_test(&mut self, rgb: Vec<u8>) {
+        assert!(screen_size_of(rgb.len()).is_some());
+        self.picture = rgb;
     }
 
     /// Queues console frames played at `source_rate`, as the machine would (for tests of what
@@ -372,28 +405,59 @@ impl N64Console {
     }
 }
 
-/// `frame` at the fixed screen size, nearest pixel, as RGB. A serrated picture lights only the
-/// rows of its field (`field_row`, 0 or 1, from [`crate::n64::vi::Vi::serrated_field_row`]) and
-/// leaves the others black, so each screen row is taken from the nearest row of that field
-/// (nr-s9sw): nearest alone would land on the black rows.
-fn scale_to_screen(frame: &Frame, field_row: Option<usize>, out: &mut [u8]) {
-    let (w, h) = (SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize);
-    if frame.width == 0 || frame.height == 0 {
-        out.fill(0);
-        return;
+/// The screen a picture is shown on: 640x480 when it carries more than 320 columns or more than
+/// 240 rows (a high-resolution picture, nr-w1pc), else 320x240. Both are 4:3, so the frontends
+/// draw either into the same screen.
+fn screen_size_for(columns: usize, rows: usize) -> (usize, usize) {
+    if columns > SCREEN_WIDTH as usize || rows > SCREEN_HEIGHT as usize {
+        (HIRES_WIDTH as usize, HIRES_HEIGHT as usize)
+    } else {
+        (SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize)
     }
+}
+
+/// The screen size a picture of `len` RGB bytes is shown at, if it is one of the two.
+fn screen_size_of(len: usize) -> Option<(u32, u32)> {
+    [(SCREEN_WIDTH, SCREEN_HEIGHT), (HIRES_WIDTH, HIRES_HEIGHT)]
+        .into_iter()
+        .find(|&(w, h)| (w * h * 3) as usize == len)
+}
+
+/// `frame` on its screen ([`screen_size_for`]), nearest pixel, as RGB in `out`, which is resized to
+/// fit; returns the screen's size. `columns` is how many distinct columns the picture carries
+/// across the frame's width (`frame.width`, or half of it when each pixel spans two columns, as a
+/// 320-pixel line does on the VI's 640-column raster): each is taken from the first column it
+/// spans, so nothing is blended, and a high-resolution picture keeps every column. A serrated
+/// picture lights only the rows of its field (`field_row`, 0 or 1, from
+/// [`crate::n64::vi::Vi::serrated_field_row`]) and leaves the others black, so each screen row is
+/// taken from the nearest row of that field (nr-s9sw): nearest alone would land on the black rows.
+fn scale_to_screen(
+    frame: &Frame,
+    field_row: Option<usize>,
+    columns: usize,
+    out: &mut Vec<u8>,
+) -> (usize, usize) {
+    if frame.width == 0 || frame.height == 0 || columns == 0 {
+        let (w, h) = (SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize);
+        out.clear();
+        out.resize(w * h * 3, 0);
+        return (w, h);
+    }
+    let (w, h) = screen_size_for(columns, frame.height);
+    out.resize(w * h * 3, 0);
     for y in 0..h {
         let mut sy = y * frame.height / h;
         if let Some(field) = field_row {
             sy = ((sy & !1) | field).min(frame.height - 1);
         }
         for x in 0..w {
-            let sx = x * frame.width / w;
+            let sx = x * columns / w * frame.width / columns;
             let src = (sy * frame.width + sx) * 4;
             let dst = (y * w + x) * 3;
             out[dst..dst + 3].copy_from_slice(&frame.rgba[src..src + 3]);
         }
     }
+    (w, h)
 }
 
 impl Emulator for N64Console {
@@ -421,7 +485,7 @@ impl Emulator for N64Console {
         self.cycles_since_frame = 0;
         self.resample_phase = 0.0;
         self.last_frame = (0.0, 0.0);
-        self.picture.fill(0);
+        self.show_black();
         Ok(())
     }
 
@@ -461,12 +525,13 @@ impl Emulator for N64Console {
         self.frame_ready = false;
     }
 
+    /// The size of the picture shown: 640x480 while the game draws at high resolution.
     fn screen_width(&self) -> u32 {
-        SCREEN_WIDTH
+        self.screen_size().0
     }
 
     fn screen_height(&self) -> u32 {
-        SCREEN_HEIGHT
+        self.screen_size().1
     }
 
     fn screen_snapshot(&self) -> Vec<u8> {
@@ -565,7 +630,7 @@ impl Emulator for N64Console {
             || state.machine.bus.sram.len() != machine.bus.sram.len()
             || state.machine.bus.flash.array.len() != machine.bus.flash.array.len()
             || !state.machine.cpu.caches_are_whole()
-            || state.picture.len() != self.picture.len()
+            || screen_size_of(state.picture.len()).is_none()
         {
             return Err("the save state is damaged".to_string());
         }
@@ -1169,6 +1234,141 @@ mod tests {
         assert_eq!(pal.target_frame_duration(), Duration::from_secs_f64(0.02));
     }
 
+    /// A `width` x `height` frame whose every pixel tells where it is.
+    fn numbered(width: usize, height: usize) -> Frame {
+        let mut rgba = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                rgba.extend_from_slice(&[x as u8, (x >> 8) as u8, y as u8, 255]);
+            }
+        }
+        Frame {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    fn pixel(picture: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
+        let at = (y * width + x) * 3;
+        [picture[at], picture[at + 1], picture[at + 2]]
+    }
+
+    #[test]
+    fn a_640_wide_picture_is_shown_with_every_column() {
+        let frame = numbered(640, 480);
+        let mut out = Vec::new();
+        assert_eq!(
+            scale_to_screen(&frame, None, frame.width, &mut out),
+            (640, 480)
+        );
+        assert_eq!(out.len(), 640 * 480 * 3);
+        for y in 0..480 {
+            for x in 0..640 {
+                assert_eq!(pixel(&out, 640, x, y), [x as u8, (x >> 8) as u8, y as u8]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_640_by_240_picture_is_shown_on_the_640_by_480_screen() {
+        let frame = numbered(640, 240);
+        let mut out = Vec::new();
+        assert_eq!(
+            scale_to_screen(&frame, None, frame.width, &mut out),
+            (640, 480)
+        );
+        for y in 0..480 {
+            for x in 0..640 {
+                assert_eq!(
+                    pixel(&out, 640, x, y),
+                    [x as u8, (x >> 8) as u8, (y / 2) as u8]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_320_by_480_picture_is_shown_with_every_row() {
+        let frame = numbered(320, 480);
+        let mut out = Vec::new();
+        assert_eq!(
+            scale_to_screen(&frame, None, frame.width, &mut out),
+            (640, 480)
+        );
+        assert_eq!(pixel(&out, 640, 639, 479), [63, 1, (479 % 256) as u8]);
+        assert_eq!(pixel(&out, 640, 2, 1), [1, 0, 1]);
+    }
+
+    #[test]
+    fn a_320_pixel_line_on_the_vis_640_raster_shows_its_own_pixels() {
+        let frame = numbered(640, 240);
+        let mut out = Vec::new();
+        assert_eq!(scale_to_screen(&frame, None, 320, &mut out), (320, 240));
+        for y in 0..240 {
+            for x in 0..320 {
+                let sx = 2 * x;
+                assert_eq!(pixel(&out, 320, x, y), [sx as u8, (sx >> 8) as u8, y as u8]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_serrated_320_pixel_picture_shows_each_pixel_twice_across() {
+        let frame = numbered(640, 480);
+        let mut out = Vec::new();
+        assert_eq!(scale_to_screen(&frame, Some(1), 320, &mut out), (640, 480));
+        for (x, y) in [(0, 0), (1, 0), (2, 5), (3, 5), (639, 479)] {
+            let (sx, sy) = (x & !1, y | 1);
+            assert_eq!(
+                pixel(&out, 640, x, y),
+                [sx as u8, (sx >> 8) as u8, sy as u8]
+            );
+        }
+    }
+
+    #[test]
+    fn a_normal_picture_keeps_the_320_by_240_screen() {
+        let frame = numbered(320, 240);
+        let mut out = Vec::new();
+        assert_eq!(
+            scale_to_screen(&frame, None, frame.width, &mut out),
+            (320, 240)
+        );
+        assert_eq!(out.len(), 320 * 240 * 3);
+        assert_eq!(pixel(&out, 320, 319, 239), [63, 1, 239]);
+    }
+
+    #[test]
+    fn the_screen_is_the_size_of_the_picture_shown() {
+        let mut c = console();
+        c.picture = vec![1; 640 * 480 * 3];
+        assert_eq!((c.screen_width(), c.screen_height()), (640, 480));
+        c.load_rom(&looping_rom(), "loop.z64").unwrap();
+        assert_eq!((c.screen_width(), c.screen_height()), (320, 240));
+        assert_eq!(c.screen_snapshot().len(), 320 * 240 * 3);
+    }
+
+    #[test]
+    fn a_save_state_keeps_a_high_resolution_picture() {
+        let mut c = console();
+        c.picture = vec![5; 640 * 480 * 3];
+        let state = c.save_state_bytes().unwrap();
+        c.picture = vec![0; 320 * 240 * 3];
+        c.load_state_bytes(&state).unwrap();
+        assert_eq!((c.screen_width(), c.screen_height()), (640, 480));
+        assert_eq!(c.screen_snapshot(), vec![5; 640 * 480 * 3]);
+    }
+
+    #[test]
+    fn a_save_state_with_a_picture_of_no_screen_size_is_damaged() {
+        let mut c = console();
+        c.picture = vec![5; 641 * 480 * 3];
+        let state = c.save_state_bytes().unwrap();
+        c.picture = vec![0; 320 * 240 * 3];
+        assert!(c.load_state_bytes(&state).is_err());
+    }
+
     #[test]
     fn a_picture_of_another_size_is_scaled_to_the_screen() {
         let frame = Frame {
@@ -1179,8 +1379,11 @@ mod tests {
                 0, 0, 255, 255, 9, 9, 9, 255,
             ],
         };
-        let mut out = vec![0u8; 320 * 240 * 3];
-        scale_to_screen(&frame, None, &mut out);
+        let mut out = Vec::new();
+        assert_eq!(
+            scale_to_screen(&frame, None, frame.width, &mut out),
+            (320, 240)
+        );
         assert_eq!(&out[0..3], &[255, 0, 0]);
         assert_eq!(&out[(319) * 3..(319) * 3 + 3], &[0, 255, 0]);
         let last = (239 * 320 + 319) * 3;
@@ -1205,8 +1408,11 @@ mod tests {
     #[test]
     fn a_serrated_picture_is_shown_from_the_rows_of_its_field() {
         for lit in [0, 1] {
-            let mut out = vec![0u8; 320 * 240 * 3];
-            scale_to_screen(&serrated(lit), Some(lit), &mut out);
+            let mut out = Vec::new();
+            assert_eq!(
+                scale_to_screen(&serrated(lit), Some(lit), 640, &mut out),
+                (640, 480)
+            );
             assert!(out.iter().all(|&b| b == 255), "field row {lit}");
         }
     }
@@ -1218,8 +1424,12 @@ mod tests {
             height: 0,
             rgba: vec![],
         };
-        let mut out = vec![7u8; 320 * 240 * 3];
-        scale_to_screen(&frame, None, &mut out);
+        let mut out = vec![7u8; 640 * 480 * 3];
+        assert_eq!(
+            scale_to_screen(&frame, None, frame.width, &mut out),
+            (320, 240)
+        );
+        assert_eq!(out.len(), 320 * 240 * 3);
         assert!(out.iter().all(|&b| b == 0));
     }
 

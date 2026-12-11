@@ -3323,6 +3323,29 @@ fn n64_game_boots_and_gives_a_frame_of_the_cores_size() {
 }
 
 #[wasm_bindgen_test]
+fn n64_frame_size_is_the_pictures_own() {
+    let mut n64 = WasmN64::new();
+    assert_eq!((n64.frame_width(), n64.frame_height()), (320, 240));
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    let frame = js_sys::Uint8Array::new(&n64.render_frame_rgba()).to_vec();
+    assert_eq!((n64.frame_width(), n64.frame_height()), (320, 240));
+    assert_eq!(frame.len(), 320 * 240 * 4);
+}
+
+/// A high-resolution picture's size reaches the page (nr-w1pc), while the screen the page lays
+/// out stays 320x240. (CPUADD itself is checked natively: the crate's package carries no ROMs.)
+#[wasm_bindgen_test]
+fn n64_high_resolution_frame_size_reaches_the_page() {
+    let mut n64 = WasmN64::new();
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    n64.show_picture_for_test(vec![7; 640 * 480 * 3]);
+    assert_eq!((n64.frame_width(), n64.frame_height()), (640, 480));
+    assert_eq!((n64.screen_width(), n64.screen_height()), (320, 240));
+}
+
+#[wasm_bindgen_test]
 fn n64_bench_scene_boots_and_says_how_long_it_plays() {
     let scene = WasmN64Scene::new(&n64_looping_cartridge(), "64Beats").unwrap();
     assert_eq!(scene.console_seconds(), 80);

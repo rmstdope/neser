@@ -112,6 +112,18 @@ impl Vi {
         (self.regs[CTRL] & (1 << 6) != 0).then_some(usize::from(self.current & 1 == 0))
     }
 
+    /// How many distinct columns a line of the picture carries across the 640-column raster
+    /// [`Self::scan_out`] fills: 640 when X_SCALE steps more than half a framebuffer pixel per
+    /// column (a framebuffer wider than 320, a high-resolution picture), else 320, each pixel then
+    /// spanning two raster columns (nr-w1pc).
+    pub fn columns_drawn(&self) -> usize {
+        if self.regs[X_SCALE] & 0xFFF > 0x200 {
+            640
+        } else {
+            320
+        }
+    }
+
     /// How many times the picture has wrapped back to its first line.
     pub fn frames(&self) -> u64 {
         self.frames
@@ -1013,6 +1025,19 @@ mod tests {
         assert_eq!(px(&frame, 10, 1)[0], 0x41);
         // Pixel 11 sees only darker neighbours, eight of them: 0x50 - 8.
         assert_eq!(px(&frame, 11, 1)[0], 0x48);
+    }
+
+    #[test]
+    fn the_columns_drawn_follow_the_horizontal_scale() {
+        let mut vi = Vi::new(Region::Ntsc);
+        vi.write(REG_X_SCALE, 0x200); // a 320-pixel line across the 640 raster
+        assert_eq!(vi.columns_drawn(), 320);
+        vi.write(REG_X_SCALE, 0x400); // a 640-pixel line
+        assert_eq!(vi.columns_drawn(), 640);
+        vi.write(REG_X_SCALE, 0x333); // a 512-pixel line
+        assert_eq!(vi.columns_drawn(), 640);
+        vi.write(REG_X_SCALE, 0x1_0000 | 0x100); // an offset does not count; a 160-pixel line
+        assert_eq!(vi.columns_drawn(), 320);
     }
 
     #[test]

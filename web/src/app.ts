@@ -82,7 +82,7 @@ import { DEFAULT_VOLUME, parseStoredVolume, readStoredVolume, volumeIconState, v
 import { filterLibrary, groupLibrary, renderLibrary, renderNewsWave, type LibraryGroup, type LibrarySystem } from "./ui/library";
 import { applyPendingThumbnail, createRecentGamesStore, keepThumbnail, renderRecentGames, type RecentGame } from "./rom/recent_games";
 import { frameThumbnail } from "./display/thumbnail";
-import { frameSizeChange, type FrameSizeSource } from "./display/frame_size";
+import { followsFrameSize, frameSizeChange, type FrameSizeSource } from "./display/frame_size";
 import { createSavePreviewStore, savedAgo, savedAtLine, type SavePreview } from "./save-state/save_preview";
 import { createSettingsPanel, gamepadLines, renderKeyList, settingsKeyTexts } from "./ui/settings_panel";
 import { belongsToOpenDialog, isEditableKeyboardTarget } from "./shortcuts/keyboard_target";
@@ -836,15 +836,15 @@ function hostFrameSize(): FrameSizeSource {
     return { frame_width: () => frameWidth, frame_height: () => frameHeight };
 }
 
-/** The console's own lines (224 for a SNES), whatever size its current frame has. */
+/** The console's own lines (224 for a SNES, 240 for an N64), whatever size its current frame has. */
 function nominalLines(): number {
     const facts = host.facts();
-    return emulator?.kind === "snes" && facts ? facts.screenHeight : height;
+    return followsFrameSize(emulator?.kind) && facts ? facts.screenHeight : height;
 }
 
 function renderFrameWithCurrentPipeline(frame: Uint8Array, sourceFormat: number = gl.RGBA): boolean {
-    // A SNES frame is 512x448 in hi-res and interlace: the texture follows it, unaveraged.
-    const resized = emulator?.kind === "snes" ? frameSizeChange({ width, height }, hostFrameSize()) : null;
+    // A SNES frame is 512x448 in hi-res and interlace, an N64's 640x480 at high resolution: the texture follows it, unaveraged.
+    const resized = followsFrameSize(emulator?.kind) ? frameSizeChange({ width, height }, hostFrameSize()) : null;
     if (resized) {
         ({ width, height } = resized);
         if (nesTexture) {

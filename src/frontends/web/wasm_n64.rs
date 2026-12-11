@@ -110,8 +110,9 @@ impl WasmN64 {
         }
     }
 
-    /// Runs the game until it has a picture and returns it, RGBA (`320 × 240 × 4`); opaque black
-    /// when no game is loaded.
+    /// Runs the game until it has a picture and returns it, RGBA at `frame_width` × `frame_height`
+    /// (320 × 240, or 640 × 480 while the game draws at high resolution); opaque black when no game
+    /// is loaded.
     ///
     /// # Safety
     ///
@@ -135,6 +136,28 @@ impl WasmN64 {
         unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) }
     }
 
+    /// Width in pixels of the current picture, the frame `render_frame_rgba` returns: 320, or 640
+    /// at high resolution (nr-w1pc). The screen the page lays out stays `screen_width`.
+    #[wasm_bindgen]
+    pub fn frame_width(&self) -> u32 {
+        if self.web.rom_loaded() {
+            self.web.core().screen_width()
+        } else {
+            SCREEN_WIDTH
+        }
+    }
+
+    /// Height in pixels of the current picture: 240, or 480 at high resolution.
+    #[wasm_bindgen]
+    pub fn frame_height(&self) -> u32 {
+        if self.web.rom_loaded() {
+            self.web.core().screen_height()
+        } else {
+            SCREEN_HEIGHT
+        }
+    }
+
+    /// The screen the page lays out: always 320 × 240, whatever size the frame has.
     #[wasm_bindgen]
     pub fn screen_width(&self) -> u32 {
         SCREEN_WIDTH
@@ -156,6 +179,11 @@ impl WasmN64 {
     #[wasm_bindgen]
     pub fn get_audio_samples_stereo(&mut self) -> Vec<f32> {
         self.web.audio_samples_stereo()
+    }
+
+    #[cfg(test)]
+    pub fn show_picture_for_test(&mut self, rgb: Vec<u8>) {
+        self.web.core_mut().show_picture_for_test(rgb);
     }
 
     #[cfg(test)]
