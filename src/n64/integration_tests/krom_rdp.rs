@@ -94,7 +94,8 @@ fn check_height(name: &str, rows: usize) {
 }
 
 /// Pixels a golden frame does not pin. RDPTestCPU prints the value of DPC_CLOCK, the time the
-/// console has run, which moves with every change to how long an instruction takes.
+/// console has run, which moves with every change to how long an instruction takes. The golden's pixels there are
+/// stale by design: regenerating it changes them, and the box is not compared.
 fn ignored(name: &str, x: usize, y: usize) -> bool {
     name == "RDPTestCPU" && (192..264).contains(&x) && (100..112).contains(&y)
 }

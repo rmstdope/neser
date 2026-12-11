@@ -817,10 +817,23 @@ mod tests {
         // 24 bits: far past 2^24 RDP cycles the upper byte is still zero.
         b.tick(30_000_000);
         assert_eq!(b.read32(0x0410_0010) >> 24, 0);
+        // 30,030,000 CPU cycles in all: 20,020,000 RDP cycles, wrapped.
+        assert_eq!(
+            b.read32(0x0410_0010).wrapping_sub(first) & 0x00FF_FFFF,
+            20_020_000 & 0x00FF_FFFF
+        );
     }
 
     #[test]
     fn an_rsp_instruction_takes_one_rdp_clock_cycle() {
+        // One CPU cycle per tick runs at most one RSP instruction a tick; one big tick runs them
+        // all, each of which must still read its own time.
+        for (ticks, cycles) in [(200, 1), (1, 200), (7, 29)] {
+            an_rsp_program_reads_ten_clock_cycles_across_ten_instructions(ticks, cycles);
+        }
+    }
+
+    fn an_rsp_program_reads_ten_clock_cycles_across_ten_instructions(ticks: u32, cycles: u64) {
         let mut b = bus();
         const NOP: u32 = 0;
         let mfc0 = |rt: u32| 0x4000_0000 | rt << 16 | 12 << 11; // MFC0 rt, DPC_CLOCK
@@ -845,8 +858,8 @@ mod tests {
             b.write32(0x0400_1000 + 4 * i as u32, *w);
         }
         b.write32(0x0404_0010, 1); // SP_STATUS: clear halt
-        for _ in 0..200 {
-            b.tick(1);
+        for _ in 0..ticks {
+            b.tick(cycles);
         }
         let delta = b.read32(0x0400_0FFC).wrapping_sub(b.read32(0x0400_0FF8)) & 0x00FF_FFFF;
         // Ten instructions from one read to the next, SLL among them.
