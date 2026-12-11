@@ -6,9 +6,9 @@
  * backend that runs the core on the page's main thread.
  *
  * Save states and the cartridge save go through it too (nr-99pa.9.2), and so do recording and
- * replaying a run (nr-99pa.9.3), whose counters ride in the facts. The debugger and playing
- * together still reach the core through `core()`, the escape hatch, until their own parts move
- * them onto messages.
+ * replaying a run (nr-99pa.9.3), whose counters ride in the facts, and every console's debugger
+ * panel (nr-99pa.9.4), whose whether-held answers ride in them too. Playing together still reaches
+ * the core through `core()`, the escape hatch, until its own part moves it onto messages.
  */
 import type { ConsoleKind } from "../console/consoles";
 import type { KeyBindingRow } from "../input/key_bindings";
@@ -33,6 +33,16 @@ export interface RunFacts {
     checkpointsVerified: number;
 }
 
+/** The debugger's answers the page needs at once, as of the host's last reply or input. */
+export interface DebuggerFacts {
+    /** The debugger holds the game. */
+    open: boolean;
+    /** The NES panel's PPU viewer is open. */
+    ppuViewerOpen: boolean;
+    /** The SNES game has its IRQ timer off, so a Run to IRQ can never arrive. */
+    irqTimerOff: boolean;
+}
+
 /** What the page may read at once: the core's answers as of the host's last reply or input. */
 export interface CoreFacts {
     kind: ConsoleKind;
@@ -49,6 +59,8 @@ export interface CoreFacts {
     run: RunFacts;
     /** The core's answers to its device questions, keyed `method(port)` or `method()`. */
     devices: Record<string, boolean>;
+    /** The debugger's answers; all false on a core without a debugger. */
+    debugger: DebuggerFacts;
 }
 
 export interface PlaybackAudio {
@@ -108,7 +120,9 @@ export type HostRequest =
     /** Ends the run: a recording's file, empty for a replay or no run. */
     | { type: "stopRun" }
     /** Ends the run with nothing kept. */
-    | { type: "clearRun" };
+    | { type: "clearRun" }
+    /** One of the debugger panel's calls on the core; answered with what it returned. */
+    | { type: "debug"; method: DebugMethod; args: DebugArg[] };
 
 export interface HostReplies {
     create: CoreFacts;
@@ -132,6 +146,7 @@ export interface HostReplies {
     loadReplay: CoreFacts;
     stopRun: Uint8Array;
     clearRun: CoreFacts;
+    debug: DebugValue;
 }
 
 export type ReplyTo<R extends HostRequest> = HostReplies[R["type"]];
@@ -154,6 +169,74 @@ export const INPUT_METHODS = [
 ] as const;
 
 export type InputMethod = (typeof INPUT_METHODS)[number];
+
+/** The core's debugger calls the panels may make, by name: every console's, the NES's through the SNES's. */
+export const DEBUG_METHODS = [
+    "is_debugger_open",
+    "debugger_open",
+    "debugger_continue",
+    "debugger_step_over",
+    "debugger_step_into",
+    "debugger_snapshot_json",
+    "debugger_disasm_json",
+    // Run to
+    "debugger_run_to",
+    "debugger_run_to_next_frame",
+    "debugger_run_to_next_scanline",
+    "debugger_run_to_nmi",
+    "debugger_run_to_irq",
+    "debugger_run_to_interrupt",
+    // Breakpoints
+    "debugger_add_breakpoint",
+    "debugger_remove_breakpoint",
+    "debugger_set_breakpoint_enabled",
+    "debugger_breakpoint_add",
+    "debugger_breakpoint_remove",
+    "debugger_breakpoint_set_enabled",
+    // Memory and the hexdump
+    "debugger_memory",
+    "debugger_memory_go",
+    "debugger_memory_nudge",
+    "debugger_memory_pick_region",
+    "debugger_hexdump_prev_16",
+    "debugger_hexdump_next_16",
+    "debugger_hexdump_set_base",
+    // Memory Watch
+    "debugger_watch_add",
+    "debugger_watch_update",
+    "debugger_watch_set_size",
+    "debugger_watch_remove",
+    // What a game keeps in the browser
+    "debugger_saved_text",
+    "debugger_restore_text",
+    "debugger_saved_breakpoints",
+    "debugger_saved_watches",
+    "debugger_restore",
+    // The SNES's SPC700 view and its IRQ timer
+    "debugger_show_spc700",
+    "debugger_irq_timer_off",
+    // PPU viewers
+    "debugger_is_ppu_viewer_open",
+    "debugger_toggle_ppu_viewer",
+    "debugger_ppu_pattern_tables_rgba",
+    "debugger_ppu_nametables_rgba",
+    "debugger_ppu_scroll_json",
+    "debugger_ppu_info_json",
+    "debugger_ppu_json",
+    "debugger_ppu_tiles_rgba",
+    "debugger_ppu_tile_readout",
+    "debugger_ppu_map_rgba",
+    "debugger_ppu_layer_rgba",
+    "debugger_ppu_sprite_rgba",
+    "debugger_ppu_sprites_rgba",
+    "debugger_ppu_screen_rgba",
+    "debugger_ppu_colour_readout",
+] as const;
+
+export type DebugMethod = (typeof DEBUG_METHODS)[number];
+export type DebugArg = number | string | boolean;
+/** What a debugger call returns; a call that returns nothing answers null. */
+export type DebugValue = string | number | boolean | Uint8Array | null;
 
 export type HostInput =
     | { type: "call"; method: InputMethod; args: Array<number | boolean> }
@@ -228,6 +311,20 @@ export function inputCore(host: Pick<GameHost, "facts" | "post">): InputCore {
     const questions = Object.fromEntries(DEVICE_QUESTIONS.map(([method]) => [method, ask(method)]));
     const setters = Object.fromEntries(INPUT_METHODS.map((method) => [method, call(method)]));
     return { ...questions, ...setters } as unknown as InputCore;
+}
+
+/**
+ * A core's debugger surface `C`, as the host offers it: the same calls, each one a `debug` message
+ * answered by a promise.
+ */
+export type HostDebugger<C> = {
+    [K in keyof C]: C[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<R> : never;
+};
+
+/** The host's debugger as a core-shaped object, so a panel calls it as it called the core. */
+export function hostDebugger<C>(host: Pick<GameHost, "request">): HostDebugger<C> {
+    const call = (method: DebugMethod) => (...args: DebugArg[]) => host.request({ type: "debug", method, args });
+    return Object.fromEntries(DEBUG_METHODS.map((method) => [method, call(method)])) as unknown as HostDebugger<C>;
 }
 
 /** The host as the save-state controller's runtime: the core's whole state, by message. */
