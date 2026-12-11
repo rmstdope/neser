@@ -105,6 +105,13 @@ impl Vi {
         self.current
     }
 
+    /// For a serrated picture (CTRL bit 6), which row of each pair on the 480 (576) line raster
+    /// [`Self::scan_out`] lights: 1 (the odd rows) while V_CURRENT's field bit is 0, 0 while it is
+    /// 1 (parallel-rdp's serrate_select). `None` when the picture is not serrated.
+    pub fn serrated_field_row(&self) -> Option<usize> {
+        (self.regs[CTRL] & (1 << 6) != 0).then_some(usize::from(self.current & 1 == 0))
+    }
+
     /// How many times the picture has wrapped back to its first line.
     pub fn frames(&self) -> u64 {
         self.frames
@@ -272,9 +279,10 @@ impl Vi {
         // A serrated picture is scanned on the 480 (576) line raster, the current field's rows
         // only; the other rows stay black (ares weaves the previous frame's field into them
         // when the timing is interlaced, which is not modelled).
-        let serrate = ctrl & (1 << 6) != 0;
+        let field_row = self.serrated_field_row();
+        let serrate = field_row.is_some();
         let raster = if serrate { lines * 2 } else { lines };
-        let select = i32::from(self.current & 1 == 0);
+        let select = field_row.unwrap_or(0) as i32;
         let mut rgba = vec![0u8; 640 * raster as usize * 4];
         for pixel in rgba.chunks_mut(4) {
             pixel[3] = 255;
@@ -1005,6 +1013,22 @@ mod tests {
         assert_eq!(px(&frame, 10, 1)[0], 0x41);
         // Pixel 11 sees only darker neighbours, eight of them: 0x50 - 8.
         assert_eq!(px(&frame, 11, 1)[0], 0x48);
+    }
+
+    #[test]
+    fn a_serrated_picture_reports_the_row_its_field_lights() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3);
+        assert_eq!(vi.serrated_field_row(), None, "not serrated");
+        picture_setup(&mut vi, 3 | 1 << 6);
+        vi.write(REG_V_TOTAL, 524); // interlaced timing: the field alternates
+        vi.write(REG_H_TOTAL, 3093);
+        assert_eq!(vi.serrated_field_row(), Some(1), "field 0: odd rows");
+        for _ in 0..264 {
+            vi.tick(NTSC_LINE);
+        }
+        assert_eq!(vi.v_current() & 1, 1);
+        assert_eq!(vi.serrated_field_row(), Some(0), "field 1: even rows");
     }
 
     #[test]

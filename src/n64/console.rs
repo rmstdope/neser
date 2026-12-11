@@ -313,11 +313,19 @@ impl N64Console {
     }
 
     fn capture_picture(&mut self) {
-        let Some(frame) = self.machine.as_ref().and_then(N64::frame) else {
+        let Some(machine) = self.machine.as_ref() else {
             self.picture.fill(0);
             return;
         };
-        scale_to_screen(&frame, &mut self.picture);
+        let Some(frame) = machine.frame() else {
+            self.picture.fill(0);
+            return;
+        };
+        scale_to_screen(
+            &frame,
+            machine.bus.vi.serrated_field_row(),
+            &mut self.picture,
+        );
     }
 
     /// Queues console frames played at `source_rate`, as the machine would (for tests of what
@@ -364,15 +372,21 @@ impl N64Console {
     }
 }
 
-/// `frame` at the fixed screen size, nearest pixel, as RGB.
-fn scale_to_screen(frame: &Frame, out: &mut [u8]) {
+/// `frame` at the fixed screen size, nearest pixel, as RGB. A serrated picture lights only the
+/// rows of its field (`field_row`, 0 or 1, from [`crate::n64::vi::Vi::serrated_field_row`]) and
+/// leaves the others black, so each screen row is taken from the nearest row of that field
+/// (nr-s9sw): nearest alone would land on the black rows.
+fn scale_to_screen(frame: &Frame, field_row: Option<usize>, out: &mut [u8]) {
     let (w, h) = (SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize);
     if frame.width == 0 || frame.height == 0 {
         out.fill(0);
         return;
     }
     for y in 0..h {
-        let sy = y * frame.height / h;
+        let mut sy = y * frame.height / h;
+        if let Some(field) = field_row {
+            sy = ((sy & !1) | field).min(frame.height - 1);
+        }
         for x in 0..w {
             let sx = x * frame.width / w;
             let src = (sy * frame.width + sx) * 4;
@@ -1166,11 +1180,35 @@ mod tests {
             ],
         };
         let mut out = vec![0u8; 320 * 240 * 3];
-        scale_to_screen(&frame, &mut out);
+        scale_to_screen(&frame, None, &mut out);
         assert_eq!(&out[0..3], &[255, 0, 0]);
         assert_eq!(&out[(319) * 3..(319) * 3 + 3], &[0, 255, 0]);
         let last = (239 * 320 + 319) * 3;
         assert_eq!(&out[last..last + 3], &[9, 9, 9]);
+    }
+
+    /// A 640x480 serrated picture with only the rows of field row `lit` white.
+    fn serrated(lit: usize) -> Frame {
+        let mut rgba = vec![0u8; 640 * 480 * 4];
+        for (row, line) in rgba.chunks_mut(640 * 4).enumerate() {
+            if row % 2 == lit {
+                line.fill(255);
+            }
+        }
+        Frame {
+            width: 640,
+            height: 480,
+            rgba,
+        }
+    }
+
+    #[test]
+    fn a_serrated_picture_is_shown_from_the_rows_of_its_field() {
+        for lit in [0, 1] {
+            let mut out = vec![0u8; 320 * 240 * 3];
+            scale_to_screen(&serrated(lit), Some(lit), &mut out);
+            assert!(out.iter().all(|&b| b == 255), "field row {lit}");
+        }
     }
 
     #[test]
@@ -1181,7 +1219,7 @@ mod tests {
             rgba: vec![],
         };
         let mut out = vec![7u8; 320 * 240 * 3];
-        scale_to_screen(&frame, &mut out);
+        scale_to_screen(&frame, None, &mut out);
         assert!(out.iter().all(|&b| b == 0));
     }
 
