@@ -121,6 +121,7 @@ fn the_game_jam_plays_a_minigame_with_picture_sound_and_controls() {
     let mut player = Player { console, peak: 0.0 };
 
     player.wait(1600); // the logos, to the title
+    let title = player.console.screen_snapshot();
     player.hold(&[button_id::START], 50);
     player.wait(400); // "I want to play": For fun!
     player.hold(&[button_id::A], 30);
