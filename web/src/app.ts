@@ -467,7 +467,7 @@ let saveStateUnavailableReason: string | null = null;
 /** True until a look is chosen or a game has loaded: the first game then starts on its console's default. */
 let filterUntouched = true;
 /** The look last shown on each filter family's games, which its next game comes back on (nr-7r8k). */
-const lookByFilterFamily: Partial<Record<string, string>> = {};
+const lookByFilterFamily: Partial<Record<(typeof CONSOLES)[ConsoleKind]["filterFamily"], string>> = {};
 /** Remember the look now shown as the running console's family's. */
 function rememberShownLook() {
     if (emulator) lookByFilterFamily[CONSOLES[emulator.kind].filterFamily] = currentFilter;
