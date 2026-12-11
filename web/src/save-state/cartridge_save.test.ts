@@ -7,20 +7,41 @@ function dbName() {
     return `neser-cart-test-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-/** A core whose EEPROM the test writes, handing out its bytes only when they changed. */
+/** Answers `value` a task later, as the game host does from a worker. */
+function later<T>(value: () => T): Promise<T> {
+    return new Promise((resolve, reject) =>
+        setTimeout(() => {
+            try {
+                resolve(value());
+            } catch (error) {
+                reject(error);
+            }
+        }, 0),
+    );
+}
+
+/**
+ * A core whose EEPROM the test writes, handing out its bytes only when they changed. It answers
+ * through the game host, a task later (nr-99pa.9.2), with the bytes as they were when asked.
+ */
 function fakeCore(size = 512) {
     let contents = new Uint8Array(size).fill(0xff);
     let seen = contents.slice();
     const core: CartridgeSaveCore & { write(at: number, value: number): void; contents(): Uint8Array } = {
         restore_cartridge_save(bytes) {
-            if (bytes.length !== size) throw new Error("wrong size");
-            contents = bytes.slice();
-            seen = contents.slice();
+            return later(() => {
+                if (bytes.length !== size) throw new Error("wrong size");
+                contents = bytes.slice();
+                seen = contents.slice();
+            });
         },
         take_changed_cartridge_save() {
-            if (contents.every((b, i) => b === seen[i])) return undefined;
-            seen = contents.slice();
-            return contents.slice();
+            let taken: Uint8Array | null = null;
+            if (!contents.every((b, i) => b === seen[i])) {
+                seen = contents.slice();
+                taken = contents.slice();
+            }
+            return later(() => taken);
         },
         write(at, value) {
             contents[at] = value;

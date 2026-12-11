@@ -5,12 +5,12 @@
  */
 import { loadState, saveState } from "./save_state_storage";
 
-/** What a core offers for its cartridge save. */
+/** What a core offers for its cartridge save, through the game host, so answered later (nr-99pa.9.2). */
 export interface CartridgeSaveCore {
-    /** Puts a kept save back on the cartridge; throws when it does not fit. */
-    restore_cartridge_save(bytes: Uint8Array): void;
-    /** The cartridge save's bytes when they changed since last handed out or restored. */
-    take_changed_cartridge_save(): Uint8Array | undefined;
+    /** Puts a kept save back on the cartridge; rejects when it does not fit. */
+    restore_cartridge_save(bytes: Uint8Array): Promise<unknown>;
+    /** The cartridge save's bytes when they changed since last handed out or restored; else null. */
+    take_changed_cartridge_save(): Promise<Uint8Array | null>;
 }
 
 export interface CartridgeSaveKeeper {
@@ -41,7 +41,7 @@ export async function keepCartridgeSave({
         const kept = await loadState(db, key).catch(() => null);
         if (kept) {
             try {
-                core.restore_cartridge_save(kept);
+                await core.restore_cartridge_save(kept);
             } catch (error) {
                 // A save that does not fit this game: it starts blank, and the kept one stays until
                 // the game writes its own.
@@ -53,12 +53,17 @@ export async function keepCartridgeSave({
     let writes: Promise<void> = Promise.resolve();
     return {
         poll() {
-            const changed = core.take_changed_cartridge_save();
-            if (changed && db) {
-                writes = writes.then(() =>
-                    saveState(db, key, changed).catch((error) => console.warn("Failed to keep the cartridge save", error)),
-                );
-            }
+            // Asked at once, so the changes come back in the order the game made them.
+            const taken = core.take_changed_cartridge_save().catch((error) => {
+                console.warn("Failed to read the cartridge save", error);
+                return null;
+            });
+            writes = writes.then(async () => {
+                const changed = await taken;
+                if (changed && db) {
+                    await saveState(db, key, changed).catch((error) => console.warn("Failed to keep the cartridge save", error));
+                }
+            });
             return writes;
         },
     };
