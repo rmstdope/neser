@@ -247,12 +247,72 @@ fn the_cpu_and_dma_32bpp_pictures_are_the_same() {
     );
 }
 
-/// What a frontend shows of CPUADD: its high-resolution picture on the console's 640x480 screen,
-/// every column it drew (nr-w1pc). The picture is serrated, so the VI lights only one row of each
-/// pair on its 480-line raster, the odd ones while the field stays 0 (progressive timing), and the
-/// golden holds that field: each screen row pair shows the field's row, never a black one (nr-s9sw).
+/// CPUADD through the console as the page runs it: its table is drawn in two halves that alternate
+/// every field (both on the odd raster rows, told apart by Y_SCALE's offset). Joined (the default),
+/// the screen is steady at 640x480: its odd rows are the golden's half, with both dashed
+/// separators, and its even rows are the other half's (nr-w1pc).
 #[test]
-fn cpuadd_is_shown_in_full_detail_on_the_console_screen() {
+fn cpuadd_shows_both_halves_joined_and_steady() {
+    use crate::platform::emulator::Emulator;
+    let mut console = cpuadd_on_the_console();
+    let want = read_png(&roms().join("golden/CPUADD.png"));
+    assert_eq!((want.width, want.height), (640, 480));
+    let mut shown = Vec::new();
+    let mut lit_rows = [Vec::new(), Vec::new()];
+    for _ in 0..2 {
+        next_field(&mut console);
+        assert_eq!(
+            (console.screen_width(), console.screen_height()),
+            (640, 480)
+        );
+        let vi = &console.machine().unwrap().bus.vi;
+        let place = vi.serrated_field_place().expect("CPUADD is serrated");
+        let frame = console.vi_frame_for_test().unwrap();
+        lit_rows[place] = (0..240)
+            .map(|k| rgb_row(&frame.rgba, 2 * k + 1))
+            .collect::<Vec<_>>();
+        shown.push(console.screen_snapshot());
+    }
+    assert_eq!(shown[0], shown[1], "CPUADD: the joined picture is steady");
+    for y in 0..480 {
+        let row = &shown[1][y * 640 * 3..(y + 1) * 640 * 3];
+        assert_eq!(
+            row,
+            lit_rows[y % 2][y / 2].as_slice(),
+            "row {y}: its half's row"
+        );
+        if y % 2 == 1 {
+            assert_eq!(
+                row,
+                rgb_row(&want.rgba, y).as_slice(),
+                "row {y}: the golden's row"
+            );
+        }
+    }
+}
+
+/// With joining off, each half is shown alone as it comes: CPUADD flickers between them, and one
+/// of the two is the golden's half with each row doubled.
+#[test]
+fn cpuadd_with_join_halves_off_alternates_between_its_halves() {
+    use crate::platform::emulator::Emulator;
+    let mut console = cpuadd_on_the_console();
+    console.set_join_halves(false);
+    let want = read_png(&roms().join("golden/CPUADD.png"));
+    let golden_doubled: Vec<u8> = (0..480).flat_map(|y| rgb_row(&want.rgba, y | 1)).collect();
+    let mut shown = Vec::new();
+    for _ in 0..2 {
+        next_field(&mut console);
+        shown.push(console.screen_snapshot());
+    }
+    assert_ne!(shown[0], shown[1], "the halves alternate");
+    assert!(
+        shown.contains(&golden_doubled),
+        "one half is the golden's, rows doubled"
+    );
+}
+
+fn cpuadd_on_the_console() -> crate::n64::console::N64Console {
     use crate::n64::console::N64Console;
     use crate::platform::app_context::AppContext;
     use crate::platform::emulator::Emulator;
@@ -263,31 +323,26 @@ fn cpuadd_is_shown_in_full_detail_on_the_console_screen() {
     console.load_rom(&image, "CPUADD.N64").unwrap();
     // The ROM prints its table and idles well within a second of console time.
     while console.fields() < 60 {
+        next_field(&mut console);
+    }
+    console
+}
+
+fn next_field(console: &mut crate::n64::console::N64Console) {
+    use crate::platform::emulator::Emulator;
+    let fields = console.fields();
+    while console.fields() == fields {
         console.run_cycles(u64::MAX);
         console.clear_ready_to_render();
     }
-    assert_eq!(
-        (console.screen_width(), console.screen_height()),
-        (640, 480)
-    );
-    let shown = console.screen_snapshot();
-    let want = read_png(&roms().join("golden/CPUADD.png"));
-    assert_eq!((want.width, want.height), (640, 480));
-    let mut differing = 0;
-    for y in 0..480 {
-        let field_row = y | 1;
-        for x in 0..640 {
-            let s = (y * 640 + x) * 3;
-            let g = (field_row * 640 + x) * 4;
-            if shown[s..s + 3] != want.rgba[g..g + 3] {
-                differing += 1;
-            }
-        }
-    }
-    assert_eq!(
-        differing, 0,
-        "CPUADD: screen pixels differing from its golden field"
-    );
+}
+
+/// Row `y` of a 640-wide RGBA picture, as RGB.
+fn rgb_row(rgba: &[u8], y: usize) -> Vec<u8> {
+    rgba[y * 640 * 4..(y + 1) * 640 * 4]
+        .chunks(4)
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect()
 }
 
 /// A normal-resolution picture is shown as it was before nr-w1pc: the VI's 640-column raster
