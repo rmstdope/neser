@@ -225,6 +225,10 @@ as `--nes-debug-nmi-rule mesen2`. The recipe is in `scripts/reference_capture/RE
 
 The browser frontend is built from the Rust WASM target and the JavaScript frontend under `web/`.
 
+It runs in Chrome 111, Edge 111, Firefox 114 and Safari 16.4 (macOS and iOS) or newer. These are the
+oldest supported browsers, listed in `web/src/supported_browsers.ts`. The WASM build requires
+WebAssembly SIMD (`+simd128` in `.cargo/config.toml`), and every one of them has it.
+
 Supported ROM extensions in the web frontend include `.nes`, `.gb`/`.gbc`/`.cgb`, `.gba`, SNES `.sfc`/`.smc`, and Nintendo 64 `.z64`/`.v64`/`.n64`.
 
 SNES games with a DSP-1, DSP-2, DSP-3 or DSP-4 chip (Super Mario Kart, Pilotwings, Dungeon
