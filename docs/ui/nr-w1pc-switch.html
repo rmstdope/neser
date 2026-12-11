@@ -1,0 +1,165 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Where does the switch for joining the halves live, and what does it say? · A 640-wide N64 picture is legible in the page</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.sw{font-family:system-ui,sans-serif;color:#dbe6f3}
+.sw .stage{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.sw .game{background:#070c14;border-radius:8px;padding:10px;max-width:100%;box-sizing:border-box}
+.sw .game img{display:block;width:420px;max-width:100%;image-rendering:pixelated}
+.sw .sheet{width:340px;max-width:100%;box-sizing:border-box;background:linear-gradient(180deg,#132034,#0b131f);border:1px solid #2a3b55;border-radius:8px}
+.sw .head{display:flex;justify-content:space-between;padding:14px 20px 6px;font-size:17px;font-weight:600;color:#fff}
+.sw .tabs{display:flex;gap:4px;padding:0 20px;border-bottom:1px solid #22324a;font-size:13px}
+.sw .tabs span{padding:8px 12px;color:#7d8fa6} .sw .tabs .on{color:#fff;border-bottom:2px solid #7fb0e3}
+.sw .grp{padding:14px 20px;border-bottom:1px solid #22324a;display:flex;flex-direction:column;gap:8px}
+.sw .gt{font-size:10.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#7d8fa6}
+.sw .lab{font-size:13px} .sw .hint{font-size:12px;color:#7d8fa6;line-height:1.4}
+.sw .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.sw .tog{width:34px;height:18px;border-radius:9px;background:#3d7fd0;position:relative;flex:none}
+.sw .tog::after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+.sw .sel{background:#0e1828;border:1px solid #2a3b55;border-radius:6px;padding:5px 8px;font-size:13px}
+.sw .new{outline:2px dashed #e0a030;outline-offset:4px;border-radius:4px}
+.sw .bar{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:12.5px;align-items:center}
+.sw .bar span{padding:4px 8px;border-radius:6px;color:#b9c8da}
+.sw .bar .sep{width:1px;height:16px;background:#2a3b55;padding:0}
+.sw .tip{font-size:11.5px;background:#0e1828;border:1px solid #2a3b55;border-radius:6px;padding:4px 8px;display:inline-block;margin-top:6px}
+.sw-conf{background:#0e1828;color:#cfe0f2;border-radius:8px;padding:12px;font-size:12.5px;white-space:pre-wrap;max-width:620px;margin-top:18px}
+.sw .note{color:#333;font-size:13.5px;max-width:700px;line-height:1.45}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">A 640-wide N64 picture is legible in the page</div>
+<h1 class="ux-heading">Where does the switch for joining the halves live, and what does it say?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — In Settings<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — On the game bar</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — In Settings<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Out of the way. To change it you open Settings, and it is there even when no N64 game is running.</p>
+<p class="ux-why">Recommended: Something set once and left alone belongs with the other set-once choices, such as which console Game Boy games run on.</p>
+</div>
+<div class="ux-draw">
+<div class="sw">
+<p class="note">A new <b>Nintendo 64</b> group at the top of Settings › General, on the computer and on a phone (reached through ⋯ › Settings). It is on to begin with, remembered in this browser, and takes effect as soon as Settings closes.</p>
+<div class="stage">
+<div class="sheet">
+<div class="head">Settings <span style="color:#7d8fa6">✕</span></div>
+<div class="tabs"><span class="on">General</span><span>Controls</span><span>Developer</span></div>
+<div class="grp new"><div class="gt">Nintendo 64</div>
+<div class="row"><span class="lab">Join picture halves</span><span class="tog" aria-hidden="true"></span></div>
+<div class="hint">Some games draw a sharp picture in two halves. Joined, it is steady and every detail shows, but moving things can show fine teeth at their edges. Off, each half shows as it comes, and the picture can flicker.</div></div>
+<div class="grp"><div class="gt">Game Boy</div><span class="lab">Game Boy games run on</span><span class="sel">Game Boy ▾</span></div>
+<div class="grp" style="border:0"><div class="gt">SNES firmware</div><span class="hint">…</span></div>
+</div>
+</div>
+<pre class="sw-conf"># In the desktop settings file (neser.conf):
+
+# Nintendo 64: some games draw a sharp picture in two halves.
+#   true  : join the halves into one steady picture (default)
+#   false : show each half as it comes
+#n64-join-halves=true</pre>
+</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — On the game bar</h2>
+<p class="ux-cost">Always in sight during an N64 game, but it adds another button to a bar that is already full, and you may press it by mistake.</p>
+</div>
+<div class="ux-draw">
+<div class="sw">
+<p class="note">A button on the bar under the picture, shown only while an N64 game runs, like <i>Colors</i> for the Game Boy Color. Pressing it switches between the two, and it is remembered in this browser.</p>
+<div class="stage"><div class="game"><img src="data:image/png;base64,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" alt="The CPU add test, joined">
+<div class="bar"><span>⏸ Pause</span><span>↺ Reset</span><span class="sep"></span><span>Save</span><span>Load</span><span class="sep"></span><span>⏏ Eject</span><span class="sep"></span><span>－</span><span>250%</span><span>＋</span><span>Filter</span><span class="new">▤ Halves: Joined</span><span>🔊</span><span>⛶</span></div>
+<span class="tip">Hover tip: Join picture halves</span>
+<div class="hint" style="margin-top:6px">Pressed: <b>Halves: Joined</b> ↔ <b>Halves: One at a time</b></div>
+</div></div>
+<pre class="sw-conf"># In the desktop settings file (neser.conf):
+
+# Nintendo 64: some games draw a sharp picture in two halves.
+#   true  : join the halves into one steady picture (default)
+#   false : show each half as it comes
+#n64-join-halves=true</pre>
+</div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
