@@ -149,7 +149,7 @@ cargo run --release --bin n64_bench -- --mario <Super Mario 64 (USA)>
 - **Both places step the same code.** A scene is played a console second at a time by the same
   Rust (`SceneRun`, one run tick per instruction as the desktop does); only the clock differs
   (`Instant` natively, `performance.now()` in the page). The browser build is the shipped one
-  (`wasm-release`, `wasm-opt -O3`, no SIMD, one thread) with the function names kept and the
+  (`wasm-release`, `wasm-opt -O3`, one thread; without SIMD until nr-99pa.8, with SIMD128 since) with the function names kept and the
   bus's `run_rsp` kept out of line, as the native build keeps it.
 - **Where the browser's time goes** comes from Chrome's sampling profiler (1 kHz, the whole scene),
   grouped by the module of the function on top of the stack as in 2.2: `n64::cpu`, `n64::rsp`
@@ -995,8 +995,8 @@ Not in the table, because unmeasured:
   in the worst seconds.
 - **The timing model (4.6).** About 1.1–1.5× on CPU time, while gaining accuracy.
 
-The web build starts lower: wasm typically runs 1.3–2× slower than native, without SIMD or threads
-today. It can use A, B, C and the idle skipping, plus SIMD128. It cannot use a native JIT. The web
+The web build starts lower: wasm typically runs 1.3–2× slower than native, without threads today
+(with SIMD128 since nr-99pa.8). It can use A, B, C and the idle skipping, plus SIMD128. It cannot use a native JIT. The web
 speed is now measured: section 2.4, about 70% of native in both scenes.
 
 ## 7. Optimisations that benefit every console
@@ -1102,6 +1102,72 @@ Enabling it:
 - is required for 4.3 on the web.
 
 It is a one-line change plus a check that the oldest browser the project supports has it.
+
+**Built in nr-99pa.8.** `.cargo/config.toml` adds `+simd128`. Every wasm build reads it: the page's,
+`wasm-pack test`, the wasm clippy leg and `n64_bench`'s browser half. The shipped module, after
+`wasm-opt -O3`, carries about 10,600 SIMD instructions. Most are wide loads, stores and constants
+(copies and zeroing), but there is real arithmetic too (`i32x4.add`, `i8x16.shuffle`).
+`the_wasm_build_requires_simd128` (`src/frontends/web/wasm_tests.rs`) fails if the flag goes.
+
+- **The oldest supported browsers** are Chrome 111, Edge 111, Firefox 114 and Safari 16.4 (macOS
+  and iOS). They are Vite 8's default build target, which the page was already built for, now
+  pinned in `web/src/supported_browsers.ts` and read by `vite.config.ts`. SIMD128 shipped in
+  Chrome and Edge 91, Firefox 89 and Safari 16.4, so requiring it drops no supported browser.
+  `supported_browsers.test.ts` fails if a browser below its SIMD128 version is listed, or if the
+  Vite config stops reading the list. One older browser does lose the page: `build.target` only
+  sets how the JavaScript is transpiled, so Safari 15.x–16.3 (macOS and iOS) could load it until
+  now. These versions were never in the supported list. They now cannot load the wasm module
+  (wasm has no run-time feature detection), and the page shows them its existing load failure.
+- **Measured** 2026-12-11, Apple M5 Pro, Chrome 158, `n64_bench --mario`, then
+  `n64_bench --rsp --mario`. Before: main at nr-99pa.7, load average 4–7. After: this bead, load
+  average 4–6. The same tree and the same script.
+
+```text
+Before                  native              browser (Chrome)
+64Beats                 93%  slowest 48%    74%  slowest 37%
+Mario, castle grounds   72%  slowest 54%    57%  slowest 40%
+
+After                   native              browser (Chrome)
+64Beats                 92%  slowest 48%    73%  slowest 37%
+Mario, castle grounds   71%  slowest 53%    58%  slowest 41%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats, before                 46%   12%   10%   30%   1%
+64Beats, after                  47%   12%   10%   29%   1%
+Mario, castle grounds, before   26%   10%   24%   37%   3%
+Mario, castle grounds, after    26%   10%   25%   36%   3%
+
+RSP alone (replayed tasks)      native     browser (Chrome)
+64Beats, before                  2,566 ms    3,803 ms
+64Beats, after                   2,574 ms    3,666 ms
+Mario, castle grounds, before   12,074 ms   16,712 ms
+Mario, castle grounds, after    12,094 ms   16,904 ms
+
+Slowest vector instructions,    native         browser
+time each                       before after   before after
+VMADN                             7 ns   7 ns   11 ns  12 ns
+VMADH                            10 ns  10 ns   10 ns  11 ns
+VMUDL                            10 ns  10 ns   12 ns  13 ns
+VMADM                             9 ns   9 ns    9 ns  10 ns
+VMUDN                            11 ns  10 ns   11 ns  12 ns
+VADD                              6 ns   6 ns    8 ns   9 ns
+VMULF                            16 ns  16 ns    9 ns  11 ns
+VSUB                              8 ns   8 ns    8 ns   9 ns
+```
+
+- **Nothing measurable moves.** Every scene stays within 1–3 points of its before figure, natively
+  and in the browser, the noise of runs taken minutes apart. The browser's time splits the same
+  way, and the RSP's replay totals move by under 4%, one up and one down. The N64's hot paths are
+  branchy scalar code (the interpreters, the RDP's per-pixel pipeline), which LLVM does not
+  vectorise unaided. The native build is unchanged by construction, since the flag is wasm-only.
+- **The vector instructions' time each read 1–2 ns higher in the browser.** That holds for all
+  eight above, while the native column held. It is not established as a slowdown. The figures are
+  whole nanoseconds, where one step is about 10%, and the replay totals do not show it: 64Beats'
+  browser total got 3.6% faster and Mario's 1.1% slower. It may be the autovectoriser's code for
+  the 8-lane loops. nr-99pa.12 should measure its own baseline on this build, not take these
+  figures as fact.
+- **What it buys is the ability.** Hand-written SIMD (4.3, 8.1.1) can now run in the browser, and
+  every core's loops are free to vectorise.
 
 ### 7.4 Threads in the browser
 
@@ -1310,7 +1376,8 @@ CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
 2. **VI line filter (4.10).** The best payoff for effort, self-contained and exact.
 3. **Batched run loop:** N64 first (4.1, built in nr-99pa.6), then the platform API for every
    console (7.1, built in nr-99pa.7).
-4. **SIMD128 in the wasm build (7.3),** and the emulator moved into a Web Worker (8.1.2).
+4. **SIMD128 in the wasm build (7.3, built in nr-99pa.8),** and the emulator moved into a Web Worker
+   (8.1.2).
 5. **VR4300 timing model (4.6).** Here because:
    - The timing model is on the roadmap and reduces the instructions emulated per console second.
    - It changes every golden frame captured at a fixed step count, so it lands before the later
