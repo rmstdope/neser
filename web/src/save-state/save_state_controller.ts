@@ -19,7 +19,7 @@ export function createSaveStateController({
 }) {
     async function save() {
         try {
-            const bytes = runtime.save_state_bytes();
+            const bytes = await runtime.save_state_bytes();
             if (!bytes || bytes.length === 0) {
                 setStatus("Failed to save state");
                 return false;
@@ -41,7 +41,7 @@ export function createSaveStateController({
                 setStatus("No save state found");
                 return false;
             }
-            runtime.load_state_bytes(bytes);
+            await runtime.load_state_bytes(bytes);
             announce("State loaded");
             return true;
         } catch (error) {
