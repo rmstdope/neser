@@ -3540,9 +3540,12 @@ function step(timestamp: number) {
     void runStep(timestamp);
 }
 
-/** Asks the host for a frame's worth through the pump: null when one is already on its way, or the game stopped or paused before it came. */
-async function fetchFromHost<T>(ask: () => Promise<T>): Promise<T | null> {
-    const arriving = framePump.fetch(ask, () => running && !paused);
+/**
+ * Asks the host for a frame's worth through the pump: null when one is already on its way, or
+ * when `live` (by default: running and not paused) no longer holds once it came.
+ */
+async function fetchFromHost<T>(ask: () => Promise<T>, live: () => boolean = () => running && !paused): Promise<T | null> {
+    const arriving = framePump.fetch(ask, live);
     return arriving ? (await arriving).delivered : null;
 }
 
@@ -3574,7 +3577,9 @@ async function runStep(timestamp: number) {
             }
             frame = playFrame;
             // The shared game's frame was made by playing together; its sound comes from the host.
-            const taken = await fetchFromHost(() => host.request({ type: "takeAudio" }));
+            // The tick may itself have paused the shared game (playing together pauses both):
+            // the frame it just ran is still drawn and heard, as before, unless the game stopped.
+            const taken = await fetchFromHost(() => host.request({ type: "takeAudio" }), () => running);
             if (!taken) return;
             audio = taken;
         } else {
