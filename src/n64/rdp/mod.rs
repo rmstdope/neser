@@ -73,6 +73,10 @@ pub struct Rdp {
     cycle_type: u32,
     tlut_en: bool,
     alpha_compare: bool,
+    /// The RCP's time at this moment, in thirds of an RDP cycle (two per CPU cycle). The owner sets
+    /// it before a read: the RDP's clock counter, DPC_CLOCK, is this over three, in 24 bits.
+    #[serde(default)]
+    pub(crate) clock3: u64,
     color_image: Image,
     texture_image: Image,
     fill_color: u32,
@@ -121,6 +125,7 @@ impl Rdp {
             cycle_type: 0,
             tlut_en: false,
             alpha_compare: false,
+            clock3: 0,
             color_image: Image::default(),
             texture_image: Image::default(),
             fill_color: 0,
@@ -158,6 +163,8 @@ impl Rdp {
                         0
                     }
             }
+            // DPC_CLOCK counts RDP cycles, 3 per 2 CPU cycles, and wraps at 24 bits.
+            4 => ((self.clock3 / 3) & 0x00FF_FFFF) as u32,
             _ => 0,
         }
     }
