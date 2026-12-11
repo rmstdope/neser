@@ -1,3 +1,4 @@
+import type { RunFacts } from "../host/game_host";
 import { parseAutorunFile, type AutorunFileInfo, type RunSystem } from "../rom/autorun_file";
 
 /**
@@ -8,8 +9,9 @@ import { parseAutorunFile, type AutorunFileInfo, type RunSystem } from "../rom/a
  * the run. Outside fullscreen nothing sits on the picture; the badge shows only in fullscreen
  * (main.css), where the top bar is hidden.
  *
- * The run going lives in the emulator core, read through `status`; this module keeps only the run
- * chosen in the window, which is forgotten when the window closes without replaying it.
+ * The run going lives in the emulator core, read from the game host's facts through `status`; this
+ * module keeps only the run chosen in the window, which is forgotten when the window closes
+ * without replaying it.
  */
 
 export type RunStatus =
@@ -48,20 +50,20 @@ export function secondsOf(frames: number, fps: number): number {
     return fps > 0 && Number.isFinite(fps) ? Math.round(frames / fps) : 0;
 }
 
-/** What Eject and Reset read of the core's run: the core alone, since a game stopped on an error still holds its run. */
-export type RunCore = { is_autorun_active(): boolean; autorun_is_recording(): boolean; autorun_is_replaying(): boolean };
+/** What Eject and Reset read of the core's run: the core alone, since a game stopped on an error still holds its run. Null with no core. */
+export type RunCore = Pick<RunFacts, "active" | "recording" | "replaying"> | null;
 
 /** Eject saves a recording; a replay, Keep-recording ones included until they record, just stops. */
-export function ejectSaves(core: RunCore): boolean {
-    return core.is_autorun_active() && core.autorun_is_recording() && !core.autorun_is_replaying();
+export function ejectSaves(run: RunCore): boolean {
+    return !!run && run.active && run.recording && !run.replaying;
 }
 
 /**
  * Reset throws away a run that records or will record (a Keep-recording replay, whose recording
  * would no longer follow the run after a reset); a pure replay plays on, as it always did.
  */
-export function resetDiscards(core: RunCore): boolean {
-    return core.is_autorun_active() && core.autorun_is_recording();
+export function resetDiscards(run: RunCore): boolean {
+    return !!run && run.active && run.recording;
 }
 
 /**

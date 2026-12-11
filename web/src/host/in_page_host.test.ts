@@ -414,6 +414,133 @@ describe("saves through the game host", () => {
     });
 });
 
+describe("runs through the game host", () => {
+    it("carries the core's run in its facts: what it does, its frames and its checkpoint counts", async () => {
+        const nes = fakeCore({
+            is_autorun_active: true,
+            autorun_is_recording: false,
+            autorun_is_replaying: true,
+            autorun_playback_finished: true,
+            autorun_frame_index: 120,
+            autorun_total_frames: 600,
+            autorun_crc_mismatches: 1,
+            autorun_checkpoints_verified: 4,
+        });
+        const { host } = hostWith({ nes });
+        const facts = await host.request({ type: "create", kind: "nes", options: {} });
+        expect(facts.run).toEqual({
+            active: true,
+            recording: false,
+            replaying: true,
+            finished: true,
+            frameIndex: 120,
+            totalFrames: 600,
+            crcMismatches: 1,
+            checkpointsVerified: 4,
+        });
+    });
+
+    it("reports no run for a core that keeps none", async () => {
+        const nes = fakeCore();
+        const { host } = hostWith({ nes });
+        const facts = await host.request({ type: "create", kind: "nes", options: {} });
+        expect(facts.run).toEqual({
+            active: false,
+            recording: false,
+            replaying: false,
+            finished: false,
+            frameIndex: 0,
+            totalFrames: 0,
+            crcMismatches: 0,
+            checkpointsVerified: 0,
+        });
+    });
+
+    it("arms a recording and answers with the facts after it", async () => {
+        let recording = false;
+        const gb = fakeCore({
+            start_autorun_recording: () => {
+                recording = true;
+            },
+            is_autorun_active: () => recording,
+            autorun_is_recording: () => recording,
+        });
+        const { host } = hostWith({ gb });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        const facts = await host.request({ type: "startRecording" });
+        expect(gb.calls).toContain("start_autorun_recording()");
+        expect(facts.run).toMatchObject({ active: true, recording: true });
+        expect(host.facts()?.run.recording).toBe(true);
+    });
+
+    it("checks a run without arming it, passing back the core's own refusal", async () => {
+        const nes = fakeCore({
+            check_autorun_playback: (bytes: unknown) => {
+                if ((bytes as Uint8Array).length === 1) throw "Not a run";
+            },
+        });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        await host.request({ type: "checkReplay", bytes: new Uint8Array([1, 2]), checkpoint: 3, keep: true });
+        expect(nes.calls).toContain("check_autorun_playback(1,2,3,true)");
+        await expect(host.request({ type: "checkReplay", bytes: new Uint8Array([1]), checkpoint: null, keep: false })).rejects.toBe("Not a run");
+        expect(nes.calls).not.toContain("load_autorun_playback(1,-1,false)");
+    });
+
+    it("arms a replay from power-on or a checkpoint and answers with the facts after it", async () => {
+        let color = false;
+        const gb = fakeCore({
+            load_autorun_playback: () => {
+                // A run recorded on the Color moves the game onto it.
+                color = true;
+            },
+            is_color: () => color,
+        });
+        const { host } = hostWith({ gb });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        const facts = await host.request({ type: "loadReplay", bytes: new Uint8Array([5]), checkpoint: null, keep: false });
+        expect(gb.calls).toContain("load_autorun_playback(5,-1,false)");
+        expect(facts.isColor).toBe(true);
+        await host.request({ type: "loadReplay", bytes: new Uint8Array([5]), checkpoint: 2, keep: true });
+        expect(gb.calls).toContain("load_autorun_playback(5,2,true)");
+    });
+
+    it("passes back the core's own error for a replay it cannot arm", async () => {
+        const snes = fakeCore({
+            load_autorun_playback: () => {
+                throw "Bad checkpoint";
+            },
+        });
+        const { host } = hostWith({ snes });
+        await host.request({ type: "create", kind: "snes", options: {} });
+        await expect(host.request({ type: "loadReplay", bytes: new Uint8Array([5]), checkpoint: 0, keep: false })).rejects.toBe("Bad checkpoint");
+    });
+
+    it("stops a run with the recording's file, and clears one with nothing kept", async () => {
+        let active = true;
+        const nes = fakeCore({
+            stop_autorun: new Uint8Array([8, 9]),
+            clear_autorun: () => {
+                active = false;
+            },
+            is_autorun_active: () => active,
+        });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "stopRun" })).toEqual(new Uint8Array([8, 9]));
+        const facts = await host.request({ type: "clearRun" });
+        expect(nes.calls).toContain("clear_autorun()");
+        expect(facts.run.active).toBe(false);
+    });
+
+    it("answers an empty file when no core keeps a run", async () => {
+        const nes = fakeCore({ stop_autorun: undefined });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "stopRun" })).toEqual(new Uint8Array(0));
+    });
+});
+
 describe("the host's messages", () => {
     it("are plain data a worker could be sent", () => {
         const requests: HostRequest[] = [
@@ -432,6 +559,11 @@ describe("the host's messages", () => {
             { type: "loadState", bytes: new Uint8Array([1, 2]) },
             { type: "restoreCartridgeSave", bytes: new Uint8Array([3]) },
             { type: "takeCartridgeSave" },
+            { type: "startRecording" },
+            { type: "checkReplay", bytes: new Uint8Array([4]), checkpoint: null, keep: false },
+            { type: "loadReplay", bytes: new Uint8Array([4]), checkpoint: 2, keep: true },
+            { type: "stopRun" },
+            { type: "clearRun" },
         ];
         const inputs: HostInput[] = [
             { type: "call", method: "set_button", args: [1, 2, true] },
@@ -441,8 +573,9 @@ describe("the host's messages", () => {
     });
 
     it("and so are its answers", async () => {
-        const { host } = hostWith({ nes: fakeCore() });
+        const { host } = hostWith({ nes: fakeCore({ is_autorun_active: true, autorun_frame_index: 3 }) });
         const facts = await host.request({ type: "create", kind: "nes", options: {} });
+        expect(facts.run.frameIndex).toBe(3);
         const delivery = await host.request({ type: "runFrame", watchStops: false });
         expect(structuredClone(facts)).toEqual(facts);
         expect(structuredClone(delivery)).toEqual(delivery);

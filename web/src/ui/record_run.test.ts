@@ -70,12 +70,8 @@ describe("the times", () => {
 });
 
 describe("what Eject and Reset do to a run", () => {
-    // Read from the core alone: a game stopped on an error is no longer running, but its recording is still there.
-    const core = (active: boolean, recording: boolean, replaying: boolean) => ({
-        is_autorun_active: () => active,
-        autorun_is_recording: () => recording,
-        autorun_is_replaying: () => replaying,
-    });
+    // Read from the core's run alone: a game stopped on an error is no longer running, but its recording is still there.
+    const core = (active: boolean, recording: boolean, replaying: boolean) => ({ active, recording, replaying });
 
     it("Given a recording, Then Eject saves it and Reset throws it away", () => {
         expect(ejectSaves(core(true, true, false))).toBe(true);
@@ -92,6 +88,8 @@ describe("what Eject and Reset do to a run", () => {
         expect(resetDiscards(core(true, false, true))).toBe(false);
         expect(ejectSaves(core(false, false, false))).toBe(false);
         expect(resetDiscards(core(false, false, false))).toBe(false);
+        expect(ejectSaves(null)).toBe(false);
+        expect(resetDiscards(null)).toBe(false);
     });
 });
 
