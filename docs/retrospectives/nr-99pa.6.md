@@ -1,4 +1,4 @@
-# nr-99pa.6 — the N64 runs a batch per frontend call
+# nr-99pa.6 — retrospective
 
 - **Implementer:** Cyclops
 - **Date:** 2026-12-11
