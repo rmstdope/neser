@@ -16,7 +16,7 @@ import init, {
     snes_rom_dsp_chip
 } from "../pkg/neser";
 import { createInPageHost } from "./host/in_page_host";
-import { hostCartridgeSave, hostSaveState, inputCore, type InputCore, type PlaybackAudio, type RunFacts } from "./host/game_host";
+import { hostCartridgeSave, hostDebugger, hostSaveState, inputCore, type HostDebugger, type InputCore, type PlaybackAudio, type RunFacts } from "./host/game_host";
 import { createFramePump } from "./host/frame_pump";
 import { activeEmulator, makeWasmCore, type ActiveEmulator } from "./host/wasm_cores";
 import { createFirmwareSidebar, obtainSnesFirmware, requestSnesFirmware } from "./firmware/snes_firmware_dialog";
@@ -142,8 +142,8 @@ import {
 } from "./rom/gb_hardware_choice";
 import { createGamepadInitToastNotifier } from "./ui/gamepad_init_toast";
 import { renderDisasmLines } from "./debugger/debugger_disasm";
-import { GbaDebuggerView } from "./debugger/gba_debugger_view";
-import { SnesDebuggerView } from "./debugger/snes_debugger_view";
+import { GbaDebuggerView, type GbaDebuggerCore } from "./debugger/gba_debugger_view";
+import { SnesDebuggerView, type SnesDebuggerCore } from "./debugger/snes_debugger_view";
 import { holdBeforeRunTo, letGameRun, setAsideForSharedGame, type CpuPanelCore, type CpuPanelView } from "./debugger/cpu_debugger_view";
 import { RunToWait, type RunToEvent, type WaitWordsSource } from "./debugger/run_to_wait";
 import { barPauseAction, controlsPaused, debuggerF5Action } from "./debugger/debugger_run";
@@ -158,7 +158,7 @@ import {
     computeScrollViewportRects,
 } from "./debugger/ppu_viewer_layout";
 import { clampScrollTop, sanitizeScrollTop } from "./debugger/ppu_viewer_scroll";
-import { GbDebuggerView } from "./debugger/gb_debugger_view";
+import { GbDebuggerView, type GbDebuggerCore } from "./debugger/gb_debugger_view";
 import { readGbPpuViewerUi } from "./debugger/gb_debugger_storage";
 import { computeMouseCursorStyle } from "./display/cursor_visibility";
 import {
@@ -1011,18 +1011,52 @@ const host = createInPageHost(makeWasmCore);
 const hostInput = inputCore(host);
 
 /**
- * The host's core, for what still reaches it directly (the debugger, playing together, picture
- * settings) until those parts move onto messages. Set by `createEmulatorInstance` from
- * `host.core()`.
+ * The host's core, for what still reaches it directly (playing together, picture settings) until
+ * those parts move onto messages. Set by `createEmulatorInstance` from `host.core()`.
  */
 let emulator: ActiveEmulator | null = null;
 /** Convenience alias for NES-specific code paths. Non-null only when emulator.kind === "nes". */
 let nes: WasmNes | null = null;
 /**
- * A game's CPU debugger panel and the core it drives, of any console; made when the game starts,
- * gone with its core.
+ * A game's CPU debugger panel and the core it drives through the game host, of any console; made
+ * when the game starts, gone with its core.
  */
 let cpuDebugger: { view: CpuPanelView; core: CpuPanelCore } | null = null;
+
+/** What the NES panel asks of `WasmNes`, through the game host. */
+type NesDebuggerCore = HostDebugger<
+    Pick<
+        WasmNes,
+        | "debugger_snapshot_json"
+        | "debugger_disasm_json"
+        | "debugger_ppu_pattern_tables_rgba"
+        | "debugger_ppu_nametables_rgba"
+        | "debugger_ppu_scroll_json"
+        | "debugger_toggle_ppu_viewer"
+        | "debugger_hexdump_prev_16"
+        | "debugger_hexdump_next_16"
+        | "debugger_hexdump_set_base"
+        | "debugger_watch_add"
+        | "debugger_watch_remove"
+        | "debugger_watch_update"
+        | "debugger_run_to_next_frame"
+        | "debugger_run_to_next_scanline"
+        | "debugger_run_to_nmi"
+        | "debugger_run_to_irq"
+    >
+> &
+    CpuPanelCore;
+
+/** An NES game's debugger, through the game host; null for any other console or with no game. */
+let nesDebug: NesDebuggerCore | null = null;
+
+/**
+ * The debugger's calls through the game host, typed as the panel at hand asks for them: the host
+ * forwards the debugger's calls only, whatever the type says.
+ */
+function debuggerThroughHost<D>(): D {
+    return hostDebugger(host) as D;
+}
 
 function frameTextureFormat(): number {
     return emulator && CONSOLES[emulator.kind].frameFormat === "rgb" ? gl.RGB : gl.RGBA;
@@ -1666,6 +1700,7 @@ async function createEmulatorInstance(kind: ConsoleKind): Promise<void> {
     nes = null;
     emulator = null;
     cpuDebugger = null;
+    nesDebug = null;
     // The host frees the previous core to avoid leaking its linear memory.
     coreGeneration++;
     await host.request({
@@ -2456,9 +2491,8 @@ let debuggerHexdumpError = "";
 let debuggerWatchAddError = "";
 let debuggerWatchRowErrors = new Map();
 
-function buildDisasmHtml(nes: WasmNes) {
+function buildDisasmHtml(disasmJson: string) {
     try {
-        const disasmJson = nes.debugger_disasm_json();
         const lines = JSON.parse(disasmJson);
         return renderDisasmLines(lines);
     } catch (_) { /* disasm not available yet */ }
@@ -2649,32 +2683,48 @@ function drawRgbaToCanvas(canvasId: string, rgbaBytes: Uint8Array | null, width:
     context.drawImage(sourceCanvas, 0, 0, displayWidth, height);
 }
 
-function renderPpuViewerCanvases() {
-    if (!nes || !nes.debugger_is_ppu_viewer_open()) {
+/** The open NES PPU viewer's pictures and scroll, asked of the core before the panel is drawn. */
+type NesPpuViewerPictures = { patterns: Uint8Array; nametables: Uint8Array; scrollJson: string };
+
+async function readNesPpuViewerPictures(core: NesDebuggerCore): Promise<NesPpuViewerPictures | null> {
+    try {
+        return {
+            patterns: await core.debugger_ppu_pattern_tables_rgba(),
+            nametables: await core.debugger_ppu_nametables_rgba(),
+            scrollJson: await core.debugger_ppu_scroll_json(),
+        };
+    } catch (_) {
+        // PPU viewer data is best-effort while emulator/debugger initializes.
+        return null;
+    }
+}
+
+function renderPpuViewerCanvases(pictures: NesPpuViewerPictures | null) {
+    if (!pictures) {
         return;
     }
 
     try {
         drawRgbaToCanvas(
             PPU_PATTERN_CANVAS_ID,
-            nes.debugger_ppu_pattern_tables_rgba(),
+            pictures.patterns,
             PPU_PATTERN_WIDTH,
             PPU_PATTERN_HEIGHT
         );
         drawRgbaToCanvas(
             PPU_NAMETABLES_CANVAS_ID,
-            nes.debugger_ppu_nametables_rgba(),
+            pictures.nametables,
             PPU_NAMETABLES_WIDTH,
             PPU_NAMETABLES_HEIGHT,
             PPU_NAMETABLES_DISPLAY_WIDTH
         );
-        drawPpuViewportRectangles();
+        drawPpuViewportRectangles(pictures.scrollJson);
     } catch (_) {
         // PPU viewer data is best-effort while emulator/debugger initializes.
     }
 }
 
-function drawPpuViewportRectangles() {
+function drawPpuViewportRectangles(scrollJson: string) {
     const canvasEl = document.getElementById(PPU_NAMETABLES_CANVAS_ID);
     if (!(canvasEl instanceof HTMLCanvasElement)) {
         return;
@@ -2684,7 +2734,6 @@ function drawPpuViewportRectangles() {
         return;
     }
 
-    const scrollJson = nes!.debugger_ppu_scroll_json();
     const scroll = JSON.parse(scrollJson);
     const scrollX = Number.isInteger(scroll.scroll_x) ? scroll.scroll_x : 0;
     const scrollY = Number.isInteger(scroll.scroll_y) ? scroll.scroll_y : 0;
@@ -2746,41 +2795,48 @@ function syncPpuViewerScrollState() {
  * left. The NES and Game Boy panels are drawn afresh, so focus on the Continue/Pause button or the ×
  * is given back after (the GBA and SNES views keep their own focus).
  */
-function updateDebuggerPanel(opening = false) {
+async function updateDebuggerPanel(opening = false) {
+    const view = cpuDebugger?.view;
+    if (!view) return;
     const focused = document.activeElement?.id;
     const kept = focused === "dbg-continue" || focused === DEBUGGER_CLOSE_ID ? focused : null;
-    drawDebuggerPanel(opening);
+    await view.render(opening);
     if (kept) document.getElementById(kept)?.focus();
-}
-
-function drawDebuggerPanel(opening: boolean) {
-    cpuDebugger?.view.render(opening);
 }
 
 /** The NES panel's view: drawn by this page, with nothing kept in the browser or between openings. */
 const nesDebuggerView: CpuPanelView = {
     render: (opening = false) => drawNesDebuggerPanel(opening),
     opened() {},
-    closed() {},
-    restore() {},
+    async closed() {},
+    async restore() {},
 };
 
-function drawNesDebuggerPanel(opening: boolean) {
-    if (!nes || !debuggerPanel) return;
+async function drawNesDebuggerPanel(opening: boolean) {
+    const core = nesDebug;
+    if (!core || !debuggerPanel) return;
     let snap;
+    let disasmJson = "";
     try {
-        snap = JSON.parse(nes.debugger_snapshot_json());
+        snap = JSON.parse(await core.debugger_snapshot_json());
     } catch (_) {
         return;
     }
+    try {
+        disasmJson = await core.debugger_disasm_json();
+    } catch (_) { /* disasm not available yet */ }
+    const ppuViewerVisible = host.facts()?.debugger.ppuViewerOpen ?? false;
+    const ppuViewerPictures = ppuViewerVisible ? await readNesPpuViewerPictures(core) : null;
+    // Everything is in hand, unless the game went while the core answered: from here the panel is
+    // drawn in one go.
+    if (core !== nesDebug) return;
 
-    const disasmHtml = buildDisasmHtml(nes);
+    const disasmHtml = buildDisasmHtml(disasmJson);
     const traceHtml = buildTraceHtml(snap);
     const regsHtml = buildRegsHtml(snap);
     const hexdumpHtml = buildHexdumpHtml(snap);
     const oamHtml = buildOamHtml(snap.oam);
     const watchHtml = buildWatchHtml(snap);
-    const ppuViewerVisible = nes.debugger_is_ppu_viewer_open();
     const ppuViewerHtml = buildPpuViewerHtml(ppuViewerVisible);
     const ppuViewerButtonText = ppuViewerVisible ? "Hide PPU Viewer" : "Show PPU Viewer";
 
@@ -2827,7 +2883,7 @@ function drawNesDebuggerPanel(opening: boolean) {
 
     // Wire up buttons (re-attached after each innerHTML update)
     wireDebuggerButtons();
-    renderPpuViewerCanvases();
+    renderPpuViewerCanvases(ppuViewerPictures);
     syncPpuViewerScrollState();
     runToWait?.decorate();
 }
@@ -2887,49 +2943,53 @@ function wireDebuggerButtons() {
     });
 }
 
-function debuggerWatchAddAddress() {
-    if (!nes) return;
+async function debuggerWatchAddAddress() {
+    if (!nesDebug) return;
     const input = document.getElementById("dbg-watch-add-input");
     if (!(input instanceof HTMLInputElement)) return;
 
     const parsed = parseWatchAddressInput(input.value);
     if (parsed === null) {
         debuggerWatchAddError = "Invalid watch address";
-        updateDebuggerPanel();
+        await updateDebuggerPanel();
         return;
     }
 
     debuggerWatchAddError = "";
-    nes.debugger_watch_add(parsed);
-    updateDebuggerPanel();
+    await nesDebug.debugger_watch_add(parsed);
+    await updateDebuggerPanel();
 }
 
-function debuggerWatchRemoveAddress(index: number) {
-    if (!nes) return;
+async function debuggerWatchRemoveAddress(index: number) {
+    if (!nesDebug) return;
     debuggerWatchRowErrors.delete(index);
-    nes.debugger_watch_remove(index);
-    updateDebuggerPanel();
+    await nesDebug.debugger_watch_remove(index);
+    await updateDebuggerPanel();
 }
 
-function debuggerWatchUpdateAddress(index: number, value: string) {
-    if (!nes) return;
+async function debuggerWatchUpdateAddress(index: number, value: string) {
+    if (!nesDebug) return;
     const parsed = parseWatchAddressInput(value);
     if (parsed === null) {
         debuggerWatchRowErrors.set(index, "Invalid watch address");
-        updateDebuggerPanel();
+        await updateDebuggerPanel();
         return;
     }
 
     debuggerWatchRowErrors.delete(index);
-    nes.debugger_watch_update(index, parsed);
-    updateDebuggerPanel();
+    await nesDebug.debugger_watch_update(index, parsed);
+    await updateDebuggerPanel();
 }
 
-function showDebuggerPanel() {
+/**
+ * Shows the docked panel and draws it once the core has answered, then fits the picture and the
+ * controls to it, as before.
+ */
+async function showDebuggerPanel() {
     if (!debuggerPanel) return;
     const opening = debuggerPanel.classList.contains("hidden");
     debuggerPanel.classList.remove("hidden");
-    updateDebuggerPanel(opening);
+    await updateDebuggerPanel(opening);
     // Fits the picture to the docked debugger, and lets + and - say what that leaves room for.
     updateZoomButtonState();
     // Docked under a picture already at 1x on a short window, it can open below the fold: scroll just
@@ -2961,9 +3021,9 @@ function debuggedCore(): CpuPanelCore | null {
     return cpuDebugger?.core ?? null;
 }
 
-/** Whether the debugger has the game stopped. */
+/** Whether the debugger has the game stopped, as the game host's facts last said. */
 function debuggerHeld(): boolean {
-    return !!debuggedCore()?.is_debugger_open();
+    return !!debuggedCore() && !!host.facts()?.debugger.open;
 }
 
 /**
@@ -2999,12 +3059,14 @@ const gbPpuViewerUi = readGbPpuViewerUi(browserStorage());
  */
 function attachCpuDebugger(romName: string) {
     cpuDebugger = null;
+    nesDebug = null;
     if (!emulator || !debuggerPanel) return;
     const storage = browserStorage();
     if (emulator.kind === "nes") {
-        cpuDebugger = { view: nesDebuggerView, core: emulator.inst };
+        nesDebug = debuggerThroughHost<NesDebuggerCore>();
+        cpuDebugger = { view: nesDebuggerView, core: nesDebug };
     } else if (emulator.kind === "gb") {
-        const gb = emulator.inst;
+        const gb = debuggerThroughHost<GbDebuggerCore & CpuPanelCore>();
         const hooks = {
             continueRun: debuggerContinueOrPause,
             stepOver: debuggerStepOver,
@@ -3016,37 +3078,40 @@ function attachCpuDebugger(romName: string) {
         };
         cpuDebugger = { view: new GbDebuggerView(debuggerPanel, gb, romName, storage, hooks, gbPpuViewerUi, runToWait), core: gb };
     } else if (emulator.kind === "gba") {
-        const gba = emulator.inst;
+        const gba = debuggerThroughHost<GbaDebuggerCore & CpuPanelCore>();
         const view = new GbaDebuggerView(debuggerPanel, gba, romName, storage, debuggerContinueOrPause, gbaPpuViewerUi, runToWait);
         cpuDebugger = { view, core: gba };
     } else if (emulator.kind === "snes") {
-        const snes = emulator.inst;
-        cpuDebugger = { view: new SnesDebuggerView(debuggerPanel, snes, romName, storage, debuggerContinueOrPause, runToWait, snesPpuViewerUi), core: snes };
+        const snes = debuggerThroughHost<SnesDebuggerCore & CpuPanelCore>();
+        // The Run to IRQ card asks as it is drawn, so it reads the host's facts.
+        const irqTimerOff = () => !!host.facts()?.debugger.irqTimerOff;
+        const view = new SnesDebuggerView(debuggerPanel, snes, romName, storage, debuggerContinueOrPause, runToWait, snesPpuViewerUi, irqTimerOff);
+        cpuDebugger = { view, core: snes };
     }
-    if (!playing()) cpuDebugger?.view.restore();
+    if (!playing()) void cpuDebugger?.view.restore();
 }
 
 /** Leaving the game, or sharing it: its debugger closes and the core lets the game run. */
 function closeDebuggerForGame() {
     if (cpuDebugger) {
-        letGameRun(cpuDebugger.core);
-        cpuDebugger.view.closed();
+        void letGameRun(cpuDebugger.core);
+        void cpuDebugger.view.closed();
     }
     hideDebuggerPanel();
 }
 
-function debuggerOpen() {
+async function debuggerOpen() {
     if (!cpuDebugger) return;
-    cpuDebugger.core.debugger_open();
+    await cpuDebugger.core.debugger_open();
     cpuDebugger.view.opened();
-    showDebuggerPanel();
+    await showDebuggerPanel();
 }
 
 /** The bug button on an open panel: the panel closes and the game runs on. */
-function debuggerClose() {
+async function debuggerClose() {
     if (!cpuDebugger) return;
-    cpuDebugger.core.debugger_continue();
-    cpuDebugger.view.closed();
+    await cpuDebugger.core.debugger_continue();
+    await cpuDebugger.view.closed();
     hideDebuggerPanel();
     // Closing lets the game run on, whatever stopped it (nr-4k3v).
     releaseBarPause();
@@ -3057,10 +3122,10 @@ function debuggerClose() {
  * Continue (nr-fqll): the game runs on and the panel stays open, showing the last stop dimmed. It
  * is not drawn again: nothing refreshes until the next stop.
  */
-function debuggerContinue() {
+async function debuggerContinue() {
     const core = debuggedCore();
     if (!core) return;
-    core.debugger_continue();
+    await core.debugger_continue();
     runToWait?.decorate();
     // One pause (nr-4k3v): a pause the bar made before the debugger opened is the debugger's stop
     // now, so Continue lets the game run and leaves no second pause behind.
@@ -3073,12 +3138,12 @@ function debuggerContinue() {
  * Pause (nr-fqll): the game stops where it is, dropping any Run to or step over on its way, and the
  * panel shows that stop at full brightness.
  */
-function debuggerPause() {
+async function debuggerPause() {
     const core = debuggedCore();
     if (!core) return;
     runToWait?.end();
-    core.debugger_open();
-    showDebuggerPanel();
+    await core.debugger_open();
+    await showDebuggerPanel();
 }
 
 /** The Continue/Pause button, and F5 with the panel open: never closes the panel. */
@@ -3086,13 +3151,13 @@ function debuggerContinueOrPause() {
     if (!running || !debuggedCore()) return;
     switch (debuggerF5Action(debuggerPanelShown(), debuggerHeld())) {
         case "open":
-            debuggerOpen();
+            void debuggerOpen();
             break;
         case "continue":
-            debuggerContinue();
+            void debuggerContinue();
             break;
         case "pause":
-            debuggerPause();
+            void debuggerPause();
             break;
     }
 }
@@ -3107,8 +3172,8 @@ function debuggerToggle() {
  * The panel's own ×: closes it as the bug button does, and moves focus to the bug button, or to the
  * picture where the top bar has none, so the game's keys work at once.
  */
-function debuggerCloseButton() {
-    debuggerClose();
+async function debuggerCloseButton() {
+    await debuggerClose();
     const bug = document.getElementById("debugger-open");
     if (bug && !bug.classList.contains("hidden")) bug.focus();
     else canvas.focus();
@@ -3116,7 +3181,7 @@ function debuggerCloseButton() {
 
 // One listener on the panel, whose contents every redraw replaces.
 debuggerPanel?.addEventListener("click", (event) => {
-    if (event.target instanceof Element && event.target.closest(`#${DEBUGGER_CLOSE_ID}`)) debuggerCloseButton();
+    if (event.target instanceof Element && event.target.closest(`#${DEBUGGER_CLOSE_ID}`)) void debuggerCloseButton();
 });
 
 /** The bug button: opens a closed panel, stopped, and closes an open one (the game runs on). */
@@ -3124,9 +3189,9 @@ function debuggerBugButton() {
     if (refusedWhilePlaying()) return;
     if (!running || !debuggedCore()) return;
     if (debuggerPanelShown()) {
-        debuggerClose();
+        void debuggerClose();
     } else {
-        debuggerOpen();
+        void debuggerOpen();
     }
 }
 
@@ -3134,18 +3199,17 @@ function debuggerBugButton() {
  * F10 and F11: a closed panel opens first, holding the game; a Game Boy game steps only while the
  * debugger holds it.
  */
-function cpuDebuggerStep(step: (core: CpuPanelCore) => void): boolean {
-    if (!cpuDebugger) return false;
+async function cpuDebuggerStep(step: (core: CpuPanelCore) => Promise<void>): Promise<void> {
+    if (!cpuDebugger) return;
     const { core, view } = cpuDebugger;
-    if (emulator?.kind === "gb" && !core.is_debugger_open()) return true;
-    if (!core.is_debugger_open() && !debuggerPanelShown()) {
-        core.debugger_open();
+    if (emulator?.kind === "gb" && !debuggerHeld()) return;
+    if (!debuggerHeld() && !debuggerPanelShown()) {
+        await core.debugger_open();
         view.opened();
     }
     runToWait?.end();
-    step(core);
-    showDebuggerPanel();
-    return true;
+    await step(core);
+    await showDebuggerPanel();
 }
 
 function debuggerStepOver() {
@@ -3153,13 +3217,13 @@ function debuggerStepOver() {
     if (refusedWhilePlaying()) return;
     // Running under the open panel, the steps are greyed and F10 and F11 wait with them (nr-fqll).
     if (!running || debuggerShowsRunning()) return;
-    cpuDebuggerStep((core) => core.debugger_step_over());
+    void cpuDebuggerStep((core) => core.debugger_step_over());
 }
 
 function debuggerStepInto() {
     if (refusedWhilePlaying()) return;
     if (!running || debuggerShowsRunning()) return;
-    cpuDebuggerStep((core) => core.debugger_step_into());
+    void cpuDebuggerStep((core) => core.debugger_step_into());
 }
 
 /**
@@ -3180,47 +3244,48 @@ function cyclePaletteAction() {
 }
 
 /** An NES Run to button: the NES core runs to its event within the call. */
-function nesRunTo(run: (core: WasmNes) => void) {
-    if (!nes || !running) return;
-    holdBeforeRunTo(nes);
-    run(nes);
-    showDebuggerPanel();
+async function nesRunTo(run: (core: NesDebuggerCore) => Promise<void>) {
+    const core = nesDebug;
+    if (!core || !running) return;
+    await holdBeforeRunTo(core);
+    await run(core);
+    await showDebuggerPanel();
 }
 
 function debuggerRunToNextFrame() {
-    nesRunTo((core) => core.debugger_run_to_next_frame());
+    void nesRunTo((core) => core.debugger_run_to_next_frame());
 }
 
 function debuggerRunToNextScanline() {
-    nesRunTo((core) => core.debugger_run_to_next_scanline());
+    void nesRunTo((core) => core.debugger_run_to_next_scanline());
 }
 
 function debuggerRunToNmi() {
-    nesRunTo((core) => core.debugger_run_to_nmi());
+    void nesRunTo((core) => core.debugger_run_to_nmi());
 }
 
 function debuggerRunToIrq() {
-    nesRunTo((core) => core.debugger_run_to_irq());
+    void nesRunTo((core) => core.debugger_run_to_irq());
 }
 
-function debuggerTogglePpuViewer() {
-    if (!nes || !running) return;
-    nes.debugger_toggle_ppu_viewer();
-    showDebuggerPanel();
+async function debuggerTogglePpuViewer() {
+    if (!nesDebug || !running) return;
+    await nesDebug.debugger_toggle_ppu_viewer();
+    await showDebuggerPanel();
 }
 
-function debuggerHexdumpPrev16() {
-    if (!nes || !running) return;
+async function debuggerHexdumpPrev16() {
+    if (!nesDebug || !running) return;
     debuggerHexdumpError = "";
-    nes.debugger_hexdump_prev_16();
-    showDebuggerPanel();
+    await nesDebug.debugger_hexdump_prev_16();
+    await showDebuggerPanel();
 }
 
-function debuggerHexdumpNext16() {
-    if (!nes || !running) return;
+async function debuggerHexdumpNext16() {
+    if (!nesDebug || !running) return;
     debuggerHexdumpError = "";
-    nes.debugger_hexdump_next_16();
-    showDebuggerPanel();
+    await nesDebug.debugger_hexdump_next_16();
+    await showDebuggerPanel();
 }
 
 function parseHexdumpAddressInput(rawInput: string) {
@@ -3235,21 +3300,21 @@ function parseHexdumpAddressInput(rawInput: string) {
     return { ok: true, value: parsed };
 }
 
-function debuggerHexdumpGoToAddress() {
-    if (!nes || !running) return;
+async function debuggerHexdumpGoToAddress() {
+    if (!nesDebug || !running) return;
     const input = document.getElementById("dbg-hexdump-base");
     if (!(input instanceof HTMLInputElement)) return;
 
     const parsed = parseHexdumpAddressInput(input.value);
     if (!parsed.ok) {
         debuggerHexdumpError = parsed.error || "";
-        showDebuggerPanel();
+        await showDebuggerPanel();
         return;
     }
 
     debuggerHexdumpError = "";
-    nes!.debugger_hexdump_set_base(parsed.value!);
-    showDebuggerPanel();
+    await nesDebug.debugger_hexdump_set_base(parsed.value!);
+    await showDebuggerPanel();
 }
 
 function stop() {
@@ -3615,7 +3680,7 @@ async function runStep(timestamp: number) {
             if (delivery.stopped && cpuDebugger) {
                 runToWait?.end();
                 if (!debuggerPanelShown()) cpuDebugger.view.opened();
-                showDebuggerPanel();
+                void showDebuggerPanel();
             }
             // A cartridge save the game just wrote is kept at once.
             if (cartridgeSave?.generation === coreGeneration) void cartridgeSave.keeper.poll();
@@ -4251,7 +4316,7 @@ function beginPlaying(role: Role, inputDelay: number) {
     leavePlay();
     // The shared game runs on both sides alike: no kept breakpoint, run-to or step over may stop it
     // here only. Kept breakpoints come back when playing together ends.
-    if (cpuDebugger) setAsideForSharedGame(cpuDebugger.core);
+    if (cpuDebugger) void setAsideForSharedGame(cpuDebugger.core);
     playRole = role;
     endingHere = false;
     play = createPlay({
@@ -4335,7 +4400,7 @@ function leavePlay() {
     playRole = null;
     playFrame = null;
     releasePlayPorts();
-    cpuDebugger?.view.restore();
+    void cpuDebugger?.view.restore();
     // Playing alone, the sound is never faded, and the game runs at its own speed.
     if (audioContext) audioFade?.reset(audioContext.currentTime);
     slowNote.end();
@@ -5321,7 +5386,7 @@ async function hardResetAction() {
 function showSnesDebuggerAfterReset() {
     if (emulator?.kind !== "snes" || !debuggerPanelShown() || !debuggerHeld()) return;
     runToWait?.end();
-    updateDebuggerPanel();
+    void updateDebuggerPanel();
 }
 
 async function restartGbaSession() {
