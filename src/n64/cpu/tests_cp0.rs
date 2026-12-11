@@ -195,6 +195,20 @@ fn count_reaching_compare_raises_ip7_and_writing_compare_clears_it() {
     assert_eq!(cpu.cp0().cause() & CAUSE_TIMER, 0);
 }
 
+/// A DDIV holds the pipeline for 69 cycles (nr-99pa.10.2): Count runs on through them, and
+/// Compare fires even when Count passes it in the middle of the instruction.
+#[test]
+fn count_and_the_timer_follow_a_multi_cycle_instruction() {
+    const DDIV: u32 = (1 << 21) | (2 << 16) | 0x1E;
+    let (mut cpu, mut ram) = setup(&[DDIV, NOP]);
+    cp0_write(&mut cpu, COUNT, 0);
+    cp0_write(&mut cpu, COMPARE, 10);
+    cpu.step(&mut ram);
+    assert_eq!(cpu.cycles(), 69);
+    assert_eq!(cpu.cp0().read(COUNT), 34);
+    assert_ne!(cpu.cp0().cause() & CAUSE_TIMER, 0);
+}
+
 #[test]
 fn a_pending_enabled_interrupt_is_taken_when_ie_is_set() {
     let (mut cpu, mut ram) = setup(&[NOP, NOP]);

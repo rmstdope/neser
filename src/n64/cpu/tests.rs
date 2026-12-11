@@ -819,3 +819,27 @@ fn a_not_taken_likely_branch_in_a_jumps_delay_slot_annuls_the_instruction_at_the
     );
     assert_eq!(cpu.gpr(3), 1, "the one after it runs");
 }
+
+/// nemu64-test's `Timing: Individual instructions (CPU)` and `Timing: MULT/DIV to MFLO interlock`
+/// (measured on the console): the multiply/divide unit holds the pipeline for its whole latency at
+/// the instruction itself, so the moves from HI/LO that follow never wait.
+#[test]
+fn mult_and_divide_take_their_cycles() {
+    for (funct, cycles) in [
+        (0x18, 5),  // MULT
+        (0x19, 5),  // MULTU
+        (0x1C, 8),  // DMULT
+        (0x1D, 8),  // DMULTU
+        (0x1A, 37), // DIV
+        (0x1B, 37), // DIVU
+        (0x1E, 69), // DDIV
+        (0x1F, 69), // DDIVU
+        (0x10, 1),  // MFHI
+        (0x12, 1),  // MFLO
+        (0x11, 1),  // MTHI
+        (0x13, 1),  // MTLO
+    ] {
+        let cpu = one(r(0, 1, 2, 3, 0, funct), &[(1, 1234), (2, 7)]).unwrap();
+        assert_eq!(cpu.cycles(), cycles, "funct {funct:#x}");
+    }
+}

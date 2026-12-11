@@ -229,7 +229,23 @@ impl Vr4300 {
                 self.branch(i, self.fpu.condition() == want, likely, false);
             }
             // DCFC1 and DCTC1 do not exist on the VR4300: the FPU reports an unimplemented operation.
-            _ => return self.fpu_execute(i, fr),
+            _ => {
+                // Spent even when the operation raises an exception: `step_raw` only takes back
+                // the instruction's own cycle. An operation reading what the one just before it
+                // wrote waits one cycle more, through ft even when it ignores ft.
+                let (ft, fd) = (rt_of(i) as u8, ((i >> 6) & 31) as u8);
+                let waits = self.fpu_dest_at == self.cycles
+                    && (fs as u8 == self.fpu_dest || ft == self.fpu_dest);
+                self.cycles += self.fpu.cycles(i, fr) - 1 + u64::from(waits);
+                self.fpu_execute(i, fr)?;
+                // A compare writes no register, and neither does anything that is not a COP1
+                // operation (MTC1 and DMTC1 never make the next one wait).
+                if i & 0x30 != 0x30 && (16..=21).contains(&rs_of(i)) {
+                    self.fpu_dest = fd;
+                    self.fpu_dest_at = self.cycles + 1;
+                }
+                return Ok(());
+            }
         }
         Ok(())
     }
@@ -388,6 +404,7 @@ impl Vr4300 {
             0x16 => self.set_gpr(rd, b >> (a & 63)),
             0x17 => self.set_gpr(rd, ((b as i64) >> (a & 63)) as u64),
             0x18 => {
+                self.cycles += 5 - 1; // MULT
                 // Measured on the console (nemu64-test): rs enters whole, rt as its low 35 bits
                 // sign-extended, so operands that are not sign-extended 32-bit values
                 // still leave HI and LO as the console does.
@@ -396,11 +413,13 @@ impl Vr4300 {
                 self.hi = sext32((p >> 32) as u32);
             }
             0x19 => {
+                self.cycles += 5 - 1; // MULTU
                 let p = (a as u32 as u64) * (b as u32 as u64);
                 self.lo = sext32(p as u32);
                 self.hi = sext32((p >> 32) as u32);
             }
             0x1A => {
+                self.cycles += 37 - 1; // DIV
                 let (n, d) = (a as u32 as i32, b as u32 as i32);
                 if d == 0 {
                     self.lo = if n < 0 { 1 } else { u64::MAX };
@@ -414,6 +433,7 @@ impl Vr4300 {
                 }
             }
             0x1B => {
+                self.cycles += 37 - 1; // DIVU
                 let n = a as u32;
                 match n.checked_div(b as u32) {
                     Some(q) => {
@@ -427,16 +447,19 @@ impl Vr4300 {
                 }
             }
             0x1C => {
+                self.cycles += 8 - 1; // DMULT
                 let p = (a as i64 as i128) * (b as i64 as i128);
                 self.lo = p as u64;
                 self.hi = (p >> 64) as u64;
             }
             0x1D => {
+                self.cycles += 8 - 1; // DMULTU
                 let p = (a as u128) * (b as u128);
                 self.lo = p as u64;
                 self.hi = (p >> 64) as u64;
             }
             0x1E => {
+                self.cycles += 69 - 1; // DDIV
                 let (n, d) = (a as i64, b as i64);
                 if d == 0 {
                     self.lo = if n < 0 { 1 } else { u64::MAX };
@@ -449,16 +472,19 @@ impl Vr4300 {
                     self.hi = (n % d) as u64;
                 }
             }
-            0x1F => match a.checked_div(b) {
-                Some(q) => {
-                    self.lo = q;
-                    self.hi = a % b;
+            0x1F => {
+                self.cycles += 69 - 1; // DDIVU
+                match a.checked_div(b) {
+                    Some(q) => {
+                        self.lo = q;
+                        self.hi = a % b;
+                    }
+                    None => {
+                        self.lo = u64::MAX;
+                        self.hi = a;
+                    }
                 }
-                None => {
-                    self.lo = u64::MAX;
-                    self.hi = a;
-                }
-            },
+            }
             0x20 => {
                 let r = (a as u32 as i32)
                     .checked_add(b as u32 as i32)
