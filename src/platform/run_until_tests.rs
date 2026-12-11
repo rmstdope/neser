@@ -78,10 +78,11 @@ fn tick_to_frame(console: &mut Console, name: &str) {
     }
 }
 
-/// Steps whole instructions until at least `cycles` of `run_tick`'s cycles have run.
+/// Steps whole instructions until a frame is ready or at least `cycles` of `run_tick`'s cycles
+/// have run.
 fn tick_cycles(console: &mut Console, cycles: u64) {
     let mut ran = 0u64;
-    while ran < cycles {
+    while ran < cycles && !console.is_ready_to_render() {
         ran += u64::from(console.run_tick());
     }
 }
@@ -104,26 +105,32 @@ fn assert_frames_agree(system: SystemType, rom_path: &str, frames: u32) {
     assert!(samples > 0, "{rom_path}: no sound was compared");
 }
 
-/// Stretches of `cycles` by `run_cycles` and by `run_tick`, through frames as they end, agree
+/// Stretches of `cycles` by `run_cycles` and by `run_tick`, each ended early by a frame, agree
 /// after every stretch.
 fn assert_cycles_agree(system: SystemType, rom_path: &str, cycles: u64, stretches: u32) {
     let mut stepped = console(system, rom_path);
     let mut batched = console(system, rom_path);
+    let mut frames = 0;
     for stretch in 0..stretches {
         tick_cycles(&mut stepped, cycles);
         let ran = batched.run_cycles(cycles);
-        assert!(ran >= cycles, "{rom_path}, stretch {stretch}: ran {ran}");
+        assert!(
+            ran >= cycles || batched.is_ready_to_render(),
+            "{rom_path}, stretch {stretch}: ran {ran}"
+        );
         assert_eq!(
             observe(&mut batched),
             observe(&mut stepped),
             "{rom_path}, stretch {stretch}"
         );
-        // A frame ending inside a stretch is taken, as a frontend would.
+        // A frame that ended the stretch is taken, as a frontend would.
         if stepped.is_ready_to_render() {
+            frames += 1;
             stepped.clear_ready_to_render();
             batched.clear_ready_to_render();
         }
     }
+    assert!(frames > 0, "{rom_path}: no stretch was ended by a frame");
 }
 
 const NES_ROM: &str = "roms/nes/automated_tests/apu_mixer/dmc.nes";

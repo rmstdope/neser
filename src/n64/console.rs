@@ -419,29 +419,17 @@ impl Emulator for N64Console {
         self.run_batch(1).cycles.clamp(1, 255) as u8
     }
 
-    /// Runs batches until a frame is ready (or, with no game, not at all). The sound played on
-    /// the way is left queued for the caller.
-    fn run_until_frame(&mut self) -> u64 {
-        let mut cycles = 0;
-        while !self.frame_ready {
-            let batch = self.run_batch(u64::MAX);
-            if batch.steps == 0 {
-                break;
-            }
-            cycles += batch.cycles;
-        }
-        cycles
-    }
-
-    /// Runs batches that end at the cycle where `cycles` have run, as stepping would end there:
-    /// a step takes at least one cycle, and a batch stops before a step that would start past it.
+    /// Runs batches until a frame is ready (or, with no game, not at all), ending the last one at
+    /// the cycle where `cycles` have run, as stepping would end there: a step takes at least one
+    /// cycle, and a batch stops before a step that would start past it. The sound played on the
+    /// way is left queued for the caller.
     fn run_cycles(&mut self, cycles: u64) -> u64 {
         let Some(start) = self.machine.as_ref().map(|machine| machine.cpu.cycles()) else {
             return 0;
         };
         let until = start.saturating_add(cycles);
         let mut ran = 0;
-        while ran < cycles {
+        while ran < cycles && !self.frame_ready {
             let batch = self.run_batch_until(u64::MAX, until);
             if batch.steps == 0 {
                 break;

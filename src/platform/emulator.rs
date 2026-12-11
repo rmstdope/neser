@@ -48,19 +48,18 @@ pub trait Emulator {
     /// Runs until a frame is ready to render, leaving the ready flag set for the caller to take,
     /// or until the console makes no progress (no game: [`NO_PROGRESS_TICKS`] zero-cycle steps in a
     /// row). With a frame already ready it runs nothing. Sound made on the way stays queued.
-    /// Returns the cycles run, in [`run_tick`](Self::run_tick)'s units.
+    /// Returns the cycles run, in [`run_tick`](Self::run_tick)'s units. A frontend runs a frame
+    /// with this, in one call (nr-99pa.7).
+    fn run_until_frame(&mut self) -> u64 {
+        self.run_cycles(u64::MAX)
+    }
+    /// [`run_until_frame`](Self::run_until_frame) that also ends after the whole instruction in
+    /// which at least `cycles` cycles have run, whichever comes first: a frame, or the cycles.
     ///
     /// The default loops `run_tick` inside the core's own type, so the loop pays no dynamic
-    /// dispatch; a core whose step has a per-call cost of its own overrides it (nr-99pa.7).
-    fn run_until_frame(&mut self) -> u64 {
-        run_until_frame_with(self, Self::run_tick, Self::is_ready_to_render)
-    }
-    /// Runs whole instructions until at least `cycles` cycles ([`run_tick`](Self::run_tick)'s
-    /// units) have run, through any frame that ends on the way (its ready flag is left set), or
-    /// until the console makes no progress. Sound made on the way stays queued. Returns the
-    /// cycles run.
+    /// dispatch; a core whose step has a per-call cost of its own overrides this one method.
     fn run_cycles(&mut self, cycles: u64) -> u64 {
-        run_cycles_with(self, cycles, Self::run_tick)
+        run_steps_until(self, cycles, Self::run_tick, Self::is_ready_to_render)
     }
     fn is_ready_to_render(&self) -> bool;
     fn clear_ready_to_render(&mut self);
@@ -139,38 +138,20 @@ pub trait Emulator {
 /// cycle count is truncated to `u8` and a real step of a multiple of 256 cycles reads 0.
 pub const NO_PROGRESS_TICKS: u32 = 1024;
 
-/// [`Emulator::run_until_frame`]'s loop over any stepper: `step` runs one instruction and returns
-/// its cycles, `ready` says whether a frame is ready. A core's own loop calls it with its concrete
-/// step, so nothing is dispatched per instruction.
+/// [`Emulator::run_cycles`]'s loop over any stepper: `step` runs one instruction and returns its
+/// cycles, `ready` says whether a frame is ready. Runs until a frame is ready, at least `cycles`
+/// have run, or no progress is made, and returns the cycles run. A core's own loop calls it with
+/// its concrete step, so nothing is dispatched per instruction.
 #[inline]
-pub fn run_until_frame_with<T: ?Sized>(
+pub fn run_steps_until<T: ?Sized>(
     core: &mut T,
+    cycles: u64,
     step: impl Fn(&mut T) -> u8,
     ready: impl Fn(&T) -> bool,
 ) -> u64 {
-    let mut cycles = 0u64;
-    let mut zero_ticks = 0u32;
-    while !ready(core) {
-        let ran = step(core);
-        if ran == 0 {
-            zero_ticks += 1;
-            if zero_ticks >= NO_PROGRESS_TICKS {
-                break;
-            }
-        } else {
-            zero_ticks = 0;
-            cycles += u64::from(ran);
-        }
-    }
-    cycles
-}
-
-/// [`Emulator::run_cycles`]'s loop over any stepper (see [`run_until_frame_with`]).
-#[inline]
-pub fn run_cycles_with<T: ?Sized>(core: &mut T, cycles: u64, step: impl Fn(&mut T) -> u8) -> u64 {
     let mut ran_total = 0u64;
     let mut zero_ticks = 0u32;
-    while ran_total < cycles {
+    while ran_total < cycles && !ready(core) {
         let ran = step(core);
         if ran == 0 {
             zero_ticks += 1;
@@ -590,8 +571,8 @@ impl Console {
         self.as_core_mut().run_until_frame()
     }
 
-    /// Run at least `cycles` cycles, through the console's own loop (see
-    /// [`Emulator::run_cycles`]).
+    /// Run until a frame is ready or at least `cycles` cycles have run, through the console's
+    /// own loop (see [`Emulator::run_cycles`]).
     pub fn run_cycles(&mut self, cycles: u64) -> u64 {
         self.as_core_mut().run_cycles(cycles)
     }
@@ -1140,12 +1121,25 @@ mod tests {
     }
 
     #[test]
-    fn run_cycles_runs_at_least_the_cycles_asked_and_on_past_a_frame() {
+    fn run_cycles_runs_at_least_the_cycles_asked_within_a_frame() {
+        let (mut console, _) = make_console_with_rom();
+        let ran = console.run_cycles(10_000);
+        // Whole instructions: at most one instruction (7 cycles) over.
+        assert!((10_000..10_008).contains(&ran), "{ran} cycles");
+        assert!(!console.is_ready_to_render(), "no frame ended yet");
+    }
+
+    #[test]
+    fn run_cycles_stops_at_a_frame_before_the_cycles_asked() {
         let (mut console, _) = make_console_with_rom();
         let ran = console.run_cycles(100_000);
-        // Whole instructions: at most one instruction (7 cycles) over.
-        assert!((100_000..100_008).contains(&ran), "{ran} cycles");
-        assert!(console.is_ready_to_render(), "frames ended on the way");
+        assert!(console.is_ready_to_render(), "a frame ended");
+        assert!(ran < 40_000, "{ran} cycles: it stopped at the frame");
+        assert_eq!(
+            console.run_cycles(100_000),
+            0,
+            "a ready frame is not run past"
+        );
     }
 
     #[test]
