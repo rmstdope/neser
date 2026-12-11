@@ -202,18 +202,20 @@ describe("renderRecentGames", () => {
         renderRecentGames(el, [game("roms/tetris.gb", now.getTime(), { system: "GB", thumbnail: "data:image/png;base64,AAA" }), game("star.sfc", now.getTime() - 86_400_000, { system: "SNES" })], now, onPick);
         const cards = [...el.querySelectorAll<HTMLButtonElement>("button.recent-card")];
         expect(cards.map((c) => c.querySelector(".recent-card-name")!.textContent)).toEqual(["tetris", "star"]);
-        expect(cards.map((c) => c.querySelector(".recent-card-when")!.textContent)).toEqual(["Today", "Yesterday"]);
+        expect(cards.map((c) => c.querySelector(".recent-card-date")!.textContent)).toEqual(["Today", "Yesterday"]);
         expect(cards[0].querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AAA");
         expect(cards[1].querySelector("img")).toBeNull();
-        expect(cards[1].querySelector(".sys-badge")!.textContent).toBe("SNES");
+        // nr-pt33: the console tag sits in the date line, before the date, never over the picture.
+        expect(cards[1].querySelector(".recent-card-when .sys-badge")!.textContent).toBe("SNES");
+        expect(cards.map((c) => c.querySelector(".recent-card-picture .sys-badge"))).toEqual([null, null]);
         expect(cards[0].getAttribute("aria-label")).toBe("Play tetris again");
         cards[1].click();
         expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ name: "star.sfc" }));
     });
 
-    // nr-akxo (docs/ui/nr-akxo-place.html, option A): name, date, then "Nintendo 64" on one left
-    // edge, the console line in the date's grey and size, the card's bottom spacing after the last line.
-    it("Given a Nintendo 64 card beside another console's, When drawn with the page's stylesheet, Then its console line lines up under the date and the bottom spacing follows the last line (nr-akxo)", () => {
+    // nr-pt33 (docs/ui/nr-pt33-fit.html A, -tag.html A, -n64.html B): the whole picture with bands,
+    // the tag before the date on one line, and no "Nintendo 64" line, so every card ends alike.
+    it("Given an N64 card beside an NES card, When drawn with the page's stylesheet, Then each shows its whole sharp picture, the tag leads the date line, and no console line is left (nr-pt33)", () => {
         const mainCss = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../main.css"), "utf8");
         const style = document.createElement("style");
         style.textContent = mainCss;
@@ -222,26 +224,25 @@ describe("renderRecentGames", () => {
         el.className = "recent-row";
         document.body.append(el);
         try {
-            renderRecentGames(el, [game("mario.z64", now.getTime(), { system: "N64" }), game("zelda.nes", now.getTime(), { system: "NES" })], now, () => {});
-            const [n64, nes] = [...el.querySelectorAll<HTMLButtonElement>("button.recent-card")];
-            const css = (card: HTMLElement, cls: string) => getComputedStyle(card.querySelector(cls)!);
+            const thumbnail = "data:image/png;base64,AAA";
+            renderRecentGames(el, [game("mario.z64", now.getTime(), { system: "N64", thumbnail }), game("zelda.nes", now.getTime(), { system: "NES", thumbnail })], now, () => {});
+            const cards = [...el.querySelectorAll<HTMLButtonElement>("button.recent-card")];
             // jsdom gives a zero length as "0" or "0px", and an unset one as "".
             const px = (length: string) => parseFloat(length) || 0;
-            const name = css(n64, ".recent-card-name");
-            const when = css(n64, ".recent-card-when");
-            const named = css(n64, ".recent-card-console");
-            expect(n64.lastElementChild!.textContent).toBe("Nintendo 64");
-            for (const [label, line] of [["name", name], ["date", when], ["console line", named]] as const) {
-                expect(px(line.paddingLeft), label).toBe(12);
-                expect(px(line.marginLeft), label).toBe(0);
+            for (const [card, system] of [[cards[0], "N64"], [cards[1], "NES"]] as const) {
+                const img = getComputedStyle(card.querySelector("img")!);
+                expect(img.objectFit, system).toBe("contain");
+                expect(img.imageRendering, system).toBe("pixelated");
+                const line = card.querySelector<HTMLElement>(".recent-card-when")!;
+                expect(line.firstElementChild!.classList.contains("sys-badge"), system).toBe(true);
+                expect(line.firstElementChild!.textContent, system).toBe(system);
+                expect(line.lastElementChild!.textContent, system).toBe("Today");
+                expect(getComputedStyle(line).whiteSpace, system).toBe("nowrap");
+                expect(px(getComputedStyle(line).paddingBottom), system).toBe(10);
+                expect(card.lastElementChild, system).toBe(line);
+                expect(card.querySelector(".recent-card-console"), system).toBeNull();
+                expect(card.textContent, system).not.toContain("Nintendo 64");
             }
-            expect(named.fontSize).toBe(when.fontSize);
-            expect(named.color).toBe(when.color);
-            expect(named.opacity === "" || named.opacity === "1").toBe(true);
-            expect(px(when.paddingBottom)).toBe(0);
-            expect(px(named.paddingBottom)).toBe(10);
-            expect(nes.querySelector(".recent-card-console")).toBeNull();
-            expect(px(css(nes, ".recent-card-when").paddingBottom)).toBe(10);
         } finally {
             style.remove();
             el.remove();
