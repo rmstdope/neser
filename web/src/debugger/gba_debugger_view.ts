@@ -12,11 +12,12 @@ import {
 } from "./gba_debugger_panel";
 import { CpuDebuggerView, type CpuDebuggerCore, type PanelStorage, type Wiring } from "./cpu_debugger_view";
 import { buildGbaPpuViewerHtml, newGbaPpuViewerUi, type GbaPpuViewerUi } from "./gba_ppu_viewer";
-import { drawGbaPpuViewer, readGbaPpuInfo, type GbaPpuViewerCore } from "./gba_ppu_viewer_view";
+import { drawGbaPpuViewer, readGbaPpuInfo, readGbaPpuPictures, type GbaPpuViewerCore } from "./gba_ppu_viewer_view";
+import type { HostDebugger } from "../host/game_host";
 import type { RunToWait } from "./run_to_wait";
 
-/** What the panel asks of `WasmGba`. */
-export type GbaDebuggerCore = GbaPpuViewerCore & CpuDebuggerCore;
+/** What the panel asks of `WasmGba`, through the game host. */
+export type GbaDebuggerCore = GbaPpuViewerCore & HostDebugger<CpuDebuggerCore>;
 
 export class GbaDebuggerView extends CpuDebuggerView<GbaPanelUi, GbaDebuggerSnapshot> {
     constructor(
@@ -37,12 +38,13 @@ export class GbaDebuggerView extends CpuDebuggerView<GbaPanelUi, GbaDebuggerSnap
             runToEvents: ["frame", null, "vblank", "hblank", "timer"],
             ppuViewer: {
                 ui: viewer,
-                read: () => {
-                    const info = readGbaPpuInfo(core, viewer);
+                read: async () => {
+                    const info = await readGbaPpuInfo(core, viewer);
                     if (!info) return null;
+                    const pictures = await readGbaPpuPictures(core, viewer, info);
                     return {
                         html: buildGbaPpuViewerHtml(info, viewer),
-                        draw: (drawn, redraw) => drawGbaPpuViewer(drawn, core, viewer, info, redraw),
+                        draw: (drawn, redraw) => drawGbaPpuViewer(drawn, core, viewer, info, pictures, redraw),
                     };
                 },
             },

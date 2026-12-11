@@ -13,17 +13,18 @@ import {
     type SnesDebuggerSnapshot,
 } from "./snes_debugger_panel";
 import { buildSnesPpuViewerHtml, newSnesPpuViewerUi, type SnesPpuViewerUi } from "./snes_ppu_viewer";
-import { drawSnesPpuViewer, readSnesPpuInfo, type SnesPpuViewerCore } from "./snes_ppu_viewer_view";
+import { drawSnesPpuViewer, readSnesPpuInfo, readSnesPpuPictures, type SnesPpuViewerCore } from "./snes_ppu_viewer_view";
+import type { HostDebugger } from "../host/game_host";
 import type { RunToEvent, RunToWait } from "./run_to_wait";
 
-/** What the panel asks of `WasmSnes`. */
+/** What the panel asks of `WasmSnes`, through the game host. */
 export type SnesDebuggerCore = SnesPpuViewerCore &
-    CpuDebuggerCore & {
-        /** Whether the game has the H/V timer interrupt turned off ($4200 bits 4–5). */
-        debugger_irq_timer_off(): boolean;
-        /** Every other debugger call then acts on the SPC700 (`true`) or the 65816. */
-        debugger_show_spc700(shown: boolean): void;
-    };
+    HostDebugger<
+        CpuDebuggerCore & {
+            /** Every other debugger call then acts on the SPC700 (`true`) or the 65816. */
+            debugger_show_spc700(shown: boolean): void;
+        }
+    >;
 
 export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSnapshot> {
     private readonly viewer: SnesPpuViewerUi;
@@ -41,6 +42,11 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
         runToWait: RunToWait | null = null,
         /** The PPU viewer's choices; the page keeps one for every SNES game until it reloads. */
         viewer: SnesPpuViewerUi = newSnesPpuViewerUi(),
+        /**
+         * Whether the game has the H/V timer interrupt turned off ($4200 bits 4–5), as the game
+         * host's facts last said; asked again each time the Run to IRQ card is drawn.
+         */
+        private readonly irqTimerOff: () => boolean = () => false,
     ) {
         super(panel, snes, storage, continueRun, runToWait, {
             ui: newCpuPanelUi(readFoldOpen(storage, BREAKPOINTS_OPEN_STORAGE_KEY)),
@@ -49,12 +55,13 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
             runToEvents: ["frame", "scanline", "vblank", "hblank", "irq"],
             ppuViewer: {
                 ui: viewer,
-                read: () => {
-                    const info = readSnesPpuInfo(snes, viewer);
+                read: async () => {
+                    const info = await readSnesPpuInfo(snes, viewer);
                     if (!info) return null;
+                    const pictures = await readSnesPpuPictures(snes, viewer, info);
                     return {
                         html: buildSnesPpuViewerHtml(info, viewer),
-                        draw: (drawn, redraw) => drawSnesPpuViewer(drawn, snes, viewer, info, redraw),
+                        draw: (drawn, redraw) => drawSnesPpuViewer(drawn, snes, viewer, info, pictures, redraw),
                     };
                 },
             },
@@ -64,8 +71,8 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
     }
 
     /** The next opening starts on the 65816. */
-    override closed(): void {
-        this.snes.debugger_show_spc700(false);
+    override closed(): Promise<void> {
+        return this.snes.debugger_show_spc700(false);
     }
 
     protected override uiFor(snap: SnesDebuggerSnapshot): CpuPanelUi {
@@ -79,12 +86,12 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
     }
 
     /** On the SPC700's view, PPU Viewer goes to the 65816 with the viewer open. */
-    protected override togglePpuViewer(): void {
+    protected override async togglePpuViewer(): Promise<void> {
         if (!this.spc700) {
-            super.togglePpuViewer();
+            await super.togglePpuViewer();
             return;
         }
-        this.snes.debugger_show_spc700(false);
+        await this.snes.debugger_show_spc700(false);
         this.viewer.open = true;
     }
 
@@ -92,9 +99,9 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
      * Holding a running game can settle it onto a breakpoint the run-to then leaves at once; the
      * panel is not drawn again, so the core must go on acting on the view it shows.
      */
-    protected override holdForRunTo(): void {
-        super.holdForRunTo();
-        this.snes.debugger_show_spc700(this.spc700);
+    protected override async holdForRunTo(): Promise<void> {
+        await super.holdForRunTo();
+        await this.snes.debugger_show_spc700(this.spc700);
     }
 
     protected override wireExtra({ click }: Wiring): void {
@@ -102,7 +109,7 @@ export class SnesDebuggerView extends CpuDebuggerView<CpuPanelUi, SnesDebuggerSn
     }
 
     protected override runToRuledOut(event: RunToEvent): (() => boolean) | null {
-        return event === "irq" ? () => this.snes.debugger_irq_timer_off() : null;
+        return event === "irq" ? this.irqTimerOff : null;
     }
 
     protected override html(snap: SnesDebuggerSnapshot, ppuViewer: string | null): string {
