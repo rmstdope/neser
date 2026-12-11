@@ -339,3 +339,63 @@ fn data_index_invalidate_keeps_the_tag_of_a_line_that_is_already_invalid() {
     t.cache(D_INDEX_LOAD_TAG);
     assert_eq!(t.tag_lo(), before);
 }
+
+/// Self-modifying code within a basic block (nemu64-test "icache: Self-modifying code within basic
+/// block"): the instruction fetch is ahead of the stores before it, so a store or write back
+/// close enough to a line fill is not seen by it. `first` is placed at word 0, `generator` at word
+/// `g`, and the word `t` is the ORI that sets r9 to 0x1111, which the store would change to
+/// 0x2222. Returns r9 after the word `t` ran.
+mod late_stores {
+    use super::*;
+
+    const NOP: u32 = 0;
+    const ORI_NEW: u32 = (0x0D << 26) | (9 << 16) | 0x2222;
+    const ORI_OLD: u32 = (0x0D << 26) | (9 << 16) | 0x1111;
+    const CODE: u32 = 0x1000;
+
+    fn run(first: u32, generator: u32, g: usize, t: usize) -> u64 {
+        let mut ram = Ram(vec![0; 0x10000]);
+        let mut words = vec![NOP; t + 1];
+        words[0] = first;
+        words[g] = generator;
+        words[t] = ORI_OLD;
+        for (n, w) in words.iter().enumerate() {
+            ram.write32(CODE + 4 * n as u32, *w);
+        }
+        let mut cpu = Vr4300::new();
+        cpu.set_gpr(3, KSEG1 + (CODE + 4 * t as u32) as u64);
+        cpu.set_gpr(4, KSEG0 + (CODE + 4 * t as u32) as u64);
+        cpu.set_gpr(6, KSEG0 + CODE as u64);
+        cpu.set_gpr(5, ORI_NEW as u64);
+        cpu.reset_to(KSEG0 + CODE as u64);
+        for _ in 0..=t {
+            cpu.step_raw(&mut ram).unwrap();
+        }
+        cpu.gpr(9)
+    }
+
+    const SW_UNCACHED: u32 = (0x2B << 26) | (3 << 21) | (5 << 16);
+    const SW_CACHED: u32 = (0x2B << 26) | (4 << 21) | (5 << 16);
+    const HIT_WRITEBACK: u32 = (0x2F << 26) | (4 << 21) | (25 << 16);
+    const INDEX_INVALIDATE: u32 = (0x2F << 26) | (6 << 21);
+
+    #[test]
+    fn an_uncached_store_reaches_a_line_fill_three_instructions_later_but_not_two() {
+        assert_eq!(run(NOP, SW_UNCACHED, 5, 8), 0x2222);
+        assert_eq!(run(NOP, SW_UNCACHED, 6, 8), 0x1111);
+        assert_eq!(run(NOP, SW_UNCACHED, 7, 8), 0x1111);
+    }
+
+    #[test]
+    fn a_data_cache_write_back_reaches_a_line_fill_two_instructions_later_but_not_one() {
+        assert_eq!(run(SW_CACHED, HIT_WRITEBACK, 6, 8), 0x2222);
+        assert_eq!(run(SW_CACHED, HIT_WRITEBACK, 7, 8), 0x1111);
+    }
+
+    #[test]
+    fn invalidating_a_line_does_not_stop_the_very_next_fetch_from_it() {
+        assert_eq!(run(SW_UNCACHED, INDEX_INVALIDATE, 5, 7), 0x2222);
+        assert_eq!(run(SW_UNCACHED, INDEX_INVALIDATE, 6, 7), 0x1111);
+        assert_eq!(run(SW_UNCACHED, INDEX_INVALIDATE, 7, 8), 0x2222);
+    }
+}

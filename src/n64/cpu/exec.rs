@@ -116,7 +116,10 @@ impl Vr4300 {
             self.set_gpr(31, self.pc.wrapping_add(4));
         }
         if condition {
-            let target = pc.wrapping_add(4).wrapping_add(imm_s(i) << 2);
+            // The offset is added to the address fetched after the branch (`self.pc`), which is
+            // pc + 4 unless the branch sits in a jump's delay slot: then it is the jump's target
+            // (nemu64-test "BEQ: Within delay slot of J").
+            let target = self.pc.wrapping_add(imm_s(i) << 2);
             self.take_branch(target);
         } else if likely {
             // The annulled delay slot still takes its cycle in the pipeline.

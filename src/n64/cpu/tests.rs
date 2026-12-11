@@ -777,3 +777,20 @@ fn lwr_of_a_whole_word_sign_extends() {
     cpu.step_raw(&mut ram).unwrap();
     assert_eq!(cpu.gpr(2), 0xFFFF_FFFF_8000_0001);
 }
+
+/// nemu64-test "BEQ: Within delay slot of J": a branch in a jump's delay slot adds its offset to
+/// the jump target (the address fetched after it), not to its own address + 4.
+#[test]
+fn a_branch_in_a_jumps_delay_slot_adds_its_offset_to_the_jump_target() {
+    // 0: J to word 6; 1: BEQ r0,r0,+2 (in the slot); 6: NOP (the BEQ's delay slot).
+    let target = ((BASE + 24) as u32 >> 2) & 0x03FF_FFFF;
+    let mut program = vec![0u32; 16];
+    program[0] = (2 << 26) | target;
+    program[1] = i(0x04, 0, 0, 2);
+    let (mut cpu, mut ram) = setup(&program);
+    for _ in 0..3 {
+        cpu.step_raw(&mut ram).unwrap();
+    }
+    // The BEQ's slot is the word at 6; its target is 6 + 2 words further on (not word 1 + 1 + 2).
+    assert_eq!(cpu.pc(), BASE + 24 + 8);
+}

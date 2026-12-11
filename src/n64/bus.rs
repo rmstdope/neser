@@ -10,6 +10,12 @@ pub trait Bus {
     fn read32(&mut self, addr: u32) -> u32;
     fn write32(&mut self, addr: u32, value: u32);
 
+    /// A word the data cache writes back to memory. The same as [`Bus::write32`] to memory; the
+    /// CPU's instruction fetch tells the two apart (`cpu::cache::LoggedBus`).
+    fn write32_writeback(&mut self, addr: u32, value: u32) {
+        self.write32(addr, value);
+    }
+
     fn read8(&mut self, addr: u32) -> u8 {
         let word = self.read32(addr & !3);
         (word >> ((3 - (addr & 3)) * 8)) as u8

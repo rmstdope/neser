@@ -30,7 +30,7 @@ mod tests_timing;
 pub mod tlb;
 
 use crate::n64::bus::Bus;
-use cache::{DCache, ICache};
+use cache::{DCache, ICache, LoggedBus, RecentWrites};
 use cp0::{Cp0, code};
 
 /// What the integer core reports instead of executing an instruction.
@@ -72,6 +72,9 @@ pub enum Exception {
     CoprocessorUnusable(u8),
 }
 
+/// `opcode << 5 | rs` of CTC1, the top 11 bits of the instruction word.
+const COP1_CTC1: u32 = (0x11 << 5) | 0x06;
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Vr4300 {
     gpr: [u64; 32],
@@ -96,6 +99,14 @@ pub struct Vr4300 {
     /// What the COP2 moves read back: the last value written (the VR4300 has no COP2).
     cop2_latch: u64,
     fpu: fpu::Fpu,
+    /// The word `step_raw` fetched last, which is what raised the exception it returned.
+    #[serde(skip)]
+    fetched: u32,
+    /// Instructions run so far, which the fetch's view of recent stores is counted in.
+    #[serde(skip)]
+    instr_count: u64,
+    #[serde(skip)]
+    recent_writes: Option<Box<RecentWrites>>,
 }
 
 impl Default for Vr4300 {
@@ -121,6 +132,9 @@ impl Vr4300 {
             dcache: DCache::new(),
             cop2_latch: 0,
             fpu: fpu::Fpu::new(),
+            fetched: 0,
+            instr_count: 0,
+            recent_writes: None,
         }
     }
 
@@ -129,6 +143,9 @@ impl Vr4300 {
         self.pc = pc;
         self.next_pc = pc.wrapping_add(4);
         self.in_delay_slot = false;
+        // A new start: nothing is in flight from before it.
+        self.recent_writes = None;
+        self.icache.forget_invalidate();
     }
 
     pub fn pc(&self) -> u64 {
@@ -211,7 +228,14 @@ impl Vr4300 {
         if self.cp0.interrupt_pending() {
             self.deliver(code::INT, None, None, 1);
         } else if let Err(e) = self.step_raw(bus) {
-            self.deliver_exception(e);
+            if e == Exception::FloatingPoint && self.fetched >> 21 == COP1_CTC1 {
+                // CTC1 raises its exception while the next instruction is already in the pipeline,
+                // which decides Cause.CE (nemu64-test "Fire exception through CTC1").
+                let ce = self.coprocessor_of_next(bus);
+                self.deliver(code::FPE, ce, None, 5);
+            } else {
+                self.deliver_exception(e);
+            }
         }
         // CP0 has already run the cycles spent before the instruction (a stall) alongside it. A
         // step counts as one instruction for Random whatever it did: an instruction, a fault or an
@@ -226,6 +250,14 @@ impl Vr4300 {
     fn stall(&mut self, n: u64) {
         self.cycles += n;
         self.cp0.stall(n);
+    }
+
+    /// The coprocessor the instruction at `next_pc` addresses, if it is a COPz instruction; read
+    /// without side effects, and `None` when it cannot be fetched.
+    fn coprocessor_of_next(&mut self, bus: &mut impl Bus) -> Option<u8> {
+        let (paddr, _) = self.translate(self.next_pc, false).ok()?;
+        let word = bus.read32(paddr);
+        (word >> 28 == 4).then(|| ((word >> 26) & 3) as u8)
     }
 
     /// Enters the exception handler for `e`, whose instruction `pc` still names. The cycles are the
@@ -303,10 +335,17 @@ impl Vr4300 {
             paddr
         };
         let instruction = if cached {
-            self.icache.fetch(bus, self.pc, paddr)
+            self.icache.fetch(
+                bus,
+                self.pc,
+                paddr,
+                self.recent_writes.as_deref(),
+                self.instr_count,
+            )
         } else {
             bus.read32(paddr)
         };
+        self.fetched = instruction;
         if self.pending_load != 0 {
             let loaded = usize::from(self.pending_load);
             self.pending_load = 0;
@@ -319,7 +358,15 @@ impl Vr4300 {
         self.next_pc = next_pc.wrapping_add(4);
         self.in_delay_slot = false;
         self.cycles += 1;
-        let result = self.execute(instruction, pc, bus);
+        let mut log = self.recent_writes.take().unwrap_or_default();
+        let mut logged = LoggedBus {
+            bus,
+            log: &mut log,
+            now: self.instr_count,
+        };
+        let result = self.execute(instruction, pc, &mut logged);
+        self.recent_writes = Some(log);
+        self.instr_count += 1;
         if result.is_err() {
             self.pc = pc;
             self.next_pc = next_pc;
