@@ -62,6 +62,10 @@ export function cycleFilterKey(
  * `untouched` is true while nobody has chosen a look and no game has loaded on
  * this page: the page's initial filter is then not a choice to carry over, so
  * the target console starts on its own default (None for SNES).
+ *
+ * `remembered` is the look last shown on a game of the target console's filter family. It wins
+ * over the current look, so a Game Boy game after an SNES game is back on the Game Boy look rather
+ * than the SNES game's None, which both consoles offer (nr-7r8k).
  */
 export function filterOnConsoleSwitch(
     currentFilter: string,
@@ -69,9 +73,11 @@ export function filterOnConsoleSwitch(
     filters: Record<string, FilterDef>,
     targetConsole: ConsoleKind,
     untouched = false,
+    remembered?: string,
 ): string {
     if (untouched) return defaultFilterForConsole(targetConsole);
     const keys = filterKeysForConsole(allFilterKeys, filters, targetConsole);
+    if (remembered !== undefined && keys.includes(remembered)) return remembered;
     if (keys.includes(currentFilter)) return currentFilter;
     return defaultFilterForConsole(targetConsole);
 }

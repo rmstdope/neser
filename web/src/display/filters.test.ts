@@ -219,6 +219,29 @@ describe("filterOnConsoleSwitch", () => {
     it("touched: SNES keeps a chosen look even on the first game", () => {
         expect(filterOnConsoleSwitch("crt", allKeys, filters, "snes", false)).toBe("crt");
     });
+
+    // nr-7r8k: a console's games come back on the look they last had, not on the one another
+    // console fell back to, even when that one (None) is offered to both.
+    it("brings a Game Boy game back on its own look after an SNES game's None", () => {
+        expect(filterOnConsoleSwitch("stock", allKeys, filters, "gb", false, "gameboy")).toBe("gameboy");
+    });
+
+    it("brings a Game Boy game back on the None it was left on", () => {
+        expect(filterOnConsoleSwitch("ntsc", allKeys, filters, "gb", false, "stock")).toBe("stock");
+    });
+
+    it("carries the current look as before when the console has none remembered", () => {
+        expect(filterOnConsoleSwitch("stock", allKeys, filters, "gb", false, undefined)).toBe("stock");
+        expect(filterOnConsoleSwitch("ntsc", allKeys, filters, "snes", false, undefined)).toBe("ntsc");
+    });
+
+    it("ignores a remembered look the console does not offer", () => {
+        expect(filterOnConsoleSwitch("gameboy", allKeys, filters, "nes", false, "agb001")).toBe("ntsc");
+    });
+
+    it("untouched still starts on the console's default", () => {
+        expect(filterOnConsoleSwitch("ntsc", allKeys, filters, "gb", true, "stock")).toBe("gameboy");
+    });
 });
 
 // ===========================================================================

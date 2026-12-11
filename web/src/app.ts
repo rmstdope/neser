@@ -466,6 +466,12 @@ let savePreviewKey: string | null = null;
 let saveStateUnavailableReason: string | null = null;
 /** True until a look is chosen or a game has loaded: the first game then starts on its console's default. */
 let filterUntouched = true;
+/** The look last shown on each filter family's games, which its next game comes back on (nr-7r8k). */
+const lookByFilterFamily: Partial<Record<string, string>> = {};
+/** Remember the look now shown as the running console's family's. */
+function rememberShownLook() {
+    if (emulator) lookByFilterFamily[CONSOLES[emulator.kind].filterFamily] = currentFilter;
+}
 const filterKeys = Object.keys(filters);
 let shaderProgram: ShaderProgram | null = null;
 let ntscPass1Program: ShaderProgram | null = null;
@@ -988,6 +994,7 @@ function showFilter(selection: FilterSelection) {
     filterSelection = selection;
     if (changed) {
         currentFilter = selection.shown;
+        rememberShownLook();
         // Recreate buffers and textures but keep running state
         if (!initWebGL()) {
             console.error("Failed to switch filter");
@@ -1737,7 +1744,14 @@ function updateEmulatorKindUI() {
     updateSaveStateButtons();
     // Switch to a console-appropriate filter if the current one isn't valid
     const kind = emulator?.kind ?? "nes";
-    const newFilter = filterOnConsoleSwitch(currentFilter, filterKeys, filters, kind, filterUntouched);
+    const newFilter = filterOnConsoleSwitch(
+        currentFilter,
+        filterKeys,
+        filters,
+        kind,
+        filterUntouched,
+        lookByFilterFamily[CONSOLES[kind].filterFamily],
+    );
     const rebuild = filterPipelineNeedsRebuild(
         currentFilter,
         newFilter,
@@ -1747,6 +1761,7 @@ function updateEmulatorKindUI() {
     );
     currentFilter = newFilter;
     filterSelection = selectionAt(newFilter);
+    rememberShownLook();
     if (rebuild) {
         initWebGL();
     }

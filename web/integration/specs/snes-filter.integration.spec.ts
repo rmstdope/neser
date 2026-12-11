@@ -77,6 +77,32 @@ test.describe("SNES screen filters (nr-gtx)", () => {
         await expect(filter).toHaveText("Filter: None");
     });
 
+    // nr-7r8k: the SNES game's None is the Game Boy's too, and used to carry back, with Grey.
+    test("Given a Game Boy game, an SNES game, then the same Game Boy game, then it is back on the Game Boy look and DMG Green", async ({ page }) => {
+        await openApp(page);
+        const filter = page.locator(FILTER_SELECTOR);
+        const palette = page.locator("#palette-cycle");
+        const loadGbRom = async () => {
+            await page.locator("#rom").setInputFiles({
+                name: "dmg-acid2.gb",
+                mimeType: "application/octet-stream",
+                buffer: readFileSync(path.join(process.cwd(), "roms", "gb", "automated_tests", "acid", "dmg-acid2.gb"))
+            });
+            await waitForRunningState(page);
+        };
+
+        await loadGbRom();
+        await expect(filter).toHaveText("Filter: Game Boy");
+        await expect(palette).toHaveText("Palette: DMG Green");
+
+        await loadSnesRom(page);
+        await expect(filter).toHaveText("Filter: None");
+
+        await loadGbRom();
+        await expect(filter).toHaveText("Filter: Game Boy");
+        await expect(palette).toHaveText("Palette: DMG Green");
+    });
+
     test("Given a first NES ROM that fails to load, then the first SNES game still starts on None", async ({ page }) => {
         await openApp(page);
         const filter = page.locator(FILTER_SELECTOR);
