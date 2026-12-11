@@ -11,6 +11,7 @@ use crate::platform::debugging::breakpoints::{
 };
 use crate::platform::debugging::controller::DebuggerControllerCore;
 use crate::platform::debugging::run_to::{RunTo, RunToTarget};
+use crate::platform::emulator::run_steps_until;
 
 // Opcodes for CALL and RST instructions (for step-over)
 const CALL_OPCODE: u8 = 0xCD; // CALL n16
@@ -435,6 +436,21 @@ impl GbDebuggerController {
             return;
         }
 
+        if !self.is_armed(gb) {
+            // Nothing can stop the game: the frame in one call of the console's own loop, within
+            // the same budget, its sound drained once (nr-99pa.7). The bookkeeping stepping keeps
+            // per instruction is left where stepping would have left it, so a breakpoint set
+            // later sees no cycle or frame crossed that was passed here.
+            run_steps_until(gb, max_m_cycles, Gb::step, Gb::is_frame_ready);
+            let cycles = gb.cpu.cycles();
+            let frame = gb.cpu.bus.ppu().frame_count();
+            self.core.update_post_instruction_state(cycles, frame);
+            self.core.breakpoint_ignore_once_at_pc = None;
+            gb.cpu.clear_last_write_addr();
+            audio_drain(gb);
+            return;
+        }
+
         let start_cycles = gb.cycles();
         while !gb.is_frame_ready() {
             if gb.cycles().saturating_sub(start_cycles) >= max_m_cycles {
@@ -459,6 +475,16 @@ impl GbDebuggerController {
             // Drain audio
             audio_drain(gb);
         }
+    }
+
+    /// Whether anything can stop the game or must see every instruction, so frames run the
+    /// checked path: an enabled breakpoint, a step over or run-to's temporary one, a Run to, or
+    /// the CPU trace.
+    fn is_armed<B: GbBus>(&self, gb: &Gb<B>) -> bool {
+        self.core.breakpoints().iter().any(|bp| bp.enabled)
+            || self.core.temporary_breakpoint.is_some()
+            || self.run_to.is_armed()
+            || gb.cpu_trace_enabled()
     }
 
     // ── Internal helpers ───────────────────────────────────────────────
@@ -877,6 +903,60 @@ mod tests {
             ctrl.is_debugger_open(),
             "Debugger should open when breakpoint is hit"
         );
+    }
+
+    #[test]
+    fn an_unarmed_frame_runs_in_one_call_and_drains_its_sound_once() {
+        let mut ctrl = default_controller();
+        let mut gb = gb_with_nop_loop();
+        let mut drains = 0;
+        ctrl.run_frame(&mut gb, &mut |_: &mut Gb<DmgBus>| drains += 1);
+        // The fixture's LCD is off: its frame ends at the frontend's budget.
+        assert!(
+            gb.cycles() >= DEFAULT_FRAME_BUDGET_M_CYCLES,
+            "the frame ran"
+        );
+        assert_eq!(drains, 1);
+    }
+
+    #[test]
+    fn an_armed_frame_drains_its_sound_after_every_instruction() {
+        let mut ctrl = default_controller();
+        let mut gb = gb_with_nop_loop();
+        // Never reached: it only arms the checked path.
+        ctrl.breakpoints_mut().add(BreakpointKind::Pc(0x7000));
+        let mut drains = 0;
+        ctrl.run_frame(&mut gb, &mut |_: &mut Gb<DmgBus>| drains += 1);
+        assert!(
+            gb.cycles() >= DEFAULT_FRAME_BUDGET_M_CYCLES,
+            "the frame ran"
+        );
+        assert!(drains > 1_000, "{drains} drains");
+    }
+
+    /// A cycle long passed in frames run unarmed is not crossed again when a breakpoint on it
+    /// is set: the fast frame leaves the controller where stepping would have.
+    #[test]
+    fn a_cycle_breakpoint_set_after_a_fast_frame_on_a_passed_cycle_does_not_fire() {
+        let mut ctrl = default_controller();
+        let mut gb = gb_with_nop_loop();
+        for _ in 0..2 {
+            ctrl.run_frame(&mut gb, &mut |_: &mut Gb<DmgBus>| {});
+            gb.clear_frame_ready();
+        }
+        ctrl.breakpoints_mut().add(BreakpointKind::Cycle(1_000));
+        ctrl.run_frame(&mut gb, &mut |_: &mut Gb<DmgBus>| {});
+        assert!(!ctrl.is_paused(), "cycle 1000 was passed two frames ago");
+    }
+
+    #[test]
+    fn an_unarmed_frame_still_stops_at_the_frame_budget() {
+        let mut ctrl = default_controller();
+        let mut gb = gb_without_frame_ready();
+        let mut drains = 0;
+        ctrl.run_frame_with_cycle_budget(&mut gb, 8, &mut |_: &mut Gb<NoFrameBus>| drains += 1);
+        assert!((8..20).contains(&gb.cycles()), "{} cycles", gb.cycles());
+        assert_eq!(drains, 1);
     }
 
     #[test]

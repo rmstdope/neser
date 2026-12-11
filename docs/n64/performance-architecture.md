@@ -1019,6 +1019,69 @@ The N64 measured 18–20% of its time in this glue. The NES, GB and SNES cores r
 instructions per second, but their per-instruction work is also smaller, so the share may be
 similar. Measure each core before claiming a number.
 
+**Built in nr-99pa.7** (`src/platform/emulator.rs`):
+
+- **`Emulator::run_until_frame()` and `run_cycles(n)`.** `run_cycles` runs until a frame is ready
+  or at least `n` cycles (in `run_tick`'s units) have run, whichever comes first; `run_until_frame`
+  is `run_cycles(u64::MAX)`. So one loop per core, `run_steps_until`, which the default calls with
+  the core's own `run_tick`: the trait's default body is compiled per core, so the loop pays no
+  dynamic dispatch. The Game Boy (picks DMG or CGB once), the GBA (reads its trace levels once,
+  not per instruction), the SNES (takes its CPU once) and the N64 (its batches, with the cycle
+  deadline `N64::run` already had) override it; the NES keeps the default.
+- **Every console works through it.** The web page, the desktop's N64, headless capture and
+  autorun's frame-step run a frame in one call. The desktop's and the page's debuggers do too
+  whenever nothing is armed, and drain the sound once per frame; with a breakpoint, a step over, a
+  Run to or (Game Boy) the CPU trace on, they step an instruction at a time as before. The NES and
+  Game Boy debuggers, which keep per-instruction bookkeeping for cycle and frame breakpoints, bring
+  it up to date after a fast frame. `run_tick` is unchanged, for the debuggers, tracing and tests.
+- **Exact.** `src/platform/run_until_tests.rs` runs each console (NES, Game Boy, Game Boy Color,
+  GBA, SNES, N64) by `run_until_frame`, by `run_cycles` and by `run_tick` and finds the same save
+  state, picture and sound after every frame and every stretch.
+
+Measured 2026-12-11, Apple M5 Pro, `frame_bench <rom> 600` (the platform layer's frame-step, sound
+discarded), before (the commit that taught `frame_bench` every console) and after, built side by
+side and run interleaved three times at the same load (load average 4.5–7); the median % of real
+time of the 18 timed runs each:
+
+```text
+Console        Game                              before   after
+NES            Super Mario Bros. 3                 644%    643%
+Game Boy       Kirby's Dream Land 2               1236%   1225%
+Game Boy Color Link's Awakening DX                1123%   1121%
+GBA            Metroid: Zero Mission               290%    296%
+SNES           Super Mario World                   254%    256%
+N64            Super Mario 64                       53%     63%
+```
+
+And `n64_bench --mario` (before: main at nr-99pa.6, load 4–5; after: this bead, load 4–7):
+
+```text
+Before                  native              browser (Chrome)
+64Beats                 91%  slowest 45%    74%  slowest 37%
+Mario, castle grounds   71%  slowest 51%    56%  slowest 40%
+
+After                   native              browser (Chrome)
+64Beats                 93%  slowest 48%    74%  slowest 36%
+Mario, castle grounds   72%  slowest 54%    56%  slowest 40%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats, before                 45%   12%   10%   31%   1%
+64Beats, after                  46%   12%   10%   30%   1%
+Mario, castle grounds, before   26%   10%   24%   37%   3%
+Mario, castle grounds, after    26%   10%   24%   37%   3%
+```
+
+- **The NES, Game Boy and SNES gain nothing measurable; the GBA about 2%.** Their frontends'
+  loops already called the core's `run_tick` directly (the debugger controllers and the web
+  console are generic over the concrete core), so there was no dynamic dispatch to remove, and
+  their per-instruction work dwarfs a loop's bookkeeping. The GBA's gain is the trace levels it no
+  longer reads through the app context per instruction. The estimate above, "the share may be
+  similar", was wrong for them.
+- **The N64 gains about 1.2× on the platform layer's frame-step** (53% → 63%): autorun, headless
+  capture and `frame_bench` stepped it one `run_tick`, a batch of one, at a time.
+- **`n64_bench`, the desktop and the page do not change** (within the run-to-run noise): they
+  already ran the N64 a batch at a time since nr-99pa.6.
+
 ### 7.2 Pre-decoded interpreters
 
 The same idea as 4.2 applies to:
@@ -1246,7 +1309,7 @@ CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
      the time per vector opcode (8.1.1). Built in nr-99pa.3: `n64_bench --rsp`.
 2. **VI line filter (4.10).** The best payoff for effort, self-contained and exact.
 3. **Batched run loop:** N64 first (4.1, built in nr-99pa.6), then the platform API for every
-   console (7.1).
+   console (7.1, built in nr-99pa.7).
 4. **SIMD128 in the wasm build (7.3),** and the emulator moved into a Web Worker (8.1.2).
 5. **VR4300 timing model (4.6).** Here because:
    - The timing model is on the roadmap and reduces the instructions emulated per console second.

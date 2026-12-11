@@ -182,13 +182,13 @@ impl<E: Emulator> WebConsole<E> {
         self.core.reset(soft_reset);
     }
 
-    /// Runs the core until it has a frame to show, and takes it.
+    /// Runs the core until it has a frame to show, in one call of its own loop, and takes it.
     pub fn run_until_frame_ready(&mut self) {
         self.run_frame_with(|core| {
-            while !core.is_ready_to_render() {
-                core.run_tick();
+            core.run_until_frame();
+            if core.is_ready_to_render() {
+                core.clear_ready_to_render();
             }
-            core.clear_ready_to_render();
         });
     }
 
@@ -776,6 +776,8 @@ mod tests {
         history: u32,
         /// The saved states it was asked to power on as, in order.
         powered_on_as: Vec<Vec<u8>>,
+        /// Calls of its own run loop, [`Emulator::run_cycles`].
+        runs: u32,
     }
 
     impl FakeCore {
@@ -789,6 +791,7 @@ mod tests {
                 frames: 0,
                 history: 0,
                 powered_on_as: Vec::new(),
+                runs: 0,
             }
         }
 
@@ -809,6 +812,15 @@ mod tests {
         fn load_rom(&mut self, _bytes: &[u8], _name: &str) -> Result<(), String> {
             *self = Self::new();
             Ok(())
+        }
+        fn run_cycles(&mut self, cycles: u64) -> u64 {
+            self.runs += 1;
+            crate::platform::emulator::run_steps_until(
+                self,
+                cycles,
+                Self::run_tick,
+                Self::is_ready_to_render,
+            )
         }
         fn run_tick(&mut self) -> u8 {
             self.frames += 1;
@@ -1319,6 +1331,15 @@ mod tests {
         assert!(!web.autorun_playback_finished());
         assert_eq!(web.autorun_frame_index(), 0);
         assert_eq!(web.autorun_total_frames(), 0);
+    }
+
+    #[test]
+    fn a_frame_is_run_in_one_call_of_the_core_s_own_loop() {
+        let mut web = loaded_fake();
+        web.run_until_frame_ready();
+        web.run_until_frame_ready();
+        assert_eq!(web.core().runs, 2);
+        assert!(!web.core().is_ready_to_render(), "the frame was taken");
     }
 
     #[test]

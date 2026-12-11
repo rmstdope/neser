@@ -96,16 +96,12 @@ impl NativeFrameRunner {
                 }
             });
         } else if let Some(n64) = console.as_n64_mut() {
-            // A batch per call, not an instruction (nr-99pa.6): it stops when there is a frame or
-            // sound to take.
-            while !n64.is_ready_to_render() {
-                if n64.run_batch(u64::MAX).steps == 0 {
-                    break;
-                }
-                if let Some(ref mut audio) = *audio_cell.borrow_mut() {
-                    while let Some((left, right)) = n64.get_stereo_sample() {
-                        audio.queue_stereo_sample(left, right);
-                    }
+            // The frame in one call of the N64's own batched loop (nr-99pa.6, nr-99pa.7), then
+            // its sound.
+            n64.run_until_frame();
+            if let Some(ref mut audio) = *audio_cell.borrow_mut() {
+                while let Some((left, right)) = n64.get_stereo_sample() {
+                    audio.queue_stereo_sample(left, right);
                 }
             }
         } else if let Some(snes) = console.as_snes_mut() {

@@ -16,7 +16,7 @@ use crate::gb::console::save_state::{GB_SAVESTATE_VERSION, GbBusType, GbSaveStat
 use crate::gb::model::GbHardware;
 use crate::gb::ppu::GbPalette;
 use crate::platform::app_context::{IntoSharedAppContext, SharedAppContext};
-use crate::platform::emulator::{Emulator, SystemType};
+use crate::platform::emulator::{Emulator, SystemType, run_steps_until};
 use crate::platform::rom_extensions::{Platform, platform_for_path};
 use crate::platform::save_state::Stateful;
 use std::path::{Path, PathBuf};
@@ -975,6 +975,19 @@ impl Emulator for GameBoy {
 
     fn run_tick(&mut self) -> u8 {
         GameBoy::run_tick(self)
+    }
+
+    /// Picks the original Game Boy or the Game Boy Color once, then loops its own step.
+    fn run_cycles(&mut self, cycles: u64) -> u64 {
+        match &mut self.gb {
+            Some(GbConsole::Dmg(gb)) => {
+                run_steps_until(gb.as_mut(), cycles, Gb::step, Gb::is_frame_ready)
+            }
+            Some(GbConsole::Cgb(gb)) => {
+                run_steps_until(gb.as_mut(), cycles, Gb::step, Gb::is_frame_ready)
+            }
+            None => 0,
+        }
     }
 
     fn is_ready_to_render(&self) -> bool {

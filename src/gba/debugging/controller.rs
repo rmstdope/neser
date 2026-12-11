@@ -313,28 +313,31 @@ impl GbaDebuggerController {
     // ── Running ────────────────────────────────────────────────────────
 
     /// Run until the frame is ready or something stops the game. With no
-    /// breakpoint and nothing armed, this is the plain emulation loop.
+    /// breakpoint and nothing armed, this is the console's own frame loop, in
+    /// one call, and the sound is drained once after it (nr-99pa.7); armed, the
+    /// frame is stepped an instruction at a time.
     pub fn run_frame<F: FnMut(&mut Gba)>(&mut self, gba: &mut Gba, audio_drain: &mut F) {
         if self.paused {
             return;
         }
         let armed = self.is_armed();
+        if !armed {
+            gba.run_until_frame();
+            audio_drain(gba);
+            return;
+        }
         // While a step over or run-to is in flight, whatever stops it keeps
         // the trace stepped so far; any other stop opens the debugger afresh,
         // as F5 does.
         let keep_trace = self.step_over_target.is_some() || self.run_to.is_armed();
         while !gba.is_ready_to_render() {
-            if armed && let Some(stop) = self.stops_before_instruction(gba) {
+            if let Some(stop) = self.stops_before_instruction(gba) {
                 self.stop(keep_trace, stop.hit);
                 return;
             }
-            if armed {
-                self.run_one_instruction(gba);
-            } else {
-                let _ = gba.run_tick();
-            }
+            self.run_one_instruction(gba);
             audio_drain(gba);
-            if armed && let Some(stop) = self.stops_after_instruction(gba) {
+            if let Some(stop) = self.stops_after_instruction(gba) {
                 self.stop(keep_trace, stop.hit);
                 return;
             }
@@ -506,6 +509,28 @@ mod tests {
         gba.bus_mut().write16(0x0400_0200, ie);
         gba.bus_mut().write16(0x0400_0208, 1);
         gba.cpu_mut().regs.cpsr &= !FLAG_I;
+    }
+
+    #[test]
+    fn an_unarmed_frame_runs_in_one_call_and_drains_its_sound_once() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        let mut drains = 0;
+        dbg.run_frame(&mut gba, &mut |_| drains += 1);
+        assert!(gba.is_ready_to_render(), "the frame ran");
+        assert_eq!(drains, 1);
+    }
+
+    #[test]
+    fn an_armed_frame_drains_its_sound_after_every_instruction() {
+        let mut gba = gba_running_thumb(&[LOOP]);
+        let mut dbg = GbaDebuggerController::new(false);
+        // Never reached: it only arms the checked path.
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(0x0800_F000));
+        let mut drains = 0;
+        dbg.run_frame(&mut gba, &mut |_| drains += 1);
+        assert!(gba.is_ready_to_render(), "the frame ran");
+        assert!(drains > 1_000, "{drains} drains");
     }
 
     #[test]

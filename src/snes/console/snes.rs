@@ -9,7 +9,7 @@
 use crate::platform::app_context::{IntoSharedAppContext, SharedAppContext};
 use crate::platform::config::RamInitMode;
 use crate::platform::debugging::log_info;
-use crate::platform::emulator::{Emulator, SystemType};
+use crate::platform::emulator::{Emulator, NO_PROGRESS_TICKS, SystemType};
 #[cfg(test)]
 use crate::snes::bus::SnesBus;
 use crate::snes::bus::{ResetKind, SnesBusOptions, SnesSystemBus};
@@ -506,6 +506,32 @@ impl Emulator for Snes {
         self.frames += u64::from(completed);
         self.pending_render_frames = self.pending_render_frames.saturating_add(completed);
         cycles
+    }
+
+    /// Takes the CPU once and loops its step, counting the frames it completes as `run_tick`
+    /// does.
+    fn run_cycles(&mut self, cycles: u64) -> u64 {
+        let Some(cpu) = self.cpu.as_mut() else {
+            return 0;
+        };
+        let mut ran_total = 0u64;
+        let mut zero_steps = 0u32;
+        while ran_total < cycles && self.pending_render_frames == 0 {
+            let ran = cpu.step();
+            let completed = cpu.take_completed_frames();
+            self.frames += u64::from(completed);
+            self.pending_render_frames = self.pending_render_frames.saturating_add(completed);
+            if ran == 0 {
+                zero_steps += 1;
+                if zero_steps >= NO_PROGRESS_TICKS {
+                    break;
+                }
+            } else {
+                zero_steps = 0;
+                ran_total += u64::from(ran);
+            }
+        }
+        ran_total
     }
 
     fn is_ready_to_render(&self) -> bool {

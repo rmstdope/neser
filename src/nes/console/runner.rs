@@ -1,10 +1,10 @@
 //! Running the NES to a point in time: the end of the frame, the next frame or scanline,
 //! or an interrupt handler's entry.
 //!
-//! These are the only NES loops that decide when running stops. The desktop and web
-//! frontends, the debugger and `frame_bench` all call them (autorun steps every console,
-//! the NES included, through `Console::run_one_frame_discarding_audio`), so a change to what
-//! ends a frame (nr-3xu: a jammed CPU does not) is made here once.
+//! The desktop debugger's checked frame loop and its run-to actions are here. A frame run
+//! with nothing armed, on the desktop, in the page, in autorun and in headless capture, goes
+//! through `Emulator::run_until_frame` instead (nr-99pa.7), which for the NES loops the same
+//! `run_cpu_tick`; a change to what ends a frame (nr-3xu: a jammed CPU does not) holds for both.
 
 use std::ops::ControlFlow;
 
@@ -31,27 +31,6 @@ impl Nes {
             }
         }
         self.is_ready_to_render()
-    }
-
-    /// Run one whole frame and clear the ready flag. Audio samples stay queued for the
-    /// caller to drain.
-    pub fn run_one_frame(&mut self) {
-        self.run_until_frame_ready(|nes| {
-            nes.run_cpu_tick();
-            ControlFlow::Continue(())
-        });
-        self.clear_ready_to_render();
-    }
-
-    /// Run one whole frame and clear the ready flag, discarding every audio sample as it
-    /// is produced. For headless playback and benchmarks, which play no sound.
-    pub fn run_one_frame_discarding_audio(&mut self) {
-        self.run_until_frame_ready(|nes| {
-            nes.run_cpu_tick();
-            while nes.get_sample().is_some() {}
-            ControlFlow::Continue(())
-        });
-        self.clear_ready_to_render();
     }
 
     /// Debugger: run until the PPU's scanline wraps to the next frame.
@@ -116,6 +95,7 @@ mod tests {
     use crate::nes::cartridge::{Cartridge, NametableLayout};
     use crate::nes::console::Config;
     use crate::platform::app_context::AppContext;
+    use crate::platform::emulator::Emulator;
 
     const NMI_HANDLER: u16 = 0x9000;
 
@@ -155,14 +135,20 @@ mod tests {
         nes.ppu().borrow().scanline()
     }
 
+    /// One frame through the platform layer's loop, the way every frontend runs the NES.
+    fn run_frame(nes: &mut Nes) {
+        Emulator::run_until_frame(nes);
+        nes.clear_ready_to_render();
+    }
+
     #[test]
-    fn run_one_frame_finishes_frames_with_a_jammed_cpu() {
+    fn a_frame_finishes_with_a_jammed_cpu() {
         let mut nes = nes_jammed_at_reset();
-        nes.run_one_frame(); // align with a frame boundary
+        run_frame(&mut nes); // align with a frame boundary
         let frame = frame_count(&nes);
 
-        nes.run_one_frame();
-        nes.run_one_frame();
+        run_frame(&mut nes);
+        run_frame(&mut nes);
 
         assert_eq!(frame_count(&nes), frame + 2);
         assert!(!nes.is_ready_to_render(), "the ready flag is cleared");
@@ -170,24 +156,10 @@ mod tests {
     }
 
     #[test]
-    fn run_one_frame_keeps_audio_samples_queued() {
+    fn a_frame_keeps_audio_samples_queued() {
         let mut nes = nes_with_nop_loop();
-        nes.run_one_frame();
+        run_frame(&mut nes);
         assert!(nes.sample_ready(), "the caller drains the frame's audio");
-    }
-
-    #[test]
-    fn run_one_frame_discarding_audio_finishes_frames_with_a_jammed_cpu() {
-        let mut nes = nes_jammed_at_reset();
-        nes.run_one_frame_discarding_audio();
-        let frame = frame_count(&nes);
-
-        nes.run_one_frame_discarding_audio();
-        nes.run_one_frame_discarding_audio();
-
-        assert_eq!(frame_count(&nes), frame + 2);
-        assert!(!nes.is_ready_to_render(), "the ready flag is cleared");
-        assert!(!nes.sample_ready(), "every sample was discarded");
     }
 
     #[test]

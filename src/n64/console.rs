@@ -273,6 +273,12 @@ impl N64Console {
     /// once for the whole batch, exactly as a step at a time would have taken them (nr-99pa.6).
     /// A console with no game runs nothing.
     pub fn run_batch(&mut self, steps: u64) -> Batch {
+        self.run_batch_until(steps, u64::MAX)
+    }
+
+    /// [`Self::run_batch`] that also stops before any step that would start at or past CPU cycle
+    /// `until_cycle`, for [`Emulator::run_cycles`].
+    fn run_batch_until(&mut self, steps: u64, until_cycle: u64) -> Batch {
         let Some(machine) = self.machine.as_mut() else {
             return Batch::default();
         };
@@ -282,7 +288,7 @@ impl N64Console {
             + MAX_CYCLES_PER_FRAME
                 .saturating_sub(self.cycles_since_frame)
                 .max(1);
-        let ran_steps = machine.run(steps, fallback_at);
+        let ran_steps = machine.run(steps, fallback_at.min(until_cycle));
         let ran = machine.cpu.cycles() - before;
         let frames = machine.bus.vi.frames();
         self.cycles_since_frame += ran;
@@ -303,16 +309,6 @@ impl N64Console {
         Batch {
             steps: ran_steps,
             cycles: ran,
-        }
-    }
-
-    /// Runs batches until a frame is ready (or, with no game, not at all). The sound played on
-    /// the way is left queued for the caller.
-    pub fn run_frame(&mut self) {
-        while !self.frame_ready {
-            if self.run_batch(u64::MAX).steps == 0 {
-                return;
-            }
         }
     }
 
@@ -421,6 +417,26 @@ impl Emulator for N64Console {
             return 0;
         }
         self.run_batch(1).cycles.clamp(1, 255) as u8
+    }
+
+    /// Runs batches until a frame is ready (or, with no game, not at all), ending the last one at
+    /// the cycle where `cycles` have run, as stepping would end there: a step takes at least one
+    /// cycle, and a batch stops before a step that would start past it. The sound played on the
+    /// way is left queued for the caller.
+    fn run_cycles(&mut self, cycles: u64) -> u64 {
+        let Some(start) = self.machine.as_ref().map(|machine| machine.cpu.cycles()) else {
+            return 0;
+        };
+        let until = start.saturating_add(cycles);
+        let mut ran = 0;
+        while ran < cycles && !self.frame_ready {
+            let batch = self.run_batch_until(u64::MAX, until);
+            if batch.steps == 0 {
+                break;
+            }
+            ran += batch.cycles;
+        }
+        ran
     }
 
     fn is_ready_to_render(&self) -> bool {
@@ -1262,7 +1278,7 @@ mod tests {
     fn a_batch_with_no_game_runs_nothing() {
         let mut c = N64Console::new(AppContext::new());
         assert_eq!(c.run_batch(u64::MAX), Batch::default());
-        c.run_frame();
+        c.run_until_frame();
         assert!(!c.is_ready_to_render());
     }
 
@@ -1271,7 +1287,7 @@ mod tests {
         let mut ticked = drawing_and_playing();
         let mut framed = ticked.clone();
         let (_, sound) = ticked_to_a_frame(&mut ticked);
-        framed.run_frame();
+        framed.run_until_frame();
         assert!(framed.is_ready_to_render());
         let mut queued = Vec::new();
         while let Some(s) = framed.get_stereo_sample() {

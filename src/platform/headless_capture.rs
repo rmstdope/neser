@@ -13,32 +13,35 @@ use crate::platform::png_utils::write_rgb_png;
 use crate::platform::rom_loader::{LaunchError, check_firmware, load_console};
 use std::path::{Path, PathBuf};
 
-/// Ticks one frame may consume before the emulator is declared stuck.
+/// Cycles (in each console's `run_tick` units) one frame may run before the
+/// emulator is declared stuck.
 ///
 /// A hang guard rather than a tight budget: it only has to sit far above a
 /// real frame, so that a ROM which never renders fails instead of spinning
-/// forever in an unattended script. The most tick-hungry system measured is
-/// the GBA at roughly 3e5 ticks per frame, leaving well over an order of
-/// magnitude of headroom; the others are in the 1e4–4e4 range. Re-measure
-/// before lowering this, or when adding a system.
-const MAX_TICKS_PER_FRAME: u64 = 10_000_000;
+/// forever in an unattended script. The most cycle-hungry system is the N64
+/// at about 1.56e6 CPU cycles per frame, about 6x under it; the SNES and GBA
+/// are near 3e5–4e5 and the others lower. Re-measure before lowering this,
+/// or when adding a system.
+const MAX_CYCLES_PER_FRAME: u64 = 10_000_000;
 
 /// The slice of [`crate::platform::emulator::Emulator`] the frame loop needs.
 ///
 /// Narrow on purpose: it lets the loop's stuck-emulator guard be tested with a
 /// three-method double rather than a full 22-method `Emulator` stub.
 pub(crate) trait FrameStepper {
-    fn run_tick(&mut self) -> u8;
+    /// [`crate::platform::emulator::Emulator::run_cycles`]: until a frame is ready, at least
+    /// `cycles` have run, or no progress is made.
+    fn run_cycles(&mut self, cycles: u64) -> u64;
     fn is_ready_to_render(&self) -> bool;
     fn clear_ready_to_render(&mut self);
 }
 
 // Each body calls `Console`'s *inherent* method of the same name, which wins
-// over the trait method in path syntax. Written as `self.run_tick()` these
+// over the trait method in path syntax. Written as `self.run_cycles()` these
 // would resolve back to the trait and recurse forever.
 impl FrameStepper for Console {
-    fn run_tick(&mut self) -> u8 {
-        Console::run_tick(self)
+    fn run_cycles(&mut self, cycles: u64) -> u64 {
+        Console::run_cycles(self, cycles)
     }
 
     fn is_ready_to_render(&self) -> bool {
@@ -150,11 +153,12 @@ fn write_frame(console: &Console, path: &Path) -> Result<(), String> {
         .map_err(|err| format!("Failed to write capture {}: {err}", path.display()))
 }
 
-/// Advance `stepper` by exactly `frames` fully rendered frames.
+/// Advance `stepper` by exactly `frames` fully rendered frames, each in one run of the
+/// console's own loop.
 ///
 /// Returns an error rather than looping forever if a frame never completes:
-/// either the emulator stops reporting progress (`run_tick` returns 0) or it
-/// exceeds [`MAX_TICKS_PER_FRAME`] without signalling a frame. `first_frame`
+/// either the emulator stops making progress (its steps take no cycles) or it
+/// runs [`MAX_CYCLES_PER_FRAME`] cycles without signalling a frame. `first_frame`
 /// is how many frames the run had already completed before this call, so the
 /// error names the frame counting from power-on, not from the current chunk.
 fn advance_frames(
@@ -163,21 +167,19 @@ fn advance_frames(
     first_frame: u32,
 ) -> Result<(), String> {
     for frame in first_frame..first_frame + frames {
-        let mut ticks = 0u64;
-        while !stepper.is_ready_to_render() {
-            if stepper.run_tick() == 0 {
-                return Err(format!(
+        let ran = stepper.run_cycles(MAX_CYCLES_PER_FRAME);
+        if !stepper.is_ready_to_render() {
+            return Err(if ran < MAX_CYCLES_PER_FRAME {
+                format!(
                     "Emulator stopped making progress during frame {}",
                     frame + 1
-                ));
-            }
-            ticks += 1;
-            if ticks >= MAX_TICKS_PER_FRAME {
-                return Err(format!(
-                    "Emulator did not finish frame {} within {MAX_TICKS_PER_FRAME} ticks",
+                )
+            } else {
+                format!(
+                    "Emulator did not finish frame {} within {MAX_CYCLES_PER_FRAME} cycles",
                     frame + 1
-                ));
-            }
+                )
+            });
         }
         // Clearing here is what makes the next iteration wait for a *new*
         // frame instead of seeing this one still flagged as ready.
@@ -252,6 +254,7 @@ mod tests {
         frames_completed: u32,
         stall_after_frames: Option<u32>,
         tick_return: u8,
+        calls: u32,
     }
 
     impl FakeStepper {
@@ -262,6 +265,7 @@ mod tests {
                 frames_completed: 0,
                 stall_after_frames: None,
                 tick_return: 1,
+                calls: 0,
             }
         }
 
@@ -286,11 +290,23 @@ mod tests {
     }
 
     impl FrameStepper for FakeStepper {
-        fn run_tick(&mut self) -> u8 {
-            if !self.stalled() {
-                self.ticks_this_frame += 1;
+        /// One tick a cycle, as `Emulator::run_cycles` runs them: until a frame, the cycles, or
+        /// a run of ticks that take none.
+        fn run_cycles(&mut self, cycles: u64) -> u64 {
+            self.calls += 1;
+            let mut ran = 0;
+            let mut zero_ticks = 0;
+            while ran < cycles && !self.is_ready_to_render() && zero_ticks < 1024 {
+                // A console that makes no progress never ends a frame either.
+                if !self.stalled() && self.tick_return > 0 {
+                    self.ticks_this_frame += 1;
+                }
+                if self.tick_return == 0 {
+                    zero_ticks += 1;
+                }
+                ran += u64::from(self.tick_return);
             }
-            self.tick_return
+            ran
         }
 
         fn is_ready_to_render(&self) -> bool {
@@ -318,6 +334,16 @@ mod tests {
     }
 
     #[test]
+    fn advance_frames_runs_each_frame_in_one_call() {
+        let mut stepper = FakeStepper::new(10);
+        advance_frames(&mut stepper, 3, 0).expect("three frames should complete");
+        assert_eq!(
+            stepper.calls, 3,
+            "one run per frame, not one per instruction"
+        );
+    }
+
+    #[test]
     fn advance_frames_leaves_no_half_finished_frame() {
         // Given a stepper mid-frame after the requested frames complete
         let mut stepper = FakeStepper::new(10);
@@ -338,10 +364,10 @@ mod tests {
         // When more frames are requested than it will ever produce
         let error = advance_frames(&mut stepper, 2, 0).expect_err("stall should be reported");
 
-        // Then it gives up rather than spinning forever
+        // Then it gives up rather than spinning forever, as a frame that ran too long
         assert!(
-            error.contains("frame"),
-            "expected the stalled frame to be named in {error:?}"
+            error.contains("did not finish frame 2 within"),
+            "expected the over-long frame to be named in {error:?}"
         );
     }
 
@@ -371,8 +397,8 @@ mod tests {
 
         // Then the lack of progress is reported instead of looping forever
         assert!(
-            error.contains("frame"),
-            "expected the stalled frame to be named in {error:?}"
+            error.contains("stopped making progress during frame 1"),
+            "expected no progress in frame 1 in {error:?}"
         );
     }
 

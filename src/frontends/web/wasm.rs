@@ -47,7 +47,7 @@ impl WasmNes {
         if self.debugger_paused {
             return;
         }
-        self.web.run_frame_with(|nes| nes.run_one_frame());
+        self.web.run_until_frame_ready();
     }
 
     fn overscan(&self) -> (u32, u32) {

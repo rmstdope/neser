@@ -41,7 +41,26 @@ pub trait Emulator {
     /// is left ready to run, exactly as on real hardware when switched on, and no frontend
     /// resets it afterwards (a second reset is not a no-op on every core; nr-phv, nr-sc7).
     fn load_rom(&mut self, bytes: &[u8], name: &str) -> Result<(), String>;
+    /// Runs one instruction (one step of the console) and returns its cycles, truncated to `u8`.
+    /// For the tools that need instruction granularity: the debuggers, tracing, stepping tests.
+    /// A frontend runs a frame with [`run_until_frame`](Self::run_until_frame) instead.
     fn run_tick(&mut self) -> u8;
+    /// Runs until a frame is ready to render, leaving the ready flag set for the caller to take,
+    /// or until the console makes no progress (no game: [`NO_PROGRESS_TICKS`] zero-cycle steps in a
+    /// row). With a frame already ready it runs nothing. Sound made on the way stays queued.
+    /// Returns the cycles run, in [`run_tick`](Self::run_tick)'s units. A frontend runs a frame
+    /// with this, in one call (nr-99pa.7).
+    fn run_until_frame(&mut self) -> u64 {
+        self.run_cycles(u64::MAX)
+    }
+    /// [`run_until_frame`](Self::run_until_frame) that also ends after the whole instruction in
+    /// which at least `cycles` cycles have run, whichever comes first: a frame, or the cycles.
+    ///
+    /// The default loops `run_tick` inside the core's own type, so the loop pays no dynamic
+    /// dispatch; a core whose step has a per-call cost of its own overrides this one method.
+    fn run_cycles(&mut self, cycles: u64) -> u64 {
+        run_steps_until(self, cycles, Self::run_tick, Self::is_ready_to_render)
+    }
     fn is_ready_to_render(&self) -> bool;
     fn clear_ready_to_render(&mut self);
     fn screen_width(&self) -> u32;
@@ -112,6 +131,39 @@ pub trait Emulator {
     /// console, returning the corner message to show, or `None` when nothing
     /// changed. Each console decides its own F8 in its core.
     fn f8_action(&mut self) -> Option<String>;
+}
+
+/// Consecutive zero-cycle steps after which a run gives up: a console with no game loaded
+/// returns 0 from every step and never ends a frame. A single zero is not enough, since the
+/// cycle count is truncated to `u8` and a real step of a multiple of 256 cycles reads 0.
+pub const NO_PROGRESS_TICKS: u32 = 1024;
+
+/// [`Emulator::run_cycles`]'s loop over any stepper: `step` runs one instruction and returns its
+/// cycles, `ready` says whether a frame is ready. Runs until a frame is ready, at least `cycles`
+/// have run, or no progress is made, and returns the cycles run. A core's own loop calls it with
+/// its concrete step, so nothing is dispatched per instruction.
+#[inline]
+pub fn run_steps_until<T: ?Sized>(
+    core: &mut T,
+    cycles: u64,
+    step: impl Fn(&mut T) -> u8,
+    ready: impl Fn(&T) -> bool,
+) -> u64 {
+    let mut ran_total = 0u64;
+    let mut zero_ticks = 0u32;
+    while ran_total < cycles && !ready(core) {
+        let ran = step(core);
+        if ran == 0 {
+            zero_ticks += 1;
+            if zero_ticks >= NO_PROGRESS_TICKS {
+                break;
+            }
+        } else {
+            zero_ticks = 0;
+            ran_total += u64::from(ran);
+        }
+    }
+    ran_total
 }
 
 /// Mouse button identifier for capability-based mouse routing.
@@ -513,6 +565,18 @@ impl Console {
         self.as_core_mut().run_tick()
     }
 
+    /// Run until a frame is ready, through the console's own loop (see
+    /// [`Emulator::run_until_frame`]).
+    pub fn run_until_frame(&mut self) -> u64 {
+        self.as_core_mut().run_until_frame()
+    }
+
+    /// Run until a frame is ready or at least `cycles` cycles have run, through the console's
+    /// own loop (see [`Emulator::run_cycles`]).
+    pub fn run_cycles(&mut self, cycles: u64) -> u64 {
+        self.as_core_mut().run_cycles(cycles)
+    }
+
     /// Returns `true` when a complete frame has been rendered and is ready
     /// for display.
     pub fn is_ready_to_render(&self) -> bool {
@@ -529,29 +593,16 @@ impl Console {
     /// `--recalculate-autorun` step every console the same way and a CRC
     /// written by one is the CRC the other checks.
     ///
-    /// Returns early on a console that makes no progress: one with no ROM
-    /// loaded, whose every tick returns 0 cycles and where no frame would ever
-    /// complete. A single zero is not enough, since the cycle count is
-    /// truncated to `u8` and a real tick of a multiple of 256 cycles reads 0;
-    /// a run of [`Self::NO_PROGRESS_TICKS`] zeros in a row is.
+    /// The frame is run in one call through the console's own loop
+    /// ([`Self::run_until_frame`]), its sound discarded once at the end. A
+    /// console that makes no progress (no ROM loaded) returns with no frame.
     pub fn run_one_frame_discarding_audio(&mut self) {
-        let mut zero_ticks = 0u32;
-        while !self.is_ready_to_render() {
-            if self.run_tick() == 0 {
-                zero_ticks += 1;
-                if zero_ticks >= Self::NO_PROGRESS_TICKS {
-                    return;
-                }
-            } else {
-                zero_ticks = 0;
-            }
-            while self.get_sample().is_some() {}
+        self.run_until_frame();
+        while self.get_sample().is_some() {}
+        if self.is_ready_to_render() {
+            self.clear_ready_to_render();
         }
-        self.clear_ready_to_render();
     }
-
-    /// Consecutive zero-cycle ticks after which a frame-step gives up.
-    const NO_PROGRESS_TICKS: u32 = 1024;
 
     /// Width of the emulated display in pixels.
     pub fn screen_width(&self) -> u32 {
@@ -1045,6 +1096,56 @@ mod tests {
             total += ticks;
         }
         total
+    }
+
+    #[test]
+    fn run_until_frame_stops_at_a_ready_frame_and_leaves_it_set() {
+        let (mut console, _) = make_console_with_rom();
+        let cycles = console.run_until_frame();
+        assert!(console.is_ready_to_render(), "a frame is ready");
+        // An NTSC NES frame is about 29,780 CPU cycles; the first one starts at power-on.
+        assert!((20_000..40_000).contains(&cycles), "{cycles} cycles");
+        // A ready frame is not run past until it is taken.
+        assert_eq!(console.run_until_frame(), 0);
+        console.clear_ready_to_render();
+        let next = console.run_until_frame();
+        assert!(console.is_ready_to_render());
+        assert!((29_000..30_500).contains(&next), "{next} cycles");
+    }
+
+    #[test]
+    fn run_until_frame_gives_up_on_a_console_with_no_game() {
+        let mut console = Console::new_gameboy(make_shared_context());
+        assert_eq!(console.run_until_frame(), 0);
+        assert!(!console.is_ready_to_render());
+    }
+
+    #[test]
+    fn run_cycles_runs_at_least_the_cycles_asked_within_a_frame() {
+        let (mut console, _) = make_console_with_rom();
+        let ran = console.run_cycles(10_000);
+        // Whole instructions: at most one instruction (7 cycles) over.
+        assert!((10_000..10_008).contains(&ran), "{ran} cycles");
+        assert!(!console.is_ready_to_render(), "no frame ended yet");
+    }
+
+    #[test]
+    fn run_cycles_stops_at_a_frame_before_the_cycles_asked() {
+        let (mut console, _) = make_console_with_rom();
+        let ran = console.run_cycles(100_000);
+        assert!(console.is_ready_to_render(), "a frame ended");
+        assert!(ran < 40_000, "{ran} cycles: it stopped at the frame");
+        assert_eq!(
+            console.run_cycles(100_000),
+            0,
+            "a ready frame is not run past"
+        );
+    }
+
+    #[test]
+    fn run_cycles_gives_up_on_a_console_with_no_game() {
+        let mut console = Console::new_gameboy(make_shared_context());
+        assert_eq!(console.run_cycles(1_000), 0);
     }
 
     #[test]
@@ -1706,20 +1807,21 @@ mod tests_frame_step {
     }
 
     #[test]
-    fn console_frame_step_matches_the_nes_frame_loop() {
+    fn console_frame_step_matches_stepping_the_nes() {
         let mut generic = nes_console_with_test_rom();
         let mut reference = nes_console_with_test_rom();
         let mut crcs = std::collections::HashSet::new();
         for frame in 0..60 {
             generic.run_one_frame_discarding_audio();
-            reference
-                .as_nes_mut()
-                .expect("NES")
-                .run_one_frame_discarding_audio();
+            let nes = reference.as_nes_mut().expect("NES");
+            while !nes.is_ready_to_render() {
+                nes.run_cpu_tick();
+            }
+            nes.clear_ready_to_render();
             assert_eq!(
                 generic.screen_crc32(),
                 reference.screen_crc32(),
-                "frame {frame}: the generic step must show the NES frame loop's screen"
+                "frame {frame}: the generic step must show the stepped NES's screen"
             );
             crcs.insert(generic.screen_crc32());
         }
