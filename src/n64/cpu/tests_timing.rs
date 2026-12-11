@@ -3,9 +3,10 @@
 //! ones nemu64-test measures on a console (`Timing: ...`, `Random (...)`); that test runs the
 //! whole of it against the machine, these pin one cost each.
 
+use super::Vr4300;
 use super::cp0::*;
+use super::exec::reads_gpr;
 use super::tests_cp0::{BASE, ERET, NOP, Ram, mfc0, mtc0, setup};
-use super::{Exception, Vr4300};
 
 const fn dmtc0(rt: u32, rd: u32) -> u32 {
     (0x10 << 26) | (5 << 21) | (rt << 16) | (rd << 11)
@@ -184,15 +185,20 @@ fn a_write_to_random_is_ignored_and_its_two_cycles_are_one_decrement() {
 
 #[test]
 fn a_not_taken_likely_branch_costs_its_annulled_delay_slot() {
-    // BEQL, BNEL, BLEZL, BGTZL, each not taken with r1 = 5 and r0 = 0.
-    for word in [
-        branch(0x14, 1, 0, 1),
-        branch(0x15, 0, 0, 1),
-        branch(0x16, 1, 0, 1),
-        branch(0x17, 0, 0, 1),
+    // BEQL, BNEL, BLEZL, BGTZL, BLTZL and BGEZL (with r1 = -1), and BC1TL with the condition clear.
+    let bc1tl = (0x11 << 26) | (8 << 21) | (3 << 16) | 1;
+    for (word, r1) in [
+        (branch(0x14, 1, 0, 1), 5),
+        (branch(0x15, 0, 0, 1), 5),
+        (branch(0x16, 1, 0, 1), 5),
+        (branch(0x17, 0, 0, 1), 5),
+        (branch(0x01, 1, 2, 1), 5),
+        (branch(0x01, 1, 3, 1), u64::MAX),
+        (bc1tl, 5),
     ] {
         let (mut cpu, mut ram) = setup(&[word, NOP, NOP]);
-        cpu.set_gpr(1, 5);
+        cpu.cp0_mut().write(STATUS, CU1);
+        cpu.set_gpr(1, r1);
         assert_eq!(cycles_of(&mut cpu, &mut ram, 1), 2, "{word:#x}");
         assert_eq!(cpu.pc(), BASE + 8, "the slot is annulled");
     }
@@ -321,13 +327,84 @@ fn eret_takes_two_cycles() {
 }
 
 #[test]
-fn an_exception_while_the_cop0_result_is_pending_forgets_the_stall() {
-    // MFC0 r8 then SYSCALL (which reads no register), then the handler's first instruction reading r8.
-    let (mut cpu, mut ram) = setup(&[mfc0(8, WIRED as u32), SYSCALL]);
+fn an_interrupt_taken_after_an_mfc0_forgets_the_stall() {
+    // MFC0 r8, then a software interrupt is taken in place of the next instruction, and the
+    // handler's first instruction reads r8: the stall belonged to the instruction that never ran.
+    let (mut cpu, mut ram) = setup(&[mfc0(8, WIRED as u32), NOP]);
     ram.0[0x180..0x184].copy_from_slice(&addiu(9, 8, 0).to_be_bytes());
     cpu.step(&mut ram);
+    cpu.cp0_mut().write(STATUS, 0x0101);
+    cpu.cp0_mut().write(CAUSE, 0x100);
     cpu.step(&mut ram);
-    assert_eq!(cpu.pc(), 0xFFFF_FFFF_8000_0180);
+    assert_eq!(cpu.pc(), 0xFFFF_FFFF_8000_0180, "the interrupt was taken");
     assert_eq!(cycles_of(&mut cpu, &mut ram, 1), 1);
-    let _ = Exception::Syscall;
+}
+
+/// One word per kind of instruction, and whether it reads each of r1, r2 and r3 (`rs`, `rt` and
+/// `rd` of the encodings below): the table nr-99pa.10.5 extends to loads.
+#[test]
+fn reads_gpr_names_the_registers_each_kind_of_instruction_reads() {
+    const SPECIAL: fn(u32, u32, u32, u32) -> u32 =
+        |rs, rt, rd, funct| (rs << 21) | (rt << 16) | (rd << 11) | funct;
+    let cases: [(&str, u32, [bool; 3]); 20] = [
+        (
+            "ADD r3, r1, r2",
+            SPECIAL(1, 2, 3, 0x20),
+            [true, true, false],
+        ),
+        ("SLL r3, r2", SPECIAL(0, 2, 3, 0x00), [false, true, false]),
+        (
+            "SLLV r3, r2, r1",
+            SPECIAL(1, 2, 3, 0x04),
+            [true, true, false],
+        ),
+        ("JR r1", SPECIAL(1, 0, 0, 0x08), [true, false, false]),
+        ("MTHI r1", SPECIAL(1, 0, 0, 0x11), [true, false, false]),
+        ("MFHI r3", SPECIAL(0, 0, 3, 0x10), [false, false, false]),
+        ("MULT r1, r2", SPECIAL(1, 2, 0, 0x18), [true, true, false]),
+        ("ADDIU r2, r1", addiu(2, 1, 0), [true, false, false]),
+        ("BEQ r1, r2", branch(0x04, 1, 2, 0), [true, true, false]),
+        ("BLEZ r1", branch(0x06, 1, 0, 0), [true, false, false]),
+        ("BLTZL r1", branch(0x01, 1, 2, 0), [true, false, false]),
+        ("J", 0x0800_0000 | (1 << 21), [false, false, false]),
+        (
+            "LW r2, 0(r1)",
+            (0x23 << 26) | (1 << 21) | (2 << 16),
+            [true, false, false],
+        ),
+        (
+            "LWL r2, 0(r1)",
+            (0x22 << 26) | (1 << 21) | (2 << 16),
+            [true, true, false],
+        ),
+        (
+            "SW r2, 0(r1)",
+            (0x2B << 26) | (1 << 21) | (2 << 16),
+            [true, true, false],
+        ),
+        (
+            "CACHE 2, 0(r1)",
+            (0x2F << 26) | (1 << 21) | (2 << 16),
+            [true, false, false],
+        ),
+        (
+            "LWC1 f2, 0(r1)",
+            (0x31 << 26) | (1 << 21) | (2 << 16),
+            [true, false, false],
+        ),
+        ("MTC0 r2", mtc0(2, 12), [false, true, false]),
+        ("MFC0 r2", mfc0(2, 12), [false, false, false]),
+        (
+            "CTC1 r2 / MFC1 r2",
+            (0x11 << 26) | (6 << 21) | (2 << 16),
+            [false, true, false],
+        ),
+    ];
+    for (what, word, expected) in cases {
+        for (r, want) in [1, 2, 3].into_iter().zip(expected) {
+            assert_eq!(reads_gpr(word, r), want, "{what} reads r{r}");
+        }
+    }
+    let mfc1 = (0x11 << 26) | (2 << 16);
+    assert!(!reads_gpr(mfc1, 2), "MFC1 writes its rt");
 }

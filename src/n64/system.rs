@@ -725,7 +725,7 @@ impl N64 {
                 ran += 1;
             } else {
                 let most = (steps - ran).min(until_cycle - self.cpu.cycles());
-                ran += self.run_cpu(most);
+                ran += self.run_cpu(most, until_cycle);
             }
             if self.bus.vi.frames() != frames || (!had_audio && self.has_audio()) {
                 break;
@@ -734,16 +734,16 @@ impl N64 {
         ran
     }
 
-    /// Up to `most` steps (at least one) while only the CPU has anything to do: the RSP is idle,
+    /// Up to `most` steps (at least one), none starting at or past CPU cycle `until`, while only the CPU has anything to do: the RSP is idle,
     /// the CPU's interrupt line already shows MI's, and no device is due. Each such step is
     /// [`Self::step`] less what cannot change: the RSP stays idle and MI's line stays put until a
     /// step touches an RSP, RDP or device register, and that makes the devices due
     /// ([`SystemBus::touch_registers`]). The step that makes them due, by time or by a register,
     /// is finished as `step` finishes it, and ends the run.
     #[inline(always)]
-    fn run_cpu(&mut self, most: u64) -> u64 {
+    fn run_cpu(&mut self, most: u64, until: u64) -> u64 {
         let mut ran = 0;
-        while ran < most {
+        while ran < most && self.cpu.cycles() < until {
             let before = self.cpu.cycles();
             self.cpu.step(&mut self.bus);
             let cycles = self.cpu.cycles() - before;
@@ -1455,6 +1455,24 @@ mod tests {
             n.run(u64::MAX, until),
             0,
             "nothing runs at or past the cycle"
+        );
+    }
+
+    #[test]
+    fn run_starts_no_step_at_or_past_the_cycle_asked_when_steps_take_several_cycles() {
+        // MTC0 takes two cycles: a step budget of `until - cycles` steps would run on past it.
+        let mut n = N64::new(cart(|_| {}));
+        let program = [0x4080_0000u32, 0x0800_0400, 0x4080_0000]; // mtc0 $0, Index ; j . ; mtc0
+        for (k, word) in program.iter().enumerate() {
+            n.bus.rdram[0x1000 + 4 * k..0x1004 + 4 * k].copy_from_slice(&word.to_be_bytes());
+        }
+        n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
+        let until = n.cpu.cycles() + 777;
+        n.run(u64::MAX, until);
+        assert!(
+            (until..until + 2).contains(&n.cpu.cycles()),
+            "stopped at {} for {until}",
+            n.cpu.cycles()
         );
     }
 

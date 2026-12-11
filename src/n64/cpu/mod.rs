@@ -213,7 +213,9 @@ impl Vr4300 {
         } else if let Err(e) = self.step_raw(bus) {
             self.deliver_exception(e);
         }
-        // CP0 has already run the cycles spent before the instruction (a stall) alongside it.
+        // CP0 has already run the cycles spent before the instruction (a stall) alongside it. A
+        // step counts as one instruction for Random whatever it did: an instruction, a fault or an
+        // interrupt taken in its place (no test measures the last two).
         let ran = self.cycles - cycles - (self.cp0.cycles() - ticked);
         self.cp0.tick(ran);
     }
