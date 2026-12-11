@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paletteButtonVisible, cyclePaletteTo, listPalettes, stablePaletteOrder } from "./palette_button";
+import { paletteButtonVisible, cyclePaletteTo, gbShadePaletteShown, listPalettes, stablePaletteOrder } from "./palette_button";
 
 const running = { running: true, paused: false };
 
@@ -69,5 +69,26 @@ describe("stablePaletteOrder", () => {
     it("Given no order yet, or a different set of palettes, When listed, Then the new listing becomes the order", () => {
         expect(stablePaletteOrder(null, ["A", "B"])).toEqual(["A", "B"]);
         expect(stablePaletteOrder(["A", "B"], ["A", "C"])).toEqual(["A", "C"]);
+    });
+});
+
+describe("gbShadePaletteShown (nr-5cdb)", () => {
+    const plain = { paletteLabel: "Palette: Pocket", isOriginalGame: true };
+
+    it("is the palette of an original Game Boy game on the Game Boy", () => {
+        expect(gbShadePaletteShown({ kind: "gb", isColor: false, picture: plain })).toBe("Palette: Pocket");
+    });
+
+    it("is null for an original game the Game Boy Color colourises, whose palettes are another list", () => {
+        expect(gbShadePaletteShown({ kind: "gb", isColor: true, picture: { paletteLabel: "Palette: Brown", isOriginalGame: true } })).toBeNull();
+    });
+
+    it("is null for a Game Boy Color game, which has no palette", () => {
+        expect(gbShadePaletteShown({ kind: "gb", isColor: true, picture: { paletteLabel: "", isOriginalGame: false } })).toBeNull();
+    });
+
+    it("is null for another console's game, and with no game", () => {
+        expect(gbShadePaletteShown({ kind: "nes", isColor: false, picture: { paletteLabel: "Palette: Default", isOriginalGame: false } })).toBeNull();
+        expect(gbShadePaletteShown(null)).toBeNull();
     });
 });

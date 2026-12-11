@@ -76,7 +76,7 @@ test.describe("Palette button (does what F8 does)", () => {
         await expect(palette).toBeHidden();
     });
 
-    test("Given games of each system, then it shows only where F8 changes something, with each game's starting palette", async ({ page }) => {
+    test("Given games of each system, then it shows only where F8 changes something, with each game's starting palette or the Game Boy palette last shown", async ({ page }) => {
         await openApp(page);
         const palette = page.locator(PALETTE_BUTTON_SELECTOR);
         const filter = page.locator("#filter-toggle");
@@ -86,6 +86,12 @@ test.describe("Palette button (does what F8 does)", () => {
         await expect(filter).toHaveText("Filter: Game Boy");
         await expect(palette).toHaveText("Palette: DMG Green");
         await pickNext(page, palette);
+        await expect(palette).toHaveText("Palette: Pocket");
+
+        // Another original Game Boy game under the filter comes back on the palette last shown,
+        // not the filter's DMG Green (nr-5cdb).
+        await loadGbRom(page, "dmg-acid2.gb");
+        await expect(filter).toHaveText("Filter: Game Boy");
         await expect(palette).toHaveText("Palette: Pocket");
 
         // With the filter off the palette stays, and presses go on cycling.
@@ -99,11 +105,11 @@ test.describe("Palette button (does what F8 does)", () => {
         await pickNext(page, palette);
         await expect(palette).toHaveText("Palette: Pocket");
 
-        // Another original Game Boy game straight after (the same core is reused): it starts
-        // from its own starting palette, Grey with the filter off, not the last choice.
+        // Another original Game Boy game straight after comes back on the palette last shown on
+        // one, not its own starting palette (nr-5cdb).
         await loadGbRom(page, "dmg-acid2.gb");
         await expect(filter).toHaveText("Filter: None");
-        await expect(palette).toHaveText("Palette: Grey");
+        await expect(palette).toHaveText("Palette: Pocket");
 
         await loadGbRom(page, "cgb-acid2.gbc");
         await expect(palette).toBeHidden();
