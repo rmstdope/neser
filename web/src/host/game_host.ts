@@ -92,12 +92,14 @@ export interface FrameDelivery {
     facts: CoreFacts;
 }
 
-/** How a new core starts: the colour choices a Game Boy or GBA game is made with. */
+/** How a new core starts: the colour choices a Game Boy or GBA game is made with, and the N64 picture's. */
 export interface CreateOptions {
     cgbColorCorrection?: boolean;
     originalGamesOnColor?: boolean;
     gbaColorCorrection?: boolean;
     skipGbaBiosIntro?: boolean;
+    /** Whether a sharp N64 picture drawn in two halves is joined (nr-w1pc); joined when absent. */
+    n64JoinHalves?: boolean;
 }
 
 /** A load's outcome: the core's own error (a refusal is a string) or null, and the notes it made. */

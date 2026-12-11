@@ -360,6 +360,11 @@ impl N64Console {
         self.join_halves = on;
     }
 
+    /// Whether the two halves of a serrated picture are joined ([`Self::set_join_halves`]).
+    pub fn join_halves(&self) -> bool {
+        self.join_halves
+    }
+
     /// Shows the VI's `frame` ([`scale_to_screen`]). A serrated field (`place` is the row of each
     /// pair it belongs on) is joined with the field before it when that one has the other place
     /// and the same size, and joining is on; otherwise it is shown alone, its rows doubled.

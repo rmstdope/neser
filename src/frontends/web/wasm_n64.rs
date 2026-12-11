@@ -209,6 +209,20 @@ impl WasmN64 {
         self.web.core_mut().set_stick(x, y);
     }
 
+    /// Whether the two halves of a picture a game draws in two fields are joined into one
+    /// steady picture (the default), or each is shown alone as it comes (nr-w1pc). The page
+    /// applies its "Join picture halves" switch here; it holds from the next field.
+    #[wasm_bindgen]
+    pub fn set_join_halves(&mut self, on: bool) {
+        self.web.core_mut().set_join_halves(on);
+    }
+
+    #[cfg(test)]
+    #[wasm_bindgen]
+    pub fn join_halves_for_test(&self) -> bool {
+        self.web.core().join_halves()
+    }
+
     /// The controller the game reads: its button bits and the stick's x and y.
     #[cfg(test)]
     #[wasm_bindgen]
