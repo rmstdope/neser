@@ -347,6 +347,14 @@ impl N64Console {
             .resize((SCREEN_WIDTH * SCREEN_HEIGHT * 3) as usize, 0);
     }
 
+    /// Shows `rgb` as the picture, one of the two screens' sizes (for tests of what reaches the
+    /// page).
+    #[cfg(all(test, feature = "wasm"))]
+    pub(crate) fn show_picture_for_test(&mut self, rgb: Vec<u8>) {
+        assert!(screen_size_of(rgb.len()).is_some());
+        self.picture = rgb;
+    }
+
     /// Queues console frames played at `source_rate`, as the machine would (for tests of what
     /// reaches the page).
     #[cfg(all(test, feature = "wasm"))]

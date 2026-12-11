@@ -183,6 +183,11 @@ impl WasmN64 {
     }
 
     #[cfg(test)]
+    pub fn show_picture_for_test(&mut self, rgb: Vec<u8>) {
+        self.web.core_mut().show_picture_for_test(rgb);
+    }
+
+    #[cfg(test)]
     #[wasm_bindgen]
     pub fn push_audio_frames_for_test(&mut self, left: i16, right: i16, count: u32) {
         let frames = vec![(left, right); count as usize];

@@ -3333,23 +3333,15 @@ fn n64_frame_size_is_the_pictures_own() {
     assert_eq!(frame.len(), 320 * 240 * 4);
 }
 
-/// A high-resolution picture reaches the page whole (nr-w1pc): every column CPUADD draws, on the
-/// same nominal 320x240 screen the page lays out.
+/// A high-resolution picture's size reaches the page (nr-w1pc), while the screen the page lays
+/// out stays 320x240. (CPUADD itself is checked natively: the crate's package carries no ROMs.)
 #[wasm_bindgen_test]
-fn n64_high_resolution_frame_reaches_the_page_at_its_own_size() {
-    let rom = include_bytes!("../../../roms/n64/automated_tests/krom_cputest/CPUADD.N64");
+fn n64_high_resolution_frame_size_reaches_the_page() {
     let mut n64 = WasmN64::new();
-    n64.load_rom(rom, "CPUADD.N64")
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
         .expect("the cartridge loads");
-    let mut frame = Vec::new();
-    for _ in 0..60 {
-        frame = js_sys::Uint8Array::new(&n64.render_frame_rgba()).to_vec();
-        if n64.frame_width() == 640 {
-            break;
-        }
-    }
+    n64.show_picture_for_test(vec![7; 640 * 480 * 3]);
     assert_eq!((n64.frame_width(), n64.frame_height()), (640, 480));
-    assert_eq!(frame.len(), 640 * 480 * 4);
     assert_eq!((n64.screen_width(), n64.screen_height()), (320, 240));
 }
 
