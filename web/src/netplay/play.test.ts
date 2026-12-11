@@ -96,22 +96,39 @@ class Core implements PlayCore {
     /** The game's whole state: it follows every frame's pads, so two games fed the same pads agree. */
     state = 1;
     loads: number[] = [];
-    loadFails = false;
-    runFrame(pad1: number, pad2: number) {
-        this.played.push({ frame: this.frames++, pads: [pad1, pad2] });
-        this.state = (Math.imul(this.state, 31) + pad1 * 7 + pad2 * 13 + 1) >>> 0;
+    loadFails: false | "refused" | "threw" = false;
+    /**
+     * How long the game host takes to answer, in ms. The host does each thing in the order asked
+     * and the moment it is asked; only its answer comes this much later, as from a worker.
+     */
+    latencyMs = 0;
+    private answer<T>(work: () => T): Promise<T> {
+        let value: T;
+        try {
+            value = work();
+        } catch (error) {
+            return this.latencyMs === 0 ? Promise.reject(error) : new Promise((_, reject) => setTimeout(() => reject(error), this.latencyMs));
+        }
+        return this.latencyMs === 0 ? Promise.resolve(value) : new Promise((resolve) => setTimeout(() => resolve(value), this.latencyMs));
     }
-    stateHash() {
-        return this.state;
+    runFrame(pad1: number, pad2: number, hash: boolean) {
+        return this.answer(() => {
+            this.played.push({ frame: this.frames++, pads: [pad1, pad2] });
+            this.state = (Math.imul(this.state, 31) + pad1 * 7 + pad2 * 13 + 1) >>> 0;
+            return hash ? this.state : null;
+        });
     }
     saveState() {
-        return new TextEncoder().encode(String(this.state));
+        return this.answer(() => new TextEncoder().encode(String(this.state)));
     }
     loadState(bytes: Uint8Array) {
-        if (this.loadFails) return false;
-        this.state = Number(new TextDecoder().decode(bytes));
-        this.loads.push(this.state);
-        return true;
+        return this.answer(() => {
+            if (this.loadFails === "threw") throw new Error("the game host could not load it");
+            if (this.loadFails) return false;
+            this.state = Number(new TextDecoder().decode(bytes));
+            this.loads.push(this.state);
+            return true;
+        });
     }
     reset(soft: boolean) {
         this.played.push({ reset: soft, afterFrames: this.frames });
@@ -136,6 +153,8 @@ type Side = {
     /** Rewrites, or swallows (null), a resync state this side sends. */
     tamperState: (state: ResyncState) => ResyncState | null;
     gaveUp: number;
+    /** Resync states this side sent, before any tampering. */
+    statesSent: number;
     /** The page's frame limiter, at the speed both games play at, as `runSteady` drives it. */
     limiter: ReturnType<typeof createFrameLimiter>;
 };
@@ -170,6 +189,7 @@ function side(player: 1 | 2, other: () => Side): Side {
         lastTick: 0,
         tamperState: (state) => state,
         gaveUp: 0,
+        statesSent: 0,
         limiter: createFrameLimiter(FULL_SPEED),
     };
     me.play = createPlay({
@@ -180,6 +200,7 @@ function side(player: 1 | 2, other: () => Side): Side {
             sendPacket: (bytes) => send(bytes.slice()),
             sendPlay: (message: PlayMessage | SpeedMessage) => send(message),
             sendState: (at, bytes) => {
+                me.statesSent++;
                 const out = me.tamperState({ t: "state", at, bytes: bytes.slice() });
                 if (out) send(out);
             },
@@ -914,7 +935,17 @@ describe("resyncing", () => {
 
     it("ends playing together on both when the joiner cannot load the host's game", async () => {
         await run(200);
-        join.core.loadFails = true;
+        join.core.loadFails = "refused";
+        join.core.state ^= 0x55;
+        await run(1000);
+        expect(join.play.view()).toMatchObject({ phase: "ended", ended: "unsynced" });
+        expect(host.play.view()).toMatchObject({ phase: "ended", ended: "unsynced" });
+        expect(join.gaveUp).toBe(1);
+    });
+
+    it("ends playing together on both when the joiner's game host fails to load the host's game", async () => {
+        await run(200);
+        join.core.loadFails = "threw";
         join.core.state ^= 0x55;
         await run(1000);
         expect(join.play.view()).toMatchObject({ phase: "ended", ended: "unsynced" });
@@ -929,6 +960,46 @@ describe("resyncing", () => {
         await run(1000);
         expect(join.play.view()).toMatchObject({ phase: "ended", ended: "unsynced" });
         expect(host.play.view()).toMatchObject({ phase: "ended", ended: "unsynced" });
+    });
+
+    it("plays the same and resyncs the same when every answer from the game host comes late", async () => {
+        host.core.latencyMs = 25;
+        join.core.latencyMs = 25;
+        await run(300);
+        join.core.state ^= 0x55;
+        await run(6000);
+        expect(resyncs(host)).toBe(1);
+        expect(resyncs(join)).toBe(1);
+        expect(join.core.loads).toHaveLength(1);
+        expect(host.play.view().phase).toBe("playing");
+        expect(join.play.view().phase).toBe("playing");
+        const both = Math.min(host.core.frames, join.core.frames);
+        expect(host.core.pads().slice(0, both)).toEqual(join.core.pads().slice(0, both));
+        expect(host.core.state === join.core.state || host.core.frames !== join.core.frames).toBe(true);
+        expect(host.rules.desynced() || join.rules.desynced()).toBe(false);
+    });
+
+    it("sends no resync state once playing together ended while the host's game was being saved", async () => {
+        await run(200);
+        host.core.latencyMs = 500;
+        join.core.state ^= 0x55;
+        while (host.play.view().phase !== "resyncing") await run(10);
+        host.play.ended("left");
+        await run(1000);
+        expect(host.statesSent).toBe(0);
+        expect(host.gaveUp).toBe(0);
+    });
+
+    it("loads nothing more and says nothing once playing together ended while the joiner's game was loading", async () => {
+        await run(200);
+        join.core.latencyMs = 500;
+        join.core.state ^= 0x55;
+        while (join.core.loads.length === 0) await run(10);
+        join.play.ended("left");
+        await run(1000);
+        expect(join.counts).toEqual([]);
+        expect(join.gaveUp).toBe(0);
+        expect(host.play.view().phase).toBe("resyncing");
     });
 
     it("says the other player left when the link is lost during a resync, and gives up nothing later", async () => {
