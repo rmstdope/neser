@@ -9,6 +9,7 @@ import { getPlaybackAudioSamples } from "../audio/playback_samples";
 import { configureEmulatorAudioSampleRate } from "../audio/audio_output_rate";
 import { applyKeyBindings, type KeyBindingSink } from "../input/key_bindings";
 import { applyJoypadButtonIfAllowed } from "../input/mouse_input";
+import { ownedFrame } from "../netplay/owned_frame";
 import { remapLegacySnesButtonId } from "../input/snes_button_mapping";
 import { shouldSuppressSnesJoypadInput } from "../input/snes_input";
 import {
@@ -262,8 +263,8 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                     core.inst.set_button(1, button, ((request.pad1 >> button) & 1) === 1);
                     core.inst.set_button(2, button, ((request.pad2 >> button) & 1) === 1);
                 }
-                // A copy: hashing may grow wasm memory, which empties a view of it (nr-h83v).
-                const frame = renderFrame(core).slice();
+                // Hashing may grow wasm memory, which empties a view of it (nr-h83v).
+                const frame = ownedFrame(renderFrame(core));
                 const hash = request.hash ? (core.inst.state_hash?.() ?? 0) : null;
                 return { frame, hash };
             }

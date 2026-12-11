@@ -158,8 +158,11 @@ export function createPlayTogether({
     session: NetplaySession;
     build: BuildId;
     currentGame: () => CurrentGame | null;
-    /** What Start game sends: the host's game as it is now, and its title; null without one to send. */
-    hostGame: () => { game: GamePackage; title: string } | null;
+    /**
+     * What Start game sends: the host's game as it is now, and its title, once the game host has
+     * given this moment of it; null without one to send.
+     */
+    hostGame: () => Promise<{ game: GamePackage; title: string } | null>;
     onOpen: () => void;
     onClose: () => void;
     /** Whether the game is being played together now. */
@@ -180,6 +183,8 @@ export function createPlayTogether({
     const buttonLabel = openButton.textContent ?? "Play together";
     /** This player ended playing together: the chip says Disconnected until it is pressed. */
     let endedHere = false;
+    /** Start game was pressed and the game host is taking the moment to send. */
+    let taking = false;
 
     function close() {
         if (!isOpen) return;
@@ -532,8 +537,14 @@ export function createPlayTogether({
         const start = btn(
             "Start game",
             () => {
-                const sent = hostGame();
-                if (sent) session.startGame(sent.game, sent.title);
+                // Pressed again while the game host takes this moment, it is still one start.
+                if (taking) return;
+                taking = true;
+                void hostGame()
+                    .then((sent) => {
+                        if (sent) session.startGame(sent.game, sent.title);
+                    })
+                    .finally(() => (taking = false));
             },
             true
         );
