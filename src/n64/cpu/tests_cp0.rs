@@ -6,12 +6,12 @@ use super::cp0::*;
 use super::{Exception, Vr4300};
 use crate::n64::bus::Bus;
 
-const BASE: u64 = 0xFFFF_FFFF_8000_1000;
+pub(super) const BASE: u64 = 0xFFFF_FFFF_8000_1000;
 const VECTOR: u64 = 0xFFFF_FFFF_8000_0180;
 const SYSCALL: u32 = 0x0000_000C;
-const NOP: u32 = 0;
+pub(super) const NOP: u32 = 0;
 
-struct Ram(Vec<u8>);
+pub(super) struct Ram(pub(super) Vec<u8>);
 
 impl Bus for Ram {
     fn read32(&mut self, addr: u32) -> u32 {
@@ -27,7 +27,7 @@ impl Bus for Ram {
 }
 
 /// A kernel-mode CPU (BEV clear, EXL/ERL clear, 32-bit addressing) at BASE running `program`.
-fn setup(program: &[u32]) -> (Vr4300, Ram) {
+pub(super) fn setup(program: &[u32]) -> (Vr4300, Ram) {
     let mut ram = Ram(vec![0; 0x10000]);
     for (n, w) in program.iter().enumerate() {
         ram.write32(0x1000 + 4 * n as u32, *w);
@@ -38,13 +38,13 @@ fn setup(program: &[u32]) -> (Vr4300, Ram) {
     (cpu, ram)
 }
 
-fn mtc0(rt: u32, rd: u32) -> u32 {
+pub(super) fn mtc0(rt: u32, rd: u32) -> u32 {
     (0x10 << 26) | (4 << 21) | (rt << 16) | (rd << 11)
 }
-fn mfc0(rt: u32, rd: u32) -> u32 {
+pub(super) fn mfc0(rt: u32, rd: u32) -> u32 {
     (0x10 << 26) | (rt << 16) | (rd << 11)
 }
-const ERET: u32 = (0x10 << 26) | (1 << 25) | 0x18;
+pub(super) const ERET: u32 = (0x10 << 26) | (1 << 25) | 0x18;
 const TLBWI: u32 = (0x10 << 26) | (1 << 25) | 0x02;
 const TLBP: u32 = (0x10 << 26) | (1 << 25) | 0x08;
 const TLBR: u32 = (0x10 << 26) | (1 << 25) | 0x01;
@@ -147,9 +147,11 @@ fn prid_and_config_read_the_vr4300_values() {
 }
 
 #[test]
-fn wiring_resets_random_to_31() {
-    let mut cpu = Vr4300::new();
+fn wiring_resets_random_to_31_two_instructions_later() {
+    let (mut cpu, mut ram) = setup(&[NOP; 4]);
     cpu.cp0_mut().write(WIRED, 8);
+    cpu.step(&mut ram);
+    cpu.step(&mut ram);
     assert_eq!(cpu.cp0().read(RANDOM), 31);
 }
 
@@ -157,6 +159,8 @@ fn wiring_resets_random_to_31() {
 fn random_counts_down_with_each_instruction_and_reloads_at_wired() {
     let (mut cpu, mut ram) = setup(&[NOP; 8]);
     cp0_write(&mut cpu, WIRED, 29);
+    cpu.step(&mut ram);
+    cpu.step(&mut ram);
     assert_eq!(cpu.cp0().read(RANDOM), 31);
     cpu.step(&mut ram);
     assert_eq!(cpu.cp0().read(RANDOM), 30);
@@ -179,9 +183,11 @@ fn count_ticks_once_every_two_cycles() {
 #[test]
 fn count_reaching_compare_raises_ip7_and_writing_compare_clears_it() {
     let (mut cpu, mut ram) = setup(&[NOP; 8]);
+    // Count holds 0 one cycle after the write and 2 four cycles after that; the interrupt shows
+    // one cycle later still.
     cp0_write(&mut cpu, COUNT, 0);
     cp0_write(&mut cpu, COMPARE, 2);
-    for _ in 0..4 {
+    for _ in 0..6 {
         cpu.step(&mut ram);
     }
     assert_ne!(cpu.cp0().cause() & CAUSE_TIMER, 0);
@@ -552,53 +558,71 @@ fn cache_in_user_mode_is_coprocessor_unusable_and_does_nothing() {
     assert_eq!((cpu.cp0().cause() >> 28) & 3, 0);
 }
 
-/// Random, Count and the timer interrupt against a model stepped one cycle at a time, across
-/// writes to Wired, Count and Compare at either half of a Count period (nr-k6k0).
+/// Random, Count and the timer interrupt against a model stepped one single-cycle instruction at a
+/// time, across writes to Wired, Count and Compare at either half of a Count period (nr-k6k0). A
+/// Wired write takes hold two instructions later, and a Count write leaves Count holding exactly
+/// its value one cycle after (nr-99pa.10.6); Random is not read inside that two-instruction window.
 #[test]
-fn random_count_and_the_timer_follow_a_cycle_by_cycle_model_across_writes() {
+fn random_count_and_the_timer_follow_an_instruction_by_instruction_model_across_writes() {
+    const WRAP: u64 = (2 << 32) - 1;
     let mut cp0 = Cp0::new();
-    let (mut random, mut wired, mut count, mut compare) = (31u32, 0u32, 0u32, 0u32);
-    let (mut odd, mut timer) = (false, false);
+    let (mut random, mut wired, mut compare) = (31u32, 0u32, 0u32);
+    // Count as the full-rate counter that its upper 32 bits show.
+    let mut full = 0u64;
+    let (mut timer, mut fire_next, mut lag) = (false, false, 0u32);
     let mut seed = 0x2545_F491u32;
     for step in 0..200_000u32 {
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
+        let count = (full >> 1) as u32;
         match seed % 97 {
             0 => {
                 wired = (seed >> 8) & 63;
-                random = 31;
+                lag = 2;
                 cp0.write(WIRED, u64::from(wired));
             }
             1 => {
                 // Near Compare, so the timer fires within the run, and near the wrap of Count.
-                count = if seed & 0x100 == 0 {
+                let value = if seed & 0x100 == 0 {
                     compare.wrapping_sub((seed >> 9) & 7)
                 } else {
                     u32::MAX - ((seed >> 9) & 7)
                 };
-                cp0.write(COUNT, u64::from(count));
+                // Count holds `value` exactly one cycle after the write.
+                full = ((u64::from(value) << 1).wrapping_sub(1)) & WRAP;
+                fire_next = false;
+                cp0.write(COUNT, u64::from(value));
             }
             2 => {
                 compare = count.wrapping_add((seed >> 8) % 40);
                 timer = false;
+                fire_next = false;
                 cp0.write(COMPARE, u64::from(compare));
             }
             _ => {}
         }
-        random = if random == wired {
-            31
+        if lag > 0 {
+            lag -= 1;
+            if lag == 0 {
+                random = 31;
+            }
         } else {
-            (random + 63) & 63
-        };
-        odd = !odd;
-        if !odd {
-            count = count.wrapping_add(1);
-            timer |= count == compare;
+            random = if random == wired {
+                31
+            } else {
+                (random + 63) & 63
+            };
         }
-        cp0.tick();
-        assert_eq!(cp0.read(RANDOM), u64::from(random), "Random at {step}");
-        assert_eq!(cp0.read(COUNT), u64::from(count), "Count at {step}");
+        full = (full + 1) & WRAP;
+        // The interrupt shows a cycle after Count reaches Compare.
+        timer |= fire_next;
+        fire_next = full == u64::from(compare) << 1;
+        cp0.tick(1);
+        if lag == 0 {
+            assert_eq!(cp0.read(RANDOM), u64::from(random), "Random at {step}");
+        }
+        assert_eq!(cp0.read(COUNT), full >> 1, "Count at {step}");
         let pending = cp0.read(CAUSE) & u64::from(CAUSE_TIMER) != 0;
         assert_eq!(pending, timer, "timer at {step}");
     }

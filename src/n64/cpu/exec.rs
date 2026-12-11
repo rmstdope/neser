@@ -53,7 +53,54 @@ fn trap(condition: bool) -> Result<(), Exception> {
     }
 }
 
+/// Whether instruction `i` reads GPR `r` (not 0) as a source: what the interlock after a CP0 move
+/// looks at. Immediate ALU operations, loads and the register moves out of a coprocessor write
+/// their `rt`; a store, a branch or a register ALU operation reads it.
+pub(super) fn reads_gpr(i: u32, r: usize) -> bool {
+    let (rs, rt) = (rs_of(i) == r, rt_of(i) == r);
+    match i >> 26 {
+        0x00 => match i & 0x3F {
+            // Shifts by an immediate read rt alone, JR/JALR/MTHI/MTLO rs alone; MFHI, MFLO,
+            // SYNC, SYSCALL and BREAK read no register (BREAK's code overlaps the fields).
+            0x00 | 0x02 | 0x03 | 0x38 | 0x3A | 0x3B | 0x3C | 0x3E | 0x3F => rt,
+            0x08 | 0x09 | 0x11 | 0x13 => rs,
+            0x0C | 0x0D | 0x0F | 0x10 | 0x12 => false,
+            _ => rs || rt,
+        },
+        // REGIMM compares or traps on rs; J and JAL read nothing.
+        0x01 | 0x06 | 0x07 | 0x16 | 0x17 => rs,
+        0x02 | 0x03 => false,
+        0x04 | 0x05 | 0x14 | 0x15 => rs || rt,
+        0x08..=0x0F | 0x18 | 0x19 => rs,
+        // Only the moves *to* a coprocessor read a GPR (MTC, DMTC, CTC).
+        0x10..=0x12 => matches!(rs_of(i), 4..=6) && rt,
+        // The partial loads merge into rt; every other load only takes its base.
+        0x1A | 0x1B | 0x22 | 0x26 => rs || rt,
+        0x20 | 0x21 | 0x23 | 0x24 | 0x25 | 0x27 | 0x30 | 0x34 | 0x37 => rs,
+        0x28..=0x2E | 0x38 | 0x3C | 0x3F => rs || rt,
+        // CACHE's rt is the operation; the coprocessor loads and stores take a base.
+        0x2F | 0x31 | 0x32 | 0x35 | 0x36 | 0x39 | 0x3A | 0x3D | 0x3E => rs,
+        _ => rs || rt,
+    }
+}
+
 impl Vr4300 {
+    /// Whether `i` is a real FPU operation on a fixed-point (W or L) format, which the VR4300 has
+    /// none of: it raises the unimplemented-operation exception, a cycle later than the others.
+    fn is_fixed_point_operation(i: u32) -> bool {
+        matches!((i >> 21) & 31, 20 | 21)
+            && matches!(i & 0x3F, 0x00..=0x0F | 0x24 | 0x25 | 0x30..=0x3F)
+    }
+
+    /// Runs a COP1 arithmetic, convert or compare instruction.
+    fn fpu_execute(&mut self, i: u32, fr: bool) -> Result<(), Exception> {
+        let result = self.fpu.execute(i, fr);
+        if matches!(result, Err(Exception::FloatingPoint)) && Self::is_fixed_point_operation(i) {
+            self.cycles += 1;
+        }
+        result
+    }
+
     /// Takes the branch to `target` after the delay slot.
     fn take_branch(&mut self, target: u64) {
         self.next_pc = target;
@@ -72,6 +119,8 @@ impl Vr4300 {
             let target = pc.wrapping_add(4).wrapping_add(imm_s(i) << 2);
             self.take_branch(target);
         } else if likely {
+            // The annulled delay slot still takes its cycle in the pipeline.
+            self.cycles += 1;
             self.pc = pc.wrapping_add(8);
             self.next_pc = pc.wrapping_add(12);
         } else {
@@ -167,7 +216,7 @@ impl Vr4300 {
             0x05 => self.fpu.set_dword(fs, fr, self.gpr[rt]),
             0x06 => return self.fpu.write_control(fs, self.gpr[rt] as u32),
             // BC1 with a condition field above 3 is reserved: an unimplemented operation.
-            0x08 if (i >> 16) & 31 >= 4 => return self.fpu.execute(0, fr),
+            0x08 if (i >> 16) & 31 >= 4 => return self.fpu_execute(0, fr),
             0x08 => {
                 self.fpu.begin_branch();
                 let want = i & (1 << 16) != 0;
@@ -175,7 +224,7 @@ impl Vr4300 {
                 self.branch(pc, i, self.fpu.condition() == want, likely, false);
             }
             // DCFC1 and DCTC1 do not exist on the VR4300: the FPU reports an unimplemented operation.
-            _ => return self.fpu.execute(i, fr),
+            _ => return self.fpu_execute(i, fr),
         }
         Ok(())
     }
@@ -258,14 +307,27 @@ impl Vr4300 {
         }
         let (rt, rd) = (rt_of(i), rd_of(i));
         match rs_of(i) {
-            0x00 => self.set_gpr(rt, sext32(self.cp0.read(rd) as u32)),
-            0x01 => self.set_gpr(rt, self.cp0.read(rd)),
+            0x00 => {
+                self.set_gpr(rt, sext32(self.cp0.read(rd) as u32));
+                self.pending_load = rt as u8;
+            }
+            0x01 => {
+                self.set_gpr(rt, self.cp0.read(rd));
+                self.pending_load = rt as u8;
+            }
             // MTC0 hands the whole register on: nemu64-test's Context, EntryHi, EPC and XContext
-            // tests show the console does not sign-extend the low word first.
-            0x04 => self.cp0.write(rd, self.gpr[rt]),
+            // tests show the console does not sign-extend the low word first. A write takes two
+            // cycles.
+            0x04 => {
+                self.cp0.write(rd, self.gpr[rt]);
+                self.cycles += 1;
+            }
             // CFC0, CTC0 and BC0 are recognised and do nothing.
             0x02 | 0x06 | 0x08 => {}
-            0x05 => self.cp0.write(rd, self.gpr[rt]),
+            0x05 => {
+                self.cp0.write(rd, self.gpr[rt]);
+                self.cycles += 1;
+            }
             0x10..=0x1F => match i & 0x3F {
                 0x01 => self.cp0.tlb_read(),
                 0x02 => self.cp0.tlb_write(self.cp0.index as usize),
@@ -282,6 +344,8 @@ impl Vr4300 {
                     self.pc = target;
                     self.next_pc = target.wrapping_add(4);
                     self.ll_bit = false;
+                    // The instruction fetched after ERET is thrown away.
+                    self.cycles += 1;
                 }
                 0x10 => return Err(Exception::ReservedInstruction),
                 // The other CO functions are reserved and do nothing.

@@ -8,15 +8,7 @@ nr-99pa.10.3	Timing: Load Miss (with VI disabled)
 nr-99pa.10.3	Timing: Data cache Size
 nr-99pa.10.4	Timing: Load from uncached (with VI enabled)
 nr-99pa.10.4	Timing: Load from uncached (with VI disabled)
-nr-99pa.10.4	Timing: 4 element write-buffer for uncached memory
 nr-99pa.10.5	Timing: CPU register dependency
-nr-99pa.10.6	Timing: Half cycle calibration
-nr-99pa.10.6	Timing: Just NOPs
-nr-99pa.10.6	Timing: Likely branch has to count the skipped instruction
-nr-99pa.10.6	Timing: Exceptions
-nr-99pa.10.6	Random (decrement)
-nr-99pa.10.6	Random (masking)
-nr-99pa.10.6	Compare (signalling 2)
 nr-pbte	BEQ: Within delay slot of J
 nr-pbte	BEQ: Within delay slot of JR
 nr-pbte	BGEZAL: Within delay slot of BEQ
