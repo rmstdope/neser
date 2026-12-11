@@ -46,6 +46,8 @@ export interface HostCore {
     reset?(soft: boolean): void;
     drain_toasts?(): unknown[];
     debugger_take_stop?(): boolean;
+    /** The whole game state as one number, the same on two games that are the same (playing together). */
+    state_hash?(): number;
     set_dsp_firmware?(chip: string, image: Uint8Array): void;
     set_button(controller: number, button: number, pressed: boolean): void;
     set_snes_button?(controller: number, button: number, pressed: boolean): boolean;
@@ -231,7 +233,9 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                 let trial: Inst | null = null;
                 try {
                     trial = makeCore(request.kind, { skipGbaBiosIntro: true });
+                    if (request.firmware) trial.set_dsp_firmware?.(request.firmware.chip, request.firmware.image);
                     trial.load_rom(request.rom, request.name);
+                    if (request.state) trial.load_state_bytes!(request.state);
                     return { error: null };
                 } catch (error: unknown) {
                     return { error };
@@ -250,6 +254,18 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                 }
                 const audio = getPlaybackAudioSamples(core.kind, core.inst);
                 return { frame, audio, stopped, facts: refresh()! };
+            }
+            case "playFrame": {
+                const core = current();
+                const buttons = core.kind === "snes" ? 12 : 8;
+                for (let button = 0; button < buttons; button++) {
+                    core.inst.set_button(1, button, ((request.pad1 >> button) & 1) === 1);
+                    core.inst.set_button(2, button, ((request.pad2 >> button) & 1) === 1);
+                }
+                // A copy: hashing may grow wasm memory, which empties a view of it (nr-h83v).
+                const frame = renderFrame(core).slice();
+                const hash = request.hash ? (core.inst.state_hash?.() ?? 0) : null;
+                return { frame, hash };
             }
             case "takeAudio": {
                 // Playing together made the frame: its size is read again with its sound.
