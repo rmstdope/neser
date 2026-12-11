@@ -660,6 +660,42 @@ Mario, castle grounds         1.4 M            1.6 M            89%
   taken the same hour at load 9 to 13 gave 74% / 65% (64Beats) and 59% / 58% (Mario), which is
   the machine, not the change; as 2.4 says, compare only runs under the same load.
 
+**What nr-99pa.10.2 changed (multiply, divide and the FPU's operations)**, 2026-12-11, same
+machine, Chrome 158, Super Mario 64 from `--mario`. The costs are nemu64-test's measured ones, since
+n64brew gives none: MULT 5, DMULT 8, DIV 37, DDIV 69; the FPU's full latency (ADD and SUB 3, MUL 5
+or 8, DIV and SQRT 29 or 58, conversions 5) or 2 when an operand makes the result trivial; and one
+cycle when a COP1 operation reads the register the one just before it wrote. Before is main with
+nr-99pa.10.6 (51e4a994), after adds this part; two pairs, one in each order, and the report printed
+with two decimals for the instruction counts:
+
+```text
+                      before 1   after 1    after 2    before 2     load average
+64Beats  native       73% / 38%  92% / 50%  93% / 47%  79% / 40%    before 1 10 to 21, after 1 10
+         browser      74% / 39%  69% / 37%  74% / 38%  61% / 36%    to 6, after 2 6 to 5,
+Mario    native       70% / 52%  71% / 52%  71% / 53%  60% / 27%    before 2 5 to 11
+         browser      55% / 41%  49% / 35%  56% / 39%  45% / 24%    (% of real time / slowest second)
+
+Waiting in idle loops   per frame, on average             before    after
+                        all instructions   64Beats        1.50 M    1.49 M
+                                           Mario          1.57 M    1.53 M
+                        in idle loops      Mario          1.40 M    1.37 M
+```
+
+- **Instructions emulated per console second**, the figure a load cannot move: 64Beats
+  93.75 M → about 93.1 M (−0.7%), Mario 93.75 M → about 91.4 M (−2.5%). They are the 93.75 M a
+  console second holds divided by what an instruction now costs on average, so Mario, which uses the
+  FPU the most, loses the most. The report's two decimals leave the figures good to about ±0.4%.
+- **Speed: nothing moved beyond load.** The percentages swing by 10 to 20 points between runs
+  of the same build (before 2 against before 1, after 1 against after 2), more than any change
+  between before and after; the quiet runs (after 2, nr-99pa.10.6's) agree. As 2.4 says, compare
+  only runs taken under the same load. What the part saves is the 1 to 2.5% of instructions, which
+  the CPU's share of the browser's time (46 to 49% of 64Beats', 29 to 32% of Mario's) turns into well
+  under 1% of time: far inside the noise.
+- **The check.** The five timing tests of this part (`Timing: Individual instructions (CPU)`,
+  `MULT/DIV to MFLO interlock`, `COP1 instruction (32 bit)` and `(64 bit)`, `COP1 register
+  dependency`) pass and are out of `known_failures.txt`; 21 of the 38 timing and cycle tests are
+  still listed, with the bead that owns each.
+
 ### 4.7 Exact idle-loop skipping
 
 **What it is.** Detect loops whose only effect is to pass time until an event, and jump straight to
