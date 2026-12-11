@@ -561,30 +561,33 @@ impl SnesDebuggerController {
     // ── Running ────────────────────────────────────────────────────────
 
     /// Run until the frame is ready or something stops the game. With no
-    /// breakpoint and nothing armed, this is the plain emulation loop.
+    /// breakpoint and nothing armed, this is the console's own frame loop, in
+    /// one call, and the sound is drained once after it (nr-99pa.7); armed, the
+    /// frame is stepped an instruction at a time.
     pub fn run_frame<F: FnMut(&mut Snes)>(&mut self, snes: &mut Snes, audio_drain: &mut F) {
         if self.paused {
             return;
         }
         let armed = self.is_armed();
         self.arm_spc(snes, false);
+        if !armed {
+            snes.run_until_frame();
+            audio_drain(snes);
+            return;
+        }
         // While a step over or run-to is in flight, whatever stops it keeps
         // the trace stepped so far; any other stop opens the debugger afresh.
         let keep_trace = self.step_over_target.is_some()
             || self.spc_step_over_target.is_some()
             || self.run_to.is_armed();
         while !snes.is_ready_to_render() {
-            if armed && let Some(stop) = self.stops_before_step(snes) {
+            if let Some(stop) = self.stops_before_step(snes) {
                 self.stop(snes, keep_trace, stop);
                 return;
             }
-            if armed {
-                self.run_one_step(snes);
-            } else {
-                let _ = snes.run_tick();
-            }
+            self.run_one_step(snes);
             audio_drain(snes);
-            if armed && let Some(stop) = self.stops_after_step(snes) {
+            if let Some(stop) = self.stops_after_step(snes) {
                 self.stop(snes, keep_trace, stop);
                 return;
             }
@@ -896,6 +899,28 @@ mod tests {
     const NOP: u8 = 0xEA;
     /// `bra *`
     const LOOP: [u8; 2] = [0x80, 0xFE];
+
+    #[test]
+    fn an_unarmed_frame_runs_in_one_call_and_drains_its_sound_once() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        let mut drains = 0;
+        dbg.run_frame(&mut snes, &mut |_| drains += 1);
+        assert!(snes.is_ready_to_render(), "the frame ran");
+        assert_eq!(drains, 1);
+    }
+
+    #[test]
+    fn an_armed_frame_drains_its_sound_after_every_instruction() {
+        let mut snes = snes_running(&LOOP);
+        let mut dbg = SnesDebuggerController::new(false);
+        // Never reached: it only arms the checked path.
+        dbg.breakpoints_mut().add(BreakpointKind::Pc(0x7E_F000));
+        let mut drains = 0;
+        dbg.run_frame(&mut snes, &mut |_| drains += 1);
+        assert!(snes.is_ready_to_render(), "the frame ran");
+        assert!(drains > 1_000, "{drains} drains");
+    }
 
     #[test]
     fn new_controller_is_open_and_paused_only_when_asked() {
