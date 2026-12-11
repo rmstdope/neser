@@ -609,19 +609,13 @@ cycle-accurate tests) and nr-dcce (the RDP clock and RSP Timing).
 **The baseline (nr-99pa.10.1)**, 2026-12-11, Apple M5 Pro, Chrome 158, before any timing change:
 
 ```text
-Run 1 (load average 15 at the start, 67 at its peak, 24 at the end)
 Scene                   native              browser (Chrome)
-64Beats                 70%  slowest 22%    68%  slowest 36%
-Mario, castle grounds   47%  slowest 22%    35%  slowest 23%
+64Beats                 93%  slowest 48%    76%  slowest 37%
+Mario, castle grounds   70%  slowest 46%    53%  slowest 40%
 
-Run 2 (load average 20 at the start, 29 at the end)
-Scene                   native              browser (Chrome)
-64Beats                 81%  slowest 30%    48%  slowest 19%
-Mario, castle grounds   40%  slowest 17%    35%  slowest 23%
-
-Where the browser's time goes (the same in both runs)
+Where the browser's time goes
                         CPU   glue  RSP   RDP   VI
-64Beats                 47%   13%   11%   28%   1%
+64Beats                 46%   13%   10%   29%   1%
 Mario, castle grounds   27%   10%   24%   36%   3%
 
 Waiting in idle loops       per frame, on average
@@ -633,10 +627,10 @@ Mario, castle grounds         1.4 M            1.6 M            89%
 - **Instructions emulated per console second: 93.75 M in both scenes**, because every instruction
   counts as one cycle. `--idle-loops`' 1.6 M instructions per frame is the same figure (93.75 M
   over about 60 fields a second). Each part of nr-99pa.10 that charges real cycles lowers it.
-- **The machine was not quiet.** Other builds ran throughout, and the two runs differ by up to 20
-  points on the same code (2.4 says why that matters). Compare each part's after with a before
-  measured in the same sitting, under the same load, rather than with these rows; they show the
-  order of magnitude and the browser's mix, which did not move between the runs.
+- **Taken on a quiet machine** (load average 4 to 8). Two runs the same afternoon with other builds
+  running (load average 15 to 67) gave 64Beats 70–81% natively and 48–68% in the browser, and Mario
+  40–47% and 35%, with slowest seconds down to 17%; where the browser's time goes did not move.
+  As 2.4 says, compare an after only with a before taken under the same load.
 
 ### 4.7 Exact idle-loop skipping
 

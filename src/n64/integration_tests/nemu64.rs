@@ -7,9 +7,9 @@
 //! repeat, RDRAM registers, SP memory accesses, startup (`memory_map_tests.txt`), the RSP's: its scalar
 //! and vector unit, its registers, semaphore and DMA (`rsp_tests.txt`, nr-qwhh.6), and the RDP's
 //! interface and status tests (`rdp_tests.txt`, nr-qwhh.7), and the `timing` and `cycle` feature
-//! sets the ROM is built with (`timing_tests.txt`, `cycle_tests.txt`, nr-99pa.10.1): each must run, and must pass unless
-//! `known_failures.txt` names it and the bead that owns the fix. A known failure that starts
-//! passing fails the test too, so the list can only shrink.
+//! sets the ROM is built with (`timing_tests.txt`, `cycle_tests.txt`, nr-99pa.10.1): each must
+//! run, and must pass unless `known_failures.txt` names it and the bead that owns the fix. A known
+//! failure that starts passing fails the test too, so the list can only shrink.
 
 use crate::n64::test_system::boot_rom;
 use std::collections::BTreeSet;
@@ -112,7 +112,7 @@ fn every_known_failure_is_an_asserted_test() {
 }
 
 #[test]
-fn cp0_tests_pass_except_the_known_failures() {
+fn asserted_tests_pass_except_the_known_failures() {
     let output = run();
     // NEMU64_DUMP=<file> keeps the ROM's whole output, for finding out why a test fails.
     if let Ok(path) = std::env::var("NEMU64_DUMP") {
