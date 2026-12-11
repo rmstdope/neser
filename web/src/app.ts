@@ -3939,7 +3939,11 @@ const settingsPanel = createSettingsPanel({
         if (firmwareMessage) firmwareMessage.textContent = "";
     },
     onClose: () => {
-        if (emulator?.kind === "n64") emulator.inst.set_join_halves(n64JoinHalvesSwitch.checked);
+        if (emulator?.kind === "n64") {
+            host.request({ type: "setN64JoinHalves", on: n64JoinHalvesSwitch.checked }).catch((error: unknown) => {
+                console.error("Could not join or part the picture's halves:", error);
+            });
+        }
         if (playing()) play!.windowClosed("settings");
         else if (pausedBySettings && running && paused) pauseResume();
         pausedBySettings = false;

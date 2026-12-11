@@ -125,6 +125,9 @@ impl Vi {
             return Some(lit);
         }
         let offset = (self.regs[Y_SCALE] >> 16) & 0xFFF;
+        // A field starting exactly between two joined rows (CPUADD's offset 0x200 against a step
+        // of 0x800) rounds down the picture, onto the lower row: that is where CPUADD's golden
+        // holds that half. Rounding the tie the other way would swap CPUADD's halves.
         Some((((2 * offset + y_add / 2) / y_add) & 1) as usize)
     }
 

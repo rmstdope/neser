@@ -375,14 +375,15 @@ impl N64Console {
         place: Option<usize>,
         columns: usize,
     ) {
-        let (width, _) = scale_to_screen(frame, field_row, columns, &mut self.field);
-        self.picture.clone_from(&self.field);
-        let Some(place) = place else {
+        let Some(place) = place.filter(|_| self.join_halves) else {
+            // Nothing is joined: the field is drawn straight into the picture, with no copy.
+            scale_to_screen(frame, field_row, columns, &mut self.picture);
             self.last_field = None;
             return;
         };
-        if self.join_halves
-            && let Some((last_place, last)) = &self.last_field
+        let (width, _) = scale_to_screen(frame, field_row, columns, &mut self.field);
+        self.picture.clone_from(&self.field);
+        if let Some((last_place, last)) = &self.last_field
             && *last_place != place
             && last.len() == self.field.len()
         {
@@ -471,7 +472,10 @@ fn screen_size_for(columns: usize, rows: usize) -> (usize, usize) {
 }
 
 /// Joins two fields' pictures of `width` RGB pixels a row: `picture` keeps its rows of `place`
-/// (0 or 1 of each pair) and takes the others from `other`, the field before it.
+/// (0 or 1 of each pair) and takes the others from `other`, the field before it. The rows are
+/// joined on the screen, after [`scale_to_screen`]: for a 480-line raster that is the raster's own
+/// rows, but a PAL 576-line picture is scaled first, so its joined rows are not in raster order
+/// everywhere (PAL is outside nr-w1pc).
 fn join_fields(picture: &mut [u8], place: usize, other: &[u8], width: usize) {
     let row = width * 3;
     for (y, (line, from)) in picture.chunks_mut(row).zip(other.chunks(row)).enumerate() {
@@ -1543,9 +1547,10 @@ mod tests {
         c.show_field(&half(1, 200), Some(1), Some(1), 640);
         c.show_field(&half(1, 100), Some(1), Some(0), 640);
         assert_eq!(row_greys(&c.picture), vec![Some(100); 480]);
-        // Switched on, the next half with a partner is joined.
+        // Switched on, halves are joined from the next half that has a partner.
         c.set_join_halves(true);
         c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        c.show_field(&half(1, 100), Some(1), Some(0), 640);
         assert_eq!(row_greys(&c.picture)[0..2], [Some(100), Some(200)]);
     }
 

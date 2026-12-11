@@ -163,7 +163,9 @@ export type HostRequest =
     /** Turns the colour correction on or off (the Game Boy and GBA). */
     | { type: "setColorCorrection"; on: boolean }
     /** "Game Boy games run on": the Color when `on`. */
-    | { type: "setOriginalGamesOnColor"; on: boolean };
+    | { type: "setOriginalGamesOnColor"; on: boolean }
+    /** "Join picture halves" (nr-w1pc): whether a Nintendo 64 joins a picture drawn in two halves. */
+    | { type: "setN64JoinHalves"; on: boolean };
 
 export interface HostReplies {
     create: CoreFacts;
@@ -197,6 +199,7 @@ export interface HostReplies {
     colorChoices: { labels: string[]; on: boolean };
     setColorCorrection: CoreFacts;
     setOriginalGamesOnColor: void;
+    setN64JoinHalves: void;
 }
 
 export type ReplyTo<R extends HostRequest> = HostReplies[R["type"]];
