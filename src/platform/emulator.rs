@@ -53,42 +53,14 @@ pub trait Emulator {
     /// The default loops `run_tick` inside the core's own type, so the loop pays no dynamic
     /// dispatch; a core whose step has a per-call cost of its own overrides it (nr-99pa.7).
     fn run_until_frame(&mut self) -> u64 {
-        let mut cycles = 0u64;
-        let mut zero_ticks = 0u32;
-        while !self.is_ready_to_render() {
-            let ran = self.run_tick();
-            if ran == 0 {
-                zero_ticks += 1;
-                if zero_ticks >= NO_PROGRESS_TICKS {
-                    break;
-                }
-            } else {
-                zero_ticks = 0;
-                cycles += u64::from(ran);
-            }
-        }
-        cycles
+        run_until_frame_with(self, Self::run_tick, Self::is_ready_to_render)
     }
     /// Runs whole instructions until at least `cycles` cycles ([`run_tick`](Self::run_tick)'s
     /// units) have run, through any frame that ends on the way (its ready flag is left set), or
     /// until the console makes no progress. Sound made on the way stays queued. Returns the
     /// cycles run.
     fn run_cycles(&mut self, cycles: u64) -> u64 {
-        let mut ran_total = 0u64;
-        let mut zero_ticks = 0u32;
-        while ran_total < cycles {
-            let ran = self.run_tick();
-            if ran == 0 {
-                zero_ticks += 1;
-                if zero_ticks >= NO_PROGRESS_TICKS {
-                    break;
-                }
-            } else {
-                zero_ticks = 0;
-                ran_total += u64::from(ran);
-            }
-        }
-        ran_total
+        run_cycles_with(self, cycles, Self::run_tick)
     }
     fn is_ready_to_render(&self) -> bool;
     fn clear_ready_to_render(&mut self);
@@ -166,6 +138,52 @@ pub trait Emulator {
 /// returns 0 from every step and never ends a frame. A single zero is not enough, since the
 /// cycle count is truncated to `u8` and a real step of a multiple of 256 cycles reads 0.
 pub const NO_PROGRESS_TICKS: u32 = 1024;
+
+/// [`Emulator::run_until_frame`]'s loop over any stepper: `step` runs one instruction and returns
+/// its cycles, `ready` says whether a frame is ready. A core's own loop calls it with its concrete
+/// step, so nothing is dispatched per instruction.
+#[inline]
+pub fn run_until_frame_with<T: ?Sized>(
+    core: &mut T,
+    step: impl Fn(&mut T) -> u8,
+    ready: impl Fn(&T) -> bool,
+) -> u64 {
+    let mut cycles = 0u64;
+    let mut zero_ticks = 0u32;
+    while !ready(core) {
+        let ran = step(core);
+        if ran == 0 {
+            zero_ticks += 1;
+            if zero_ticks >= NO_PROGRESS_TICKS {
+                break;
+            }
+        } else {
+            zero_ticks = 0;
+            cycles += u64::from(ran);
+        }
+    }
+    cycles
+}
+
+/// [`Emulator::run_cycles`]'s loop over any stepper (see [`run_until_frame_with`]).
+#[inline]
+pub fn run_cycles_with<T: ?Sized>(core: &mut T, cycles: u64, step: impl Fn(&mut T) -> u8) -> u64 {
+    let mut ran_total = 0u64;
+    let mut zero_ticks = 0u32;
+    while ran_total < cycles {
+        let ran = step(core);
+        if ran == 0 {
+            zero_ticks += 1;
+            if zero_ticks >= NO_PROGRESS_TICKS {
+                break;
+            }
+        } else {
+            zero_ticks = 0;
+            ran_total += u64::from(ran);
+        }
+    }
+    ran_total
+}
 
 /// Mouse button identifier for capability-based mouse routing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

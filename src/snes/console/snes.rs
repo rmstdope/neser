@@ -9,7 +9,7 @@
 use crate::platform::app_context::{IntoSharedAppContext, SharedAppContext};
 use crate::platform::config::RamInitMode;
 use crate::platform::debugging::log_info;
-use crate::platform::emulator::{Emulator, SystemType};
+use crate::platform::emulator::{Emulator, NO_PROGRESS_TICKS, SystemType};
 #[cfg(test)]
 use crate::snes::bus::SnesBus;
 use crate::snes::bus::{ResetKind, SnesBusOptions, SnesSystemBus};
@@ -406,6 +406,34 @@ impl crate::platform::timing_trace::TimingProbe for Snes {
     }
 }
 
+impl Snes {
+    /// The run-until loop (nr-99pa.7): takes the CPU once and steps it, counting the frames it
+    /// completes as `run_tick` does, until `done(cycles run, frames pending)` or no progress.
+    fn run_steps_until(&mut self, done: impl Fn(u64, u32) -> bool) -> u64 {
+        let Some(cpu) = self.cpu.as_mut() else {
+            return 0;
+        };
+        let mut cycles = 0u64;
+        let mut zero_steps = 0u32;
+        while !done(cycles, self.pending_render_frames) {
+            let ran = cpu.step();
+            let completed = cpu.take_completed_frames();
+            self.frames += u64::from(completed);
+            self.pending_render_frames = self.pending_render_frames.saturating_add(completed);
+            if ran == 0 {
+                zero_steps += 1;
+                if zero_steps >= NO_PROGRESS_TICKS {
+                    break;
+                }
+            } else {
+                zero_steps = 0;
+                cycles += u64::from(ran);
+            }
+        }
+        cycles
+    }
+}
+
 impl Emulator for Snes {
     fn system_type(&self) -> SystemType {
         SystemType::Snes
@@ -506,6 +534,14 @@ impl Emulator for Snes {
         self.frames += u64::from(completed);
         self.pending_render_frames = self.pending_render_frames.saturating_add(completed);
         cycles
+    }
+
+    fn run_until_frame(&mut self) -> u64 {
+        self.run_steps_until(|_, pending_frames| pending_frames > 0)
+    }
+
+    fn run_cycles(&mut self, cycles: u64) -> u64 {
+        self.run_steps_until(|ran, _| ran >= cycles)
     }
 
     fn is_ready_to_render(&self) -> bool {
