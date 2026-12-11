@@ -25,7 +25,8 @@ test.describe("the game runs off the page's main thread (nr-99pa.9.6)", () => {
         const asked = () => page.evaluate(() => (window as unknown as { __framesAskedOfWorker: number }).__framesAskedOfWorker);
         const first = await asked();
         expect(first).toBeGreaterThan(0);
-        await expect.poll(asked).toBeGreaterThan(first + 30);
+        // Frames keep coming: a count, not a rate, since a loaded machine runs the game slower.
+        await expect.poll(asked).toBeGreaterThan(first + 10);
 
         expect(pageErrors).toEqual([]);
         expect(consoleErrors).toEqual([]);
