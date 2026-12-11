@@ -282,3 +282,44 @@ fn cpuadd_shows_its_golden_frame_on_the_consoles_screen() {
         "screen pixels differing from CPUADD.png's odd rows"
     );
 }
+
+/// What the player sees of CPUADD (nr-w1pc): its high-resolution picture on the console's
+/// 640x480 screen, every column it drew. The ROM is serrated and its golden holds the field it
+/// lights (the odd rows), so each screen row pair shows that field's row, as nr-s9sw draws it.
+#[test]
+fn cpuadd_is_shown_in_full_detail_on_the_console_screen() {
+    use crate::n64::console::N64Console;
+    use crate::platform::app_context::AppContext;
+    use crate::platform::emulator::Emulator;
+
+    let path = roms().join("krom_cputest/CPUADD.N64");
+    let image = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut console = N64Console::new(AppContext::new());
+    console.load_rom(&image, "CPUADD.N64").unwrap();
+    for _ in 0..60 {
+        console.run_until_frame();
+        console.clear_ready_to_render();
+    }
+    assert_eq!(
+        (console.screen_width(), console.screen_height()),
+        (640, 480)
+    );
+    let shown = console.screen_snapshot();
+    let want = read_png(&roms().join("golden/CPUADD.png"));
+    assert_eq!((want.width, want.height), (640, 480));
+    let mut differing = 0;
+    for y in 0..480 {
+        let field_row = y | 1;
+        for x in 0..640 {
+            let s = (y * 640 + x) * 3;
+            let g = (field_row * 640 + x) * 4;
+            if shown[s..s + 3] != want.rgba[g..g + 3] {
+                differing += 1;
+            }
+        }
+    }
+    assert_eq!(
+        differing, 0,
+        "CPUADD: screen pixels differing from its golden field"
+    );
+}
