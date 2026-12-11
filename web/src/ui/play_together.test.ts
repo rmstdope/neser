@@ -65,6 +65,8 @@ let writeText: ReturnType<typeof vi.fn>;
 let playing: boolean;
 let waiting: boolean;
 let resyncing: boolean;
+/** What Start game is given, as the page's game host answers it. */
+let hostGame: () => Promise<{ game: GamePackage; title: string } | null>;
 let askedToEnd: ReturnType<typeof vi.fn<() => void>>;
 let window_: ReturnType<typeof createPlayTogether>;
 
@@ -120,6 +122,7 @@ beforeEach(() => {
     waiting = false;
     resyncing = false;
     askedToEnd = vi.fn();
+    hostGame = async () => (game ? { game: PACKAGE, title: game.title } : null);
     window_ = createPlayTogether({
         dialog: q("#netplay-panel") as HTMLDialogElement,
         title: q("#netplay-title")!,
@@ -129,7 +132,7 @@ beforeEach(() => {
         session,
         build: BUILD,
         currentGame: () => game,
-        hostGame: () => (game ? { game: PACKAGE, title: game.title } : null),
+        hostGame: () => hostGame(),
         onOpen,
         onClose,
         playing: () => playing,
@@ -788,7 +791,7 @@ describe("sending the game (nr-ayk5.4)", () => {
     const sending = (direction: "send" | "receive", done: number, total: number) =>
         session.emit({ sending: { direction, name: "Super Mario Bros. 3", done, total } });
 
-    it("offers the host Start game, with focus, under the hint", () => {
+    it("offers the host Start game, with focus, under the hint", async () => {
         hostConnected();
         expect(text()).toContain("When you're both ready, send Super Mario Bros. 3 and start.");
         expect(buttonNames()).toEqual(["Disconnect", "Start game"]);
@@ -796,7 +799,42 @@ describe("sending the game (nr-ayk5.4)", () => {
         expect(button("Start game")!.className).toContain("btn-primary");
         expect(document.activeElement).toBe(button("Start game"));
         button("Start game")!.click();
-        expect(session.startGame).toHaveBeenCalledWith(PACKAGE, "Super Mario Bros. 3");
+        await vi.waitFor(() => expect(session.startGame).toHaveBeenCalledWith(PACKAGE, "Super Mario Bros. 3"));
+    });
+
+    it("sends the game once the game host has given its moment, and only once however often Start game is pressed", async () => {
+        hostConnected();
+        let give: (sent: { game: GamePackage; title: string } | null) => void = () => {};
+        hostGame = () => new Promise((resolve) => (give = resolve));
+        button("Start game")!.click();
+        button("Start game")!.click();
+        await Promise.resolve();
+        expect(session.startGame).not.toHaveBeenCalled();
+        give({ game: PACKAGE, title: "Super Mario Bros. 3" });
+        await vi.waitFor(() => expect(session.startGame).toHaveBeenCalledOnce());
+    });
+
+    it("says on the console when the game host cannot give the moment, and lets Start game be pressed again", async () => {
+        hostConnected();
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            hostGame = () => Promise.reject(new Error("the core panicked"));
+            button("Start game")!.click();
+            await vi.waitFor(() => expect(logged).toHaveBeenCalled());
+            hostGame = async () => ({ game: PACKAGE, title: "Super Mario Bros. 3" });
+            button("Start game")!.click();
+            await vi.waitFor(() => expect(session.startGame).toHaveBeenCalledOnce());
+        } finally {
+            logged.mockRestore();
+        }
+    });
+
+    it("sends nothing when the game went while its moment was being taken", async () => {
+        hostConnected();
+        hostGame = async () => null;
+        button("Start game")!.click();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        expect(session.startGame).not.toHaveBeenCalled();
     });
 
     it("greys Start game out, with the reason, when the host has no game", () => {

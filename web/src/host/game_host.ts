@@ -7,8 +7,9 @@
  *
  * Save states and the cartridge save go through it too (nr-99pa.9.2), and so do recording and
  * replaying a run (nr-99pa.9.3), whose counters ride in the facts, and every console's debugger
- * panel (nr-99pa.9.4), whose whether-held answers ride in them too. Playing together still reaches
- * the core through `core()`, the escape hatch, until its own part moves it onto messages.
+ * panel (nr-99pa.9.4), whose whether-held answers ride in them too, and the game's side of
+ * playing together (nr-99pa.9.5): the frame run on both pads, its state hash, resets and the resync
+ * states. The lockstep rules themselves hold no game and stay with the page.
  */
 import type { ConsoleKind } from "../console/consoles";
 import type { KeyBindingRow } from "../input/key_bindings";
@@ -95,8 +96,18 @@ export interface LoadResult {
 export type HostRequest =
     | { type: "create"; kind: ConsoleKind; options: CreateOptions }
     | { type: "load"; rom: Uint8Array; name: string; firmware: { chip: string; image: Uint8Array } | null }
-    | { type: "tryLoad"; kind: ConsoleKind; rom: Uint8Array; name: string }
+    /** Tries a file on a core of its own: its firmware first, then the file, then the moment `state` it is to start from. */
+    | {
+          type: "tryLoad";
+          kind: ConsoleKind;
+          rom: Uint8Array;
+          name: string;
+          firmware?: { chip: string; image: Uint8Array } | null;
+          state?: Uint8Array;
+      }
     | { type: "runFrame"; watchStops: boolean }
+    /** Playing together: one frame of the shared game on both pads, its state hashed after it when `hash`. */
+    | { type: "playFrame"; pad1: number; pad2: number; hash: boolean }
     | { type: "takeAudio" }
     | { type: "reset"; soft: boolean }
     | { type: "setMuted"; muted: boolean }
@@ -129,6 +140,8 @@ export interface HostReplies {
     load: LoadResult;
     tryLoad: { error: unknown };
     runFrame: FrameDelivery;
+    /** The frame's picture, the host's own copy, and the hash of the state after it when asked. */
+    playFrame: { frame: Uint8Array; hash: number | null };
     takeAudio: PlaybackAudio;
     reset: CoreFacts;
     setMuted: void;

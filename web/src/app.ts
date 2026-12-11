@@ -1,10 +1,8 @@
 import { replayFinishedNote } from "./ui/replay_note";
-import { ownedFrame } from "./netplay/owned_frame";
 import init, {
     WasmNes,
     WasmGb,
     WasmGba,
-    WasmSnes,
     WasmLockstep,
     gamepad_init_toast_message,
     key_binding_table,
@@ -102,7 +100,7 @@ import { applyHelpPadFit, helpChips, helpPadKeys, helpPadZoom, renderHelpShortcu
 import { THIS_BUILD } from "./netplay/build_id";
 import { liaisonSignaling } from "./netplay/liaison";
 import { webRtcLinks } from "./netplay/peer_link";
-import { NETPLAY_KINDS, type GamePackage } from "./netplay/game_package";
+import { NETPLAY_KINDS, type GamePackage, type NetplayKind } from "./netplay/game_package";
 import { createNetplaySession, type NetplayStart, type Role } from "./netplay/session";
 import { createPlay, type CountLabel, type EndedHow, type Play, type PlayCore, type PlayView } from "./netplay/play";
 import { createPlayScreen, type PlayScreen } from "./ui/play_screen";
@@ -1096,8 +1094,8 @@ let netplayCounting = false;
 let play: Play | null = null;
 let playScreen: PlayScreen | null = null;
 let playRole: Role | null = null;
-/** The picture of the shared game's last frame, which the frame loop draws. */
-let playFrame: Uint8Array | null = null;
+/** The picture of the last frame of the shared game the frame loop asked for, as the game host gives it. */
+let playFrame: Promise<Uint8Array> | null = null;
 /** This player ended playing together, rather than the other ending it or leaving. */
 let endingHere = false;
 const PLAY_LOCKED = "Not available while playing together";
@@ -3661,13 +3659,14 @@ async function runStep(timestamp: number) {
                 scheduleFrameLoop();
                 return;
             }
-            frame = playFrame;
-            // The shared game's frame was made by playing together; its sound comes from the host.
-            // The tick may itself have paused the shared game (playing together pauses both):
-            // the frame it just ran is still drawn and heard, as before, unless the game stopped.
-            const taken = await fetchFromHost(() => host.request({ type: "takeAudio" }), () => running);
-            if (!taken) return;
-            audio = taken;
+            const arriving = playFrame;
+            // The shared game's frame was made by playing together; its sound, every frame the
+            // tick ran, comes after it. The tick may itself have paused the shared game (playing
+            // together pauses both): the frame it just ran is still drawn and heard, as before,
+            // unless the game stopped.
+            const played = await fetchFromHost(() => Promise.all([arriving, host.request({ type: "takeAudio" })]), () => running);
+            if (!played) return;
+            [frame, audio] = played;
         } else {
             // The host runs the frame and hands back its picture and sound; with a debugger
             // attached it also says whether a breakpoint, step over or run-to stopped the game.
@@ -4127,10 +4126,10 @@ let cancelCountdown: (() => void) | null = null;
 /** The joiner is setting the received game up, between the host's `start` and the count. */
 let joinStarting = false;
 
-/** The running game, if it is one a network game can be played on. */
-function netplayCore(): WasmNes | WasmSnes | null {
-    if (!running || !emulator) return null;
-    return emulator.kind === "nes" || emulator.kind === "snes" ? emulator.inst : null;
+/** The running game's console, if it is one a network game can be played on. */
+function netplayKind(): NetplayKind | null {
+    if (!running) return null;
+    return NETPLAY_KINDS.find((kind) => kind === host.facts()?.kind) ?? null;
 }
 
 /**
@@ -4148,12 +4147,15 @@ function mayLeaveGameForNetplay(): boolean {
 }
 
 /** What Start game sends: the running NES or SNES game, its firmware, and this moment of it. */
-function netplayHostGame(): { game: GamePackage; title: string } | null {
-    const core = netplayCore();
-    const kind = NETPLAY_KINDS.find((k) => k === emulator?.kind);
-    if (!core || !kind || !romBytes || !romMetadata) return null;
-    const game: GamePackage = { kind, name: romMetadata.name, rom: romBytes, firmware: currentFirmware, state: core.save_state_bytes() };
-    return { game, title: gameTitle(romMetadata.name, kind).title };
+async function netplayHostGame(): Promise<{ game: GamePackage; title: string } | null> {
+    const kind = netplayKind();
+    if (!kind || !romBytes || !romMetadata) return null;
+    const [rom, metadata, firmware] = [romBytes, romMetadata, currentFirmware];
+    const state = await host.request({ type: "saveState" });
+    // Another game, or none, may be running by the time its moment is taken.
+    if (netplayKind() !== kind || romBytes !== rom) return null;
+    const game: GamePackage = { kind, name: metadata.name, rom, firmware, state };
+    return { game, title: gameTitle(metadata.name, kind).title };
 }
 
 /**
@@ -4169,19 +4171,10 @@ async function checkReceivedGame(game: GamePackage): Promise<number | null> {
         if (chip && game.firmware?.chip !== chip.key) return null;
         // Starting it for real later takes about as long; the host waits that much for the joiner.
         const began = performance.now();
-        const scratch = game.kind === "snes" ? new WasmSnes() : new WasmNes();
-        try {
-            if (chip && scratch instanceof WasmSnes) scratch.set_dsp_firmware(chip.key, game.firmware!.image);
-            scratch.load_rom(game.rom, game.name);
-            scratch.load_state_bytes(game.state);
-            return performance.now() - began;
-        } finally {
-            try {
-                scratch.free();
-            } catch {
-                // A core that panicked cannot be freed; it is simply dropped.
-            }
-        }
+        const firmware = chip ? { chip: chip.key, image: game.firmware!.image } : null;
+        const { error } = await host.request({ type: "tryLoad", kind: game.kind, rom: game.rom, name: game.name, firmware, state: game.state });
+        if (error !== null) throw error;
+        return performance.now() - began;
     } catch (error) {
         console.error("The game from the host cannot run here", error);
         return null;
@@ -4190,9 +4183,8 @@ async function checkReceivedGame(game: GamePackage): Promise<number | null> {
 
 /** Runs one frame from the loaded moment and draws it, so the count shows the picture both start from. */
 async function showFirstFrame() {
-    const frame = emulator!.inst.render_frame_rgba();
-    // That frame's sound would play as a blip under the count; taking it also reads the frame's size.
-    await host.request({ type: "takeAudio" });
+    // That frame's sound, taken with it, would play as a blip under the count: it is not played.
+    const { frame } = await host.request({ type: "runFrame", watchStops: false });
     renderFrameWithCurrentPipeline(frame, frameTextureFormat());
 }
 
@@ -4237,12 +4229,11 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
         void endRun();
         updateAutorunControls();
     }
-    const core = netplayCore();
-    if (!core) return leavePlay();
+    if (!netplayKind()) return leavePlay();
     paused = true;
     netplayCounting = true;
     try {
-        core.load_state_bytes(game.state);
+        await host.request({ type: "loadState", bytes: game.state });
         await showFirstFrame();
     } catch (error) {
         console.error("Could not start from the host's moment", error);
@@ -4269,31 +4260,30 @@ const COUNT_WORDS: Record<CountLabel, string> = {
     resync: "Resynced",
 };
 
-/** The shared game as the play controller drives it: both pads on ports 1 and 2, then one frame. */
+/**
+ * The shared game as the play controller drives it, through the game host: both pads on ports 1
+ * and 2, then one frame, hashed when the lockstep rules compare it. The hash is the whole game
+ * state, less the audio this page has not played yet (nr-ayk5.6 review).
+ */
 const playCore: PlayCore = {
-    runFrame: (pad1, pad2) => {
-        const core = netplayCore();
-        if (!core) return;
-        const buttons = emulator!.kind === "snes" ? 12 : 8;
-        for (let button = 0; button < buttons; button++) {
-            core.set_button(1, button, ((pad1 >> button) & 1) === 1);
-            core.set_button(2, button, ((pad2 >> button) & 1) === 1);
-        }
-        playFrame = ownedFrame(core.render_frame_rgba());
+    runFrame: (pad1, pad2, hash) => {
+        if (!netplayKind()) return Promise.resolve(null);
+        const played = host.request({ type: "playFrame", pad1, pad2, hash });
+        const frame = played.then((p) => p.frame);
+        // A tick that ran two frames draws only the second: the first's picture is let go.
+        frame.catch(() => {});
+        playFrame = frame;
+        return played.then((p) => p.hash);
     },
-    reset: (soft) => netplayCore()?.reset(soft),
-    // The whole game state, less the audio this page has not played yet (nr-ayk5.6 review).
-    stateHash: () => netplayCore()?.state_hash() ?? 0,
-    saveState: () => {
-        const core = netplayCore();
-        if (!core) throw new Error("no game to resync from");
-        return core.save_state_bytes();
+    reset: (soft) => {
+        if (!netplayKind()) return;
+        host.request({ type: "reset", soft }).catch((error: unknown) => console.error("Could not reset the shared game", error));
     },
-    loadState: (bytes) => {
-        const core = netplayCore();
-        if (!core) return false;
+    saveState: () => (netplayKind() ? host.request({ type: "saveState" }) : Promise.reject(new Error("no game to resync from"))),
+    loadState: async (bytes) => {
+        if (!netplayKind()) return false;
         try {
-            core.load_state_bytes(bytes);
+            await host.request({ type: "loadState", bytes });
             return true;
         } catch (error) {
             console.error("Could not set the game to the host's moment", error);
@@ -4303,11 +4293,10 @@ const playCore: PlayCore = {
 };
 
 function releasePlayPorts() {
-    const core = netplayCore();
-    if (!core) return;
+    if (!netplayKind()) return;
     for (let button = 0; button < 12; button++) {
-        core.set_button(1, button, false);
-        core.set_button(2, button, false);
+        hostInput.set_button(1, button, false);
+        hostInput.set_button(2, button, false);
     }
 }
 

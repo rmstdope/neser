@@ -176,6 +176,83 @@ describe("the in-page game host", () => {
         expect(host.core()?.inst).toBe(running.core);
     });
 
+    it("tries the firmware, then the file, then the moment it is to start from", async () => {
+        const running = fakeCore();
+        const trial = fakeCore();
+        let n = 0;
+        const host = createInPageHost(() => (n++ === 0 ? running.core : trial.core));
+        await host.request({ type: "create", kind: "snes", options: {} });
+        const tried = await host.request({
+            type: "tryLoad",
+            kind: "snes",
+            rom: new Uint8Array([1]),
+            name: "pilot.sfc",
+            firmware: { chip: "dsp1", image: new Uint8Array([7]) },
+            state: new Uint8Array([5]),
+        });
+        expect(tried.error).toBeNull();
+        expect(trial.calls.filter((c) => !c.startsWith("free"))).toEqual(["set_dsp_firmware(dsp1,7)", "load_rom(1,pilot.sfc)", "load_state_bytes(5)"]);
+        expect(trial.calls).toContain("free()");
+        expect(running.calls.filter((c) => c.startsWith("load"))).toEqual([]);
+    });
+
+    it("reports a moment the tried game cannot start from", async () => {
+        const trial = fakeCore({
+            load_state_bytes: () => {
+                throw new Error("not this game's state");
+            },
+        });
+        const host = createInPageHost(() => trial.core);
+        const tried = await host.request({ type: "tryLoad", kind: "nes", rom: new Uint8Array([1]), name: "x.nes", state: new Uint8Array([5]) });
+        expect(tried.error).toEqual(new Error("not this game's state"));
+    });
+
+    describe("playing together", () => {
+        it("sets both pads on every NES button, runs one frame and answers its picture", async () => {
+            const nes = fakeCore();
+            const { host } = hostWith({ nes });
+            await host.request({ type: "create", kind: "nes", options: {} });
+            const played = await host.request({ type: "playFrame", pad1: 0b1, pad2: 0b1000_0000, hash: false });
+            expect([...played.frame]).toEqual([1, 2, 3, 4]);
+            expect(played.hash).toBeNull();
+            const buttons = nes.calls.filter((c) => c.startsWith("set_button"));
+            expect(buttons).toHaveLength(16);
+            expect(buttons).toContain("set_button(1,0,true)");
+            expect(buttons).toContain("set_button(1,7,false)");
+            expect(buttons).toContain("set_button(2,0,false)");
+            expect(buttons).toContain("set_button(2,7,true)");
+            expect(nes.calls.indexOf("render_frame_rgba()")).toBeGreaterThan(nes.calls.lastIndexOf("set_button(2,7,true)"));
+            expect(nes.calls).not.toContain("state_hash()");
+        });
+
+        it("sets all twelve SNES buttons", async () => {
+            const snes = fakeCore();
+            const { host } = hostWith({ snes });
+            await host.request({ type: "create", kind: "snes", options: {} });
+            await host.request({ type: "playFrame", pad1: 1 << 11, pad2: 0, hash: false });
+            expect(snes.calls.filter((c) => c.startsWith("set_button"))).toHaveLength(24);
+            expect(snes.calls).toContain("set_button(1,11,true)");
+        });
+
+        it("answers the state hash after the frame when asked, the picture kept whole", async () => {
+            const view = new Uint8Array([1, 2, 3, 4]);
+            const nes = fakeCore({
+                render_frame_rgba: () => view,
+                // Hashing may grow wasm memory, which empties a view of it.
+                state_hash: () => {
+                    view.fill(0);
+                    return 0xbeef;
+                },
+            });
+            const { host } = hostWith({ nes });
+            await host.request({ type: "create", kind: "nes", options: {} });
+            const played = await host.request({ type: "playFrame", pad1: 0, pad2: 0, hash: true });
+            expect(played.hash).toBe(0xbeef);
+            expect([...played.frame]).toEqual([1, 2, 3, 4]);
+            expect(nes.calls.indexOf("state_hash()")).toBeGreaterThan(nes.calls.indexOf("render_frame_rgba()"));
+        });
+    });
+
     it("resets, mutes and sets the sound's rate on the core", async () => {
         const n64 = fakeCore();
         const { host } = hostWith({ n64 });

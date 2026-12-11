@@ -27,6 +27,10 @@ import type { PlayData, PlayMessage, ResyncState, SpeedMessage } from "./session
  * Nothing pressed before the games stopped is lost: a press still waiting, or carried by the very
  * frame the resync was, is carried out after the count.
  *
+ * The game is played through the game host (nr-99pa.9.5): what the core answers (a frame's state
+ * hash, the host's saved state, whether the joiner's load worked) arrives later, but every rule here
+ * is decided at once, as the frame is asked for, so the two games stay in step however late it comes.
+ *
  * Keeping full speed (nr-ayk5.7, docs/ui/nr-ayk5.7-smooth-play.html): each side watches whether
  * its computer keeps the game at full speed (`speed.ts`) and tells the other what it can keep;
  * both games then run at the slower of the two, and the first time that happens in a play
@@ -50,15 +54,20 @@ export interface LockstepRules {
     resynced(): void;
 }
 
-/** The running game: plays one frame with both pads, or resets. */
+/**
+ * The running game, as the game host plays it: each call is done in the order made, and what it
+ * answers comes later.
+ */
 export interface PlayCore {
-    runFrame(pad1: number, pad2: number): void;
+    /**
+     * Plays one frame with both pads. Answers, when `hash`, a hash of the whole game state after
+     * it, the same on two games that are the same; else null.
+     */
+    runFrame(pad1: number, pad2: number, hash: boolean): Promise<number | null>;
     reset(soft: boolean): void;
-    /** A hash of the whole game state, the same on two games that are the same. */
-    stateHash(): number;
-    saveState(): Uint8Array;
-    /** Sets the game to a saved state; false when it could not. */
-    loadState(bytes: Uint8Array): boolean;
+    saveState(): Promise<Uint8Array>;
+    /** Sets the game to a saved state; false (or a rejection) when it could not. */
+    loadState(bytes: Uint8Array): Promise<boolean>;
 }
 
 export interface PlayLink {
@@ -303,13 +312,17 @@ export function createPlay({
         resyncTimer = setTimeout(giveUp, RESYNC_LIMIT_MS);
         const at = lockstep.next_frame();
         if (player === 1) {
-            let bytes: Uint8Array;
-            try {
-                bytes = core.saveState();
-            } catch {
-                return giveUp();
-            }
-            return link.sendState(at, bytes);
+            // Sent once saved, unless playing together ended or another resync began meanwhile.
+            const stillThis = () => state.phase === "resyncing" && lastResyncFrame === frame;
+            core.saveState().then(
+                (bytes) => {
+                    if (stillThis()) link.sendState(at, bytes);
+                },
+                () => {
+                    if (stillThis()) giveUp();
+                }
+            );
+            return;
         }
         const held = earlyState;
         earlyState = null;
@@ -318,15 +331,19 @@ export function createPlay({
 
     /** The joiner sets its game to the host's moment, and says so. */
     function applyState(received: ResyncState) {
-        let loaded = false;
-        try {
-            loaded = received.bytes !== null && core.loadState(received.bytes);
-        } catch {
-            loaded = false;
+        if (received.bytes === null) return giveUp();
+        const resync = lastResyncFrame;
+        core.loadState(received.bytes).then(
+            (loaded) => settle(loaded),
+            () => settle(false)
+        );
+        // Unless playing together ended or another resync began while it loaded.
+        function settle(loaded: boolean) {
+            if (state.phase !== "resyncing" || lastResyncFrame !== resync) return;
+            if (!loaded) return giveUp();
+            link.sendPlay({ t: "resynced", at: received.at });
+            resynced();
         }
-        if (!loaded) return giveUp();
-        link.sendPlay({ t: "resynced", at: received.at });
-        resynced();
     }
 
     function resynced() {
@@ -401,8 +418,14 @@ export function createPlay({
             else command = 0;
             ran++;
             const [frame, pad1, pad2] = [inputs[0], inputs[1], inputs[2]];
-            core.runFrame(pad1 & BUTTONS, pad2 & BUTTONS);
-            if (frame % hashEvery === 0) lockstep.record_state_hash(frame, core.stateHash());
+            const hashed = core.runFrame(pad1 & BUTTONS, pad2 & BUTTONS, frame % hashEvery === 0);
+            // The rules ignore a hash for a frame from before a resync begun meanwhile.
+            hashed.then(
+                (hash) => {
+                    if (hash !== null) lockstep.record_state_hash(frame, hash);
+                },
+                () => {}
+            );
             act(frame, pad1, pad2);
         }
         link.sendPacket(lockstep.packet());
