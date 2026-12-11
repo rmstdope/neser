@@ -90,6 +90,17 @@ describe("cartridge save in the browser", () => {
         expect((await loadState(await openSaveStateDb(name), key))?.[0]).toBe(3);
     });
 
+    it("asks for the change as it is polled, before anything asked of the host after it", async () => {
+        const name = dbName();
+        const core = fakeCore();
+        const asked = vi.spyOn(core, "take_changed_cartridge_save");
+        const keeper = await keepCartridgeSave({ core, openDb: () => openSaveStateDb(name), key: "k:cartridge" });
+        // The host answers in the order asked: a take sent after the next frame would see that frame's writes too.
+        const polled = keeper.poll();
+        expect(asked).toHaveBeenCalledTimes(1);
+        await polled;
+    });
+
     it("a kept save that does not fit the game is left out and the game starts blank", async () => {
         const name = dbName();
         const key = cartridgeSaveKey("rom:odd.z64:1:h");

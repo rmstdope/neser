@@ -1874,8 +1874,16 @@ async function keepN64CartridgeSave() {
     const generation = coreGeneration;
     try {
         const romKey = await createRomSaveKey({ name: romMetadata.name, size: romMetadata.size, bytes: romMetadata.bytes });
-        const keeper = await keepCartridgeSave({ core: hostCartridgeSave(host), openDb: () => openSaveStateDb(), key: cartridgeSaveKey(romKey) });
-        // Another core made meanwhile is another game's: this keeper is not its.
+        // The host holds whichever core was made last: a core made meanwhile is another game's, so
+        // this game's kept save is not put back into it (it is refused as one that does not fit).
+        const cartridge = hostCartridgeSave(host);
+        const core = {
+            ...cartridge,
+            restore_cartridge_save: (bytes: Uint8Array) =>
+                generation === coreGeneration ? cartridge.restore_cartridge_save(bytes) : Promise.reject(new Error("another game is running")),
+        };
+        const keeper = await keepCartridgeSave({ core, openDb: () => openSaveStateDb(), key: cartridgeSaveKey(romKey) });
+        // Nor is that game's save polled and kept under this game's key.
         if (generation === coreGeneration) cartridgeSave = { generation, keeper };
     } catch (error) {
         // The game plays on; its save lasts this visit only.
