@@ -9,11 +9,130 @@
 //! a fill or a hit write back: invalidating, or CACHE store tag, leave it as it was, so a dirty line
 //! made invalid and valid again by hand is still written back (nr-tdsc). Timing and parity are not
 //! modelled.
+//!
+//! The one pipeline effect that is: the instruction fetch runs ahead of the stores before it. A line
+//! fill therefore does not see an uncached store of the last 3 instructions or a write back of the
+//! last 2 (`RecentWrites`), and a CACHE invalidate does not stop the next fetch from the line
+//! (nemu64-test, "icache: Self-modifying code within basic block").
 
 use super::{Exception, Vr4300};
 use crate::n64::bus::Bus;
 
 const LINES: usize = 512;
+
+/// Instructions an uncached store, and one that writes a data cache line back, stay invisible to
+/// an instruction fetch, and one that the CACHE invalidate of an instruction line does not reach.
+const UNCACHED_STORE_DELAY: u64 = 3;
+const WRITE_BACK_DELAY: u64 = 2;
+const INVALIDATE_DELAY: u64 = 2;
+/// Memory below this is RDRAM, where a read has no side effects.
+const RDRAM_END: u32 = 0x0080_0000;
+const LOG: usize = 16;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct LateWrite {
+    addr: u32,
+    old: u32,
+    /// The instruction count when it was stored, and how many instructions it stays invisible.
+    stamp: u64,
+    delay: u64,
+    seq: u64,
+}
+
+/// The RDRAM words the last few instructions stored, with what they held before.
+#[derive(Debug, Clone, Default)]
+pub struct RecentWrites {
+    entries: [LateWrite; LOG],
+    next: usize,
+    seq: u64,
+}
+
+impl RecentWrites {
+    fn note(&mut self, addr: u32, old: u32, now: u64, delay: u64) {
+        self.seq += 1;
+        self.entries[self.next] = LateWrite {
+            addr,
+            old,
+            stamp: now,
+            delay,
+            seq: self.seq,
+        };
+        self.next = (self.next + 1) % LOG;
+    }
+
+    /// The word at `addr` as an instruction fetch at instruction `now` sees it, when a store has
+    /// not reached it yet: what it held before the oldest such store.
+    fn as_fetched(&self, addr: u32, now: u64) -> Option<u32> {
+        self.entries
+            .iter()
+            .filter(|e| e.addr == addr && e.delay > now.wrapping_sub(e.stamp) && e.stamp <= now)
+            .min_by_key(|e| e.seq)
+            .map(|e| e.old)
+    }
+}
+
+/// The bus for one instruction's execution: every access goes to `bus`, and each RDRAM store is
+/// noted in `log` for the instruction fetches that follow it.
+pub struct LoggedBus<'a, B: Bus> {
+    pub bus: &'a mut B,
+    pub log: &'a mut RecentWrites,
+    pub now: u64,
+}
+
+impl<B: Bus> LoggedBus<'_, B> {
+    fn note(&mut self, addr: u32, words: u32, delay: u64) {
+        for n in 0..words {
+            let a = addr + 4 * n;
+            if a < RDRAM_END {
+                let old = self.bus.read32(a);
+                self.log.note(a, old, self.now, delay);
+            }
+        }
+    }
+}
+
+impl<B: Bus> Bus for LoggedBus<'_, B> {
+    fn read32(&mut self, addr: u32) -> u32 {
+        self.bus.read32(addr)
+    }
+    fn read16(&mut self, addr: u32) -> u16 {
+        self.bus.read16(addr)
+    }
+    fn read8(&mut self, addr: u32) -> u8 {
+        self.bus.read8(addr)
+    }
+    fn read64(&mut self, addr: u32) -> u64 {
+        self.bus.read64(addr)
+    }
+    fn write32(&mut self, addr: u32, value: u32) {
+        self.note(addr & !3, 1, UNCACHED_STORE_DELAY);
+        self.bus.write32(addr, value);
+    }
+    fn write32_writeback(&mut self, addr: u32, value: u32) {
+        self.note(addr & !3, 1, WRITE_BACK_DELAY);
+        self.bus.write32(addr, value);
+    }
+    fn write16(&mut self, addr: u32, value: u16) {
+        self.note(addr & !3, 1, UNCACHED_STORE_DELAY);
+        self.bus.write16(addr, value);
+    }
+    fn write8(&mut self, addr: u32, value: u8) {
+        self.note(addr & !3, 1, UNCACHED_STORE_DELAY);
+        self.bus.write8(addr, value);
+    }
+    fn write64(&mut self, addr: u32, value: u64) {
+        self.note(addr & !7, 2, UNCACHED_STORE_DELAY);
+        self.bus.write64(addr, value);
+    }
+    fn store8(&mut self, addr: u32, register: u64) {
+        self.note(addr & !3, 1, UNCACHED_STORE_DELAY);
+        self.bus.store8(addr, register);
+    }
+    fn store16(&mut self, addr: u32, register: u64) {
+        self.note(addr & !3, 1, UNCACHED_STORE_DELAY);
+        self.bus.store16(addr, register);
+    }
+}
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct ILine {
@@ -53,6 +172,9 @@ fn line_address(tag: u32, index: usize, shift: u32) -> u32 {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ICache {
     lines: Vec<ILine>,
+    /// The line the last CACHE invalidate took away: its index, tag and the instruction count.
+    #[serde(skip)]
+    invalidated: Option<(usize, u32, u64)>,
 }
 
 impl ICache {
@@ -63,25 +185,53 @@ impl ICache {
     pub fn new() -> Self {
         Self {
             lines: vec![ILine::default(); LINES],
+            invalidated: None,
         }
     }
 
-    fn fill(&mut self, bus: &mut impl Bus, index: usize, paddr: u32) {
+    pub(super) fn forget_invalidate(&mut self) {
+        self.invalidated = None;
+    }
+
+    fn fill(
+        &mut self,
+        bus: &mut impl Bus,
+        index: usize,
+        paddr: u32,
+        log: Option<&RecentWrites>,
+        now: u64,
+    ) {
         let base = paddr & !0x1F;
         let line = &mut self.lines[index];
         for (n, word) in line.data.iter_mut().enumerate() {
-            *word = bus.read32(base + 4 * n as u32);
+            let addr = base + 4 * n as u32;
+            *word = bus.read32(addr);
+            if let Some(old) = log.and_then(|l| l.as_fetched(addr, now)) {
+                *word = old;
+            }
         }
         line.tag = paddr >> 12;
         line.valid = true;
     }
 
     /// The instruction word at `paddr`, filling the line on a miss.
-    pub fn fetch(&mut self, bus: &mut impl Bus, vaddr: u64, paddr: u32) -> u32 {
+    pub fn fetch(
+        &mut self,
+        bus: &mut impl Bus,
+        vaddr: u64,
+        paddr: u32,
+        log: Option<&RecentWrites>,
+        now: u64,
+    ) -> u32 {
         let index = iindex(vaddr, paddr);
         let line = &self.lines[index];
         if !(line.valid && line.tag == paddr >> 12) {
-            self.fill(bus, index, paddr);
+            // A line a CACHE invalidate has only just reached is still fetched from.
+            let stale = matches!(self.invalidated, Some((i, tag, at))
+                if i == index && tag == paddr >> 12 && now.wrapping_sub(at) < INVALIDATE_DELAY);
+            if !stale {
+                self.fill(bus, index, paddr, log, now);
+            }
         }
         self.lines[index].data[((paddr >> 2) & 7) as usize]
     }
@@ -126,7 +276,7 @@ impl DCache {
         if line.valid && line.dirty {
             let base = line_address(line.tag, index, 4);
             for (n, word) in line.data.iter().enumerate() {
-                bus.write32(base + 4 * n as u32, *word);
+                bus.write32_writeback(base + 4 * n as u32, *word);
             }
         }
     }
@@ -255,6 +405,9 @@ impl Vr4300 {
             I_INDEX_INVALIDATE => {
                 // The line takes the operand's tag, valid or not (nemu64-test).
                 let line = &mut self.icache.lines[ii];
+                if line.valid {
+                    self.icache.invalidated = Some((ii, line.tag, self.instr_count));
+                }
                 line.tag = paddr >> 12;
                 line.valid = false;
             }
@@ -273,6 +426,7 @@ impl Vr4300 {
                 let line = &mut self.icache.lines[ii];
                 if line.valid && line.tag == paddr >> 12 {
                     if op == I_HIT_INVALIDATE {
+                        self.icache.invalidated = Some((ii, line.tag, self.instr_count));
                         line.valid = false;
                     } else {
                         let base = line_address(line.tag, ii, 5);
@@ -282,7 +436,7 @@ impl Vr4300 {
                     }
                 }
             }
-            I_FILL => self.icache.fill(bus, ii, paddr),
+            I_FILL => self.icache.fill(bus, ii, paddr, None, 0),
             D_INDEX_WRITEBACK_INVALIDATE => {
                 // Writes a dirty line out but does not clean it: the dirty flag survives while
                 // the line is invalid. A valid line takes the operand's tag; an invalid one keeps

@@ -687,3 +687,21 @@ fn multiply_remainder_sign_is_exact_where_it_underflows() {
         0.0
     );
 }
+
+/// nemu64-test "Fire exception through CTC1 (followed by MFC1/MFC2)": the exception fires while the
+/// next instruction is in the pipeline, and Cause.CE is that instruction's coprocessor.
+#[test]
+fn a_ctc1_exception_takes_cause_ce_from_the_instruction_after_it() {
+    let ce = |next: u32| {
+        let (mut cpu, mut ram) = setup(&[ctc1(1, 31), next], true);
+        cpu.set_gpr(1, (CAUSE_V | (1 << 11)) as u64);
+        cpu.cp0_mut().set_cause_raw(0x3000_0000);
+        cpu.step(&mut ram);
+        assert_eq!((cpu.cp0().cause() >> 2) & 31, 15);
+        assert_eq!(cpu.cp0().epc(), BASE);
+        (cpu.cp0().cause() >> 28) & 3
+    };
+    assert_eq!(ce(mfc1(0, 0)), 1, "MFC1");
+    assert_eq!(ce(0x4800_0000), 2, "MFC2");
+    assert_eq!(ce(0), 0, "NOP");
+}
