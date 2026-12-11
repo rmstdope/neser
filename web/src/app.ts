@@ -13,10 +13,9 @@ import init, {
     snes_dsp_firmware_is_genuine,
     snes_rom_dsp_chip
 } from "../pkg/neser";
-import { createInPageHost } from "./host/in_page_host";
+import { createWorkerHost } from "./host/worker_host";
 import { hostCartridgeSave, hostDebugger, hostSaveState, inputCore, type HostDebugger, type InputCore, type PlaybackAudio, type RunFacts } from "./host/game_host";
 import { createFramePump } from "./host/frame_pump";
-import { makeWasmCore } from "./host/wasm_cores";
 import { createFirmwareSidebar, obtainSnesFirmware, requestSnesFirmware } from "./firmware/snes_firmware_dialog";
 import { createSnesFirmwareStore } from "./firmware/snes_firmware_store";
 import {
@@ -1001,9 +1000,12 @@ function showFilter(selection: FilterSelection) {
 
 /**
  * The game host (nr-99pa.9.1): loading, the frame loop, the picture, sound, input and resetting go
- * through its messages. Its backend runs the core on this page.
+ * through its messages. The core runs in its worker, off this page's main thread (nr-99pa.9.6).
  */
-const host = createInPageHost(makeWasmCore);
+const gameWorker = new Worker(new URL("./host/game_worker.ts", import.meta.url), { type: "module" });
+const host = createWorkerHost(gameWorker);
+// A worker that could not even start answers nothing: whatever waits on it is told so.
+gameWorker.addEventListener("error", (event) => host.failed(new Error(event.message || "The game could not start")));
 /** The host's input as a core-shaped object: device questions from its facts, setters as messages. */
 const hostInput = inputCore(host);
 
@@ -3021,9 +3023,15 @@ function debuggedCore(): CpuPanelCore | null {
     return cpuDebugger?.core ?? null;
 }
 
+/**
+ * A Continue asked of the worker and not yet answered (nr-99pa.9.6): the game runs from the
+ * moment it is asked, as it did when the core answered at once on this page.
+ */
+let continuing = false;
+
 /** Whether the debugger has the game stopped, as the game host's facts last said. */
 function debuggerHeld(): boolean {
-    return !!debuggedCore() && !!host.facts()?.debugger.open;
+    return !!debuggedCore() && !!host.facts()?.debugger.open && !continuing;
 }
 
 /**
@@ -3125,7 +3133,14 @@ async function debuggerClose() {
 async function debuggerContinue() {
     const core = debuggedCore();
     if (!core) return;
-    await core.debugger_continue();
+    continuing = true;
+    runToWait?.decorate();
+    syncPauseDisplay();
+    try {
+        await core.debugger_continue();
+    } finally {
+        continuing = false;
+    }
     runToWait?.decorate();
     // One pause (nr-4k3v): a pause the bar made before the debugger opened is the debugger's stop
     // now, so Continue lets the game run and leaves no second pause behind.
@@ -3147,19 +3162,33 @@ async function debuggerPause() {
 }
 
 /** The Continue/Pause button, and F5 with the panel open: never closes the panel. */
+/** The debugger keys' actions of the running game, each started once the one before it is done. */
+let debuggerKeys: { generation: number; done: Promise<void> } = { generation: -1, done: Promise.resolve() };
+
+/**
+ * Runs a debugger key's action after the ones pressed before it, deciding what it does only when
+ * its turn comes (nr-99pa.9.6): F5 pressed twice opens the panel and then continues, as it did when
+ * the core answered at once on this page. Each game starts a fresh queue, so an action still
+ * waiting on a core that has gone never holds up the next game's keys.
+ */
+function inDebuggerKeyOrder(action: () => Promise<void> | void): void {
+    if (debuggerKeys.generation !== coreGeneration) debuggerKeys = { generation: coreGeneration, done: Promise.resolve() };
+    const keys = debuggerKeys;
+    keys.done = keys.done.then(action).catch((error: unknown) => console.error("The debugger could not act:", error));
+}
+
 function debuggerContinueOrPause() {
-    if (!running || !debuggedCore()) return;
-    switch (debuggerF5Action(debuggerPanelShown(), debuggerHeld())) {
-        case "open":
-            void debuggerOpen();
-            break;
-        case "continue":
-            void debuggerContinue();
-            break;
-        case "pause":
-            void debuggerPause();
-            break;
-    }
+    inDebuggerKeyOrder(() => {
+        if (!running || !debuggedCore()) return;
+        switch (debuggerF5Action(debuggerPanelShown(), debuggerHeld())) {
+            case "open":
+                return debuggerOpen();
+            case "continue":
+                return debuggerContinue();
+            case "pause":
+                return debuggerPause();
+        }
+    });
 }
 
 /** F5: opens a closed panel, stopped; on an open one, pauses or continues. */
@@ -3215,15 +3244,19 @@ async function cpuDebuggerStep(step: (core: CpuPanelCore) => Promise<void>): Pro
 function debuggerStepOver() {
     // A game shared by playing together is never held by one side's debugger, as F5 is refused.
     if (refusedWhilePlaying()) return;
-    // Running under the open panel, the steps are greyed and F10 and F11 wait with them (nr-fqll).
-    if (!running || debuggerShowsRunning()) return;
-    void cpuDebuggerStep((core) => core.debugger_step_over());
+    inDebuggerKeyOrder(() => {
+        // Running under the open panel, the steps are greyed and F10 and F11 wait with them (nr-fqll).
+        if (!running || debuggerShowsRunning()) return;
+        return cpuDebuggerStep((core) => core.debugger_step_over());
+    });
 }
 
 function debuggerStepInto() {
     if (refusedWhilePlaying()) return;
-    if (!running || debuggerShowsRunning()) return;
-    void cpuDebuggerStep((core) => core.debugger_step_into());
+    inDebuggerKeyOrder(() => {
+        if (!running || debuggerShowsRunning()) return;
+        return cpuDebuggerStep((core) => core.debugger_step_into());
+    });
 }
 
 /**
@@ -3655,6 +3688,9 @@ async function runStep(timestamp: number) {
             scheduleFrameLoop();
             return;
         }
+        // The next animation frame is asked for now, while this one's frame is on its way from the
+        // worker (nr-99pa.9.6); one that comes before it arrives asks for nothing (the frame pump).
+        scheduleFrameLoop();
 
         const wasmT0 = performance.now();
         let frame: Uint8Array;

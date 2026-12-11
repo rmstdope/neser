@@ -133,6 +133,8 @@ test.describe("The PPU viewer with a GBA game", () => {
         const panel = await pressF5(page);
         await panel.locator("#gdbg-ppu").click();
         await panel.locator("#gppu-tab-palettes").click();
+        // Measured once the tab is drawn, which the game host answers a turn later (nr-99pa.9.6).
+        await expect(panel.locator("#gppu-tab-palettes")).toHaveAttribute("aria-selected", "true");
         const box = (await viewer(panel).boundingBox())!;
         for (const tab of await viewer(panel).locator(".gppu-tab").all()) {
             const t = (await tab.boundingBox())!;

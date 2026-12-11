@@ -653,6 +653,13 @@ describe("the host's messages", () => {
             { type: "stopRun" },
             { type: "clearRun" },
             { type: "debug", method: "debugger_add_breakpoint", args: [0, "8000"] },
+            { type: "lcdFilter", starting: true, on: false },
+            { type: "cyclePalette" },
+            { type: "palettes" },
+            { type: "paletteTo", name: "Palette: A" },
+            { type: "colorChoices" },
+            { type: "setColorCorrection", on: true },
+            { type: "setOriginalGamesOnColor", on: false },
         ];
         const inputs: HostInput[] = [
             { type: "call", method: "set_button", args: [1, 2, true] },

@@ -178,6 +178,8 @@ test.describe("The PPU viewer with an SNES game", () => {
         await page.setViewportSize({ width: 420, height: 800 });
         const panel = await openViewer(page);
         await panel.locator("#gppu-tab-screen").click();
+        // Measured once each tab is drawn, which the game host answers a turn later (nr-99pa.9.6).
+        await expect(panel.locator("#gppu-tab-screen")).toHaveAttribute("aria-selected", "true");
         const box = (await viewer(panel).boundingBox())!;
         for (const inside of await viewer(panel).locator(".gppu-tab, .sppu-screen, .sppu-line").all()) {
             const b = (await inside.boundingBox())!;
@@ -191,6 +193,7 @@ test.describe("The PPU viewer with an SNES game", () => {
         await expectInShape(page, "#sppu-screen-0");
         await panel.screenshot({ path: testInfo.outputPath("screen-narrow.png") });
         await panel.locator("#gppu-tab-palettes").click();
+        await expect(panel.locator("#gppu-tab-palettes")).toHaveAttribute("aria-selected", "true");
         const grid = (await viewer(panel).locator(".sppu-palettes").boundingBox())!;
         expect(grid.x + grid.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
         await panel.screenshot({ path: testInfo.outputPath("palettes-narrow.png") });
@@ -200,6 +203,8 @@ test.describe("The PPU viewer with an SNES game", () => {
         await page.setViewportSize({ width: 1600, height: 900 });
         const panel = await openViewer(page);
         await panel.locator("#gppu-tab-screen").click();
+        // Measured once the tab is drawn, which the game host answers a turn later (nr-99pa.9.6).
+        await expect(panel.locator("#gppu-tab-screen")).toHaveAttribute("aria-selected", "true");
         const [main, sub] = await viewer(panel).locator(".sppu-screen").all();
         expect((await sub.boundingBox())!.y).toBeCloseTo((await main.boundingBox())!.y, 0);
     });

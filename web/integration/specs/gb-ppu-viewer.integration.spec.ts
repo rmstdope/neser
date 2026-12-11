@@ -145,6 +145,8 @@ test.describe("The PPU viewer with a Game Boy game", () => {
         await page.setViewportSize({ width: 420, height: 900 });
         const panel = await openGbDebugger(page, COLOR_GAME);
         await panel.locator("#dbg-toggle-ppu-viewer").click();
+        // Measured once drawn, which the game host answers a turn later (nr-99pa.9.6).
+        await expect(panel.locator("#dbg-gb-ppu-tiles-1")).toBeVisible();
         const overlay = (await viewer(panel).boundingBox())!;
         expect(overlay.x + overlay.width).toBeLessThanOrEqual(420);
         const bank0 = (await panel.locator("#dbg-gb-ppu-tiles-0").boundingBox())!;
@@ -153,6 +155,7 @@ test.describe("The PPU viewer with a Game Boy game", () => {
         expect(bank1.x).toBeGreaterThan(bank0.x + bank0.width - 1);
         for (const tab of ["tiles", "backgrounds", "sprites", "palettes"]) {
             await panel.locator(`#dbg-gb-ppu-tab-${tab}`).click();
+            await expect(panel.locator(`#dbg-gb-ppu-tab-${tab}`)).toHaveAttribute("aria-selected", "true");
             const widest = await viewer(panel).evaluate((el) =>
                 Math.max(...[...el.querySelectorAll("*")].map((child) => child.getBoundingClientRect().right)));
             expect(widest, tab).toBeLessThanOrEqual(overlay.x + overlay.width + 1);

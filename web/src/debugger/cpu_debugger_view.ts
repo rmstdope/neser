@@ -318,12 +318,15 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         });
         on("#gdbg-bp-kind", "change", (el) => (this.ui.bpKind = Number(value(el))));
         on("#gdbg-bp-value", "input", (el) => (this.ui.bpValue = value(el)));
+        // What was typed while the core answered stays in the box (nr-99pa.9.6): only the text that
+        // was added is cleared.
         const addBreakpoint = async () => {
-            const ok = await this.core.debugger_add_breakpoint(this.ui.bpKind, this.ui.bpValue);
+            const typed = this.ui.bpValue;
+            const ok = await this.core.debugger_add_breakpoint(this.ui.bpKind, typed);
             this.ui.bpError = !ok;
             if (ok) {
                 this.bpAdded = true;
-                this.ui.bpValue = "";
+                if (this.ui.bpValue === typed) this.ui.bpValue = "";
                 await this.save();
             }
         };
@@ -401,11 +404,14 @@ export abstract class CpuDebuggerView<Ui extends CpuPanelUi, Snap> implements Cp
         on("#gdbg-watch-addr", "input", (el) => (this.ui.watchAddInput = value(el)));
         on("#gdbg-watch-size", "change", (el) => (this.ui.watchAddSize = Number(value(el))));
         const addWatch = async () => {
-            const ok = await this.core.debugger_watch_add(this.ui.watchAddInput, this.ui.watchAddSize);
+            const typed = this.ui.watchAddInput;
+            const ok = await this.core.debugger_watch_add(typed, this.ui.watchAddSize);
             this.ui.watchAddError = !ok;
             if (ok) {
-                this.ui.watchAddInput = "";
-                this.ui.watchAddSize = 8;
+                if (this.ui.watchAddInput === typed) {
+                    this.ui.watchAddInput = "";
+                    this.ui.watchAddSize = 8;
+                }
                 await this.save();
             }
         };

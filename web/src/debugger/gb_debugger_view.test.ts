@@ -149,3 +149,23 @@ describe("an opening Game Boy panel shows with its drawing (nr-99pa.9.6)", () =>
         expect(revealed).toBe(false);
     });
 });
+
+describe("typing in the Game Boy panel while the core answers (nr-99pa.9.6)", () => {
+    it("keeps a breakpoint typed while the last one was being added", async () => {
+        const { view, panel, core } = setUp();
+        const added: string[] = [];
+        Object.assign(core, { debugger_breakpoint_add: vi.fn((_kind: string, value: string) => (added.push(value), true)) });
+        await view.render();
+        const box = () => panel.querySelector<HTMLInputElement>("#dbg-gb-bp-value")!;
+        const typeAtOnce = (text: string) => {
+            box().value = text;
+            box().dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        typeAtOnce("61");
+        box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        typeAtOnce("62");
+        await settle();
+        expect(added).toEqual(["61"]);
+        expect(box().value).toBe("62");
+    });
+});

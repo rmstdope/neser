@@ -21,6 +21,16 @@ async function loadSnesRom(page: Page, rom: Buffer = makeMinimalSnesRomBytes(), 
     } else await waitForRunningState(page);
 }
 
+/**
+ * Ticks a box in the panel and waits until the panel is drawn again, which it is once the change
+ * is kept in the browser: the core answers from its worker, a turn after the tick (nr-99pa.9.6).
+ */
+async function checkAndWaitForTheSave(box: ReturnType<Page["locator"]>) {
+    const ticked = await box.elementHandle();
+    await box.check();
+    await expect.poll(() => ticked!.evaluate((el) => el.isConnected)).toBe(false);
+}
+
 /** Runs the game and opens the debugger with F5. */
 async function openSnesDebugger(page: Page, rom?: Buffer) {
     await loadSnesRom(page, rom);
@@ -380,7 +390,7 @@ test.describe("The debugger with an SNES game", () => {
         await expect(spc).toHaveAttribute("aria-pressed", "false");
         await expect(viewer).toBeVisible();
         await spc.click();
-        await panel.locator("[data-gdbg-bp-enable='0']").check();
+        await checkAndWaitForTheSave(panel.locator("[data-gdbg-bp-enable='0']"));
 
         await openApp(page);
         await loadSnesRom(page, makeMinimalSnesRomBytes(), true);
@@ -402,7 +412,11 @@ test.describe("The debugger with an SNES game", () => {
         const spc = panel.locator("#gdbg-spc700");
         const below = panel.locator(".gba-dbg-below");
         await spc.click();
+        await expect(spc).toHaveAttribute("aria-pressed", "true");
+        // The step is the game host's to make: read the stop once it is drawn (nr-99pa.9.6).
+        const beforeStep = (await panel.locator(".snes-dbg-reg-lines").textContent()) ?? "";
         await page.keyboard.press("F11");
+        await expect(panel.locator(".snes-dbg-reg-lines")).not.toHaveText(beforeStep);
         const spcStop = await panel.locator(".snes-dbg-reg-lines").textContent();
 
         await panel.locator("#gdbg-continue").click();
@@ -413,6 +427,7 @@ test.describe("The debugger with an SNES game", () => {
         await expect(panel.locator("#gdbg-step-into")).toBeDisabled();
         await expect(panel.locator(".dbg-run-line")).toHaveCount(1);
         await spc.click();
+        await expect(spc).toHaveAttribute("aria-pressed", "true");
         await expect(below).toHaveCSS("opacity", "0.5");
         expect(await panel.locator(".snes-dbg-reg-lines").textContent()).toBe(spcStop);
 

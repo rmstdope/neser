@@ -5,40 +5,55 @@ import { startFromBundledRom, waitForRunningState } from "../helpers/lifecycle.h
  * Lets a spec make the core panic for real, as a core bug does: when armed, the next NES frame
  * first calls the core's own Reset on a console with no cartridge, which panics in Rust ("No
  * cartridge mapped") and traps the wasm call. The core's exports are wrapped as the module is
- * instantiated, since a production build keeps the module out of the page's reach.
+ * instantiated, since a production build keeps the module out of reach. The core runs in the game
+ * host's worker (nr-99pa.9.6), whose scope a page's init script never reaches, so the wrap is put
+ * in front of the worker's own script as it is served.
  */
-async function armCorePanic(page: Page) {
-    await page.addInitScript(() => {
-        const w = window as unknown as { __neserPanicNextFrame?: boolean };
-        type Exports = Record<string, unknown>;
-        const wrap = (exports: Exports): Exports => {
-            const frame = exports.wasmnes_render_frame_rgba as ((...args: unknown[]) => unknown) | undefined;
-            const create = exports.wasmnes_new as (() => number) | undefined;
-            const reset = exports.wasmnes_reset as ((ptr: number, soft: number) => void) | undefined;
-            if (!frame || !create || !reset) return exports;
-            return {
-                ...exports,
-                wasmnes_render_frame_rgba: (...args: unknown[]) => {
-                    if (w.__neserPanicNextFrame) {
-                        w.__neserPanicNextFrame = false;
-                        reset(create(), 1);
-                    }
-                    return frame(...args);
+function wrapCoreForPanic() {
+    const w = self as unknown as { __neserPanicNextFrame?: boolean };
+    type Exports = Record<string, unknown>;
+    const wrap = (exports: Exports): Exports => {
+        const frame = exports.wasmnes_render_frame_rgba as ((...args: unknown[]) => unknown) | undefined;
+        const create = exports.wasmnes_new as (() => number) | undefined;
+        const reset = exports.wasmnes_reset as ((ptr: number, soft: number) => void) | undefined;
+        if (!frame || !create || !reset) return exports;
+        return {
+            ...exports,
+            wasmnes_render_frame_rgba: (...args: unknown[]) => {
+                if (w.__neserPanicNextFrame) {
+                    w.__neserPanicNextFrame = false;
+                    reset(create(), 1);
                 }
-            };
+                return frame(...args);
+            }
         };
-        const wrapResult = <T,>(result: T): T => {
-            // wasm-bindgen tells a bare Instance by instanceof, which a wrapped copy fails.
-            if (result instanceof WebAssembly.Instance) throw new Error("armCorePanic wraps only {instance, module} results");
-            const instance = (result as { instance: WebAssembly.Instance }).instance;
-            return { ...result, instance: { exports: wrap(instance.exports as Exports) } } as T;
-        };
-        const instantiate = WebAssembly.instantiate;
-        WebAssembly.instantiate = (async (...args: Parameters<typeof instantiate>) =>
-            wrapResult(await instantiate(...args))) as typeof instantiate;
-        const streaming = WebAssembly.instantiateStreaming;
-        WebAssembly.instantiateStreaming = (async (...args: Parameters<typeof streaming>) =>
-            wrapResult(await streaming(...args))) as typeof streaming;
+    };
+    const wrapResult = <T,>(result: T): T => {
+        // wasm-bindgen tells a bare Instance by instanceof, which a wrapped copy fails.
+        if (result instanceof WebAssembly.Instance) throw new Error("armCorePanic wraps only {instance, module} results");
+        const instance = (result as { instance: WebAssembly.Instance }).instance;
+        return { ...result, instance: { exports: wrap(instance.exports as Exports) } } as T;
+    };
+    const instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = (async (...args: Parameters<typeof instantiate>) =>
+        wrapResult(await instantiate(...args))) as typeof instantiate;
+    const streaming = WebAssembly.instantiateStreaming;
+    WebAssembly.instantiateStreaming = (async (...args: Parameters<typeof streaming>) =>
+        wrapResult(await streaming(...args))) as typeof streaming;
+}
+
+async function armCorePanic(page: Page) {
+    await page.route(/\/game_worker[^/]*\.js(\?.*)?$/, async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, body: `(${wrapCoreForPanic.toString()})();\n${await response.text()}` });
+    });
+}
+
+/** Makes the next frame panic, in the worker that runs the core. */
+async function panicNextFrame(page: Page) {
+    const [worker] = page.workers();
+    await worker.evaluate(() => {
+        (self as unknown as { __neserPanicNextFrame?: boolean }).__neserPanicNextFrame = true;
     });
 }
 
@@ -68,9 +83,7 @@ test.describe("the stopped game's Reset (nr-0o0n)", () => {
         await armCorePanic(page);
         const failures = watchForCoreFailures(page);
         await startFromBundledRom(page);
-        await page.evaluate(() => {
-            (window as unknown as { __neserPanicNextFrame?: boolean }).__neserPanicNextFrame = true;
-        });
+        await panicNextFrame(page);
         const overlay = page.locator("#game-error");
         await expect(overlay).toBeVisible({ timeout: 15_000 });
         await expect(overlay.locator("#game-error-text")).toContainText("Emulation error");

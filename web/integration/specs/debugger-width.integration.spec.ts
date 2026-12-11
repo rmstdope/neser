@@ -55,7 +55,13 @@ async function openNes(page: Page, width: number, height = 1000) {
     await loadRomFromFileInput(page);
     await waitForRunningState(page);
     const panel = await pressF5(page);
-    for (let i = 0; i < 4; i++) await panel.locator("#dbg-step-into").click();
+    for (let i = 0; i < 4; i++) {
+        // Each step is drawn before the next, and before the panel is measured or typed into: the
+        // game host answers a turn later (nr-99pa.9.6), and its drawing replaces the panel.
+        const step = await panel.locator("#dbg-step-into").elementHandle();
+        await step!.click();
+        await expect.poll(() => step!.evaluate((el) => el.isConnected)).toBe(false);
+    }
     return panel;
 }
 
