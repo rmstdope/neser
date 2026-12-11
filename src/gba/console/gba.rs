@@ -17,7 +17,7 @@ use crate::gba::cpu::bus::Bus;
 use crate::gba::cpu::{Arm7tdmi, Arm7tdmiState};
 use crate::gba::debugging::{disasm_arm, disasm_thumb};
 use crate::platform::app_context::{IntoSharedAppContext, SharedAppContext};
-use crate::platform::emulator::{Emulator, SystemType};
+use crate::platform::emulator::{Emulator, SystemType, run_steps_until};
 use crate::platform::save_state::Stateful;
 use std::fs;
 use std::path::PathBuf;
@@ -346,6 +346,31 @@ impl Gba {
         }
     }
 
+    /// One step of the console: what `run_tick` runs after its trace lines.
+    #[inline]
+    fn step_untraced(&mut self) -> u8 {
+        if self.bus.cpu_halt_exit_line() {
+            self.cpu.signal_halt_exit();
+        }
+
+        if self.bus.cpu_irq_line() {
+            self.cpu.raise_irq();
+        } else {
+            self.cpu.clear_irq();
+        }
+
+        if self.bus.halt_requested() {
+            self.cpu.halt();
+            self.bus.clear_halt_request();
+        }
+
+        self.bus.begin_cpu_instruction();
+        let cycles = self.cpu.step(&mut self.bus);
+        self.bus.end_cpu_instruction();
+        self.bus.step_after_cpu_instruction(cycles);
+        cycles as u8
+    }
+
     fn cpu_trace_level(&self) -> u8 {
         self.app_context.borrow().config().gba.tracing.cpu
     }
@@ -428,26 +453,19 @@ impl Emulator for Gba {
         {
             emit_gba_cpu_trace_line(format!("[GBA SWI] {line}"));
         }
-        if self.bus.cpu_halt_exit_line() {
-            self.cpu.signal_halt_exit();
-        }
+        self.step_untraced()
+    }
 
-        if self.bus.cpu_irq_line() {
-            self.cpu.raise_irq();
-        } else {
-            self.cpu.clear_irq();
+    /// With no trace on, the trace levels are read once per run, not once per instruction: each
+    /// read borrows the app context (nr-99pa.7).
+    fn run_cycles(&mut self, cycles: u64) -> u64 {
+        if !self.bus.has_cart() {
+            return 0;
         }
-
-        if self.bus.halt_requested() {
-            self.cpu.halt();
-            self.bus.clear_halt_request();
+        if self.cpu_trace_level() > 0 || self.swi_trace_level() > 0 {
+            return run_steps_until(self, cycles, Self::run_tick, Self::is_ready_to_render);
         }
-
-        self.bus.begin_cpu_instruction();
-        let cycles = self.cpu.step(&mut self.bus);
-        self.bus.end_cpu_instruction();
-        self.bus.step_after_cpu_instruction(cycles);
-        cycles as u8
+        run_steps_until(self, cycles, Self::step_untraced, Self::is_ready_to_render)
     }
 
     fn is_ready_to_render(&self) -> bool {
