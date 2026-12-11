@@ -1,0 +1,177 @@
+/**
+ * The game host (nr-99pa.9.1): the one way the page plays a game. Every call is a message, so the
+ * host can later run the core in a Web Worker (nr-99pa.9, part 6) without the page changing:
+ * a request is answered by a promise, input is posted and applied in order, and each frame comes
+ * back whole with the sound made during it. Nothing here touches wasm; `in_page_host.ts` is the
+ * backend that runs the core on the page's main thread.
+ *
+ * Saves, save states, recording, the debugger and playing together still reach the core through
+ * `core()`, the escape hatch, until their own parts move them onto messages.
+ */
+import type { ConsoleKind } from "../console/consoles";
+import type { KeyBindingRow } from "../input/key_bindings";
+
+/** What the page may read at once: the core's answers as of the host's last reply or input. */
+export interface CoreFacts {
+    kind: ConsoleKind;
+    frameRateHz: number;
+    /** The console's own picture size. */
+    screenWidth: number;
+    screenHeight: number;
+    /** The size of the frame drawn last, where it can change from frame to frame (the SNES); else null. */
+    frameWidth: number | null;
+    frameHeight: number | null;
+    /** The core's answers to its device questions, keyed `method(port)` or `method()`. */
+    devices: Record<string, boolean>;
+}
+
+export interface PlaybackAudio {
+    channels: number;
+    samples: Float32Array;
+}
+
+/** One frame: its picture, the sound made while it ran, and the facts after it. */
+export interface FrameDelivery {
+    frame: Uint8Array;
+    audio: PlaybackAudio;
+    /** The debugger stopped the game during this frame: the picture is where it stopped. */
+    stopped: boolean;
+    facts: CoreFacts;
+}
+
+/** How a new core starts: the colour choices a Game Boy or GBA game is made with. */
+export interface CreateOptions {
+    cgbColorCorrection?: boolean;
+    originalGamesOnColor?: boolean;
+    gbaColorCorrection?: boolean;
+    skipGbaBiosIntro?: boolean;
+}
+
+/** A load's outcome: the core's own error (a refusal is a string) or null, and the notes it made. */
+export interface LoadResult {
+    error: unknown;
+    toasts: unknown[];
+    facts: CoreFacts | null;
+}
+
+export type HostRequest =
+    | { type: "create"; kind: ConsoleKind; options: CreateOptions }
+    | { type: "load"; rom: Uint8Array; name: string; firmware: { chip: string; image: Uint8Array } | null }
+    | { type: "tryLoad"; kind: ConsoleKind; rom: Uint8Array; name: string }
+    | { type: "runFrame"; watchStops: boolean }
+    | { type: "takeAudio" }
+    | { type: "reset"; soft: boolean }
+    | { type: "setMuted"; muted: boolean }
+    | { type: "setAudioSampleRate"; rate: number }
+    | { type: "keys"; rows: KeyBindingRow[]; ports: number[]; pressed: boolean; repeat: boolean; debuggerHeld: boolean }
+    | { type: "drop" };
+
+export interface HostReplies {
+    create: CoreFacts;
+    load: LoadResult;
+    tryLoad: { error: unknown };
+    runFrame: FrameDelivery;
+    takeAudio: PlaybackAudio;
+    reset: CoreFacts;
+    setMuted: void;
+    setAudioSampleRate: boolean;
+    /** A key flipped a Super Scope's Turbo: which way it is now, else null. */
+    keys: { turbo: boolean | null };
+    drop: void;
+}
+
+export type ReplyTo<R extends HostRequest> = HostReplies[R["type"]];
+
+/** The core setters input may call, by name. */
+export const INPUT_METHODS = [
+    "set_button",
+    "set_stick",
+    "insert_vs_coin",
+    "set_mouse_x_position",
+    "set_mouse_y_position",
+    "set_mouse_left_button",
+    "set_mouse_right_button",
+    "add_mouse_motion",
+    "set_superscope_position",
+    "set_superscope_trigger",
+    "set_superscope_cursor",
+    "set_superscope_turbo",
+    "set_superscope_pause",
+] as const;
+
+export type InputMethod = (typeof INPUT_METHODS)[number];
+
+export type HostInput =
+    | { type: "call"; method: InputMethod; args: Array<number | boolean> }
+    /** A pad's SNES button: an SNES pad in an NES port, the SNES's own, else `nesFallback` as a plain button. */
+    | { type: "snesPadButton"; port: number; legacyButton: number; pressed: boolean; nesFallback: number | null };
+
+/** The device questions the host answers, with the ports each is asked for. */
+export const DEVICE_QUESTIONS: ReadonlyArray<readonly [string, ReadonlyArray<number | null>]> = [
+    ["is_zapper_active", [1, 2]],
+    ["is_snes_mouse_active", [1, 2]],
+    ["is_mouse_emulated_controller", [1, 2]],
+    ["has_expansion_mouse_controller", [null]],
+    ["is_four_score_enabled", [null]],
+    ["has_mouse", [null]],
+    ["has_mouse_on_port", [1, 2]],
+    ["has_superscope", [null]],
+    ["has_superscope_on_port", [1, 2]],
+    ["is_multitap_on_port", [1, 2]],
+];
+
+export function deviceKey(method: string, port: number | null): string {
+    return port === null ? `${method}()` : `${method}(${port})`;
+}
+
+export interface ActiveCore<Inst = unknown> {
+    kind: ConsoleKind;
+    inst: Inst;
+}
+
+export interface GameHost<Inst = unknown> {
+    /** Asks the core something; answered in the order asked, after every input posted before it. */
+    request<R extends HostRequest>(request: R): Promise<ReplyTo<R>>;
+    /** Input for the core, applied in the order posted. */
+    post(input: HostInput): void;
+    /** The facts as of the last reply or input; null with no core. */
+    facts(): CoreFacts | null;
+    /** The escape hatch: the core itself, for what has not moved onto messages yet. */
+    core(): ActiveCore<Inst> | null;
+}
+
+/** The core's input surface as the input helpers see it: questions from the facts, setters as messages. */
+export interface InputCore {
+    is_zapper_active(port: number): boolean;
+    is_snes_mouse_active(port: number): boolean;
+    is_mouse_emulated_controller(port: number): boolean;
+    has_expansion_mouse_controller(): boolean;
+    is_four_score_enabled(): boolean;
+    has_mouse(): boolean;
+    has_mouse_on_port(port: number): boolean;
+    has_superscope(): boolean;
+    has_superscope_on_port(port: number): boolean;
+    is_multitap_on_port(port: number): boolean;
+    set_button(controller: number, button: number, pressed: boolean): void;
+    set_stick(x: number, y: number): void;
+    set_mouse_x_position(position: number): void;
+    set_mouse_y_position(position: number): void;
+    /** The NES's mouse buttons take `pressed`; the SNES Mouse's take its port first. */
+    set_mouse_left_button(...args: [boolean] | [number, boolean]): void;
+    set_mouse_right_button(...args: [boolean] | [number, boolean]): void;
+    add_mouse_motion(dx: number, dy: number, width: number, height: number): void;
+    set_superscope_position(port: number, x: number, y: number): void;
+    set_superscope_trigger(port: number, pressed: boolean): void;
+    set_superscope_cursor(port: number, pressed: boolean): void;
+    set_superscope_turbo(port: number, pressed: boolean): void;
+    set_superscope_pause(port: number, pressed: boolean): void;
+}
+
+/** The host's input as a core-shaped object, so the existing input helpers drive it unchanged. */
+export function inputCore(host: Pick<GameHost, "facts" | "post">): InputCore {
+    const ask = (method: string) => (port?: number) => host.facts()?.devices[deviceKey(method, port ?? null)] ?? false;
+    const call = (method: InputMethod) => (...args: Array<number | boolean>) => host.post({ type: "call", method, args });
+    const questions = Object.fromEntries(DEVICE_QUESTIONS.map(([method]) => [method, ask(method)]));
+    const setters = Object.fromEntries(INPUT_METHODS.map((method) => [method, call(method)]));
+    return { ...questions, ...setters } as unknown as InputCore;
+}
