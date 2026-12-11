@@ -194,7 +194,24 @@ fn the_game_jams_eeprom_save_is_found_again_on_the_next_boot() {
     // The save from before the round holds no mark: the game goes to its title as with none.
     let mut calm = boot(Some(&set_up));
     calm.wait(1600);
-    assert_eq!(calm.console.screen_snapshot(), title);
+    // The title's character is drawn at random: libdragon's getentropy mixes in DP_CLOCK (the RDP
+    // clock, which advances since nr-dcce) and the boot that reads a save takes different time.
+    // Everything outside the character's box (x 105..204, y 72..225) is the same title.
+    let calm_frame = calm.console.screen_snapshot();
+    let width = calm.console.screen_width() as usize;
+    let differs_outside_the_character = calm_frame
+        .chunks(3)
+        .zip(title.chunks(3))
+        .enumerate()
+        .filter(|(i, (a, b))| {
+            let (x, y) = (i % width, i / width);
+            !((105..204).contains(&x) && (72..225).contains(&y)) && a != b
+        })
+        .count();
+    assert_eq!(
+        differs_outside_the_character, 0,
+        "the title is the same but for its character"
+    );
 
     let mut next = boot(Some(&under_way));
     next.wait(1600);
