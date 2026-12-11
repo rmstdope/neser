@@ -18,7 +18,7 @@ import init, {
 } from "../pkg/neser";
 import { createInPageHost } from "./host/in_page_host";
 import { inputCore, type InputCore, type PlaybackAudio } from "./host/game_host";
-import { createFrameGate } from "./host/frame_gate";
+import { createFramePump } from "./host/frame_pump";
 import { activeEmulator, makeWasmCore, type ActiveEmulator } from "./host/wasm_cores";
 import { createFirmwareSidebar, obtainSnesFirmware, requestSnesFirmware } from "./firmware/snes_firmware_dialog";
 import { createSnesFirmwareStore } from "./firmware/snes_firmware_store";
@@ -246,12 +246,12 @@ const SCROLLER_TEXT = "This is NESER - Nintendo Emulation System Engine in Rust 
 const toastContainer = createToastContainer(screenWrap);
 
 const toastOverlay = createToastOverlay({ container: toastContainer });
-/** Nintendo 64 support is experimental: each game started says so once, briefly (nr-yjxh.1). */
 /** Shows the notes a core made (a load's "loaded" and timing notes), as draining them did. */
 function showToasts(toasts: unknown[]) {
     drainNesToasts({ drain_toasts: () => toasts }, toastOverlay);
 }
 
+/** Nintendo 64 support is experimental: each game started says so once, briefly (nr-yjxh.1). */
 const experimentalNote = createExperimentalNote((message, ms) => toastOverlay.show(message, ms));
 
 const PLAY_TOGETHER_N64 = "Play together is not available for Nintendo 64 games yet";
@@ -3525,16 +3525,25 @@ function renderNtscPass(frame: Uint8Array) {
     return true;
 }
 
-/** A frame asked of the game host and not yet delivered: the loop never asks for a second meanwhile. */
-const frameGate = createFrameGate();
+/**
+ * The frames asked of the game host: never a second while one is on its way, and none handed on
+ * once the game stopped or paused meanwhile.
+ */
+const framePump = createFramePump();
 
 function step(timestamp: number) {
     if (!running || paused) return;
-    if (!frameGate.begin()) {
+    if (framePump.busy()) {
         scheduleFrameLoop();
         return;
     }
-    void runStep(timestamp).finally(() => frameGate.end());
+    void runStep(timestamp);
+}
+
+/** Asks the host for a frame's worth through the pump: null when one is already on its way, or the game stopped or paused before it came. */
+async function fetchFromHost<T>(ask: () => Promise<T>): Promise<T | null> {
+    const arriving = framePump.fetch(ask, () => running && !paused);
+    return arriving ? (await arriving).delivered : null;
 }
 
 async function runStep(timestamp: number) {
@@ -3565,13 +3574,15 @@ async function runStep(timestamp: number) {
             }
             frame = playFrame;
             // The shared game's frame was made by playing together; its sound comes from the host.
-            audio = await host.request({ type: "takeAudio" });
+            const taken = await fetchFromHost(() => host.request({ type: "takeAudio" }));
+            if (!taken) return;
+            audio = taken;
         } else {
             // The host runs the frame and hands back its picture and sound; with a debugger
             // attached it also says whether a breakpoint, step over or run-to stopped the game.
-            const delivery = await host.request({ type: "runFrame", watchStops: cpuDebugger !== null });
-            // Stopped while the frame was on its way: nothing more is drawn or played.
-            if (!running) return;
+            const delivery = await fetchFromHost(() => host.request({ type: "runFrame", watchStops: cpuDebugger !== null }));
+            // Stopped or paused while the frame was on its way: nothing more is drawn or played.
+            if (!delivery) return;
             frame = delivery.frame;
             audio = delivery.audio;
             // A breakpoint, or the end of a step over or run-to: the panel opens or shows where it stopped.
