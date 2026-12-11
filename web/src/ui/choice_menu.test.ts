@@ -147,7 +147,7 @@ describe("createChoiceMenu", () => {
         expect(document.activeElement).toBe(items()[1]);
     });
 
-    it("Given choices the game host answers later, When the button is disabled before they arrive (the game paused), Then no menu opens (review finding 5)", async () => {
+    it("Given choices the game host answers later, When the button is disabled or hidden before they arrive, Then no menu opens (review finding 5)", async () => {
         let answer: (list: Choice[]) => void = () => {};
         make({ choices: () => new Promise<Choice[]>((resolve) => (answer = resolve)) });
         anchor.click();
@@ -156,5 +156,21 @@ describe("createChoiceMenu", () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(menu()).toBeNull();
+    });
+
+    it("Given choices on their way, When every list is closed meanwhile (the game paused), Then the list does not open once they arrive (review finding 5)", async () => {
+        let answer: (list: Choice[]) => void = () => {};
+        make({ choices: () => new Promise<Choice[]>((resolve) => (answer = resolve)) });
+        anchor.click();
+        closeOpenChoiceMenus();
+        answer(choices);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(menu()).toBeNull();
+        anchor.click();
+        answer(choices);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(menu()).not.toBeNull();
     });
 });

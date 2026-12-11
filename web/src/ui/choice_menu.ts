@@ -11,8 +11,12 @@ export type Choice = {
 /** Every list's close, so whatever acts elsewhere (a shortcut, the game pausing) can close them all. */
 const openMenuClosers = new Set<() => void>();
 
-/** Closes every open list without picking, leaving focus where it is. */
+/** How many times every list was closed: a list still waiting for its choices then opens nothing. */
+let closings = 0;
+
+/** Closes every open list without picking, leaving focus where it is, and any list still on its way. */
 export function closeOpenChoiceMenus(): void {
+    closings++;
     for (const close of [...openMenuClosers]) close();
 }
 
@@ -90,12 +94,13 @@ export function createChoiceMenu({
             return;
         }
         asking = true;
+        const closedBefore = closings;
         void list.then(
             (answered) => {
                 asking = false;
-                // A button the game paused, stopped or hid meanwhile opens nothing.
+                // A button the game paused, stopped or hid meanwhile, or every list closed, opens nothing.
                 const usable = anchor.isConnected && !anchor.disabled && (anchor.checkVisibility?.() ?? true);
-                if (!menu && usable) show(answered);
+                if (!menu && usable && closings === closedBefore) show(answered);
             },
             () => {
                 asking = false;
