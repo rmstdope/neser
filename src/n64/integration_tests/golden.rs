@@ -261,8 +261,9 @@ fn cpuadd_is_shown_in_full_detail_on_the_console_screen() {
     let image = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut console = N64Console::new(AppContext::new());
     console.load_rom(&image, "CPUADD.N64").unwrap();
-    for _ in 0..60 {
-        console.run_until_frame();
+    // The ROM prints its table and idles well within a second of console time.
+    while console.fields() < 60 {
+        console.run_cycles(u64::MAX);
         console.clear_ready_to_render();
     }
     assert_eq!(
@@ -286,5 +287,48 @@ fn cpuadd_is_shown_in_full_detail_on_the_console_screen() {
     assert_eq!(
         differing, 0,
         "CPUADD: screen pixels differing from its golden field"
+    );
+}
+
+/// A normal-resolution picture is shown as it was before nr-w1pc: the VI's 640-column raster
+/// carries a 320-pixel line, and the screen is 320x240 of its even columns, the framebuffer's own
+/// pixels, with none of the odd columns the VI's resample blends.
+#[test]
+fn a_320_wide_picture_keeps_the_normal_screen_on_the_console() {
+    use crate::n64::console::N64Console;
+    use crate::platform::app_context::AppContext;
+    use crate::platform::emulator::Emulator;
+
+    let path = roms().join("krom_rdp/CopyTextureRectangle16BPPRGBA16B320X240.N64");
+    let image = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut console = N64Console::new(AppContext::new());
+    console
+        .load_rom(&image, "CopyTextureRectangle.N64")
+        .unwrap();
+    while console.fields() < 60 {
+        console.run_cycles(u64::MAX);
+        console.clear_ready_to_render();
+    }
+    assert_eq!(
+        (console.screen_width(), console.screen_height()),
+        (320, 240)
+    );
+    let frame = console
+        .vi_frame_for_test()
+        .expect("the ROM shows a picture");
+    assert_eq!((frame.width, frame.height), (640, 240));
+    let shown = console.screen_snapshot();
+    let mut differing = 0;
+    for y in 0..240 {
+        for x in 0..320 {
+            let want = &frame.rgba[(y * 640 + 2 * x) * 4..][..3];
+            if &shown[(y * 320 + x) * 3..][..3] != want {
+                differing += 1;
+            }
+        }
+    }
+    assert_eq!(
+        differing, 0,
+        "screen pixels differing from the raster's even columns"
     );
 }
