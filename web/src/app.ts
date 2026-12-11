@@ -5,7 +5,6 @@ import init, {
     WasmGb,
     WasmGba,
     WasmSnes,
-    WasmN64,
     WasmLockstep,
     gamepad_init_toast_message,
     key_binding_table,
@@ -17,7 +16,7 @@ import init, {
     snes_rom_dsp_chip
 } from "../pkg/neser";
 import { createInPageHost } from "./host/in_page_host";
-import { inputCore, type InputCore, type PlaybackAudio } from "./host/game_host";
+import { hostCartridgeSave, hostSaveState, inputCore, type InputCore, type PlaybackAudio } from "./host/game_host";
 import { createFramePump } from "./host/frame_pump";
 import { activeEmulator, makeWasmCore, type ActiveEmulator } from "./host/wasm_cores";
 import { createFirmwareSidebar, obtainSnesFirmware, requestSnesFirmware } from "./firmware/snes_firmware_dialog";
@@ -1039,8 +1038,10 @@ let romBytes: Uint8Array | null = null;
 let loadedGame: { bytes: Uint8Array; metadata: { name: string; size: number; bytes: Uint8Array } | null } | null = null;
 let romMetadata: { name: string; size: number; bytes: Uint8Array } | null = null;
 let saveStateController: { save(): Promise<boolean>; load(): Promise<boolean> } | null = null;
+/** Counts the cores the host has made, so what was set up for one core is never used with the next. */
+let coreGeneration = 0;
 /** The running Nintendo 64 game's cartridge save, kept as the game writes it, with the core it keeps it for. */
-let cartridgeSave: { core: WasmN64; keeper: CartridgeSaveKeeper } | null = null;
+let cartridgeSave: { generation: number; keeper: CartridgeSaveKeeper } | null = null;
 let saveSlot: SaveSlotState = "empty";
 let running = false;
 let paused = false;
@@ -1506,11 +1507,11 @@ async function refreshRecentGames() {
 
 /** Remembers the game that just started, as played now. */
 function rememberRecentGame() {
-    if (!romMetadata || !romBytes || !emulator || receivedGame) return;
-    const isColor = emulator.kind === "gb" && emulator.inst.is_color();
+    const facts = host.facts();
+    if (!romMetadata || !romBytes || !facts || receivedGame) return;
     const game: RecentGame & { bytes: Uint8Array } = {
         name: romMetadata.name,
-        system: gameTitle(romMetadata.name, emulator.kind, isColor).system,
+        system: gameTitle(romMetadata.name, facts.kind, facts.isColor).system,
         bytes: romBytes,
         fromFile: romFromFile,
         playedAt: Date.now(),
@@ -1659,6 +1660,7 @@ async function createEmulatorInstance(kind: ConsoleKind): Promise<void> {
     emulator = null;
     cpuDebugger = null;
     // The host frees the previous core to avoid leaking its linear memory.
+    coreGeneration++;
     await host.request({
         type: "create",
         kind,
@@ -1868,12 +1870,13 @@ async function applyRomBytes(bytes: Uint8Array, name: string, received: GamePack
  */
 async function keepN64CartridgeSave() {
     cartridgeSave = null;
-    if (emulator?.kind !== "n64" || !romMetadata || receivedGame) return;
-    const core = emulator.inst;
+    if (host.facts()?.kind !== "n64" || !romMetadata || receivedGame) return;
+    const generation = coreGeneration;
     try {
         const romKey = await createRomSaveKey({ name: romMetadata.name, size: romMetadata.size, bytes: romMetadata.bytes });
-        const keeper = await keepCartridgeSave({ core, openDb: () => openSaveStateDb(), key: cartridgeSaveKey(romKey) });
-        cartridgeSave = { core, keeper };
+        const keeper = await keepCartridgeSave({ core: hostCartridgeSave(host), openDb: () => openSaveStateDb(), key: cartridgeSaveKey(romKey) });
+        // Another core made meanwhile is another game's: this keeper is not its.
+        if (generation === coreGeneration) cartridgeSave = { generation, keeper };
     } catch (error) {
         // The game plays on; its save lasts this visit only.
         console.warn("The browser keeps no cartridge save this visit", error);
@@ -1882,8 +1885,9 @@ async function keepN64CartridgeSave() {
 
 async function refreshSaveStateController() {
     let saveStateRuntime: SaveStateRuntime | null = null;
-    if (emulator && emulator.kind !== "gba" && supportsWebSaveState(emulator.kind)) {
-        saveStateRuntime = emulator.inst;
+    const kind = host.facts()?.kind;
+    if (kind && kind !== "gba" && supportsWebSaveState(kind)) {
+        saveStateRuntime = hostSaveState(host);
     }
     if (!saveStateRuntime || !romMetadata || receivedGame) {
         saveStateController = null;
@@ -3597,7 +3601,7 @@ async function runStep(timestamp: number) {
                 showDebuggerPanel();
             }
             // A cartridge save the game just wrote is kept at once.
-            if (cartridgeSave && emulator?.inst === cartridgeSave.core) void cartridgeSave.keeper.poll();
+            if (cartridgeSave?.generation === coreGeneration) void cartridgeSave.keeper.poll();
             // A Run to IRQ's card says whether the game has its timer interrupt turned off.
             runToWait?.refresh();
             // A breakpoint, step or Run to arriving turns the controls to Resume (nr-4k3v).
