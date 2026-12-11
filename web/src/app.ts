@@ -1309,11 +1309,19 @@ function recordStatus(): RunStatus {
 async function endRun(): Promise<void> {
     const run = runFacts();
     if (!run) return;
+    // Named now: whatever follows Eject (joining a game played together) may open another game
+    // before the run's file comes back, and the file is the recorded game's.
+    const romName = romMetadata?.name;
     const saved = ejectSaves(run) ? host.request({ type: "stopRun" }) : null;
     const cleared = host.request({ type: "clearRun" });
-    const bytes = saved ? await saved : null;
-    await cleared;
-    if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
+    try {
+        const bytes = saved ? await saved : null;
+        await cleared;
+        if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romName);
+    } catch (error: unknown) {
+        // A core that panicked answers nothing more: its run is gone with it.
+        console.error("Could not end the run:", error);
+    }
 }
 
 // ── Opening another game while a run records asks first (nr-3cgc) ──
@@ -4518,15 +4526,22 @@ recordRun = createRecordRun({
     replay: (bytes, checkpoint, keep) => void restartForRun({ mode: "replay", bytes, checkpoint, keep }),
     stopAndSave: () => {
         if (!running || !host.facts()) return updateAutorunControls();
-        void host.request({ type: "stopRun" }).then((bytes) => {
-            if (bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
-            updateAutorunControls();
-        });
+        const romName = romMetadata?.name;
+        void host
+            .request({ type: "stopRun" })
+            .then((bytes) => {
+                if (bytes.length > 0) triggerAutorunDownload(bytes, romName);
+            })
+            .catch((error: unknown) => console.error("Could not stop the run:", error))
+            .finally(updateAutorunControls);
     },
-    throwAway: () => void cancelActiveRecording(),
+    throwAway: () => void cancelActiveRecording().catch((error: unknown) => console.error("Could not throw the run away:", error)),
     stopReplay: () => {
         if (!running || !host.facts()) return updateAutorunControls();
-        void host.request({ type: "clearRun" }).then(() => updateAutorunControls());
+        void host
+            .request({ type: "clearRun" })
+            .catch((error: unknown) => console.error("Could not stop the replay:", error))
+            .finally(updateAutorunControls);
     },
     onOpen: () => {
         pausedByRecord = running && !shownPaused();

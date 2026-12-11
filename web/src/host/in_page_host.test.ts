@@ -484,7 +484,7 @@ describe("runs through the game host", () => {
         await host.request({ type: "checkReplay", bytes: new Uint8Array([1, 2]), checkpoint: 3, keep: true });
         expect(nes.calls).toContain("check_autorun_playback(1,2,3,true)");
         await expect(host.request({ type: "checkReplay", bytes: new Uint8Array([1]), checkpoint: null, keep: false })).rejects.toBe("Not a run");
-        expect(nes.calls).not.toContain("load_autorun_playback(1,-1,false)");
+        expect(nes.calls.some((call) => call.startsWith("load_autorun_playback"))).toBe(false);
     });
 
     it("arms a replay from power-on or a checkpoint and answers with the facts after it", async () => {
