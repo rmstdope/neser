@@ -2,8 +2,10 @@
 //!
 //! 64-bit general registers, HI/LO, delay slots and branch-likely, 32-bit and 64-bit arithmetic,
 //! the load/store family including the unaligned and linked forms. One [`Vr4300::step`] runs one
-//! instruction and counts one cycle; the pipeline's observable hazards and the real timing are not
-//! modelled.
+//! instruction and counts one cycle, plus the few the console is measured to spend on top of it
+//! (nr-99pa.10.6): two for MTC0/DMTC0 and ERET, one for the annulled slot of a not-taken likely
+//! branch, one for the first reader of an MFC0 result, and 4 to 6 for an exception's entry. The
+//! rest of the pipeline's hazards and costs are not modelled yet (nr-99pa.10.2 to .5).
 //!
 //! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors, TLB faults
 //! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
