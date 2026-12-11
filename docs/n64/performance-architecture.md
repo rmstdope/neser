@@ -599,6 +599,45 @@ document, has to pin the penalties down.
   too fast.
 - Every golden frame captured at a fixed step count shifts.
 
+**The check.** nemu64-test is built with its `timing` and `cycle` feature sets (nr-99pa.10.1), and
+`src/n64/integration_tests/nemu64.rs` asserts their 38 tests. Before any timing change, 4 pass and
+34 fail, each listed in `known_failures.txt` with the bead that owns it: nr-99pa.10.2 (multiply,
+divide, FPU), .3 (cache misses), .4 (uncached and write-buffer), .5 (register dependency), .6
+(Count, Random, MTC0, likely branches, exceptions, Compare), and outside this work nr-pbte (the
+cycle-accurate tests) and nr-dcce (the RDP clock and RSP Timing).
+
+**The baseline (nr-99pa.10.1)**, 2026-12-11, Apple M5 Pro, Chrome 158, before any timing change:
+
+```text
+Run 1 (load average 15 at the start, 67 at its peak, 24 at the end)
+Scene                   native              browser (Chrome)
+64Beats                 70%  slowest 22%    68%  slowest 36%
+Mario, castle grounds   47%  slowest 22%    35%  slowest 23%
+
+Run 2 (load average 20 at the start, 29 at the end)
+Scene                   native              browser (Chrome)
+64Beats                 81%  slowest 30%    48%  slowest 19%
+Mario, castle grounds   40%  slowest 17%    35%  slowest 23%
+
+Where the browser's time goes (the same in both runs)
+                        CPU   glue  RSP   RDP   VI
+64Beats                 47%   13%   11%   28%   1%
+Mario, castle grounds   27%   10%   24%   36%   3%
+
+Waiting in idle loops       per frame, on average
+                            in idle loops   all instructions   share
+64Beats                       0.1 M            1.6 M             9%
+Mario, castle grounds         1.4 M            1.6 M            89%
+```
+
+- **Instructions emulated per console second: 93.75 M in both scenes**, because every instruction
+  counts as one cycle. `--idle-loops`' 1.6 M instructions per frame is the same figure (93.75 M
+  over about 60 fields a second). Each part of nr-99pa.10 that charges real cycles lowers it.
+- **The machine was not quiet.** Other builds ran throughout, and the two runs differ by up to 20
+  points on the same code (2.4 says why that matters). Compare each part's after with a before
+  measured in the same sitting, under the same load, rather than with these rows; they show the
+  order of magnitude and the browser's mix, which did not move between the runs.
+
 ### 4.7 Exact idle-loop skipping
 
 **What it is.** Detect loops whose only effect is to pass time until an event, and jump straight to
