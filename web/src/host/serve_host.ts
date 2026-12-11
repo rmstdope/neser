@@ -22,7 +22,12 @@ export function serveGameHost(port: HostPort, engine: Promise<GameHost>): void {
             return;
         }
         if (message.kind === "input") {
-            host.post(message.input);
+            try {
+                host.post(message.input);
+            } catch (error: unknown) {
+                // A core that panicked refuses every call; the input is lost, and the host goes on.
+                console.error("The game could not take an input:", error);
+            }
             send({ kind: "facts", facts: host.facts() });
             return;
         }
@@ -38,6 +43,7 @@ export function serveGameHost(port: HostPort, engine: Promise<GameHost>): void {
     let queue: Promise<void> = Promise.resolve();
     port.onmessage = (event: MessageEvent) => {
         const message = event.data as ToWorker;
-        queue = queue.then(() => handle(message));
+        // Nothing a message does may stop the queue: every later request must still be answered.
+        queue = queue.then(() => handle(message)).catch((error: unknown) => console.error("The game host could not answer:", error));
     };
 }

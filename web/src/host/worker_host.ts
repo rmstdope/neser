@@ -7,15 +7,17 @@ import type { CoreFacts, GameHost, HostInput, HostRequest, ReplyTo } from "./gam
 import { receivedError, transferable, type FromWorker, type HostPort, type ToWorker } from "./worker_protocol";
 
 /** The host over `port`. `failed` rejects whatever is still waiting, and everything asked later. */
-export function createWorkerHost(port: HostPort): GameHost & { failed(error: unknown): void } {
+export function createWorkerHost(port: HostPort): GameHost & { failed(error: unknown): void; answered(): boolean } {
     let next = 1;
     const pending = new Map<number, { resolve(value: unknown): void; reject(error: unknown): void }>();
     let facts: CoreFacts | null = null;
     let generation = 0;
     let broken: { error: unknown } | null = null;
+    let answered = false;
 
     port.onmessage = (event: MessageEvent) => {
         const message = event.data as FromWorker;
+        answered = true;
         facts = message.facts;
         if (message.kind === "facts") return;
         const waiting = pending.get(message.id);
@@ -46,6 +48,8 @@ export function createWorkerHost(port: HostPort): GameHost & { failed(error: unk
         },
         facts: () => facts,
         generation: () => generation,
+        /** Whether the worker has sent anything yet, so it started. */
+        answered: () => answered,
         failed(error: unknown) {
             broken = { error };
             for (const waiting of pending.values()) waiting.reject(error);

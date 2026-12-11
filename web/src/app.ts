@@ -1004,8 +1004,11 @@ function showFilter(selection: FilterSelection) {
  */
 const gameWorker = new Worker(new URL("./host/game_worker.ts", import.meta.url), { type: "module" });
 const host = createWorkerHost(gameWorker);
-// A worker that could not even start answers nothing: whatever waits on it is told so.
-gameWorker.addEventListener("error", (event) => host.failed(new Error(event.message || "The game could not start")));
+// A worker that could not even start answers nothing: whatever waits on it is told so. Once it has
+// answered, an error in it is the request's own, answered as such.
+gameWorker.addEventListener("error", (event) => {
+    if (!host.answered()) host.failed(new Error(event.message || "The game could not start"));
+});
 /** The host's input as a core-shaped object: device questions from its facts, setters as messages. */
 const hostInput = inputCore(host);
 
@@ -3024,14 +3027,16 @@ function debuggedCore(): CpuPanelCore | null {
 }
 
 /**
- * A Continue asked of the worker and not yet answered (nr-99pa.9.6): the game runs from the
- * moment it is asked, as it did when the core answered at once on this page.
+ * The game whose Continue is asked of the worker and not yet answered (nr-99pa.9.6), by its
+ * `coreGeneration`: that game runs from the moment it is asked, as it did when the core answered at
+ * once on this page. A Continue left waiting on a game that has gone never answers, and holds no
+ * later game.
  */
-let continuing = false;
+let continuing: number | null = null;
 
 /** Whether the debugger has the game stopped, as the game host's facts last said. */
 function debuggerHeld(): boolean {
-    return !!debuggedCore() && !!host.facts()?.debugger.open && !continuing;
+    return !!debuggedCore() && !!host.facts()?.debugger.open && continuing !== coreGeneration;
 }
 
 /**
@@ -3133,13 +3138,14 @@ async function debuggerClose() {
 async function debuggerContinue() {
     const core = debuggedCore();
     if (!core) return;
-    continuing = true;
+    const game = coreGeneration;
+    continuing = game;
     runToWait?.decorate();
     syncPauseDisplay();
     try {
         await core.debugger_continue();
     } finally {
-        continuing = false;
+        if (continuing === game) continuing = null;
     }
     runToWait?.decorate();
     // One pause (nr-4k3v): a pause the bar made before the debugger opened is the debugger's stop

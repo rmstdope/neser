@@ -146,4 +146,15 @@ describe("createChoiceMenu", () => {
         expect(items().map((i) => i.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
         expect(document.activeElement).toBe(items()[1]);
     });
+
+    it("Given choices the game host answers later, When the button is disabled before they arrive (the game paused), Then no menu opens (review finding 5)", async () => {
+        let answer: (list: Choice[]) => void = () => {};
+        make({ choices: () => new Promise<Choice[]>((resolve) => (answer = resolve)) });
+        anchor.click();
+        anchor.disabled = true;
+        answer(choices);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(menu()).toBeNull();
+    });
 });

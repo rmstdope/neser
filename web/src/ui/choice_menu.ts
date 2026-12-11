@@ -93,7 +93,9 @@ export function createChoiceMenu({
         void list.then(
             (answered) => {
                 asking = false;
-                if (!menu) show(answered);
+                // A button the game paused, stopped or hid meanwhile opens nothing.
+                const usable = anchor.isConnected && !anchor.disabled && (anchor.checkVisibility?.() ?? true);
+                if (!menu && usable) show(answered);
             },
             () => {
                 asking = false;

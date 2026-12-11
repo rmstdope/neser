@@ -142,6 +142,34 @@ describe("the game host in a worker (nr-99pa.9.6)", () => {
         expect(`${failed}`).toBe("RuntimeError: unreachable");
     });
 
+    it("goes on answering after an input the core could not take, as after a core panicked (review finding 1)", async () => {
+        const nes = fakeCore({
+            set_button: () => {
+                throw new Error("recursive use of an object detected");
+            },
+        });
+        const host = throughChannel(nes);
+        await host.request({ type: "create", kind: "nes", options: {} });
+        host.post({ type: "call", method: "set_button", args: [1, 0, true] });
+        await expect(host.request({ type: "reset", soft: false })).resolves.toMatchObject({ kind: "nes" });
+    });
+
+    it("fails what waits when the worker breaks before it ever answered", async () => {
+        const channel = new MessageChannel();
+        channels.push(channel);
+        const host = createWorkerHost(channel.port1);
+        const waiting = host.request({ type: "create", kind: "nes", options: {} });
+        expect(host.answered()).toBe(false);
+        host.failed(new Error("The game could not start"));
+        await expect(waiting).rejects.toThrow("could not start");
+    });
+
+    it("says once the worker has answered, so an error after start-up is not taken for a worker that never started (review finding 4)", async () => {
+        const host = throughChannel(fakeCore());
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(host.answered()).toBe(true);
+    });
+
     it("rejects every request when the worker could not start its cores", async () => {
         const host = throughChannel(fakeCore(), Promise.reject(new Error("no wasm")));
         await expect(host.request({ type: "create", kind: "nes", options: {} })).rejects.toThrow("no wasm");

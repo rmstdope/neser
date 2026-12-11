@@ -25,7 +25,7 @@ async function loadSnesRom(page: Page, rom: Buffer = makeMinimalSnesRomBytes(), 
  * Ticks a box in the panel and waits until the panel is drawn again, which it is once the change
  * is kept in the browser: the core answers from its worker, a turn after the tick (nr-99pa.9.6).
  */
-async function checkAndWaitForTheSave(box: ReturnType<Page["locator"]>) {
+async function checkAndWaitForTheRedraw(box: ReturnType<Page["locator"]>) {
     const ticked = await box.elementHandle();
     await box.check();
     await expect.poll(() => ticked!.evaluate((el) => el.isConnected)).toBe(false);
@@ -390,7 +390,7 @@ test.describe("The debugger with an SNES game", () => {
         await expect(spc).toHaveAttribute("aria-pressed", "false");
         await expect(viewer).toBeVisible();
         await spc.click();
-        await checkAndWaitForTheSave(panel.locator("[data-gdbg-bp-enable='0']"));
+        await checkAndWaitForTheRedraw(panel.locator("[data-gdbg-bp-enable='0']"));
 
         await openApp(page);
         await loadSnesRom(page, makeMinimalSnesRomBytes(), true);
