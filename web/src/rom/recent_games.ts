@@ -1,5 +1,3 @@
-import { consoleName } from "../ui/game_title";
-
 // The games last played in this browser, for the library's "Continue playing" row. Each keeps
 // its bytes (so it plays again without the file), when it was last played, and a small picture
 // of its last frame. Kept in its own IndexedDB database, like the SNES firmware.
@@ -229,21 +227,17 @@ export function renderRecentGames(row: HTMLElement, games: RecentGame[], now: Da
             badge.className = "sys-badge";
             badge.dataset.system = game.system;
             badge.textContent = game.system;
-            const consoleLabel = consoleName(game.system);
-            picture.append(badge);
             const name = document.createElement("span");
             name.className = "recent-card-name";
             name.textContent = title;
             const when = document.createElement("span");
             when.className = "recent-card-when";
-            when.textContent = playedWhen(now, new Date(game.playedAt));
+            const date = document.createElement("span");
+            date.className = "recent-card-date";
+            date.textContent = playedWhen(now, new Date(game.playedAt));
+            // The tag leads the date line rather than covering the picture (nr-pt33).
+            when.append(badge, date);
             card.append(picture, name, when);
-            if (consoleLabel) {
-                const named = document.createElement("small");
-                named.className = "recent-card-console";
-                named.textContent = consoleLabel;
-                card.append(named);
-            }
             card.addEventListener("click", () => onPick(game));
             return card;
         })

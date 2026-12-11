@@ -60,12 +60,16 @@ test.describe("Continue playing", () => {
         const card = page.getByRole("button", { name: "Play cpu again" });
         await expect(page.locator("#recent")).toBeVisible();
         await expect(card).toBeVisible();
-        await expect(card.locator(".recent-card-when")).toHaveText("Today");
-        await expect(card.locator(".sys-badge")).toHaveText("NES");
+        await expect(card.locator(".recent-card-date")).toHaveText("Today");
+        await expect(card.locator(".recent-card-when .sys-badge")).toHaveText("NES");
         await expect(card.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
         // The picture keeps to its frame, whatever the console's shape.
         const frame = (await card.locator(".recent-card-picture").boundingBox())!;
         expect(Math.abs(frame.width / frame.height - 16 / 11)).toBeLessThan(0.02);
+        // The whole screen shows, with bands, and the tag sits under the picture, not on it (nr-pt33).
+        expect(await card.locator("img").evaluate((img) => getComputedStyle(img).objectFit)).toBe("contain");
+        const tag = (await card.locator(".recent-card-when .sys-badge").boundingBox())!;
+        expect(tag.y).toBeGreaterThanOrEqual(frame.y + frame.height);
 
         await page.reload();
         await expect(card).toBeVisible();
