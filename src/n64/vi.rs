@@ -112,6 +112,22 @@ impl Vi {
         (self.regs[CTRL] & (1 << 6) != 0).then_some(usize::from(self.current & 1 == 0))
     }
 
+    /// For a serrated picture, which row of each pair (0 or 1) this field belongs on when two
+    /// fields are joined into one picture (nr-w1pc). Under interlaced timing that is the row the
+    /// VI lights ([`Self::serrated_field_row`]). Under progressive timing both fields light the
+    /// same rows, so the place is the joined row nearest where the field starts sampling: each
+    /// joined row covers half of Y_SCALE's step, and Y_SCALE's offset says how far down the field
+    /// starts. `None` when the picture is not serrated.
+    pub fn serrated_field_place(&self) -> Option<usize> {
+        let lit = self.serrated_field_row()?;
+        let y_add = self.regs[Y_SCALE] & 0xFFF;
+        if self.interlaced() || y_add == 0 {
+            return Some(lit);
+        }
+        let offset = (self.regs[Y_SCALE] >> 16) & 0xFFF;
+        Some((((2 * offset + y_add / 2) / y_add) & 1) as usize)
+    }
+
     /// How many distinct columns a line of the picture carries across the 640-column raster
     /// [`Self::scan_out`] fills: 640 when X_SCALE steps more than half a framebuffer pixel per
     /// column (a framebuffer wider than 320, a high-resolution picture), else 320, each pixel then
@@ -1054,6 +1070,50 @@ mod tests {
         }
         assert_eq!(vi.v_current() & 1, 1);
         assert_eq!(vi.serrated_field_row(), Some(0), "field 1: even rows");
+    }
+
+    #[test]
+    fn a_progressive_serrated_field_is_placed_by_its_y_offset() {
+        // CPUADD's halves: progressive timing, so both light the odd rows; only Y_SCALE's offset
+        // (half a buffer line, or none) tells them apart.
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 1 << 6);
+        vi.write(REG_V_TOTAL, 525);
+        vi.write(REG_Y_SCALE, 0x0200_0800);
+        assert_eq!(vi.serrated_field_row(), Some(1));
+        assert_eq!(
+            vi.serrated_field_place(),
+            Some(1),
+            "offset 0x200: the lower row"
+        );
+        vi.write(REG_Y_SCALE, 0x800);
+        assert_eq!(vi.serrated_field_row(), Some(1));
+        assert_eq!(
+            vi.serrated_field_place(),
+            Some(0),
+            "no offset: the upper row"
+        );
+    }
+
+    #[test]
+    fn an_interlaced_serrated_field_is_placed_on_the_rows_it_lights() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3 | 1 << 6);
+        vi.write(REG_V_TOTAL, 524);
+        vi.write(REG_H_TOTAL, 3093);
+        vi.write(REG_Y_SCALE, 0x0200_0800);
+        assert_eq!(vi.serrated_field_place(), Some(1), "field 0");
+        for _ in 0..264 {
+            vi.tick(NTSC_LINE);
+        }
+        assert_eq!(vi.serrated_field_place(), Some(0), "field 1");
+    }
+
+    #[test]
+    fn a_picture_that_is_not_serrated_has_no_field_place() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3);
+        assert_eq!(vi.serrated_field_place(), None);
     }
 
     #[test]
