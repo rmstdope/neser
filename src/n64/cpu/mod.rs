@@ -2,8 +2,10 @@
 //!
 //! 64-bit general registers, HI/LO, delay slots and branch-likely, 32-bit and 64-bit arithmetic,
 //! the load/store family including the unaligned and linked forms. One [`Vr4300::step`] runs one
-//! instruction and counts one cycle; the pipeline's observable hazards and the real timing are not
-//! modelled.
+//! instruction and counts one cycle, plus the few the console is measured to spend on top of it
+//! (nr-99pa.10.6): two for MTC0/DMTC0 and ERET, one for the annulled slot of a not-taken likely
+//! branch, one for the first reader of an MFC0 result, and 4 to 6 for an exception's entry. The
+//! rest of the pipeline's hazards and costs are not modelled yet (nr-99pa.10.2 to .5).
 //!
 //! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors, TLB faults
 //! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
@@ -23,6 +25,8 @@ mod tests_cache;
 mod tests_cp0;
 #[cfg(test)]
 mod tests_fpu;
+#[cfg(test)]
+mod tests_timing;
 pub mod tlb;
 
 use crate::n64::bus::Bus;
@@ -82,6 +86,10 @@ pub struct Vr4300 {
     /// Whether the instruction `step` is about to run sits in a branch's delay slot.
     in_delay_slot: bool,
     cycles: u64,
+    /// The GPR the last instruction took from CP0 (MFC0, DMFC0), 0 for none: the next instruction
+    /// stalls a cycle if it reads it. The seam for the load-use interlock too (nr-99pa.10.5).
+    #[serde(default)]
+    pending_load: u8,
     cp0: Cp0,
     icache: ICache,
     dcache: DCache,
@@ -107,6 +115,7 @@ impl Vr4300 {
             ll_bit: false,
             in_delay_slot: false,
             cycles: 0,
+            pending_load: 0,
             cp0: Cp0::new(),
             icache: ICache::new(),
             dcache: DCache::new(),
@@ -198,29 +207,47 @@ impl Vr4300 {
     /// Runs one instruction, or takes the interrupt or exception that preempts it: afterwards `pc`
     /// is the next instruction to run, or the exception vector.
     pub fn step(&mut self, bus: &mut impl Bus) {
+        let (cycles, ticked) = (self.cycles, self.cp0.cycles());
         if self.cp0.interrupt_pending() {
-            self.deliver(code::INT, None, None);
+            self.deliver(code::INT, None, None, 1);
         } else if let Err(e) = self.step_raw(bus) {
             self.deliver_exception(e);
         }
-        self.cp0.tick();
+        // CP0 has already run the cycles spent before the instruction (a stall) alongside it. A
+        // step counts as one instruction for Random whatever it did: an instruction, a fault or an
+        // interrupt taken in its place (no test measures the last two).
+        let ran = self.cycles - cycles - (self.cp0.cycles() - ticked);
+        self.cp0.tick(ran);
     }
 
-    /// Enters the exception handler for `e`, whose instruction `pc` still names.
+    /// Spends `n` cycles before the instruction that runs next, so that Count, Random and Compare
+    /// see them first.
+    #[inline]
+    fn stall(&mut self, n: u64) {
+        self.cycles += n;
+        self.cp0.stall(n);
+    }
+
+    /// Enters the exception handler for `e`, whose instruction `pc` still names. The cycles are the
+    /// instruction's own and the entry's together, measured on a console from the instruction to
+    /// the handler's first one (nemu64-test, Timing: Exceptions): an exception found at the
+    /// register fetch (BREAK, SYSCALL, a reserved opcode, an unusable coprocessor) takes 4, one
+    /// found in the execute or data stage (overflow, traps, address and TLB errors, an
+    /// unimplemented FPU operation) takes 5, and the FPU's real operations on an integer format 6.
     fn deliver_exception(&mut self, e: Exception) {
         use Exception::*;
         match e {
-            Overflow => self.deliver(code::OV, None, None),
-            Trap => self.deliver(code::TR, None, None),
-            Syscall => self.deliver(code::SYS, None, None),
-            Break => self.deliver(code::BP, None, None),
-            FloatingPoint => self.deliver(code::FPE, None, None),
-            ReservedInstruction => self.deliver(code::RI, None, None),
-            ReservedInstructionCop2 => self.deliver(code::RI, Some(2), None),
-            CoprocessorUnusable(n) => self.deliver(code::CPU, Some(n), None),
+            Overflow => self.deliver(code::OV, None, None, 5),
+            Trap => self.deliver(code::TR, None, None, 5),
+            Syscall => self.deliver(code::SYS, None, None, 4),
+            Break => self.deliver(code::BP, None, None, 4),
+            FloatingPoint => self.deliver(code::FPE, None, None, 5),
+            ReservedInstruction => self.deliver(code::RI, None, None, 4),
+            ReservedInstructionCop2 => self.deliver(code::RI, Some(2), None, 4),
+            CoprocessorUnusable(n) => self.deliver(code::CPU, Some(n), None, 4),
             AddressError { vaddr, store } => {
                 self.cp0.note_tlb_fault(vaddr);
-                self.deliver(if store { code::ADES } else { code::ADEL }, None, None);
+                self.deliver(if store { code::ADES } else { code::ADEL }, None, None, 5);
             }
             TlbMiss { vaddr, store, xtlb } => {
                 self.cp0.note_tlb_fault(vaddr);
@@ -229,27 +256,35 @@ impl Vr4300 {
                     if store { code::TLBS } else { code::TLBL },
                     None,
                     Some(offset),
+                    5,
                 );
             }
             TlbInvalid { vaddr, store } => {
                 self.cp0.note_tlb_fault(vaddr);
-                self.deliver(if store { code::TLBS } else { code::TLBL }, None, None);
+                self.deliver(if store { code::TLBS } else { code::TLBL }, None, None, 5);
             }
             TlbModified { vaddr } => {
                 self.cp0.note_tlb_fault(vaddr);
-                self.deliver(code::MOD, None, None);
+                self.deliver(code::MOD, None, None, 5);
             }
         }
     }
 
-    fn deliver(&mut self, exc_code: u32, coprocessor: Option<u8>, refill: Option<u64>) {
+    fn deliver(
+        &mut self,
+        exc_code: u32,
+        coprocessor: Option<u8>,
+        refill: Option<u64>,
+        cycles: u64,
+    ) {
         let vector =
             self.cp0
                 .enter_exception(exc_code, coprocessor, self.pc, self.in_delay_slot, refill);
         self.pc = vector;
         self.next_pc = vector.wrapping_add(4);
         self.in_delay_slot = false;
-        self.cycles += 1;
+        self.pending_load = 0;
+        self.cycles += cycles;
     }
 
     /// Runs one instruction. On `Err` the instruction wrote nothing and `pc` still names it.
@@ -272,6 +307,13 @@ impl Vr4300 {
         } else {
             bus.read32(paddr)
         };
+        if self.pending_load != 0 {
+            let loaded = usize::from(self.pending_load);
+            self.pending_load = 0;
+            if exec::reads_gpr(instruction, loaded) {
+                self.stall(1);
+            }
+        }
         let (pc, next_pc, in_delay_slot) = (self.pc, self.next_pc, self.in_delay_slot);
         self.pc = next_pc;
         self.next_pc = next_pc.wrapping_add(4);

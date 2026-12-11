@@ -237,8 +237,8 @@ audio code, is out of scope. It is not discussed further.
 
 Two facts about today's core matter for what counts as a loss:
 
-- **Timing is already approximate.** The VR4300 counts one cycle per instruction ("the pipeline's
-  observable hazards and the real timing are not modelled", `src/n64/cpu/mod.rs`). The RDP runs
+- **Timing is already approximate.** The VR4300 counts one cycle per instruction, bar the few costs
+  nr-99pa.10.6 added (`src/n64/cpu/mod.rs` lists them) and the rest of nr-99pa.10 still to come. The RDP runs
   each command to completion when it is fetched. A technique that keeps today's timing loses
   nothing. A technique that makes timing more real is an accuracy *gain*.
 - **The VR4300 caches are emulated with their coherence rules.** The I-cache in particular is only
@@ -631,6 +631,34 @@ Mario, castle grounds         1.4 M            1.6 M            89%
   running (load average 15 to 67) gave 64Beats 70–81% natively and 48–68% in the browser, and Mario
   40–47% and 35%, with slowest seconds down to 17%; where the browser's time goes did not move.
   As 2.4 says, compare an after only with a before taken under the same load.
+
+**What nr-99pa.10.6 changed (Count, Random, MTC0, likely branches, exceptions, ERET)**, 2026-12-11,
+same machine, Chrome 158, run once with Super Mario 64 from `--mario`:
+
+```text
+Scene                   native              browser (Chrome)
+64Beats                 94%  slowest 51%    76%  slowest 39%
+Mario, castle grounds   70%  slowest 47%    54%  slowest 40%
+
+Where the browser's time goes
+                        CPU   glue  RSP   RDP   VI
+64Beats                 48%   11%   10%   29%   1%
+Mario, castle grounds   30%   10%   24%   34%   3%
+
+Waiting in idle loops       per frame, on average
+                            in idle loops   all instructions   share
+64Beats                       0.1 M            1.5 M             9%
+Mario, castle grounds         1.4 M            1.6 M            89%
+```
+
+- **Against the baseline above, nothing moved beyond noise.** The new costs are a few cycles on
+  rare instructions (a Count or Status write, an exception, an `ERET`, a not-taken likely
+  branch). `--idle-loops` shows what they cost in instructions per console second: 64Beats'
+  frame fell from 1.6 M to 1.5 M instructions (the report rounds to 0.1 M, so that is anywhere
+  from 0 to 12%), Mario's stayed at 1.6 M.
+- **Load.** The runs were taken at load average 5 to 10, as the baseline's 4 to 8. A run
+  taken the same hour at load 9 to 13 gave 74% / 65% (64Beats) and 59% / 58% (Mario), which is
+  the machine, not the change; as 2.4 says, compare only runs under the same load.
 
 ### 4.7 Exact idle-loop skipping
 

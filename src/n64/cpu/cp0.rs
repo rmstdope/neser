@@ -44,6 +44,10 @@ pub const CAUSE_BD: u32 = 1 << 31;
 /// Cause.IP7: the timer interrupt.
 pub const CAUSE_TIMER: u32 = 1 << 15;
 
+/// Cycles between Count reaching Compare and the interrupt showing in Cause (nemu64-test,
+/// Compare (signalling 2): a polling loop sees it that much later than Count itself).
+const TIMER_LAG: u64 = 1;
+
 /// Exception codes, Cause bits 6:2.
 pub mod code {
     pub const INT: u32 = 0;
@@ -85,14 +89,22 @@ pub struct Cp0 {
     pub(super) error_epc: u64,
     /// The last value written to any register: what the unused registers read back.
     latch: u64,
-    // Random, Count and the timer are worked out from the cycles run when something asks, so that
-    // a cycle costs one add and one compare.
+    // Random, Count and the timer are worked out from the cycles and instructions run when
+    // something asks, so that a step costs a few adds and one compare.
     /// CPU cycles run since power-on.
     cycles: u64,
-    /// The cycle at which Random last held 31 because of a reset (power-on or a Wired write).
+    /// Instructions run since power-on: Random counts these, not cycles.
+    #[serde(default)]
+    instructions: u64,
+    /// The instruction at which Random last held 31 because of a reset (power-on, or two
+    /// instructions after a Wired write).
     random_from: u64,
-    /// Count is this plus half the cycles: it ticks on every second one.
+    /// Count is this plus half the cycles, with `count_phase` in front: it ticks on every second one.
     count_base: u32,
+    /// 0 or 1: whether the cycle count is odd where Count last got its half cycle back to zero
+    /// (a Count write sets it so that Count held exactly the written value one cycle after).
+    #[serde(default)]
+    count_phase: u64,
     /// The cycle whose tick brings Count to Compare.
     timer_at: u64,
     pub(super) tlb: [TlbEntry; 32],
@@ -131,8 +143,10 @@ impl Cp0 {
             error_epc: u64::MAX,
             latch: 0,
             cycles: 0,
+            instructions: 0,
             random_from: 0,
             count_base: 0,
+            count_phase: 0,
             timer_at: 2 << 32,
             tlb: [TlbEntry::unmapped(); 32],
         }
@@ -156,7 +170,13 @@ impl Cp0 {
     }
 
     pub fn count(&self) -> u32 {
-        self.count_base.wrapping_add((self.cycles >> 1) as u32)
+        self.count_base
+            .wrapping_add(((self.cycles + self.count_phase) >> 1) as u32)
+    }
+
+    /// CPU cycles run since power-on.
+    pub(super) fn cycles(&self) -> u64 {
+        self.cycles
     }
 
     pub fn compare(&self) -> u32 {
@@ -225,31 +245,42 @@ impl Cp0 {
             && (self.cause & self.status) & 0xFF00 != 0
     }
 
-    /// One CPU cycle: Count, Random and the timer interrupt.
+    /// One instruction that took `cycles` CPU cycles: Count, Random and the timer interrupt.
     #[inline]
-    pub fn tick(&mut self) {
-        self.cycles += 1;
-        if self.cycles == self.timer_at {
+    pub fn tick(&mut self, cycles: u64) {
+        self.instructions += 1;
+        self.stall(cycles);
+    }
+
+    /// `cycles` CPU cycles that are no instruction of their own (a stall before one, say).
+    #[inline]
+    pub fn stall(&mut self, cycles: u64) {
+        self.cycles += cycles;
+        if self.cycles >= self.timer_at {
             self.cause |= CAUSE_TIMER;
             // Count comes round to Compare again after a whole wrap.
             self.timer_at += 2 << 32;
         }
     }
 
-    /// Random counts down within 6 bits from 31 and reloads 31 on reaching Wired, so a Wired of 32
-    /// or more makes it run through 0..=63.
+    /// Random counts down within 6 bits from 31, once per instruction, and reloads 31 on reaching
+    /// Wired, so a Wired of 32 or more makes it run through 0..=63. A Wired write puts it back at
+    /// 31 two instructions later (an MFC0 three instructions after the MTC0 reads 30).
     pub(super) fn random(&self) -> u32 {
-        let period = u64::from((31u32.wrapping_sub(self.wired) & 63) + 1);
-        31u32.wrapping_sub(((self.cycles - self.random_from) % period) as u32) & 63
+        let period = i64::from((31u32.wrapping_sub(self.wired) & 63) + 1);
+        let since = self.instructions.wrapping_sub(self.random_from) as i64;
+        31u32.wrapping_sub(since.rem_euclid(period) as u32) & 63
     }
 
     /// Finds the cycle that next brings Count to Compare, after either has been written.
     fn arm_timer(&mut self) {
-        let away = match self.compare.wrapping_sub(self.count()) {
-            0 => 1 << 32,
-            n => u64::from(n),
+        // In full-rate cycles: Count passes through Compare on the cycle it first holds it.
+        let now = 2 * u64::from(self.count()) + ((self.cycles + self.count_phase) & 1);
+        let away = match (2 * u64::from(self.compare)).wrapping_sub(now) & ((2 << 32) - 1) {
+            0 => 2 << 32,
+            n => n,
         };
-        self.timer_at = ((self.cycles >> 1) + away) << 1;
+        self.timer_at = self.cycles + away + TIMER_LAG;
     }
 
     /// DMFC0: a register's value, 32-bit ones zero-extended (MFC0 sign-extends the low word).
@@ -300,10 +331,13 @@ impl Cp0 {
             }
             WIRED => {
                 self.wired = low & 0x3F;
-                self.random_from = self.cycles;
+                self.random_from = self.instructions + 2;
             }
             COUNT => {
-                self.count_base = low.wrapping_sub((self.cycles >> 1) as u32);
+                // Count holds exactly `low` one cycle from now, with no half cycle left over.
+                let at = self.cycles + 1;
+                self.count_phase = at & 1;
+                self.count_base = low.wrapping_sub(((at + self.count_phase) >> 1) as u32);
                 self.arm_timer();
             }
             ENTRY_HI => self.entry_hi = value & 0xC000_00FF_FFFF_E0FF,
