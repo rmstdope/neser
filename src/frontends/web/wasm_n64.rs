@@ -136,8 +136,8 @@ impl WasmN64 {
         unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) }
     }
 
-    /// Width in pixels of the frame `render_frame_rgba` last returned: 320, or 640 at high
-    /// resolution (nr-w1pc). The screen the page lays out stays `screen_width`.
+    /// Width in pixels of the current picture, the frame `render_frame_rgba` returns: 320, or 640
+    /// at high resolution (nr-w1pc). The screen the page lays out stays `screen_width`.
     #[wasm_bindgen]
     pub fn frame_width(&self) -> u32 {
         if self.web.rom_loaded() {
@@ -147,8 +147,7 @@ impl WasmN64 {
         }
     }
 
-    /// Height in pixels of the frame `render_frame_rgba` last returned: 240, or 480 at high
-    /// resolution.
+    /// Height in pixels of the current picture: 240, or 480 at high resolution.
     #[wasm_bindgen]
     pub fn frame_height(&self) -> u32 {
         if self.web.rom_loaded() {
