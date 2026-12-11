@@ -253,9 +253,13 @@ impl Vr4300 {
     }
 
     /// The coprocessor the instruction at `next_pc` addresses, if it is a COPz instruction; read
-    /// without side effects, and `None` when it cannot be fetched.
+    /// from RDRAM only (a read there has no side effects), `None` anywhere else or when it cannot
+    /// be fetched.
     fn coprocessor_of_next(&mut self, bus: &mut impl Bus) -> Option<u8> {
         let (paddr, _) = self.translate(self.next_pc, false).ok()?;
+        if paddr >= 0x0080_0000 {
+            return None;
+        }
         let word = bus.read32(paddr);
         (word >> 28 == 4).then_some(((word >> 26) & 3) as u8)
     }
