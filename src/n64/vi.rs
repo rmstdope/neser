@@ -1016,6 +1016,22 @@ mod tests {
     }
 
     #[test]
+    fn a_serrated_picture_reports_the_row_its_field_lights() {
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 3);
+        assert_eq!(vi.serrated_field_row(), None, "not serrated");
+        picture_setup(&mut vi, 3 | 1 << 6);
+        vi.write(REG_V_TOTAL, 524); // interlaced timing: the field alternates
+        vi.write(REG_H_TOTAL, 3093);
+        assert_eq!(vi.serrated_field_row(), Some(1), "field 0: odd rows");
+        for _ in 0..264 {
+            vi.tick(NTSC_LINE);
+        }
+        assert_eq!(vi.v_current() & 1, 1);
+        assert_eq!(vi.serrated_field_row(), Some(0), "field 1: even rows");
+    }
+
+    #[test]
     fn an_odd_field_of_a_serrated_picture_lights_the_even_rows() {
         let mut vi = Vi::new(Region::Ntsc);
         picture_setup(&mut vi, 3 | 3 << 8 | 1 << 6);
