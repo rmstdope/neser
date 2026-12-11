@@ -88,6 +88,7 @@ export interface HostCore {
     set_color_correction?(on: boolean): void;
     is_original_game?(): boolean;
     set_original_games_on_color?(on: boolean): void;
+    set_join_halves?(on: boolean): void;
     start_lcd_filter?(on: boolean): void;
     set_lcd_filter_active?(on: boolean): void;
     lcd_filter_palette_rgba?(): Uint8Array;
@@ -418,6 +419,11 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
             case "setOriginalGamesOnColor": {
                 const core = current();
                 if (core.kind === "gb") core.inst.set_original_games_on_color?.(request.on);
+                return undefined;
+            }
+            case "setN64JoinHalves": {
+                const core = current();
+                if (core.kind === "n64") core.inst.set_join_halves?.(request.on);
                 return undefined;
             }
         }

@@ -27,3 +27,27 @@
 **Prevent by.** A comment at the top of `src/frontends/web/wasm_tests.rs` saying that no file under `roms/` or `web/` may be embedded there, and that a ROM-driven check belongs in a native integration test. Or run `python -m unittest scripts.test_crate_package` in `gate-full.sh --fast`, so the fast gate catches it.
 
 **Seen before.** nr-ubcv, nr-81i7 (the same check, a different embedded file). This is the third time.
+
+## Rework (Storm, PR #3741): the branch passed its gate, but merging with main would have failed typecheck
+
+**What happened.** The worktree was branched from main at 73fa734b. While I built, main landed
+c96926f6 (nr-99pa.9.6), which moved the game host into a Web Worker. That replaced
+`app.ts`'s `ActiveEmulator` with `{ kind }`, so it no longer has `inst`. My Settings `onClose`
+line `emulator.inst.set_join_halves(...)` typechecked and passed the full gate on the branch.
+`git merge-tree` against main reported no conflict, but the merged tree failed
+`pnpm run typecheck`. Merged, the switch would no longer have reached the running game either.
+The cold review caught it, not the gate.
+
+**Why.** The gate runs on the branch as it was based, not on its merge with main. Two changes
+that do not touch the same lines can still break each other: one renames or narrows a type,
+the other adds a caller of the old type.
+
+**Cost.** One review round, a rebase, a new host request with its test, and a second full gate
+run (about 20 minutes).
+
+**Prevent by.** In `produce-bead` *Building*, before the gate that precedes the pull request:
+run `git fetch origin main` and rebase onto it when main has moved since the tree was made, so
+the gate runs on what will actually be merged.
+
+**Seen before.** Related but not the same: nr-cg9y and nr-qwhh.23. In both, main changed a golden
+under an open pull request. Here main changed an interface the branch called.

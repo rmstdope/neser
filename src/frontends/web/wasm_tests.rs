@@ -3333,6 +3333,20 @@ fn n64_frame_size_is_the_pictures_own() {
     assert_eq!(frame.len(), 320 * 240 * 4);
 }
 
+/// The page's "Join picture halves" switch reaches the core, on to begin with (nr-w1pc).
+#[wasm_bindgen_test]
+fn n64_join_halves_can_be_switched() {
+    let mut n64 = WasmN64::new();
+    assert!(n64.join_halves_for_test(), "on to begin with");
+    n64.set_join_halves(false);
+    assert!(!n64.join_halves_for_test());
+    n64.load_rom(&n64_looping_cartridge(), "Looper.z64")
+        .expect("the cartridge loads");
+    assert!(!n64.join_halves_for_test(), "kept through a load");
+    n64.set_join_halves(true);
+    assert!(n64.join_halves_for_test());
+}
+
 /// A high-resolution picture's size reaches the page (nr-w1pc), while the screen the page lays
 /// out stays 320x240. (CPUADD itself is checked natively: the crate's package carries no ROMs.)
 #[wasm_bindgen_test]

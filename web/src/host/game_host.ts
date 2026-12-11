@@ -92,12 +92,14 @@ export interface FrameDelivery {
     facts: CoreFacts;
 }
 
-/** How a new core starts: the colour choices a Game Boy or GBA game is made with. */
+/** How a new core starts: the colour choices a Game Boy or GBA game is made with, and the N64 picture's. */
 export interface CreateOptions {
     cgbColorCorrection?: boolean;
     originalGamesOnColor?: boolean;
     gbaColorCorrection?: boolean;
     skipGbaBiosIntro?: boolean;
+    /** Whether a sharp N64 picture drawn in two halves is joined (nr-w1pc); joined when absent. */
+    n64JoinHalves?: boolean;
 }
 
 /** A load's outcome: the core's own error (a refusal is a string) or null, and the notes it made. */
@@ -161,7 +163,9 @@ export type HostRequest =
     /** Turns the colour correction on or off (the Game Boy and GBA). */
     | { type: "setColorCorrection"; on: boolean }
     /** "Game Boy games run on": the Color when `on`. */
-    | { type: "setOriginalGamesOnColor"; on: boolean };
+    | { type: "setOriginalGamesOnColor"; on: boolean }
+    /** "Join picture halves" (nr-w1pc): whether a Nintendo 64 joins a picture drawn in two halves. */
+    | { type: "setN64JoinHalves"; on: boolean };
 
 export interface HostReplies {
     create: CoreFacts;
@@ -195,6 +199,7 @@ export interface HostReplies {
     colorChoices: { labels: string[]; on: boolean };
     setColorCorrection: CoreFacts;
     setOriginalGamesOnColor: void;
+    setN64JoinHalves: void;
 }
 
 export type ReplyTo<R extends HostRequest> = HostReplies[R["type"]];

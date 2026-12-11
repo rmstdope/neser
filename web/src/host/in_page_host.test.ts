@@ -660,6 +660,7 @@ describe("the host's messages", () => {
             { type: "colorChoices" },
             { type: "setColorCorrection", on: true },
             { type: "setOriginalGamesOnColor", on: false },
+            { type: "setN64JoinHalves", on: false },
         ];
         const inputs: HostInput[] = [
             { type: "call", method: "set_button", args: [1, 2, true] },
@@ -846,6 +847,14 @@ describe("the picture settings through the host (nr-99pa.9.6)", () => {
         await host.request({ type: "create", kind: "gb", options: {} });
         await host.request({ type: "setOriginalGamesOnColor", on: true });
         expect(gb.calls).toContain("set_original_games_on_color(true)");
+    });
+
+    it("tells a Nintendo 64 whether to join picture halves, when Settings closes (nr-w1pc)", async () => {
+        const n64 = fakeCore();
+        const { host } = hostWith({ n64 });
+        await host.request({ type: "create", kind: "n64", options: {} });
+        await host.request({ type: "setN64JoinHalves", on: false });
+        expect(n64.calls).toContain("set_join_halves(false)");
     });
 });
 

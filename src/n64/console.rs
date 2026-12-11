@@ -112,6 +112,14 @@ pub struct N64Console {
     /// The picture at [`SCREEN_WIDTH`] x [`SCREEN_HEIGHT`], or at [`HIRES_WIDTH`] x
     /// [`HIRES_HEIGHT`] while the game draws at high resolution, RGB. Its length says which.
     picture: Vec<u8>,
+    /// Whether the two halves of a serrated picture are joined into one (nr-w1pc).
+    join_halves: bool,
+    /// This field's own picture, before it is joined (kept to save allocating it each field).
+    field: Vec<u8>,
+    /// The previous serrated field's place ([`crate::n64::vi::Vi::serrated_field_place`]) and its
+    /// own picture, which the next field of the other place is joined with. Only what is shown:
+    /// not in the save state.
+    last_field: Option<(usize, Vec<u8>)>,
     host_rate: f32,
     /// Where the next host sample lies between the last frame played and the one after it, in
     /// console frames (0.0..1.0 once that one is known).
@@ -123,8 +131,10 @@ pub struct N64Console {
 
 impl N64Console {
     pub fn new(app_context: impl IntoSharedAppContext) -> Self {
+        let app_context = app_context.into_shared();
+        let join_halves = app_context.borrow().config().n64.join_halves;
         Self {
-            app_context: app_context.into_shared(),
+            app_context,
             machine: None,
             rom_path: None,
             pal: false,
@@ -135,6 +145,9 @@ impl N64Console {
             frame_ready: false,
             cycles_since_frame: 0,
             picture: vec![0; (SCREEN_WIDTH * SCREEN_HEIGHT * 3) as usize],
+            join_halves,
+            field: Vec::new(),
+            last_field: None,
             host_rate: 48_000.0,
             resample_phase: 0.0,
             last_frame: (0.0, 0.0),
@@ -337,11 +350,53 @@ impl N64Console {
         // The VI's raster is 640 columns whatever the game drew: a 320-pixel line fills it at two
         // columns a pixel, the odd ones blended by the VI's resample.
         let columns = frame.width * vi.columns_drawn() / 640;
-        scale_to_screen(&frame, vi.serrated_field_row(), columns, &mut self.picture);
+        let (field_row, place) = (vi.serrated_field_row(), vi.serrated_field_place());
+        self.show_field(&frame, field_row, place, columns);
+    }
+
+    /// Whether the two halves of a serrated picture are joined into one steady picture (the
+    /// default), or each is shown alone as it comes. Takes effect from the next field.
+    pub fn set_join_halves(&mut self, on: bool) {
+        self.join_halves = on;
+    }
+
+    /// Whether the two halves of a serrated picture are joined ([`Self::set_join_halves`]).
+    pub fn join_halves(&self) -> bool {
+        self.join_halves
+    }
+
+    /// Shows the VI's `frame` ([`scale_to_screen`]). A serrated field (`place` is the row of each
+    /// pair it belongs on) is joined with the field before it when that one has the other place
+    /// and the same size, and joining is on; otherwise it is shown alone, its rows doubled.
+    fn show_field(
+        &mut self,
+        frame: &Frame,
+        field_row: Option<usize>,
+        place: Option<usize>,
+        columns: usize,
+    ) {
+        let Some(place) = place.filter(|_| self.join_halves) else {
+            // Nothing is joined: the field is drawn straight into the picture, with no copy.
+            scale_to_screen(frame, field_row, columns, &mut self.picture);
+            self.last_field = None;
+            return;
+        };
+        let (width, _) = scale_to_screen(frame, field_row, columns, &mut self.field);
+        self.picture.clone_from(&self.field);
+        if let Some((last_place, last)) = &self.last_field
+            && *last_place != place
+            && last.len() == self.field.len()
+        {
+            join_fields(&mut self.picture, place, last, width);
+        }
+        let mut kept = self.last_field.take().map(|(_, b)| b).unwrap_or_default();
+        std::mem::swap(&mut kept, &mut self.field);
+        self.last_field = Some((place, kept));
     }
 
     /// A black picture at the normal size: what shows before a game draws.
     fn show_black(&mut self) {
+        self.last_field = None;
         self.picture.clear();
         self.picture
             .resize((SCREEN_WIDTH * SCREEN_HEIGHT * 3) as usize, 0);
@@ -416,6 +471,20 @@ fn screen_size_for(columns: usize, rows: usize) -> (usize, usize) {
     }
 }
 
+/// Joins two fields' pictures of `width` RGB pixels a row: `picture` keeps its rows of `place`
+/// (0 or 1 of each pair) and takes the others from `other`, the field before it. The rows are
+/// joined on the screen, after [`scale_to_screen`]: for a 480-line raster that is the raster's own
+/// rows, but a PAL 576-line picture is scaled first, so its joined rows are not in raster order
+/// everywhere (PAL is outside nr-w1pc).
+fn join_fields(picture: &mut [u8], place: usize, other: &[u8], width: usize) {
+    let row = width * 3;
+    for (y, (line, from)) in picture.chunks_mut(row).zip(other.chunks(row)).enumerate() {
+        if y % 2 != place {
+            line.copy_from_slice(from);
+        }
+    }
+}
+
 /// The screen size a picture of `len` RGB bytes is shown at, if it is one of the two.
 fn screen_size_of(len: usize) -> Option<(u32, u32)> {
     [(SCREEN_WIDTH, SCREEN_HEIGHT), (HIRES_WIDTH, HIRES_HEIGHT)]
@@ -480,6 +549,7 @@ impl Emulator for N64Console {
         #[cfg(not(target_arch = "wasm32"))]
         self.load_cartridge_save_from_disk();
         self.frames_seen = 0;
+        self.last_field = None;
         self.frame_ready = false;
         self.audio.clear();
         self.cycles_since_frame = 0;
@@ -640,6 +710,7 @@ impl Emulator for N64Console {
         self.frame_ready = state.frame_ready;
         self.cycles_since_frame = state.cycles_since_frame;
         self.picture = state.picture;
+        self.last_field = None;
         self.resample_phase = f64::from_bits(state.resample_phase_bits);
         self.last_frame = state.last_frame;
         // What was waiting to be played belongs to the game as it was before the load, and the
@@ -664,6 +735,7 @@ impl Emulator for N64Console {
             *machine = fresh;
         }
         self.frames_seen = 0;
+        self.last_field = None;
         self.frame_ready = false;
         self.audio.clear();
         self.cycles_since_frame = 0;
@@ -1415,6 +1487,81 @@ mod tests {
             );
             assert!(out.iter().all(|&b| b == 255), "field row {lit}");
         }
+    }
+
+    /// A 640x480 serrated half lighting field row `lit` in grey `value`.
+    fn half(lit: usize, value: u8) -> Frame {
+        let mut frame = serrated(lit);
+        for b in frame.rgba.iter_mut().filter(|b| **b == 255) {
+            *b = value;
+        }
+        frame
+    }
+
+    /// The grey of each row of a 640x480 picture, or `None` for a row that is not one grey.
+    fn row_greys(picture: &[u8]) -> Vec<Option<u8>> {
+        picture
+            .chunks(640 * 3)
+            .map(|row| row.iter().all(|&b| b == row[0]).then_some(row[0]))
+            .collect()
+    }
+
+    #[test]
+    fn two_serrated_halves_are_joined_each_on_its_own_rows() {
+        // CPUADD's case: both halves light the odd rows, and their places differ.
+        let mut c = N64Console::new(AppContext::new());
+        c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        c.show_field(&half(1, 100), Some(1), Some(0), 640);
+        let joined: Vec<_> = (0..480)
+            .map(|y| Some(if y % 2 == 1 { 200 } else { 100 }))
+            .collect();
+        assert_eq!(row_greys(&c.picture), joined);
+        // The next half replaces its own rows only: the picture stays as it was.
+        c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        assert_eq!(row_greys(&c.picture), joined, "steady");
+    }
+
+    #[test]
+    fn a_half_with_no_partner_is_shown_alone() {
+        let mut c = N64Console::new(AppContext::new());
+        c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        assert_eq!(row_greys(&c.picture), vec![Some(200); 480], "first half");
+        c.show_field(&half(1, 100), Some(1), Some(1), 640);
+        assert_eq!(row_greys(&c.picture), vec![Some(100); 480], "same place");
+    }
+
+    #[test]
+    fn a_half_from_before_a_resolution_switch_is_not_joined() {
+        let mut c = N64Console::new(AppContext::new());
+        c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        c.show_field(&numbered(640, 240), None, None, 320);
+        assert_eq!(c.screen_width(), 320);
+        c.show_field(&half(1, 100), Some(1), Some(0), 640);
+        assert_eq!(row_greys(&c.picture), vec![Some(100); 480]);
+    }
+
+    #[test]
+    fn with_join_halves_off_each_half_is_shown_alone() {
+        let mut c = N64Console::new(AppContext::new());
+        c.set_join_halves(false);
+        c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        c.show_field(&half(1, 100), Some(1), Some(0), 640);
+        assert_eq!(row_greys(&c.picture), vec![Some(100); 480]);
+        // Switched on, halves are joined from the next half that has a partner.
+        c.set_join_halves(true);
+        c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        c.show_field(&half(1, 100), Some(1), Some(0), 640);
+        assert_eq!(row_greys(&c.picture)[0..2], [Some(100), Some(200)]);
+    }
+
+    #[test]
+    fn the_settings_file_decides_whether_halves_are_joined() {
+        let mut config = crate::platform::config::Config::default();
+        config.n64.join_halves = false;
+        let mut c = N64Console::new(AppContext::new_with_config(config));
+        c.show_field(&half(1, 200), Some(1), Some(1), 640);
+        c.show_field(&half(1, 100), Some(1), Some(0), 640);
+        assert_eq!(row_greys(&c.picture), vec![Some(100); 480]);
     }
 
     #[test]

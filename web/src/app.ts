@@ -81,6 +81,7 @@ import { applyPendingThumbnail, createRecentGamesStore, keepThumbnail, renderRec
 import { frameThumbnail } from "./display/thumbnail";
 import { followsFrameSize, frameSizeChange, type FrameSizeSource } from "./display/frame_size";
 import { createSavePreviewStore, savedAgo, savedAtLine, type SavePreview } from "./save-state/save_preview";
+import { readN64JoinHalves, writeN64JoinHalves } from "./display/n64_join_halves";
 import { createSettingsPanel, gamepadLines, renderKeyList, settingsKeyTexts } from "./ui/settings_panel";
 import { belongsToOpenDialog, isEditableKeyboardTarget } from "./shortcuts/keyboard_target";
 import {
@@ -1718,6 +1719,7 @@ async function createEmulatorInstance(kind: ConsoleKind): Promise<void> {
             originalGamesOnColor: gbHardware === "cgb",
             gbaColorCorrection,
             skipGbaBiosIntro: skipGbaBiosIntroForTests(),
+            n64JoinHalves: readN64JoinHalves(browserStorage()),
         },
     });
     emulator = { kind };
@@ -3914,6 +3916,11 @@ for (const button of settingsKeySystemButtons) {
     });
 }
 
+// ── "Join picture halves" under General › Nintendo 64: remembered at once, applied when Settings closes ──
+const n64JoinHalvesSwitch = document.getElementById("settings-n64-join-halves") as HTMLInputElement;
+n64JoinHalvesSwitch.checked = readN64JoinHalves(browserStorage());
+n64JoinHalvesSwitch.addEventListener("change", () => writeN64JoinHalves(browserStorage(), n64JoinHalvesSwitch.checked));
+
 const settingsPanel = createSettingsPanel({
     dialog: document.getElementById("settings-panel") as HTMLDialogElement,
     openButton: document.getElementById("settings-open") as HTMLButtonElement,
@@ -3932,6 +3939,11 @@ const settingsPanel = createSettingsPanel({
         if (firmwareMessage) firmwareMessage.textContent = "";
     },
     onClose: () => {
+        if (emulator?.kind === "n64") {
+            host.request({ type: "setN64JoinHalves", on: n64JoinHalvesSwitch.checked }).catch((error: unknown) => {
+                console.error("Could not join or part the picture's halves:", error);
+            });
+        }
         if (playing()) play!.windowClosed("settings");
         else if (pausedBySettings && running && paused) pauseResume();
         pausedBySettings = false;

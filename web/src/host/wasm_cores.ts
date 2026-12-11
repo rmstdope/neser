@@ -23,8 +23,11 @@ export function makeWasmCore(kind: ConsoleKind, options: CreateOptions): WasmCor
         }
         case "snes":
             return new WasmSnes();
-        case "n64":
-            return new WasmN64();
+        case "n64": {
+            const n64 = new WasmN64();
+            if (options.n64JoinHalves !== undefined) n64.set_join_halves(options.n64JoinHalves);
+            return n64;
+        }
         case "nes":
             return new WasmNes();
     }

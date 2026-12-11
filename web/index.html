@@ -215,6 +215,16 @@
       </div>
 
       <section id="settings-tab-general" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-btn-general">
+        <!-- Whether a sharp N64 picture drawn in two halves is joined, remembered in this browser; applied when Settings closes (nr-w1pc) -->
+        <div class="settings-group">
+          <h3 class="settings-group-title">Nintendo 64</h3>
+          <div class="settings-switch-row">
+            <label for="settings-n64-join-halves" class="settings-label">Join picture halves</label>
+            <input type="checkbox" id="settings-n64-join-halves" class="toggle toggle-sm" checked />
+          </div>
+          <p class="settings-hint">Some games draw a sharp picture in two halves. Joined, it is steady and every detail shows, but moving things can show fine teeth at their edges. Off, each half shows as it comes, and the picture can flicker.</p>
+        </div>
+
         <!-- The console original Game Boy games run on, remembered in this browser (nr-zdy.4) -->
         <div class="settings-group">
           <h3 class="settings-group-title">Game Boy</h3>

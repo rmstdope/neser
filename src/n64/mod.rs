@@ -12,6 +12,7 @@ pub mod boot;
 mod boot_compressed_tests;
 pub mod bus;
 pub mod cartridge;
+pub mod config;
 pub mod console;
 pub mod cpu;
 pub mod flash;
