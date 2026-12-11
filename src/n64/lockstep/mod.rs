@@ -26,20 +26,24 @@ use crate::n64::system::N64;
 /// [`N64`], where it is copied with the machine and compared with it.
 pub type Runner = Box<dyn FnMut(&mut N64, u64, u64)>;
 
-/// The fast paths the check compares with the interpreter. Each optimisation adds its own; until
-/// the first, the interpreter is compared with itself, which shows the check's own replay exact.
+/// The fast paths the check compares with the interpreter. Each optimisation adds its own; the
+/// interpreter compared with itself shows the check's own replay exact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Candidate {
     /// [`N64::step`], one step at a time: the reference itself.
     Interpreter,
+    /// [`N64::run`]: batches of steps up to the next frame, sound or step budget, as the
+    /// frontends run the console (nr-99pa.6).
+    Batched,
 }
 
 impl Candidate {
-    pub const ALL: [Candidate; 1] = [Candidate::Interpreter];
+    pub const ALL: [Candidate; 2] = [Candidate::Interpreter, Candidate::Batched];
 
     pub fn name(self) -> &'static str {
         match self {
             Candidate::Interpreter => "interpreter",
+            Candidate::Batched => "batched",
         }
     }
 
@@ -52,6 +56,12 @@ impl Candidate {
             Candidate::Interpreter => Box::new(|n64: &mut N64, _first: u64, steps: u64| {
                 for _ in 0..steps {
                     n64.step();
+                }
+            }),
+            Candidate::Batched => Box::new(|n64: &mut N64, _first: u64, steps: u64| {
+                let mut left = steps;
+                while left > 0 {
+                    left -= n64.run(left, u64::MAX);
                 }
             }),
         }

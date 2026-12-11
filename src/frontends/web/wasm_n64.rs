@@ -123,7 +123,11 @@ impl WasmN64 {
             self.fill_black();
             return unsafe { js_sys::Uint8Array::view(&self.frame_rgba_buffer) };
         }
-        self.web.run_until_frame_ready();
+        // A batch per call, not an instruction (nr-99pa.6).
+        self.web.run_frame_with(|core| {
+            core.run_frame();
+            core.clear_ready_to_render();
+        });
         let picture = self.web.core().screen_snapshot();
         self.frame_rgba_buffer.clear();
         self.frame_rgba_buffer.reserve(picture.len() / 3 * 4);

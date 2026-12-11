@@ -196,6 +196,9 @@ These costs are what the optimisations below remove:
 
   The native frame runner also borrows the audio `RefCell` and polls for samples after every
   instruction (`src/frontends/native/frame_runner.rs`).
+
+  Since nr-99pa.6 the N64's frontends run it a batch at a time instead (4.1), and this applies only
+  to the other consoles.
 - **`N64::step`.** It runs one CPU step, then `SystemBus::tick`, which calls the RSP's
   `needs_tick`/`bank` and compares owed cycles against the next device deadline. It then re-reads
   the MI interrupt line into CP0.
@@ -281,6 +284,61 @@ keep the CPU loop hot and inlined, which usually gives a further few percent.
 - The platform layer's `run_tick` contract ("one instruction, return its cycles as `u8`") is shared
   by all consoles, the debuggers, the recorder, headless capture and the web console. Batching is
   added beside it (section 7.1), not instead of it.
+
+**Built in nr-99pa.6** for the N64 (`N64::run` in `src/n64/system.rs`, `N64Console::run_batch`
+and `run_frame` in `src/n64/console.rs`):
+
+- **A batch per frontend call.** The desktop's frame runner, the page and `n64_bench` run a batch
+  that ends after the step in which the VI ended a frame or the AI played its first sound, at the
+  blank-screen fallback's cycle, or at the caller's step budget (`n64_bench` ends one where its
+  presses are read). The picture and the sound are taken once per batch, exactly as a step at a time
+  took them. `run_tick` is a batch of one instruction, so headless capture, autorun and the tests
+  that need instruction granularity are unchanged.
+- **The CPU alone between events.** While the RSP is idle and the CPU's interrupt line already
+  shows MI's, the batch steps the CPU and only counts the cycles the devices are owed, until one is
+  due. An access to an RSP, RDP or stub register now makes the devices due at once, as a device
+  register's already did, so the step that could start the RSP or move MI's line ends the stretch
+  and is finished as `N64::step` finishes it. Advancing the devices at any cycle is exact, so the
+  earlier catch-up changes nothing.
+- **Exact.** `n64_lockstep --candidate batched` finds no difference from the interpreter on
+  nemu64-test, Krom's 124 ROMs, 64Beats and Mario, castle grounds; CI now runs its lockstep job on
+  this candidate. Both sides of that check run on the changed bus, so it proves the batch equals
+  stepping that bus, not that the bus equals the one before. That rests on catching the devices up
+  early being exact, as `catch_up` already assumed (a device event fires only when the owed cycles
+  cross its due cycle, and an early advance crosses none), and on the N64 suites and golden frames,
+  which pass unchanged.
+
+Measured with `n64_bench --mario`, 2026-12-11, Apple M5 Pro, Chrome 158, before (main at
+nr-99pa.5) and after, on the same machine (load average 3–4 before, 2.5–3 after):
+
+```text
+Before                  native              browser (Chrome)
+64Beats                 78%  slowest 44%    63%  slowest 33%
+Mario, castle grounds   65%  slowest 50%    51%  slowest 39%
+
+After                   native              browser (Chrome)
+64Beats                 94%  slowest 49%    76%  slowest 37%
+Mario, castle grounds   73%  slowest 54%    59%  slowest 43%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats, before                 43%   21%   9%    26%   1%
+64Beats, after                  46%   12%   10%   31%   1%
+Mario, castle grounds, before   24%   18%   22%   33%   3%
+Mario, castle grounds, after    26%   10%   24%   37%   3%
+```
+
+- **About 1.2× in the browser** (64Beats 63% → 76%, Mario 51% → 59%) and natively (78% → 94%,
+  65% → 73%), as the estimate above said.
+- **The glue fell by about half, not to a few percent.** In Chrome nearly all that is left is the
+  batch loop itself (`N64Console::run_batch`, 10% of 64Beats): one call into the CPU per
+  instruction, and the full step taken whenever the RSP runs, which is 15% of 64Beats' steps.
+  Stretches of the CPU alone are short, 37 steps on average, because the games touch RCP registers
+  that often. Taking the call out means a CPU that runs a block of decoded instructions itself (4.2,
+  nr-99pa.14); the RSP's pacing per step is the per-access work of nr-99pa.18. Moving the loop into
+  `Vr4300` was tried and changed nothing: the compiler inlined it back.
+- **`n64_bench` slightly overstates the loop's cost against the desktop's.** Its scenes also end a
+  batch every 1024 steps, where their presses are read, which the desktop's frame runner does not;
+  batches end at every audio sample (about every 2,100 cycles) anyway, so the difference is small.
 
 ### 4.2 Pre-decoded ("cached") interpreter, for the CPU and the RSP
 
@@ -1187,7 +1245,8 @@ CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
    - **An RSP benchmark** on captured microcode tasks, natively and in the browser, with a count of
      the time per vector opcode (8.1.1). Built in nr-99pa.3: `n64_bench --rsp`.
 2. **VI line filter (4.10).** The best payoff for effort, self-contained and exact.
-3. **Batched run loop:** N64 first (4.1), then the platform API for every console (7.1).
+3. **Batched run loop:** N64 first (4.1, built in nr-99pa.6), then the platform API for every
+   console (7.1).
 4. **SIMD128 in the wasm build (7.3),** and the emulator moved into a Web Worker (8.1.2).
 5. **VR4300 timing model (4.6).** Here because:
    - The timing model is on the roadmap and reduces the instructions emulated per console second.

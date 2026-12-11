@@ -401,11 +401,11 @@ jobs:
       - name: Build n64_lockstep
         run: cargo build --release --no-default-features --bin n64_lockstep
       - name: nemu64-test
-        run: ./target/release/n64_lockstep --steps 400000000 --until "Finished in " roms/n64/automated_tests/nemu64_test/n64-systemtest.z64
+        run: ./target/release/n64_lockstep --candidate batched --steps 400000000 --until "Finished in " roms/n64/automated_tests/nemu64_test/n64-systemtest.z64
       - name: Krom's tests
-        run: ./target/release/n64_lockstep --steps 20000000 roms/n64/automated_tests/krom_*/*.[nN]64
+        run: ./target/release/n64_lockstep --candidate batched --steps 20000000 roms/n64/automated_tests/krom_*/*.[nN]64
       - name: The game jam's 64Beats scene
-        run: ./target/release/n64_lockstep --scene 64Beats
+        run: ./target/release/n64_lockstep --candidate batched --scene 64Beats
 
   wasm:
     runs-on: ubuntu-latest

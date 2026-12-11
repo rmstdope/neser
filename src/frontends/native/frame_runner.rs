@@ -96,8 +96,10 @@ impl NativeFrameRunner {
                 }
             });
         } else if let Some(n64) = console.as_n64_mut() {
+            // A batch per call, not an instruction (nr-99pa.6): it stops when there is a frame or
+            // sound to take.
             while !n64.is_ready_to_render() {
-                if n64.run_tick() == 0 {
+                if n64.run_batch(u64::MAX).steps == 0 {
                     break;
                 }
                 if let Some(ref mut audio) = *audio_cell.borrow_mut() {
