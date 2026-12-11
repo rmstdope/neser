@@ -119,6 +119,8 @@ test.describe("Continue playing", () => {
 
     // Starting a SNES game builds a trial console first, which can grow the page's wasm memory and
     // empty the view the last frame was read through (nr-42hg): the card then stored a black picture.
+    // It catches a late picture only while the trial core is what grows the memory; the guard that
+    // refuses an emptied frame is pinned on its own in thumbnail.test.ts.
     test("Given tellinglys on its white title screen, when another SNES game is loaded over it, then its card keeps that white picture", async ({ page }) => {
         await openApp(page);
         await loadSnesRom(page, "tepples-tellinglys/tellinglys.sfc");
