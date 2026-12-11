@@ -22,22 +22,28 @@ const runFrames = (page: Page, count: number) =>
         count
     );
 
-/** The share of a card picture's pixels that are near white. */
-const whiteShare = (page: Page, src: string) =>
-    page.evaluate(async (url) => {
-        const img = new Image();
-        img.src = url;
-        await img.decode();
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const context = canvas.getContext("2d")!;
-        context.drawImage(img, 0, 0);
-        const { data } = context.getImageData(0, 0, img.width, img.height);
-        let white = 0;
-        for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] > 200) white++;
-        return white / (data.length / 4);
-    }, src);
+/** The share of a card picture's pixels that are near white, or (`lit`) not near black. */
+const pixelShare = (page: Page, src: string, kind: "white" | "lit") =>
+    page.evaluate(
+        async ({ url, lit }) => {
+            const img = new Image();
+            img.src = url;
+            await img.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = img.width;
+            canvas.height = img.height;
+            const context = canvas.getContext("2d")!;
+            context.drawImage(img, 0, 0);
+            const { data } = context.getImageData(0, 0, img.width, img.height);
+            let counted = 0;
+            for (let i = 0; i < data.length; i += 4) {
+                const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+                if (lit ? r > 32 || g > 32 || b > 32 : r > 200 && g > 200 && b > 200) counted++;
+            }
+            return counted / (data.length / 4);
+        },
+        { url: src, lit: kind === "lit" }
+    );
 
 test.describe("Continue playing", () => {
     test("Given a game was played, then the library keeps it with a picture across a reload, plays it again, and Clear forgets it", async ({ page }) => {
@@ -131,6 +137,24 @@ test.describe("Continue playing", () => {
 
         const picture = page.getByRole("button", { name: "Play tellinglys again" }).locator("img");
         await expect(picture).toHaveAttribute("src", /^data:image\/png;base64,/);
-        expect(await whiteShare(page, (await picture.getAttribute("src"))!)).toBeGreaterThan(0.5);
+        expect(await pixelShare(page, (await picture.getAttribute("src"))!, "white")).toBeGreaterThan(0.5);
+    });
+
+    // The same through a large file of another console, as the bead met it: a 32 MB N64 file over cputest,
+    // whose screen is a few lines of text on black (under 1% lit). Before nr-42hg its card was all black (nr-cuft).
+    test("Given cputest running, when a 32 MB N64 file is loaded over it, then its card keeps its last screen", async ({ page }) => {
+        await openApp(page);
+        await loadSnesRom(page, "gilyon/cputest.sfc");
+        await runFrames(page, 120);
+        const rom = new Uint8Array(32 * 1024 * 1024);
+        rom.set(readFileSync(path.join(process.cwd(), "roms", "n64", "automated_tests", "krom_rdp", "FillRectangle32BPP320X240.N64")));
+        await page.locator("#rom").setInputFiles({ name: "big.z64", mimeType: "application/octet-stream", buffer: Buffer.from(rom) });
+        await waitForRunningState(page);
+        await page.locator("#stop").click();
+        await waitForIdleState(page);
+
+        const picture = page.getByRole("button", { name: "Play cputest again" }).locator("img");
+        await expect(picture).toHaveAttribute("src", /^data:image\/png;base64,/);
+        expect(await pixelShare(page, (await picture.getAttribute("src"))!, "lit")).toBeGreaterThan(0.002);
     });
 });
