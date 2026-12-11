@@ -25,8 +25,13 @@ export function frameToRgba(frame: Uint8Array, channels: 3 | 4, width: number, h
  */
 const CPU_BACKED: CanvasRenderingContext2DSettings = { willReadFrequently: true };
 
-/** A PNG data URL of the frame, scaled to `thumbWidth` wide; null where no 2D canvas is available. */
+/**
+ * A PNG data URL of the frame, scaled to `thumbWidth` wide; null where no 2D canvas is available,
+ * or where the frame no longer holds its pixels: a core's frame is a view into its memory, which
+ * reads as empty once that memory has grown, and its picture would be solid black (nr-42hg).
+ */
 export function frameThumbnail(frame: Uint8Array, channels: 3 | 4, width: number, height: number, thumbWidth = 192): string | null {
+    if (frame.length < width * height * channels) return null;
     const source = document.createElement("canvas");
     source.width = width;
     source.height = height;

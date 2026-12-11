@@ -40,4 +40,19 @@ describe("frameThumbnail", () => {
         expect(frameThumbnail(new Uint8Array(4 * 4 * 4), 4, 4, 4, 2)).toBe("data:image/png;base64,AAA");
         expect(asked).toEqual([{ willReadFrequently: true }, { willReadFrequently: true }]);
     });
+
+    // A frame is a view into the core's memory; once that memory grows, the view reads as empty (nr-42hg).
+    it("Given a frame that no longer holds its pixels, When its picture is taken, Then there is no picture rather than a black one", () => {
+        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+            putImageData() {},
+            drawImage() {},
+            imageSmoothingEnabled: true,
+        } as unknown as CanvasRenderingContext2D);
+        vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AAA");
+        vi.stubGlobal("ImageData", class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
+
+        expect(frameThumbnail(new Uint8Array(0), 4, 4, 4, 2)).toBeNull();
+        expect(frameThumbnail(new Uint8Array(4 * 4 * 3 - 1), 3, 4, 4, 2)).toBeNull();
+        expect(frameThumbnail(new Uint8Array(4 * 4 * 3), 3, 4, 4, 2)).toBe("data:image/png;base64,AAA");
+    });
 });

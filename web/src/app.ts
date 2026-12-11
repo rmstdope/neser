@@ -1969,6 +1969,9 @@ async function loadRomFile(file: File) {
     // The picked name is set first: the error names the file that failed, not the game running.
     const previousPick = lastPickedName;
     lastPickedName = file.name;
+    // The running game's picture is taken now: trying the file builds a console of its own, which
+    // can grow the memory the last frame is read from and leave nothing to take (nr-42hg).
+    captureRecentThumbnail();
     if (await refusesToLoad(bytes, file.name)) return;
     const firmware = await firmwareBeforeLeaving(bytes, file.name);
     if (firmware === null || !mayLeaveGameForNetplay() || !(await mayLeaveRecording(file.name))) {
