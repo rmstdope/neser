@@ -1,5 +1,43 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { loadRomFromFileInput, openApp, waitForIdleState, waitForRunningState } from "../helpers/lifecycle.helpers";
+
+const SNES_ROMS = path.join(process.cwd(), "roms", "snes", "automated_tests", "snes_test_roms");
+
+async function loadSnesRom(page: Page, file: string) {
+    const buffer = readFileSync(path.join(SNES_ROMS, file));
+    await page.locator("#rom").setInputFiles({ name: path.basename(file), mimeType: "application/octet-stream", buffer });
+    await waitForRunningState(page);
+}
+
+/** Lets the page draw `count` frames. */
+const runFrames = (page: Page, count: number) =>
+    page.evaluate(
+        (n) =>
+            new Promise<void>((done) => {
+                const next = (left: number) => (left === 0 ? done() : requestAnimationFrame(() => next(left - 1)));
+                next(n);
+            }),
+        count
+    );
+
+/** The share of a card picture's pixels that are near white. */
+const whiteShare = (page: Page, src: string) =>
+    page.evaluate(async (url) => {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const context = canvas.getContext("2d")!;
+        context.drawImage(img, 0, 0);
+        const { data } = context.getImageData(0, 0, img.width, img.height);
+        let white = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] > 200 && data[i + 2] > 200) white++;
+        return white / (data.length / 4);
+    }, src);
 
 test.describe("Continue playing", () => {
     test("Given a game was played, then the library keeps it with a picture across a reload, plays it again, and Clear forgets it", async ({ page }) => {
@@ -77,5 +115,22 @@ test.describe("Continue playing", () => {
             (window as Window & { releaseDatabase?: boolean }).releaseDatabase = true;
         });
         await expect(page.getByRole("button", { name: "Play cpu again" }).locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+    });
+
+    // Starting a SNES game builds a trial console first, which can grow the page's wasm memory and
+    // empty the view the last frame was read through (nr-42hg): the card then stored a black picture.
+    // It catches a late picture only while the trial core is what grows the memory; the guard that
+    // refuses an emptied frame is pinned on its own in thumbnail.test.ts.
+    test("Given tellinglys on its white title screen, when another SNES game is loaded over it, then its card keeps that white picture", async ({ page }) => {
+        await openApp(page);
+        await loadSnesRom(page, "tepples-tellinglys/tellinglys.sfc");
+        await runFrames(page, 90);
+        await loadSnesRom(page, "PeterLemon/SNES-PPU-Rings/Rings.sfc");
+        await page.locator("#stop").click();
+        await waitForIdleState(page);
+
+        const picture = page.getByRole("button", { name: "Play tellinglys again" }).locator("img");
+        await expect(picture).toHaveAttribute("src", /^data:image\/png;base64,/);
+        expect(await whiteShare(page, (await picture.getAttribute("src"))!)).toBeGreaterThan(0.5);
     });
 });
