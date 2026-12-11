@@ -1807,20 +1807,21 @@ mod tests_frame_step {
     }
 
     #[test]
-    fn console_frame_step_matches_the_nes_frame_loop() {
+    fn console_frame_step_matches_stepping_the_nes() {
         let mut generic = nes_console_with_test_rom();
         let mut reference = nes_console_with_test_rom();
         let mut crcs = std::collections::HashSet::new();
         for frame in 0..60 {
             generic.run_one_frame_discarding_audio();
-            reference
-                .as_nes_mut()
-                .expect("NES")
-                .run_one_frame_discarding_audio();
+            let nes = reference.as_nes_mut().expect("NES");
+            while !nes.is_ready_to_render() {
+                nes.run_cpu_tick();
+            }
+            nes.clear_ready_to_render();
             assert_eq!(
                 generic.screen_crc32(),
                 reference.screen_crc32(),
-                "frame {frame}: the generic step must show the NES frame loop's screen"
+                "frame {frame}: the generic step must show the stepped NES's screen"
             );
             crcs.insert(generic.screen_crc32());
         }

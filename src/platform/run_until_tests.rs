@@ -166,6 +166,12 @@ fn the_game_boy_color_runs_frames_the_same_through_run_until_frame() {
 }
 
 #[test]
+fn the_game_boy_color_runs_cycles_the_same_through_run_cycles() {
+    // The Game Boy Color's boot runs about 257,000 cycles before its first frame.
+    assert_cycles_agree(SystemType::GameBoy, CGB_ROM, 10_007, 40);
+}
+
+#[test]
 fn the_gba_runs_frames_the_same_through_run_until_frame() {
     assert_frames_agree(SystemType::Gba, GBA_ROM, 30);
 }

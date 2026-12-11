@@ -13,14 +13,15 @@ use crate::platform::png_utils::write_rgb_png;
 use crate::platform::rom_loader::{LaunchError, check_firmware, load_console};
 use std::path::{Path, PathBuf};
 
-/// Ticks one frame may consume before the emulator is declared stuck.
+/// Cycles (in each console's `run_tick` units) one frame may run before the
+/// emulator is declared stuck.
 ///
 /// A hang guard rather than a tight budget: it only has to sit far above a
 /// real frame, so that a ROM which never renders fails instead of spinning
-/// forever in an unattended script. The most tick-hungry system measured is
-/// the GBA at roughly 3e5 ticks per frame, leaving well over an order of
-/// magnitude of headroom; the others are in the 1e4–4e4 range. Re-measure
-/// before lowering this, or when adding a system.
+/// forever in an unattended script. The most cycle-hungry system is the N64
+/// at about 1.56e6 CPU cycles per frame, about 6x under it; the SNES and GBA
+/// are near 3e5–4e5 and the others lower. Re-measure before lowering this,
+/// or when adding a system.
 const MAX_CYCLES_PER_FRAME: u64 = 10_000_000;
 
 /// The slice of [`crate::platform::emulator::Emulator`] the frame loop needs.
@@ -363,10 +364,10 @@ mod tests {
         // When more frames are requested than it will ever produce
         let error = advance_frames(&mut stepper, 2, 0).expect_err("stall should be reported");
 
-        // Then it gives up rather than spinning forever
+        // Then it gives up rather than spinning forever, as a frame that ran too long
         assert!(
-            error.contains("frame"),
-            "expected the stalled frame to be named in {error:?}"
+            error.contains("did not finish frame 2 within"),
+            "expected the over-long frame to be named in {error:?}"
         );
     }
 
@@ -396,8 +397,8 @@ mod tests {
 
         // Then the lack of progress is reported instead of looping forever
         assert!(
-            error.contains("frame"),
-            "expected the stalled frame to be named in {error:?}"
+            error.contains("stopped making progress during frame 1"),
+            "expected no progress in frame 1 in {error:?}"
         );
     }
 

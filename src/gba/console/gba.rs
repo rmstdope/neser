@@ -457,7 +457,8 @@ impl Emulator for Gba {
     }
 
     /// With no trace on, the trace levels are read once per run, not once per instruction: each
-    /// read borrows the app context (nr-99pa.7).
+    /// read borrows the app context (nr-99pa.7). A trace switched on mid-run starts with the
+    /// next run, that is the next frame.
     fn run_cycles(&mut self, cycles: u64) -> u64 {
         if !self.bus.has_cart() {
             return 0;
