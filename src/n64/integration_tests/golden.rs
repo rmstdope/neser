@@ -247,45 +247,10 @@ fn the_cpu_and_dma_32bpp_pictures_are_the_same() {
     );
 }
 
-/// What a frontend shows (nr-s9sw): CPUADD's picture is serrated, so the VI lights only one row
-/// of each pair on its 480-line raster, the odd ones while the field stays 0 (progressive
-/// timing). The console's 320x240 screen must take its rows from those, not from the black ones.
-#[test]
-fn cpuadd_shows_its_golden_frame_on_the_consoles_screen() {
-    use crate::n64::console::{N64Console, SCREEN_HEIGHT, SCREEN_WIDTH};
-    use crate::platform::app_context::AppContext;
-    use crate::platform::emulator::Emulator;
-
-    let image = std::fs::read(roms().join("krom_cputest/CPUADD.N64")).unwrap();
-    let mut console = N64Console::new(AppContext::new());
-    console.load_rom(&image, "CPUADD.N64").unwrap();
-    // The ROM prints its table and idles well within a second of console time.
-    while console.fields() < 60 {
-        console.run_cycles(u64::MAX);
-        console.clear_ready_to_render();
-    }
-    let golden = read_png(&roms().join("golden/CPUADD.png"));
-    assert_eq!((golden.width, golden.height), (640, 480));
-    let (w, h) = (SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize);
-    let shown = console.screen_snapshot();
-    let mut differing = 0;
-    for y in 0..h {
-        for x in 0..w {
-            let want = &golden.rgba[((2 * y + 1) * golden.width + 2 * x) * 4..][..3];
-            if &shown[(y * w + x) * 3..][..3] != want {
-                differing += 1;
-            }
-        }
-    }
-    assert_eq!(
-        differing, 0,
-        "screen pixels differing from CPUADD.png's odd rows"
-    );
-}
-
-/// What the player sees of CPUADD (nr-w1pc): its high-resolution picture on the console's
-/// 640x480 screen, every column it drew. The ROM is serrated and its golden holds the field it
-/// lights (the odd rows), so each screen row pair shows that field's row, as nr-s9sw draws it.
+/// What a frontend shows of CPUADD: its high-resolution picture on the console's 640x480 screen,
+/// every column it drew (nr-w1pc). The picture is serrated, so the VI lights only one row of each
+/// pair on its 480-line raster, the odd ones while the field stays 0 (progressive timing), and the
+/// golden holds that field: each screen row pair shows the field's row, never a black one (nr-s9sw).
 #[test]
 fn cpuadd_is_shown_in_full_detail_on_the_console_screen() {
     use crate::n64::console::N64Console;

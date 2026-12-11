@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameSizeChange } from "./frame_size";
+import { followsFrameSize, frameSizeChange } from "./frame_size";
 
 describe("frameSizeChange", () => {
     it("is null while the frame keeps its size", () => {
@@ -15,5 +15,16 @@ describe("frameSizeChange", () => {
 
     it("is null for a core that has no varying frame size", () => {
         expect(frameSizeChange({ width: 256, height: 240 }, {})).toBeNull();
+    });
+});
+
+describe("followsFrameSize", () => {
+    it("is true for the consoles whose frame grows in high resolution", () => {
+        expect(followsFrameSize("snes")).toBe(true);
+        expect(followsFrameSize("n64")).toBe(true);
+    });
+
+    it("is false for the consoles whose frame keeps one size", () => {
+        for (const kind of ["nes", "gb", "gba", undefined]) expect(followsFrameSize(kind)).toBe(false);
     });
 });
