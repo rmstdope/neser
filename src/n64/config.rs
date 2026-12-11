@@ -15,6 +15,9 @@ impl Default for N64Config {
 }
 
 impl N64Config {
+    // A `match` although there is one key: `example_tests` reads the documented keys from the arms
+    // of `match key`, as it does for every other parser.
+    #[allow(clippy::single_match)]
     pub(crate) fn apply_config_value(&mut self, key: &str, value: &str) -> Result<(), String> {
         let key = key.replace('-', "_");
         match key.as_str() {
