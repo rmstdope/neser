@@ -995,8 +995,8 @@ Not in the table, because unmeasured:
   in the worst seconds.
 - **The timing model (4.6).** About 1.1–1.5× on CPU time, while gaining accuracy.
 
-The web build starts lower: wasm typically runs 1.3–2× slower than native, without SIMD or threads
-today. It can use A, B, C and the idle skipping, plus SIMD128. It cannot use a native JIT. The web
+The web build starts lower: wasm typically runs 1.3–2× slower than native, without threads today
+(with SIMD128 since nr-99pa.8). It can use A, B, C and the idle skipping, plus SIMD128. It cannot use a native JIT. The web
 speed is now measured: section 2.4, about 70% of native in both scenes.
 
 ## 7. Optimisations that benefit every console
@@ -1112,8 +1112,12 @@ It is a one-line change plus a check that the oldest browser the project support
 - **The oldest supported browsers** are Chrome 111, Edge 111, Firefox 114 and Safari 16.4 (macOS
   and iOS). They are Vite 8's default build target, which the page was already built for, now
   pinned in `web/src/supported_browsers.ts` and read by `vite.config.ts`. SIMD128 shipped in
-  Chrome and Edge 91, Firefox 89 and Safari 16.4, so requiring it drops no browser the page
-  supported. `supported_browsers.test.ts` fails if a browser below its SIMD128 version is added.
+  Chrome and Edge 91, Firefox 89 and Safari 16.4, so requiring it drops no supported browser.
+  `supported_browsers.test.ts` fails if a browser below its SIMD128 version is listed, or if the
+  Vite config stops reading the list. One older browser does lose the page: `build.target` only
+  sets how the JavaScript is transpiled, so Safari 15.x–16.3 (macOS and iOS) could load it until
+  now. These versions were never in the supported list. They now cannot load the wasm module
+  (wasm has no run-time feature detection), and the page shows them its existing load failure.
 - **Measured** 2026-12-11, Apple M5 Pro, Chrome 158, `n64_bench --mario`, then
   `n64_bench --rsp --mario`. Before: main at nr-99pa.7, load average 4–7. After: this bead, load
   average 4–6. The same tree and the same script.
@@ -1156,12 +1160,12 @@ VSUB                              8 ns   8 ns    8 ns   9 ns
   way, and the RSP's replay totals move by under 4%, one up and one down. The N64's hot paths are
   branchy scalar code (the interpreters, the RDP's per-pixel pipeline), which LLVM does not
   vectorise unaided. The native build is unchanged by construction, since the flag is wasm-only.
-- **The vector unit's own work got 1–2 ns slower in the browser.** That holds for every one of the
-  eight vector instructions above, while the native column held. The after run was at a lower load
-  than the before run. So it is probably the autovectoriser's code for the 8-lane loops (lane
-  extracts around scalar work), not noise, though that is not established. This build is the
-  baseline nr-99pa.12 measures its SIMD routes from, and a hand-written route has this to beat
-  too.
+- **The vector instructions' time each read 1–2 ns higher in the browser.** That holds for all
+  eight above, while the native column held. It is not established as a slowdown. The figures are
+  whole nanoseconds, where one step is about 10%, and the replay totals do not show it: 64Beats'
+  browser total got 3.6% faster and Mario's 1.1% slower. It may be the autovectoriser's code for
+  the 8-lane loops. nr-99pa.12 should measure its own baseline on this build, not take these
+  figures as fact.
 - **What it buys is the ability.** Hand-written SIMD (4.3, 8.1.1) can now run in the browser, and
   every core's loops are free to vectorise.
 

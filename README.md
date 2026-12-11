@@ -227,7 +227,8 @@ The browser frontend is built from the Rust WASM target and the JavaScript front
 
 It runs in Chrome 111, Edge 111, Firefox 114 and Safari 16.4 (macOS and iOS) or newer. These are the
 oldest supported browsers, listed in `web/src/supported_browsers.ts`. The WASM build requires
-WebAssembly SIMD (`+simd128` in `.cargo/config.toml`), and every one of them has it.
+WebAssembly SIMD (`+simd128` in `.cargo/config.toml`). Every one of them has it, but Safari 15.x–16.3 does
+not and cannot load the emulator.
 
 Supported ROM extensions in the web frontend include `.nes`, `.gb`/`.gbc`/`.cgb`, `.gba`, SNES `.sfc`/`.smc`, and Nintendo 64 `.z64`/`.v64`/`.n64`.
 
