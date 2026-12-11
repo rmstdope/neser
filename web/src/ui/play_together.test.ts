@@ -814,6 +814,21 @@ describe("sending the game (nr-ayk5.4)", () => {
         await vi.waitFor(() => expect(session.startGame).toHaveBeenCalledOnce());
     });
 
+    it("says on the console when the game host cannot give the moment, and lets Start game be pressed again", async () => {
+        hostConnected();
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            hostGame = () => Promise.reject(new Error("the core panicked"));
+            button("Start game")!.click();
+            await vi.waitFor(() => expect(logged).toHaveBeenCalled());
+            hostGame = async () => ({ game: PACKAGE, title: "Super Mario Bros. 3" });
+            button("Start game")!.click();
+            await vi.waitFor(() => expect(session.startGame).toHaveBeenCalledOnce());
+        } finally {
+            logged.mockRestore();
+        }
+    });
+
     it("sends nothing when the game went while its moment was being taken", async () => {
         hostConnected();
         hostGame = async () => null;

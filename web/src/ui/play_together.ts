@@ -544,6 +544,7 @@ export function createPlayTogether({
                     .then((sent) => {
                         if (sent) session.startGame(sent.game, sent.title);
                     })
+                    .catch((error: unknown) => console.error("Could not take the game's moment to send", error))
                     .finally(() => (taking = false));
             },
             true
