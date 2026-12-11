@@ -7,6 +7,7 @@ import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { findRomFiles } from "./web/src/rom/rom_manifest";
 import { wasmWatchPlugin } from "./web/src/dev/wasm_watch";
+import { SUPPORTED_BROWSERS } from "./web/src/supported_browsers";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -61,6 +62,7 @@ export default defineConfig({
   },
   plugins: [tailwindcss(), romManifestPlugin(), wasmWatchPlugin()],
   build: {
+    target: SUPPORTED_BROWSERS,
     outDir: "../dist",
     emptyOutDir: true,
   },
