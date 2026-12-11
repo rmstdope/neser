@@ -1,0 +1,270 @@
+/**
+ * The game host's in-page backend (nr-99pa.9.1): it answers every message against a core on the
+ * page's main thread, at once and in order, so playing is exactly as it was before the host. The
+ * console-specific input rules live here because a backend in a worker cannot ask the page what
+ * the core says.
+ */
+import type { ConsoleKind } from "../console/consoles";
+import { getPlaybackAudioSamples } from "../audio/playback_samples";
+import { configureEmulatorAudioSampleRate } from "../audio/audio_output_rate";
+import { applyKeyBindings, type KeyBindingSink } from "../input/key_bindings";
+import { applyJoypadButtonIfAllowed } from "../input/mouse_input";
+import { remapLegacySnesButtonId } from "../input/snes_button_mapping";
+import { shouldSuppressSnesJoypadInput } from "../input/snes_input";
+import {
+    DEVICE_QUESTIONS,
+    INPUT_METHODS,
+    deviceKey,
+    type ActiveCore,
+    type CoreFacts,
+    type CreateOptions,
+    type GameHost,
+    type HostInput,
+    type HostReplies,
+    type HostRequest,
+    type ReplyTo,
+} from "./game_host";
+
+/** What the backend calls on a core; a console without a call simply lacks it. */
+export interface HostCore {
+    load_rom(rom: Uint8Array, name: string): void;
+    free(): void;
+    frame_rate_hz(): number;
+    screen_width(): number;
+    screen_height(): number;
+    set_audio_muted(muted: boolean): void;
+    get_audio_samples(): Float32Array;
+    get_audio_samples_stereo?(): Float32Array;
+    set_audio_sample_rate?(rate: number): void;
+    render_frame_rgba?(): Uint8Array;
+    render_frame_rgb?(): Uint8Array;
+    frame_width?(): number;
+    frame_height?(): number;
+    reset?(soft: boolean): void;
+    drain_toasts?(): unknown[];
+    debugger_take_stop?(): boolean;
+    set_dsp_firmware?(chip: string, image: Uint8Array): void;
+    set_button(controller: number, button: number, pressed: boolean): void;
+    set_snes_button?(controller: number, button: number, pressed: boolean): boolean;
+    insert_vs_coin?(slot: number): void;
+    has_superscope_on_port?(port: number): boolean;
+    set_superscope_pause?(port: number, pressed: boolean): void;
+    toggle_superscope_turbo?(port: number): boolean | undefined;
+}
+
+/** Makes a core of `kind` as `options` say; in a worker this is the only place wasm is touched. */
+export type CoreFactory<Inst extends HostCore> = (kind: ConsoleKind, options: CreateOptions) => Inst;
+
+/** The core's methods by name, for the calls and questions the host forwards. */
+type Callable = Record<string, ((...args: unknown[]) => unknown) | undefined>;
+
+export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<Inst>): GameHost<Inst> {
+    let active: ActiveCore<Inst> | null = null;
+    let facts: CoreFacts | null = null;
+
+    function readFacts(core: ActiveCore<Inst>): CoreFacts {
+        const inst = core.inst as unknown as Callable;
+        const devices: Record<string, boolean> = {};
+        for (const [method, ports] of DEVICE_QUESTIONS) {
+            const ask = inst[method];
+            if (typeof ask !== "function") continue;
+            for (const port of ports) {
+                devices[deviceKey(method, port)] = Boolean(port === null ? ask.call(inst) : ask.call(inst, port));
+            }
+        }
+        return {
+            kind: core.kind,
+            frameRateHz: core.inst.frame_rate_hz(),
+            screenWidth: core.inst.screen_width(),
+            screenHeight: core.inst.screen_height(),
+            frameWidth: core.inst.frame_width?.() ?? null,
+            frameHeight: core.inst.frame_height?.() ?? null,
+            devices,
+        };
+    }
+
+    function refresh(): CoreFacts | null {
+        facts = active ? readFacts(active) : null;
+        return facts;
+    }
+
+    function free(inst: HostCore) {
+        try {
+            inst.free();
+        } catch {
+            // A core that panicked cannot be freed; it is simply dropped.
+        }
+    }
+
+    function renderFrame(core: ActiveCore<Inst>): Uint8Array {
+        const render = core.kind === "gba" ? core.inst.render_frame_rgb : core.inst.render_frame_rgba;
+        return render!.call(core.inst);
+    }
+
+    function current(): ActiveCore<Inst> {
+        if (!active) throw new Error("The game host has no core");
+        return active;
+    }
+
+    /** Drains the core's notes, a console without them giving none. */
+    function toasts(inst: HostCore): unknown[] {
+        return typeof inst.drain_toasts === "function" ? inst.drain_toasts() : [];
+    }
+
+    /** A pad button on a console: an NES port a mouse-like controller holds, or an SNES port a scope or mouse holds, takes none. */
+    function padButton(core: ActiveCore<Inst>, port: number, button: number, pressed: boolean) {
+        if (core.kind === "nes") {
+            applyJoypadButtonIfAllowed(core.inst as never, port, button, pressed);
+        } else if (core.kind === "snes") {
+            if (!shouldSuppressSnesJoypadInput(core.inst as never, port)) core.inst.set_button(port, button, pressed);
+        } else {
+            core.inst.set_button(port, button, pressed);
+        }
+    }
+
+    function keySink(core: ActiveCore<Inst>, debuggerHeld: boolean, turbo: { on: boolean | null }): KeyBindingSink {
+        const inst = core.inst;
+        const pad = (port: number, button: number, pressed: boolean) => padButton(core, port, button, pressed);
+        if (core.kind === "nes") {
+            return {
+                pad,
+                snesPad: (port, button, pressed) => inst.set_snes_button?.(port, button, pressed) ?? false,
+                // A coin's pulse made while the debugger holds the game would be seen later.
+                vsCoin: () => {
+                    if (!debuggerHeld) inst.insert_vs_coin?.(0);
+                },
+            };
+        }
+        if (core.kind === "snes") {
+            return {
+                pad,
+                scope: (action, pressed, repeat) => {
+                    const port = [1, 2].find((p) => inst.has_superscope_on_port?.(p)) ?? null;
+                    if (port === null) return false;
+                    if (action === "pause") {
+                        inst.set_superscope_pause?.(port, pressed);
+                    } else if (pressed && !repeat && !debuggerHeld) {
+                        // The Turbo switch is flipped, not held: it waits for the game to run.
+                        const on = inst.toggle_superscope_turbo?.(port);
+                        if (on !== undefined) turbo.on = on;
+                    }
+                    return true;
+                },
+            };
+        }
+        return { pad };
+    }
+
+    function answer(request: HostRequest): HostReplies[HostRequest["type"]] {
+        switch (request.type) {
+            case "create": {
+                if (active) free(active.inst);
+                active = null;
+                facts = null;
+                active = { kind: request.kind, inst: makeCore(request.kind, request.options) };
+                return refresh()!;
+            }
+            case "load": {
+                const core = current();
+                try {
+                    if (request.firmware) core.inst.set_dsp_firmware?.(request.firmware.chip, request.firmware.image);
+                    core.inst.load_rom(request.rom, request.name);
+                    return { error: null, toasts: toasts(core.inst), facts: refresh() };
+                } catch (error: unknown) {
+                    // A core that panicked answers nothing more: its error is what is passed back.
+                    try {
+                        return { error, toasts: toasts(core.inst), facts: refresh() };
+                    } catch {
+                        return { error, toasts: [], facts: null };
+                    }
+                }
+            }
+            case "tryLoad": {
+                let trial: Inst | null = null;
+                try {
+                    trial = makeCore(request.kind, { skipGbaBiosIntro: true });
+                    trial.load_rom(request.rom, request.name);
+                    return { error: null };
+                } catch (error: unknown) {
+                    return { error };
+                } finally {
+                    if (trial) free(trial);
+                }
+            }
+            case "runFrame": {
+                const core = current();
+                let frame = renderFrame(core);
+                let stopped = false;
+                if (request.watchStops && core.inst.debugger_take_stop?.()) {
+                    stopped = true;
+                    // The held game does not run: this is the picture as it stopped.
+                    frame = renderFrame(core);
+                }
+                const audio = getPlaybackAudioSamples(core.kind, core.inst);
+                return { frame, audio, stopped, facts: refresh()! };
+            }
+            case "takeAudio": {
+                // Playing together made the frame: its size is read again with its sound.
+                const core = current();
+                const audio = getPlaybackAudioSamples(core.kind, core.inst);
+                refresh();
+                return audio;
+            }
+            case "reset":
+                current().inst.reset?.(request.soft);
+                return refresh()!;
+            case "setMuted":
+                active?.inst.set_audio_muted(request.muted);
+                return undefined;
+            case "setAudioSampleRate":
+                return active ? configureEmulatorAudioSampleRate(active.inst, request.rate) : false;
+            case "keys": {
+                const core = current();
+                const turbo = { on: null as boolean | null };
+                applyKeyBindings(request.rows, keySink(core, request.debuggerHeld, turbo), request.ports, { repeat: request.repeat }, request.pressed);
+                refresh();
+                return { turbo: turbo.on };
+            }
+            case "drop":
+                active = null;
+                facts = null;
+                return undefined;
+            case "facts":
+                return refresh();
+        }
+    }
+
+    function apply(input: HostInput) {
+        const core = active;
+        if (!core) return;
+        if (input.type === "call") {
+            if (!(INPUT_METHODS as readonly string[]).includes(input.method)) return;
+            const inst = core.inst as unknown as Callable;
+            inst[input.method]?.apply(inst, input.args);
+        } else {
+            const { port, legacyButton, pressed, nesFallback } = input;
+            if (core.kind === "nes" && core.inst.set_snes_button?.(port, legacyButton, pressed)) {
+                // An SNES pad in an NES port took it.
+            } else if (core.kind === "snes") {
+                // A pad's ids are the NES-side SNES pad's; the SNES core numbers its buttons its own way.
+                padButton(core, port, remapLegacySnesButtonId(legacyButton), pressed);
+            } else if (nesFallback !== null) {
+                padButton(core, port, nesFallback, pressed);
+            }
+        }
+        refresh();
+    }
+
+    return {
+        request<R extends HostRequest>(request: R): Promise<ReplyTo<R>> {
+            try {
+                return Promise.resolve(answer(request) as ReplyTo<R>);
+            } catch (error: unknown) {
+                return Promise.reject(error);
+            }
+        },
+        post: apply,
+        facts: () => facts,
+        core: () => active,
+    };
+}

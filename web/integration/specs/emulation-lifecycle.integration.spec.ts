@@ -66,13 +66,16 @@ test.describe("Phase 1 critical path lifecycle", () => {
             window.requestAnimationFrame = (callback) => w.__frames.push(callback);
         });
         const pendingFrames = () => page.evaluate(() => (window as unknown as { __frames: FrameRequestCallback[] }).__frames.length);
+        // A frame comes back from the game host as a promise (nr-99pa.9.1), so the loop asks for
+        // the next one once that has settled: the count is taken a task later.
         const runOneFrame = () =>
-            page.evaluate(() => {
+            page.evaluate(async () => {
                 const w = window as unknown as { __frames: FrameRequestCallback[] };
                 const due = w.__frames;
                 w.__frames = [];
                 const now = performance.now();
                 due.forEach((callback) => callback(now));
+                await new Promise((resolve) => setTimeout(resolve, 0));
                 return w.__frames.length;
             });
         await expect.poll(pendingFrames).toBe(1);

@@ -1,0 +1,353 @@
+import { describe, expect, it } from "vitest";
+
+import type { ConsoleKind } from "../console/consoles";
+import type { KeyBindingRow } from "../input/key_bindings";
+import { inputCore, type CreateOptions, type HostInput, type HostRequest } from "./game_host";
+import { createInPageHost, type HostCore } from "./in_page_host";
+
+/** A core that records every call made on it, with the answers a test gives it. */
+function fakeCore(answers: Record<string, unknown> = {}) {
+    const calls: string[] = [];
+    const answer = (name: string, args: unknown[], fallback: unknown) => {
+        calls.push(`${name}(${args.join(",")})`);
+        const key = `${name}(${args.join(",")})`;
+        if (key in answers) return answers[key];
+        if (name in answers) {
+            const value = answers[name];
+            return typeof value === "function" ? (value as (...a: unknown[]) => unknown)(...args) : value;
+        }
+        return fallback;
+    };
+    const core = new Proxy({} as Record<string, unknown>, {
+        get(_target, name: string) {
+            if (name === "then") return undefined;
+            if (name in answers && answers[name] === undefined) return undefined;
+            const fallbacks: Record<string, unknown> = {
+                frame_rate_hz: 60,
+                screen_width: 256,
+                screen_height: 240,
+                render_frame_rgba: new Uint8Array([1, 2, 3, 4]),
+                render_frame_rgb: new Uint8Array([9, 9, 9]),
+                get_audio_samples: new Float32Array([0.5]),
+                drain_toasts: [],
+                debugger_take_stop: false,
+                set_snes_button: false,
+            };
+            return (...args: unknown[]) => answer(name, args, fallbacks[name]);
+        },
+    });
+    return { core: core as unknown as HostCore, calls };
+}
+
+function hostWith(cores: Partial<Record<ConsoleKind, ReturnType<typeof fakeCore>>>) {
+    const made: Array<{ kind: ConsoleKind; options: CreateOptions }> = [];
+    const host = createInPageHost((kind, options) => {
+        made.push({ kind, options });
+        const fake = cores[kind];
+        if (!fake) throw new Error(`no fake for ${kind}`);
+        return fake.core;
+    });
+    return { host, made };
+}
+
+describe("the in-page game host", () => {
+    it("creates the console it is asked for and answers with its facts", async () => {
+        const nes = fakeCore({ frame_rate_hz: 60.0988, screen_width: 240, screen_height: 224 });
+        const { host, made } = hostWith({ nes });
+        const facts = await host.request({ type: "create", kind: "nes", options: {} });
+        expect(made).toEqual([{ kind: "nes", options: {} }]);
+        expect(facts).toMatchObject({ kind: "nes", frameRateHz: 60.0988, screenWidth: 240, screenHeight: 224 });
+        expect(host.facts()).toEqual(facts);
+        expect(host.core()?.kind).toBe("nes");
+        expect(host.core()?.inst).toBe(nes.core);
+    });
+
+    it("frees the core it replaces", async () => {
+        const first = fakeCore();
+        const { host } = hostWith({ nes: first, gb: fakeCore() });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        expect(first.calls).toContain("free()");
+        expect(host.core()?.kind).toBe("gb");
+    });
+
+    it("keeps going when the core it replaces panicked and cannot be freed", async () => {
+        const broken = fakeCore({
+            free: () => {
+                throw new Error("unreachable");
+            },
+        });
+        const { host } = hostWith({ nes: broken, gb: fakeCore() });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        await expect(host.request({ type: "create", kind: "gb", options: {} })).resolves.toMatchObject({ kind: "gb" });
+    });
+
+    it("delivers a frame with the sound made during it and the facts after it", async () => {
+        const nes = fakeCore({ get_audio_samples: new Float32Array([0.25, -0.25]) });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const delivery = await host.request({ type: "runFrame", watchStops: false });
+        expect([...delivery.frame]).toEqual([1, 2, 3, 4]);
+        expect(delivery.audio).toEqual({ channels: 1, samples: new Float32Array([0.25, -0.25]) });
+        expect(delivery.stopped).toBe(false);
+        expect(delivery.facts.kind).toBe("nes");
+        expect(nes.calls).not.toContain("debugger_take_stop()");
+    });
+
+    it("draws a Game Boy Advance frame as RGB with its stereo sound", async () => {
+        const gba = fakeCore({ get_audio_samples_stereo: new Float32Array([0.1, 0.2]) });
+        const { host } = hostWith({ gba });
+        await host.request({ type: "create", kind: "gba", options: {} });
+        const delivery = await host.request({ type: "runFrame", watchStops: false });
+        expect([...delivery.frame]).toEqual([9, 9, 9]);
+        expect(delivery.audio.channels).toBe(2);
+    });
+
+    it("draws the picture again where the debugger stopped the game", async () => {
+        let frames = 0;
+        const snes = fakeCore({
+            render_frame_rgba: () => new Uint8Array([++frames]),
+            debugger_take_stop: true,
+        });
+        const { host } = hostWith({ snes });
+        await host.request({ type: "create", kind: "snes", options: {} });
+        const delivery = await host.request({ type: "runFrame", watchStops: true });
+        expect(delivery.stopped).toBe(true);
+        expect([...delivery.frame]).toEqual([2]);
+    });
+
+    it("passes the core's own refusal back, with the notes the core made", async () => {
+        const nes = fakeCore({
+            load_rom: () => {
+                throw "Mapper 999 is not supported";
+            },
+            drain_toasts: ["a note"],
+        });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const loaded = await host.request({ type: "load", rom: new Uint8Array([1]), name: "x.nes", firmware: null });
+        expect(loaded.error).toBe("Mapper 999 is not supported");
+        expect(loaded.toasts).toEqual(["a note"]);
+    });
+
+    it("passes back the error of a core that panicked while loading", async () => {
+        const panic = new Error("unreachable");
+        const nes = fakeCore({
+            load_rom: () => {
+                throw panic;
+            },
+            drain_toasts: () => {
+                throw new Error("recursive use of an object");
+            },
+        });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const loaded = await host.request({ type: "load", rom: new Uint8Array([1]), name: "x.nes", firmware: null });
+        expect(loaded.error).toBe(panic);
+        expect(loaded.toasts).toEqual([]);
+    });
+
+    it("gives a DSP game its firmware before it loads", async () => {
+        const snes = fakeCore();
+        const { host } = hostWith({ snes });
+        await host.request({ type: "create", kind: "snes", options: {} });
+        const image = new Uint8Array([7]);
+        const loaded = await host.request({ type: "load", rom: new Uint8Array([1]), name: "pilot.sfc", firmware: { chip: "dsp1", image } });
+        expect(loaded.error).toBeNull();
+        const firmwareAt = snes.calls.indexOf("set_dsp_firmware(dsp1,7)");
+        expect(firmwareAt).toBeGreaterThanOrEqual(0);
+        expect(firmwareAt).toBeLessThan(snes.calls.indexOf("load_rom(1,pilot.sfc)"));
+    });
+
+    it("tries a file on a core of its own, leaving the running one alone", async () => {
+        const running = fakeCore();
+        const trial = fakeCore({
+            load_rom: () => {
+                throw "Not a Game Boy file";
+            },
+        });
+        let n = 0;
+        const host = createInPageHost(() => (n++ === 0 ? running.core : trial.core));
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const tried = await host.request({ type: "tryLoad", kind: "gb", rom: new Uint8Array([1]), name: "x.gb" });
+        expect(tried.error).toBe("Not a Game Boy file");
+        expect(trial.calls).toContain("free()");
+        expect(running.calls.filter((c) => c.startsWith("load_rom"))).toEqual([]);
+        expect(host.core()?.inst).toBe(running.core);
+    });
+
+    it("resets, mutes and sets the sound's rate on the core", async () => {
+        const n64 = fakeCore();
+        const { host } = hostWith({ n64 });
+        await host.request({ type: "create", kind: "n64", options: {} });
+        await host.request({ type: "reset", soft: true });
+        await host.request({ type: "setMuted", muted: true });
+        expect(await host.request({ type: "setAudioSampleRate", rate: 48000 })).toBe(true);
+        expect(n64.calls).toEqual(expect.arrayContaining(["reset(true)", "set_audio_muted(true)", "set_audio_sample_rate(48000)"]));
+    });
+
+    it("reads the facts again on request, after the core changed behind its back", async () => {
+        let rate = 59.7;
+        const { host } = hostWith({ gb: fakeCore({ frame_rate_hz: () => rate }) });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        rate = 60;
+        expect(host.facts()?.frameRateHz).toBe(59.7);
+        expect((await host.request({ type: "facts" }))?.frameRateHz).toBe(60);
+        expect(host.facts()?.frameRateHz).toBe(60);
+    });
+
+    it("forgets a core that is dropped", async () => {
+        const { host } = hostWith({ nes: fakeCore() });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        await host.request({ type: "drop" });
+        expect(host.core()).toBeNull();
+        expect(host.facts()).toBeNull();
+    });
+});
+
+describe("the host's input", () => {
+    it("answers the core's device questions from its facts, refreshed after every input", async () => {
+        let zapper = false;
+        const nes = fakeCore({ is_zapper_active: (port: number) => port === 2 && zapper });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const input = inputCore(host);
+        expect(input.is_zapper_active(2)).toBe(false);
+        zapper = true;
+        input.set_mouse_x_position(10);
+        expect(input.is_zapper_active(2)).toBe(true);
+        expect(input.is_zapper_active(1)).toBe(false);
+    });
+
+    it("sends a setter to the core as a message, in order", async () => {
+        const snes = fakeCore();
+        const { host } = hostWith({ snes });
+        await host.request({ type: "create", kind: "snes", options: {} });
+        const input = inputCore(host);
+        input.set_button(1, 4, true);
+        input.set_superscope_position(2, 100, 50);
+        input.add_mouse_motion(3, -2, 512, 448);
+        expect(snes.calls.filter((c) => /^(set_button|set_superscope|add_mouse)/.test(c))).toEqual([
+            "set_button(1,4,true)",
+            "set_superscope_position(2,100,50)",
+            "add_mouse_motion(3,-2,512,448)",
+        ]);
+    });
+
+    it("ignores a call the core does not have", async () => {
+        const gb = fakeCore({ set_stick: undefined });
+        const { host } = hostWith({ gb });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        expect(() => host.post({ type: "call", method: "set_stick", args: [1, 1] })).not.toThrow();
+    });
+
+    it("presses an SNES pad in an NES port, and the NES button when the port holds none", async () => {
+        const nes = fakeCore({ set_snes_button: (port: number) => port === 1 });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        host.post({ type: "snesPadButton", port: 1, legacyButton: 0, pressed: true, nesFallback: 1 });
+        host.post({ type: "snesPadButton", port: 2, legacyButton: 0, pressed: true, nesFallback: 1 });
+        expect(nes.calls.filter((c) => /^set_(snes_)?button/.test(c))).toEqual([
+            "set_snes_button(1,0,true)",
+            "set_snes_button(2,0,true)",
+            "set_button(2,1,true)",
+        ]);
+    });
+
+    it("leaves the NES button alone on a port a mouse-like controller holds", async () => {
+        const nes = fakeCore({ "is_mouse_emulated_controller(2)": true });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        host.post({ type: "snesPadButton", port: 2, legacyButton: 0, pressed: true, nesFallback: 1 });
+        expect(nes.calls.filter((c) => c.startsWith("set_button"))).toEqual([]);
+    });
+
+    it("remaps a pad's SNES id for the SNES core, and holds it back on a port a scope or mouse takes", async () => {
+        const snes = fakeCore({ "has_superscope_on_port(2)": true });
+        const { host } = hostWith({ snes });
+        await host.request({ type: "create", kind: "snes", options: {} });
+        // Legacy B (0) is the SNES core's B (1).
+        host.post({ type: "snesPadButton", port: 1, legacyButton: 0, pressed: true, nesFallback: 1 });
+        host.post({ type: "snesPadButton", port: 2, legacyButton: 0, pressed: true, nesFallback: 1 });
+        expect(snes.calls.filter((c) => c.startsWith("set_button"))).toEqual(["set_button(1,1,true)"]);
+    });
+
+    it("presses the fallback button on a console with no SNES buttons", async () => {
+        const gb = fakeCore({ set_snes_button: undefined });
+        const { host } = hostWith({ gb });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        host.post({ type: "snesPadButton", port: 1, legacyButton: 11, pressed: true, nesFallback: null });
+        host.post({ type: "snesPadButton", port: 1, legacyButton: 0, pressed: true, nesFallback: 1 });
+        expect(gb.calls.filter((c) => c.startsWith("set_button"))).toEqual(["set_button(1,1,true)"]);
+    });
+});
+
+describe("the host's keys", () => {
+    const row = (input: KeyBindingRow["input"], button: number, console = "nes"): KeyBindingRow => ({ key: "x", console, input, player: 1, button });
+
+    it("tries an SNES pad before the NES joypad", async () => {
+        const nes = fakeCore({ set_snes_button: false });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        await host.request({ type: "keys", rows: [row("snesPad", 8), row("pad", 0)], ports: [1, 2], pressed: true, repeat: false, debuggerHeld: false });
+        expect(nes.calls.filter((c) => /^set_(snes_)?button/.test(c))).toEqual(["set_snes_button(1,8,true)", "set_button(1,0,true)"]);
+    });
+
+    it("inserts a coin unless the debugger holds the game", async () => {
+        const nes = fakeCore();
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        await host.request({ type: "keys", rows: [row("vsCoin", 0)], ports: [1, 2], pressed: true, repeat: false, debuggerHeld: true });
+        await host.request({ type: "keys", rows: [row("vsCoin", 0)], ports: [1, 2], pressed: true, repeat: false, debuggerHeld: false });
+        expect(nes.calls.filter((c) => c.startsWith("insert_vs_coin"))).toEqual(["insert_vs_coin(0)"]);
+    });
+
+    it("flips a plugged Super Scope's Turbo and says which way", async () => {
+        const snes = fakeCore({ "has_superscope_on_port(2)": true, toggle_superscope_turbo: true });
+        const { host } = hostWith({ snes });
+        await host.request({ type: "create", kind: "snes", options: {} });
+        const keyed = await host.request({ type: "keys", rows: [row("scopeTurbo", 0, "snes")], ports: [1, 2], pressed: true, repeat: false, debuggerHeld: false });
+        expect(keyed.turbo).toBe(true);
+        expect(snes.calls).toContain("toggle_superscope_turbo(2)");
+    });
+
+    it("lets a Super Scope's Pause key fall to the pad when no scope is plugged in", async () => {
+        const snes = fakeCore();
+        const { host } = hostWith({ snes });
+        await host.request({ type: "create", kind: "snes", options: {} });
+        const keyed = await host.request({ type: "keys", rows: [row("scopePause", 0, "snes"), row("pad", 3, "snes")], ports: [1, 2], pressed: true, repeat: false, debuggerHeld: false });
+        expect(keyed.turbo).toBeNull();
+        expect(snes.calls.filter((c) => c.startsWith("set_button"))).toEqual(["set_button(1,3,true)"]);
+    });
+});
+
+describe("the host's messages", () => {
+    it("are plain data a worker could be sent", () => {
+        const requests: HostRequest[] = [
+            { type: "create", kind: "gb", options: { cgbColorCorrection: true, originalGamesOnColor: false } },
+            { type: "load", rom: new Uint8Array([1]), name: "x.sfc", firmware: { chip: "dsp1", image: new Uint8Array([2]) } },
+            { type: "tryLoad", kind: "nes", rom: new Uint8Array([1]), name: "x.nes" },
+            { type: "runFrame", watchStops: true },
+            { type: "takeAudio" },
+            { type: "reset", soft: false },
+            { type: "setMuted", muted: true },
+            { type: "setAudioSampleRate", rate: 44100 },
+            { type: "keys", rows: [{ key: "z", console: "nes", input: "pad", player: 1, button: 0 }], ports: [1], pressed: true, repeat: false, debuggerHeld: false },
+            { type: "drop" },
+            { type: "facts" },
+        ];
+        const inputs: HostInput[] = [
+            { type: "call", method: "set_button", args: [1, 2, true] },
+            { type: "snesPadButton", port: 1, legacyButton: 0, pressed: true, nesFallback: null },
+        ];
+        for (const message of [...requests, ...inputs]) expect(structuredClone(message)).toEqual(message);
+    });
+
+    it("and so are its answers", async () => {
+        const { host } = hostWith({ nes: fakeCore() });
+        const facts = await host.request({ type: "create", kind: "nes", options: {} });
+        const delivery = await host.request({ type: "runFrame", watchStops: false });
+        expect(structuredClone(facts)).toEqual(facts);
+        expect(structuredClone(delivery)).toEqual(delivery);
+    });
+});
