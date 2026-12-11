@@ -55,3 +55,15 @@ export function stablePaletteOrder(firstSeen: string[] | null, listed: string[])
     const names = new Set(listed);
     return firstSeen.every((name) => names.has(name)) ? firstSeen : listed;
 }
+
+/**
+ * The shade palette shown on an original Game Boy game on the Game Boy, which the next such game
+ * starts on (nr-5cdb); null for any other game, including an original one the Game Boy Color
+ * colourises, whose palettes are another list.
+ */
+export function gbShadePaletteShown(
+    facts: { kind: ConsoleKind; isColor: boolean; picture: { paletteLabel: string; isOriginalGame: boolean } } | null,
+): string | null {
+    if (!facts || facts.kind !== "gb" || facts.isColor || !facts.picture.isOriginalGame) return null;
+    return facts.picture.paletteLabel || null;
+}

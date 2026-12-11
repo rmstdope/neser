@@ -99,11 +99,11 @@ test.describe("Palette button (does what F8 does)", () => {
         await pickNext(page, palette);
         await expect(palette).toHaveText("Palette: Pocket");
 
-        // Another original Game Boy game straight after (the same core is reused): it starts
-        // from its own starting palette, Grey with the filter off, not the last choice.
+        // Another original Game Boy game straight after comes back on the palette last shown on
+        // one, not its own starting palette (nr-5cdb).
         await loadGbRom(page, "dmg-acid2.gb");
         await expect(filter).toHaveText("Filter: None");
-        await expect(palette).toHaveText("Palette: Grey");
+        await expect(palette).toHaveText("Palette: Pocket");
 
         await loadGbRom(page, "cgb-acid2.gbc");
         await expect(palette).toBeHidden();

@@ -174,7 +174,7 @@ import {
 } from "./display/filter_selection";
 import { createGbaPipeline, isGbaLook } from "./display/gba_pipeline";
 import { cgbColorButtonVisible, createCgbColorControl } from "./display/cgb_color_correction";
-import { paletteButtonVisible, stablePaletteOrder } from "./display/palette_button";
+import { gbShadePaletteShown, paletteButtonVisible, stablePaletteOrder } from "./display/palette_button";
 import { SCREEN_CONTEXT_ATTRIBUTES, selectRenderPipeline } from "./display/render_pipeline";
 import commonVertGlsl from "./shaders/common.vert.glsl?raw";
 import stockFragGlsl from "./shaders/stock.frag.glsl?raw";
@@ -772,14 +772,39 @@ function uploadGbPaletteTexture(rgba: Uint8Array) {
  * draws grey under the filter, and the filter draws the chosen palette.
  * `starting` applies the filter's DMG Green starting palette.
  */
-function syncGbPaletteWithFilter(starting: boolean) {
-    if (emulator?.kind !== "gb") return;
+function syncGbPaletteWithFilter(starting: boolean): Promise<void> {
+    if (emulator?.kind !== "gb") return Promise.resolve();
     const filterOn = filters[currentFilter]?.type === "gb";
     // Asked before the next frame, so the answer is in before that frame is drawn.
-    host.request({ type: "lcdFilter", starting, on: filterOn }).then(uploadGbPaletteTexture, (error: unknown) => {
+    return host.request({ type: "lcdFilter", starting, on: filterOn }).then(uploadGbPaletteTexture, (error: unknown) => {
         // A core that panicked answers nothing more; its game has stopped.
         console.error("Could not set the LCD filter:", error);
     });
+}
+
+/** The shade palette last shown on an original Game Boy game, which the next one starts on (nr-5cdb). */
+let rememberedGbPalette: string | null = null;
+/** Remember the palette now shown, if it is an original Game Boy game's. */
+function rememberGbPalette() {
+    rememberedGbPalette = gbShadePaletteShown(host.facts()) ?? rememberedGbPalette;
+}
+
+/**
+ * A game has just loaded: a Game Boy game starts on the LCD filter's starting palette, and an
+ * original Game Boy game then on the palette last shown on one, whichever console came between.
+ */
+async function startGbPalette() {
+    await syncGbPaletteWithFilter(true);
+    const shown = gbShadePaletteShown(host.facts());
+    const remembered = rememberedGbPalette;
+    if (shown !== null && remembered !== null && shown !== remembered) {
+        try {
+            if (await host.request({ type: "paletteTo", name: remembered })) await syncGbPaletteWithFilter(false);
+        } catch (error: unknown) {
+            console.error("Could not start on the remembered palette:", error);
+        }
+    }
+    rememberGbPalette();
 }
 
 function setupGbPrograms() {
@@ -997,7 +1022,7 @@ function showFilter(selection: FilterSelection) {
         if (!initWebGL()) {
             console.error("Failed to switch filter");
         }
-        syncGbPaletteWithFilter(false);
+        void syncGbPaletteWithFilter(false);
         if (paused && emulator?.kind === "gba" && lastFrame) {
             renderFrameWithCurrentPipeline(lastFrame.frame, lastFrame.format);
         }
@@ -1260,7 +1285,8 @@ if (paletteCycleBtn) {
                 (found) => {
                     if (found) {
                         toastOverlay.show(name);
-                        syncGbPaletteWithFilter(false);
+                        void syncGbPaletteWithFilter(false);
+                        rememberGbPalette();
                     }
                     updateCgbColorButton();
                     updatePaletteButton();
@@ -1305,7 +1331,7 @@ gbHardwareSelect?.addEventListener("change", () => {
 /** After a Reset or a state load, which may have moved a Game Boy game to the other console. */
 function refreshAfterGbConsoleChange() {
     if (emulator?.kind !== "gb") return;
-    syncGbPaletteWithFilter(false);
+    void syncGbPaletteWithFilter(false);
     updateCgbColorButton();
     updatePaletteButton();
     updateGbHardwareNote();
@@ -2360,7 +2386,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
             // a click. A game that replaces a captured one lets go of the mouse too.
             document.exitPointerLock?.();
         }
-        syncGbPaletteWithFilter(true);
+        await startGbPalette();
         updatePaletteButton();
         showToasts(loaded.toasts);
 
@@ -3292,7 +3318,8 @@ function cyclePaletteAction() {
         (message) => {
             if (message !== "") {
                 toastOverlay.show(message);
-                syncGbPaletteWithFilter(false);
+                void syncGbPaletteWithFilter(false);
+                rememberGbPalette();
             }
             updateCgbColorButton();
             updatePaletteButton();
@@ -5793,7 +5820,8 @@ document.getElementById("hh-eject")!.addEventListener("click", () => {
             void host.request({ type: "paletteTo", name }).then(
                 () => {
                     toastOverlay.show(paletteInUse());
-                    syncGbPaletteWithFilter(false);
+                    void syncGbPaletteWithFilter(false);
+                    rememberGbPalette();
                     updatePaletteButton();
                     renderHandheldSheet();
                 },
