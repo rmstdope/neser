@@ -16,7 +16,7 @@ import init, {
     snes_rom_dsp_chip
 } from "../pkg/neser";
 import { createInPageHost } from "./host/in_page_host";
-import { hostCartridgeSave, hostSaveState, inputCore, type InputCore, type PlaybackAudio } from "./host/game_host";
+import { hostCartridgeSave, hostSaveState, inputCore, type InputCore, type PlaybackAudio, type RunFacts } from "./host/game_host";
 import { createFramePump } from "./host/frame_pump";
 import { activeEmulator, makeWasmCore, type ActiveEmulator } from "./host/wasm_cores";
 import { createFirmwareSidebar, obtainSnesFirmware, requestSnesFirmware } from "./firmware/snes_firmware_dialog";
@@ -1011,9 +1011,9 @@ const host = createInPageHost(makeWasmCore);
 const hostInput = inputCore(host);
 
 /**
- * The host's core, for what still reaches it directly (saves, save states, recording, the
- * debugger, playing together, picture settings) until those parts move onto messages. Set by
- * `createEmulatorInstance` from `host.core()`.
+ * The host's core, for what still reaches it directly (the debugger, playing together, picture
+ * settings) until those parts move onto messages. Set by `createEmulatorInstance` from
+ * `host.core()`.
  */
 let emulator: ActiveEmulator | null = null;
 /** Convenience alias for NES-specific code paths. Non-null only when emulator.kind === "nes". */
@@ -1284,36 +1284,44 @@ function updateAutorunControls() {
     recordRun?.refresh();
 }
 
-/** Any console's core: every one records and replays runs the same way. */
-type RunRecorder = ActiveEmulator["inst"];
-
-/** The core that records and replays runs, whichever console it is; null with no core. */
-function recorder(): RunRecorder | null {
-    return emulator?.inst ?? null;
+/** The run the core records or replays, whichever console it is, from the host's facts; null with no core. */
+function runFacts(): RunFacts | null {
+    return host.facts()?.run ?? null;
 }
 
 /** What the core's run is doing, in the window's terms. */
 function recordStatus(): RunStatus {
-    const core = running ? recorder() : null;
-    if (!core || !core.is_autorun_active()) return { kind: "idle" };
-    const fps = core.frame_rate_hz();
-    const seconds = secondsOf(core.autorun_frame_index(), fps);
-    if (core.autorun_is_replaying()) {
-        return { kind: "replaying", seconds, lengthSeconds: secondsOf(core.autorun_total_frames(), fps) };
+    const facts = running ? host.facts() : null;
+    if (!facts || !facts.run.active) return { kind: "idle" };
+    const fps = facts.frameRateHz;
+    const seconds = secondsOf(facts.run.frameIndex, fps);
+    if (facts.run.replaying) {
+        return { kind: "replaying", seconds, lengthSeconds: secondsOf(facts.run.totalFrames, fps) };
     }
-    return core.autorun_is_recording() ? { kind: "recording", seconds } : { kind: "idle" };
+    return facts.run.recording ? { kind: "recording", seconds } : { kind: "idle" };
 }
 
 /**
  * Ends the run the way Eject does: a recording is saved, a replay stops. A Keep-recording run is
- * a replay until its recorded part ends, as its chip says, so it is not saved before then.
+ * a replay until its recorded part ends, as its chip says, so it is not saved before then. Both
+ * messages are sent at once, so the run ends before anything asked of the host after this.
  */
-function endRun() {
-    const core = recorder();
-    if (!core) return;
-    const bytes = ejectSaves(core) ? core.stop_autorun() : null;
-    core.clear_autorun();
-    if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
+async function endRun(): Promise<void> {
+    const run = runFacts();
+    if (!run) return;
+    // Named now: whatever follows Eject (joining a game played together) may open another game
+    // before the run's file comes back, and the file is the recorded game's.
+    const romName = romMetadata?.name;
+    const saved = ejectSaves(run) ? host.request({ type: "stopRun" }) : null;
+    const cleared = host.request({ type: "clearRun" });
+    try {
+        const bytes = saved ? await saved : null;
+        await cleared;
+        if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romName);
+    } catch (error: unknown) {
+        // A core that panicked answers nothing more: its run is gone with it.
+        console.error("Could not end the run:", error);
+    }
 }
 
 // ── Opening another game while a run records asks first (nr-3cgc) ──
@@ -1334,8 +1342,8 @@ let pausedByLeave = false;
  * the library too, as it was before the window opened. A replay just stops, as Eject stops it.
  */
 async function mayLeaveRecording(name: string): Promise<boolean> {
-    const core = running ? recorder() : null;
-    if (!core || !emulator || !romMetadata || !ejectSaves(core)) return true;
+    const run = running ? runFacts() : null;
+    if (!run || !emulator || !romMetadata || !ejectSaves(run)) return true;
     // The window already holds the question; another game chosen meanwhile is not opened.
     if (leaveRecording.isOpen()) return false;
     pausedByLeave = !shownPaused();
@@ -1352,23 +1360,22 @@ async function mayLeaveRecording(name: string): Promise<boolean> {
         return false;
     }
     if (choice === "save") {
-        endRun();
+        await endRun();
         updateAutorunControls();
     } else {
-        cancelActiveRecording();
+        await cancelActiveRecording();
     }
     return true;
 }
 
 /** Restarts the game from power-on with a run armed: a recording, or a replay from its start point. */
 async function restartForRun(run: RunRequest) {
-    const core = running ? recorder() : null;
-    if (!core || !romBytes) return;
+    if (!running || !host.facts() || !romBytes) return;
     if (run.mode === "replay") {
         // The core reads a run more strictly than the window does: ask it first, so a run it
         // refuses leaves the game playing rather than restarting it for nothing.
         try {
-            core.check_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
+            await host.request({ type: "checkReplay", bytes: run.bytes, checkpoint: run.checkpoint, keep: run.keep });
         } catch {
             toastOverlay.show("Couldn’t read this file. Choose a run saved by NESER.");
             return;
@@ -2256,9 +2263,8 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         }
 
         // ── A recording starts before the game is loaded, so its first frame is power-on ──
-        const runCore = recorder();
-        if (run?.mode === "record") runCore?.start_autorun_recording();
-        else runCore?.clear_autorun();
+        const hasCore = host.facts() !== null;
+        if (hasCore) await host.request({ type: run?.mode === "record" ? "startRecording" : "clearRun" });
 
         // A DSP game needs the player's firmware for its chip before it can load.
         const firmwareChip = consoleKind === "snes" ? chipByKey(snes_rom_dsp_chip(romBytes) ?? "") : undefined;
@@ -2309,9 +2315,9 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         showToasts(loaded.toasts);
 
         // ── A replay is armed after loading; the core restores its checkpoint when it starts at one ──
-        if (runCore && run?.mode === "replay") {
+        if (hasCore && run?.mode === "replay") {
             try {
-                runCore.load_autorun_playback(run.bytes, run.checkpoint ?? -1, run.keep);
+                await host.request({ type: "loadReplay", bytes: run.bytes, checkpoint: run.checkpoint, keep: run.keep });
                 // A Game Boy run plays on the console it was recorded on, which may not be the one
                 // the game just loaded on: the filter's palette and the buttons follow it.
                 refreshAfterGbConsoleChange();
@@ -2319,7 +2325,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
                 // A checkpoint's state the core cannot restore: the run is not one NESER can play.
                 console.error("Failed to load autorun for playback:", autorunErr);
                 toastOverlay.show("Couldn’t read this file. Choose a run saved by NESER.");
-                runCore.clear_autorun();
+                await host.request({ type: "clearRun" });
             }
         }
 
@@ -3256,7 +3262,7 @@ function stop() {
     // same core may run the next game.
     closeDebuggerForGame();
     // ── NES and Game Boy: Eject saves a recording and stops a replay ──────
-    endRun();
+    void endRun();
 
     running = false;
     paused = false;
@@ -3622,10 +3628,10 @@ async function runStep(timestamp: number) {
         const wasmElapsedMs = performance.now() - wasmT0;
 
         // Stop when a pure replay has played every recorded frame
-        const finished = recorder();
-        if (finished?.autorun_playback_finished()) {
+        const finished = runFacts();
+        if (finished?.finished) {
             // Read before stop(): stopping ends the run, and its counts with it.
-            const note = replayFinishedNote(finished.autorun_crc_mismatches(), finished.autorun_checkpoints_verified());
+            const note = replayFinishedNote(finished.crcMismatches, finished.checkpointsVerified);
             stop();
             toastOverlay.show(note);
             return;
@@ -4163,7 +4169,7 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
     // The host's run ends as Eject ends it (the joiner's ended with its game above): a replay's
     // buttons would drive the shared game, and the shared game is not one player's run.
     if (role === "host") {
-        endRun();
+        void endRun();
         updateAutorunControls();
     }
     const core = netplayCore();
@@ -4504,32 +4510,41 @@ recordRun = createRecordRun({
     badge: document.getElementById("rec-overlay") as HTMLElement,
     status: recordStatus,
     unavailable: () =>
-        (running && emulator?.kind === "n64" ? "Recording runs is not available for Nintendo 64 games yet" : null) ??
+        (running && host.facts()?.kind === "n64" ? "Recording runs is not available for Nintendo 64 games yet" : null) ??
         recordUnavailable({
-            game: running && emulator !== null,
+            game: running && host.facts() !== null,
             fromFile: romFromFile,
             together: playing() || netplaySession.view().phase === "connected",
         }),
     game: () => {
-        const core = running ? recorder() : null;
-        if (!core || !emulator || emulator.kind === "n64" || !romMetadata) return null;
+        const facts = running ? host.facts() : null;
+        if (!facts || facts.kind === "n64" || !romMetadata) return null;
         const romName = romMetadata.name.slice(romMetadata.name.lastIndexOf("/") + 1);
         // A Game Boy game is a Game Boy Color one when it is shown in colour, as its GBC badge says.
-        const system = emulator.kind === "gb" ? (emulator.inst.is_color() ? "cgb" : "gb") : emulator.kind;
-        const title = gameTitle(romMetadata.name, emulator.kind).title;
-        return { title, romName, fileBase: autorunFileBase(romMetadata.name), fps: core.frame_rate_hz(), system };
+        const system = facts.kind === "gb" ? (facts.isColor ? "cgb" : "gb") : facts.kind;
+        const title = gameTitle(romMetadata.name, facts.kind).title;
+        return { title, romName, fileBase: autorunFileBase(romMetadata.name), fps: facts.frameRateHz, system };
     },
     startRecording: () => void restartForRun({ mode: "record" }),
     replay: (bytes, checkpoint, keep) => void restartForRun({ mode: "replay", bytes, checkpoint, keep }),
     stopAndSave: () => {
-        const bytes = (running ? recorder() : null)?.stop_autorun();
-        if (bytes && bytes.length > 0) triggerAutorunDownload(bytes, romMetadata?.name);
-        updateAutorunControls();
+        if (!running || !host.facts()) return updateAutorunControls();
+        const romName = romMetadata?.name;
+        void host
+            .request({ type: "stopRun" })
+            .then((bytes) => {
+                if (bytes.length > 0) triggerAutorunDownload(bytes, romName);
+            })
+            .catch((error: unknown) => console.error("Could not stop the run:", error))
+            .finally(updateAutorunControls);
     },
-    throwAway: () => cancelActiveRecording(),
+    throwAway: () => void cancelActiveRecording().catch((error: unknown) => console.error("Could not throw the run away:", error)),
     stopReplay: () => {
-        (running ? recorder() : null)?.clear_autorun();
-        updateAutorunControls();
+        if (!running || !host.facts()) return updateAutorunControls();
+        void host
+            .request({ type: "clearRun" })
+            .catch((error: unknown) => console.error("Could not stop the replay:", error))
+            .finally(updateAutorunControls);
     },
     onOpen: () => {
         pausedByRecord = running && !shownPaused();
@@ -5270,7 +5285,7 @@ async function resetAction() {
     if (playing()) return play!.reset(true);
     // The joiner's game has stopped for good once playing together ends, as its greyed Reset says.
     if (playEndedForJoiner()) return;
-    cancelActiveRecording();
+    await cancelActiveRecording();
     if (emulator.kind === "gba") {
         await restartGbaSession();
         return;
@@ -5287,7 +5302,7 @@ async function hardResetAction() {
     if (playing()) return play!.reset(false);
     // The joiner's game has stopped for good once playing together ends, as its greyed Reset says.
     if (playEndedForJoiner()) return;
-    cancelActiveRecording();
+    await cancelActiveRecording();
     if (emulator.kind === "gba") {
         await restartGbaSession();
         return;
@@ -5354,10 +5369,9 @@ async function restartGbaSession() {
 }
 
 /** Reset throws away a run that records or will record (`resetDiscards`); a pure replay plays on. */
-function cancelActiveRecording() {
-    const core = recorder();
-    if (!core || !resetDiscards(core)) return;
-    core.clear_autorun();
+async function cancelActiveRecording(): Promise<void> {
+    if (!resetDiscards(runFacts())) return;
+    await host.request({ type: "clearRun" });
     updateAutorunControls();
     updateEmulationButtons();
     toastOverlay.show("Recording cancelled");

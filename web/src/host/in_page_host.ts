@@ -23,6 +23,7 @@ import {
     type HostReplies,
     type HostRequest,
     type ReplyTo,
+    type RunFacts,
 } from "./game_host";
 
 /** What the backend calls on a core; a console without a call simply lacks it. */
@@ -55,6 +56,19 @@ export interface HostCore {
     load_state_bytes?(bytes: Uint8Array): void;
     restore_cartridge_save?(bytes: Uint8Array): void;
     take_changed_cartridge_save?(): Uint8Array | undefined;
+    start_autorun_recording?(): void;
+    check_autorun_playback?(bytes: Uint8Array, checkpoint: number, keep: boolean): void;
+    load_autorun_playback?(bytes: Uint8Array, checkpoint: number, keep: boolean): void;
+    stop_autorun?(): Uint8Array;
+    clear_autorun?(): void;
+    is_autorun_active?(): boolean;
+    autorun_is_recording?(): boolean;
+    autorun_is_replaying?(): boolean;
+    autorun_playback_finished?(): boolean;
+    autorun_frame_index?(): number;
+    autorun_total_frames?(): number;
+    autorun_crc_mismatches?(): number;
+    autorun_checkpoints_verified?(): number;
 }
 
 /** Makes a core of `kind` as `options` say; in a worker this is the only place wasm is touched. */
@@ -66,6 +80,19 @@ type Callable = Record<string, ((...args: unknown[]) => unknown) | undefined>;
 export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<Inst>): GameHost<Inst> {
     let active: ActiveCore<Inst> | null = null;
     let facts: CoreFacts | null = null;
+
+    function readRun(inst: HostCore): RunFacts {
+        return {
+            active: Boolean(inst.is_autorun_active?.()),
+            recording: Boolean(inst.autorun_is_recording?.()),
+            replaying: Boolean(inst.autorun_is_replaying?.()),
+            finished: Boolean(inst.autorun_playback_finished?.()),
+            frameIndex: Number(inst.autorun_frame_index?.() ?? 0),
+            totalFrames: Number(inst.autorun_total_frames?.() ?? 0),
+            crcMismatches: Number(inst.autorun_crc_mismatches?.() ?? 0),
+            checkpointsVerified: Number(inst.autorun_checkpoints_verified?.() ?? 0),
+        };
+    }
 
     function readFacts(core: ActiveCore<Inst>): CoreFacts {
         const inst = core.inst as unknown as Callable;
@@ -85,6 +112,7 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
             frameWidth: core.inst.frame_width?.() ?? null,
             frameHeight: core.inst.frame_height?.() ?? null,
             isColor: core.kind === "gb" && Boolean(core.inst.is_color?.()),
+            run: readRun(core.inst),
             devices,
         };
     }
@@ -247,6 +275,24 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                 return undefined;
             case "takeCartridgeSave":
                 return current().inst.take_changed_cartridge_save?.() ?? null;
+            case "startRecording":
+                current().inst.start_autorun_recording?.();
+                return refresh()!;
+            case "checkReplay":
+                // The core takes -1 for a replay from power-on.
+                current().inst.check_autorun_playback?.(request.bytes, request.checkpoint ?? -1, request.keep);
+                return undefined;
+            case "loadReplay":
+                current().inst.load_autorun_playback?.(request.bytes, request.checkpoint ?? -1, request.keep);
+                return refresh()!;
+            case "stopRun": {
+                const bytes = current().inst.stop_autorun?.() ?? new Uint8Array(0);
+                refresh();
+                return bytes;
+            }
+            case "clearRun":
+                current().inst.clear_autorun?.();
+                return refresh()!;
         }
     }
 

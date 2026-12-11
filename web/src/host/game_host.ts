@@ -5,12 +5,33 @@
  * back whole with the sound made during it. Nothing here touches wasm; `in_page_host.ts` is the
  * backend that runs the core on the page's main thread.
  *
- * Save states and the cartridge save go through it too (nr-99pa.9.2). Recording, the debugger and
- * playing together still reach the core through `core()`, the escape hatch, until their own parts
- * move them onto messages.
+ * Save states and the cartridge save go through it too (nr-99pa.9.2), and so do recording and
+ * replaying a run (nr-99pa.9.3), whose counters ride in the facts. The debugger and playing
+ * together still reach the core through `core()`, the escape hatch, until their own parts move
+ * them onto messages.
  */
 import type { ConsoleKind } from "../console/consoles";
 import type { KeyBindingRow } from "../input/key_bindings";
+
+/** The run the core records or replays, as of the host's last reply or input. */
+export interface RunFacts {
+    /** A run is armed: recording or replaying. */
+    active: boolean;
+    /** The run records: a recording, or a Keep-recording replay. */
+    recording: boolean;
+    /** The run's own input plays: a pure replay, or a Keep-recording one still in its recorded part. */
+    replaying: boolean;
+    /** A pure replay has played every recorded frame. */
+    finished: boolean;
+    /** Frames played or recorded so far. */
+    frameIndex: number;
+    /** The run's length in frames. */
+    totalFrames: number;
+    /** Checkpoints whose picture did not match the recording. */
+    crcMismatches: number;
+    /** Checkpoints compared with the recording so far. */
+    checkpointsVerified: number;
+}
 
 /** What the page may read at once: the core's answers as of the host's last reply or input. */
 export interface CoreFacts {
@@ -24,6 +45,8 @@ export interface CoreFacts {
     frameHeight: number | null;
     /** A Game Boy game running on the Game Boy Color; false on every other console. */
     isColor: boolean;
+    /** The run the core records or replays; nothing active on a core without runs. */
+    run: RunFacts;
     /** The core's answers to its device questions, keyed `method(port)` or `method()`. */
     devices: Record<string, boolean>;
 }
@@ -75,7 +98,17 @@ export type HostRequest =
     /** Puts a kept cartridge save back; rejects when it does not fit the game. */
     | { type: "restoreCartridgeSave"; bytes: Uint8Array }
     /** The cartridge save when the game changed it since last taken; else null. */
-    | { type: "takeCartridgeSave" };
+    | { type: "takeCartridgeSave" }
+    /** Arms a recording: every frame from now on is recorded. */
+    | { type: "startRecording" }
+    /** Whether `bytes` is a run this console can replay from `checkpoint` (power-on when null); arms nothing, rejects with the core's refusal. */
+    | { type: "checkReplay"; bytes: Uint8Array; checkpoint: number | null; keep: boolean }
+    /** Arms a replay, restoring its checkpoint's state; rejects with the core's error. */
+    | { type: "loadReplay"; bytes: Uint8Array; checkpoint: number | null; keep: boolean }
+    /** Ends the run: a recording's file, empty for a replay or no run. */
+    | { type: "stopRun" }
+    /** Ends the run with nothing kept. */
+    | { type: "clearRun" };
 
 export interface HostReplies {
     create: CoreFacts;
@@ -94,6 +127,11 @@ export interface HostReplies {
     loadState: CoreFacts;
     restoreCartridgeSave: void;
     takeCartridgeSave: Uint8Array | null;
+    startRecording: CoreFacts;
+    checkReplay: void;
+    loadReplay: CoreFacts;
+    stopRun: Uint8Array;
+    clearRun: CoreFacts;
 }
 
 export type ReplyTo<R extends HostRequest> = HostReplies[R["type"]];
