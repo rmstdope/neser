@@ -12,6 +12,7 @@ import { applyJoypadButtonIfAllowed } from "../input/mouse_input";
 import { ownedFrame } from "../netplay/owned_frame";
 import { remapLegacySnesButtonId } from "../input/snes_button_mapping";
 import { shouldSuppressSnesJoypadInput } from "../input/snes_input";
+import { cyclePaletteTo, listPalettes, type PaletteCycler } from "../display/palette_button";
 import {
     DEBUG_METHODS,
     DEVICE_QUESTIONS,
@@ -25,6 +26,7 @@ import {
     type HostInput,
     type HostReplies,
     type HostRequest,
+    type PictureFacts,
     type ReplyTo,
     type RunFacts,
 } from "./game_host";
@@ -77,6 +79,18 @@ export interface HostCore {
     is_debugger_open?(): boolean;
     debugger_is_ppu_viewer_open?(): boolean;
     debugger_irq_timer_off?(): boolean;
+    palette_label?(): string;
+    cycle_palette?(): string;
+    color_label?(): string;
+    cgb_color_correction?(): boolean;
+    set_cgb_color_correction?(on: boolean): void;
+    color_correction?(): boolean;
+    set_color_correction?(on: boolean): void;
+    is_original_game?(): boolean;
+    set_original_games_on_color?(on: boolean): void;
+    start_lcd_filter?(on: boolean): void;
+    set_lcd_filter_active?(on: boolean): void;
+    lcd_filter_palette_rgba?(): Uint8Array;
 }
 
 /** Makes a core of `kind` as `options` say; in a worker this is the only place wasm is touched. */
@@ -88,6 +102,7 @@ type Callable = Record<string, ((...args: unknown[]) => unknown) | undefined>;
 export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<Inst>): GameHost<Inst> {
     let active: ActiveCore<Inst> | null = null;
     let facts: CoreFacts | null = null;
+    let generation = 0;
 
     function readRun(inst: HostCore): RunFacts {
         return {
@@ -108,6 +123,31 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
             ppuViewerOpen: Boolean(inst.debugger_is_ppu_viewer_open?.()),
             irqTimerOff: Boolean(inst.debugger_irq_timer_off?.()),
         };
+    }
+
+    function readPicture(core: ActiveCore<Inst>): PictureFacts {
+        const { kind, inst } = core;
+        const palettes = kind === "nes" || kind === "gb";
+        const colors = kind === "gb" || kind === "gba";
+        return {
+            paletteLabel: palettes ? String(inst.palette_label?.() ?? "") : "",
+            colorLabel: colors ? String(inst.color_label?.() ?? "") : "",
+            colorCorrection: Boolean(kind === "gb" ? inst.cgb_color_correction?.() : kind === "gba" ? inst.color_correction?.() : false),
+            isOriginalGame: kind === "gb" && Boolean(inst.is_original_game?.()),
+        };
+    }
+
+    /** Turns the running Game Boy's or GBA's colour correction on or off. */
+    function setColorCorrection(core: ActiveCore<Inst>, on: boolean) {
+        if (core.kind === "gb") core.inst.set_cgb_color_correction?.(on);
+        else if (core.kind === "gba") core.inst.set_color_correction?.(on);
+    }
+
+    /** The running core's palettes, as a source that can only step to the next one; null where F8 cycles none. */
+    function paletteSource(core: ActiveCore<Inst>): PaletteCycler | null {
+        if (core.kind !== "nes" && core.kind !== "gb") return null;
+        const inst = core.inst;
+        return { label: () => String(inst.palette_label?.() ?? ""), cycle: () => void inst.cycle_palette?.() };
     }
 
     function readFacts(core: ActiveCore<Inst>): CoreFacts {
@@ -131,6 +171,7 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
             run: readRun(core.inst),
             devices,
             debugger: readDebugger(core.inst),
+            picture: readPicture(core),
         };
     }
 
@@ -209,6 +250,7 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
     function answer(request: HostRequest): HostReplies[HostRequest["type"]] {
         switch (request.type) {
             case "create": {
+                generation++;
                 if (active) free(active.inst);
                 active = null;
                 facts = null;
@@ -291,6 +333,7 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                 return { turbo: turbo.on };
             }
             case "drop":
+                generation++;
                 active = null;
                 facts = null;
                 return undefined;
@@ -333,6 +376,50 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                 refresh();
                 return (value ?? null) as HostReplies["debug"];
             }
+            case "lcdFilter": {
+                const core = current();
+                if (core.kind !== "gb") return new Uint8Array(0);
+                if (request.starting) core.inst.start_lcd_filter?.(request.on);
+                else core.inst.set_lcd_filter_active?.(request.on);
+                const palette = core.inst.lcd_filter_palette_rgba?.() ?? new Uint8Array(0);
+                refresh();
+                return palette;
+            }
+            case "cyclePalette": {
+                const message = String(current().inst.cycle_palette?.() ?? "");
+                refresh();
+                return message;
+            }
+            case "palettes": {
+                const source = paletteSource(current());
+                return source ? listPalettes(source) : [];
+            }
+            case "paletteTo": {
+                const source = paletteSource(current());
+                const found = source ? cyclePaletteTo(source, request.name) : false;
+                refresh();
+                return found;
+            }
+            case "colorChoices": {
+                const core = current();
+                if (core.kind !== "gb" && core.kind !== "gba") return { labels: [], on: false };
+                // The core names each setting only while it is in use: each is tried, then the one in use put back.
+                const on = readPicture(core).colorCorrection;
+                setColorCorrection(core, false);
+                const off = String(core.inst.color_label?.() ?? "");
+                setColorCorrection(core, true);
+                const onLabel = String(core.inst.color_label?.() ?? "");
+                setColorCorrection(core, on);
+                return { labels: [off, onLabel], on };
+            }
+            case "setColorCorrection":
+                setColorCorrection(current(), request.on);
+                return refresh()!;
+            case "setOriginalGamesOnColor": {
+                const core = current();
+                if (core.kind === "gb") core.inst.set_original_games_on_color?.(request.on);
+                return undefined;
+            }
         }
     }
 
@@ -367,6 +454,6 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
         },
         post: apply,
         facts: () => facts,
-        core: () => active,
+        generation: () => generation,
     };
 }

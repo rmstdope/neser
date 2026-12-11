@@ -16,6 +16,7 @@ export function throughHost<C extends object>(fake: C): HostDebugger<C> {
                 return (call.apply(fake, request.args) ?? null) as never;
             });
         },
+        generation: () => 0,
     });
 }
 

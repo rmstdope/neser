@@ -147,7 +147,8 @@ export class GbDebuggerView implements CpuPanelView {
         return pictures;
     }
 
-    async render(): Promise<void> {
+    /** Draws the panel once the core has answered; `reveal` as `CpuPanelView.render` takes it. */
+    async render(_opening?: boolean, reveal?: () => void): Promise<void> {
         const gb = this.core;
         const panel = this.panel;
         let snap: GbDebuggerSnapshot;
@@ -171,6 +172,7 @@ export class GbDebuggerView implements CpuPanelView {
         const rightScroll = kept(".debugger-regs-scroll");
         const viewerScroll = kept(".gb-ppu-body");
         const viewerHtml = ppuInfo ? buildGbPpuViewerHtml(ppuInfo, this.ppuViewerUi) : null;
+        reveal?.();
         panel.innerHTML = buildGbDebuggerPanelHtml(snap, memory, this.ui, viewerHtml);
         const restore = (selector: string, top: number) => {
             const el = panel.querySelector(selector);
@@ -315,16 +317,21 @@ export class GbDebuggerView implements CpuPanelView {
             this.ui.breakpointKind = (event.target as HTMLSelectElement).value as GbBreakpointKind;
         });
         onTyping("dbg-gb-bp-value", (text) => { this.ui.breakpointDraft = text; });
-        const addBreakpoint = held(async () => {
-            if (await gb.debugger_breakpoint_add(this.ui.breakpointKind, this.ui.breakpointDraft)) {
-                this.ui.breakpointDraft = "";
-                this.ui.breakpointError = false;
-                await this.save();
-            } else {
-                this.ui.breakpointError = true;
-            }
-            await redraw();
-        });
+        // The text in the box when it is added is what is added, and what is typed while the core
+        // answers stays in the box (nr-99pa.9.6).
+        const addBreakpoint = () => {
+            const typed = this.ui.breakpointDraft;
+            return held(async () => {
+                if (await gb.debugger_breakpoint_add(this.ui.breakpointKind, typed)) {
+                    if (this.ui.breakpointDraft === typed) this.ui.breakpointDraft = "";
+                    this.ui.breakpointError = false;
+                    await this.save();
+                } else {
+                    this.ui.breakpointError = true;
+                }
+                await redraw();
+            })();
+        };
         onClick("dbg-gb-bp-add", addBreakpoint);
         onEnter("dbg-gb-bp-value", addBreakpoint);
 
@@ -357,18 +364,21 @@ export class GbDebuggerView implements CpuPanelView {
             }));
         });
         onTyping("dbg-gb-watch-add-input", (text) => { this.ui.watchAddDraft = text; });
-        const addWatch = held(async () => {
-            const address = parseWatchAddressInput(this.ui.watchAddDraft);
-            if (address === null) {
-                this.ui.watchAddError = true;
-            } else {
-                await gb.debugger_watch_add(address);
-                this.ui.watchAddDraft = "";
-                this.ui.watchAddError = false;
-                await this.save();
-            }
-            await redraw();
-        });
+        const addWatch = () => {
+            const typed = this.ui.watchAddDraft;
+            return held(async () => {
+                const address = parseWatchAddressInput(typed);
+                if (address === null) {
+                    this.ui.watchAddError = true;
+                } else {
+                    await gb.debugger_watch_add(address);
+                    if (this.ui.watchAddDraft === typed) this.ui.watchAddDraft = "";
+                    this.ui.watchAddError = false;
+                    await this.save();
+                }
+                await redraw();
+            })();
+        };
         onClick("dbg-gb-watch-add", addWatch);
         onEnter("dbg-gb-watch-add-input", addWatch);
 

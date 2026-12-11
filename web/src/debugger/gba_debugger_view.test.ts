@@ -499,3 +499,51 @@ describe("the GBA debugger view while a Run to is on its way", () => {
         expect(core.calls).toEqual(["run_to 4", "step_into", "run_to 4", "step_over"]);
     });
 });
+
+describe("an opening panel shows with its drawing (nr-99pa.9.6)", () => {
+    it("is revealed once every answer is in, just before the drawing replaces what it held", async () => {
+        panel.innerHTML = "the last game's panel";
+        let heldWhenRevealed: string | null = null;
+        await view.render(true, () => (heldWhenRevealed = panel.innerHTML));
+        expect(heldWhenRevealed).toBe("the last game's panel");
+        expect(panel.textContent).toContain("Disassembly — ARM");
+    });
+
+    it("is not revealed by a drawing that has nothing to draw", async () => {
+        core.debugger_snapshot_json = () => "not json";
+        let revealed = false;
+        await view.render(true, () => (revealed = true));
+        expect(revealed).toBe(false);
+    });
+});
+
+describe("typing while the core answers (nr-99pa.9.6)", () => {
+    /** Types into the box as it is now, without waiting for anything on its way. */
+    function typeAtOnce(selector: string, text: string) {
+        const input = panel.querySelector(selector) as HTMLInputElement;
+        input.value = text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const pressEnterAtOnce = (selector: string) =>
+        panel.querySelector(selector)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    it("keeps a breakpoint typed while the last one was being added, and adds both", async () => {
+        await click("#gdbg-bp-toggle");
+        typeAtOnce("#gdbg-bp-value", "3000000");
+        pressEnterAtOnce("#gdbg-bp-value");
+        typeAtOnce("#gdbg-bp-value", "3000004");
+        await settle();
+        expect((panel.querySelector("#gdbg-bp-value") as HTMLInputElement).value).toBe("3000004");
+        await enter("#gdbg-bp-value");
+        expect(core.breakpoints.map((b) => b.label)).toEqual(["PC 3000000", "PC 3000004"]);
+        expect((panel.querySelector("#gdbg-bp-value") as HTMLInputElement).value).toBe("");
+    });
+
+    it("keeps a watch typed while the last one was being added", async () => {
+        typeAtOnce("#gdbg-watch-addr", "3000000");
+        pressEnterAtOnce("#gdbg-watch-addr");
+        typeAtOnce("#gdbg-watch-addr", "3000010");
+        await settle();
+        expect((panel.querySelector("#gdbg-watch-addr") as HTMLInputElement).value).toBe("3000010");
+    });
+});

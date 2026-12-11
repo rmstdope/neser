@@ -11,8 +11,12 @@ export type Choice = {
 /** Every list's close, so whatever acts elsewhere (a shortcut, the game pausing) can close them all. */
 const openMenuClosers = new Set<() => void>();
 
-/** Closes every open list without picking, leaving focus where it is. */
+/** How many times every list was closed: a list still waiting for its choices then opens nothing. */
+let closings = 0;
+
+/** Closes every open list without picking, leaving focus where it is, and any list still on its way. */
 export function closeOpenChoiceMenus(): void {
+    closings++;
     for (const close of [...openMenuClosers]) close();
 }
 
@@ -20,7 +24,9 @@ export function closeOpenChoiceMenus(): void {
  * A short list that opens above its button: every choice of a setting with the current one
  * ticked (`kind: "settings"`), or a few actions (`kind: "actions"`). Arrow keys move between the
  * entries, Enter or a click picks one, and Esc or a click anywhere else closes it. Focus returns
- * to the button whenever it closes. The list is built afresh on every opening from `choices()`.
+ * to the button whenever it closes. The list is built afresh on every opening from `choices()`,
+ * which may answer later, when the game host is asked for it (nr-99pa.9.6): the list then opens
+ * once the answer is in, and a press meanwhile opens nothing more.
  */
 export function createChoiceMenu({
     anchor,
@@ -32,7 +38,7 @@ export function createChoiceMenu({
     kind = "settings",
 }: {
     anchor: HTMLButtonElement;
-    choices: () => Choice[];
+    choices: () => Choice[] | Promise<Choice[]>;
     onPick: (index: number) => void;
     title?: string | (() => string);
     footer?: string;
@@ -40,6 +46,8 @@ export function createChoiceMenu({
     kind?: "settings" | "actions";
 }) {
     let menu: HTMLElement | null = null;
+    /** Choices asked for and not yet answered. */
+    let asking = false;
     anchor.setAttribute("aria-haspopup", "menu");
     anchor.setAttribute("aria-expanded", "false");
 
@@ -79,7 +87,28 @@ export function createChoiceMenu({
     }
 
     function open() {
+        if (menu || asking) return;
         const list = choices();
+        if (Array.isArray(list)) {
+            show(list);
+            return;
+        }
+        asking = true;
+        const closedBefore = closings;
+        void list.then(
+            (answered) => {
+                asking = false;
+                // A button the game paused, stopped or hid meanwhile, or every list closed, opens nothing.
+                const usable = anchor.isConnected && !anchor.disabled && (anchor.checkVisibility?.() ?? true);
+                if (!menu && usable && closings === closedBefore) show(answered);
+            },
+            () => {
+                asking = false;
+            },
+        );
+    }
+
+    function show(list: Choice[]) {
         menu = document.createElement("div");
         menu.className = "choice-menu";
         menu.setAttribute("role", "menu");

@@ -61,6 +61,10 @@ export default defineConfig({
     __NESER_COMMIT__: JSON.stringify(neserCommit()),
   },
   plugins: [tailwindcss(), romManifestPlugin(), wasmWatchPlugin()],
+  // The game host's worker (nr-99pa.9.6) is a module worker, bundled as one.
+  worker: {
+    format: "es",
+  },
   build: {
     target: SUPPORTED_BROWSERS,
     outDir: "../dist",

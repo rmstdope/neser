@@ -58,8 +58,18 @@ describe("the in-page game host", () => {
         expect(made).toEqual([{ kind: "nes", options: {} }]);
         expect(facts).toMatchObject({ kind: "nes", frameRateHz: 60.0988, screenWidth: 240, screenHeight: 224 });
         expect(host.facts()).toEqual(facts);
-        expect(host.core()?.kind).toBe("nes");
-        expect(host.core()?.inst).toBe(nes.core);
+    });
+
+    it("counts the cores it was given and dropped, so a call can say which core it was made for", async () => {
+        const { host } = hostWith({ nes: fakeCore(), gb: fakeCore() });
+        const before = host.generation();
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const nes = host.generation();
+        await host.request({ type: "runFrame", watchStops: false });
+        expect(host.generation()).toBe(nes);
+        await host.request({ type: "create", kind: "gb", options: {} });
+        await host.request({ type: "drop" });
+        expect(new Set([before, nes, host.generation()]).size).toBe(3);
     });
 
     it("frees the core it replaces", async () => {
@@ -68,7 +78,7 @@ describe("the in-page game host", () => {
         await host.request({ type: "create", kind: "nes", options: {} });
         await host.request({ type: "create", kind: "gb", options: {} });
         expect(first.calls).toContain("free()");
-        expect(host.core()?.kind).toBe("gb");
+        expect(host.facts()?.kind).toBe("gb");
     });
 
     it("keeps going when the core it replaces panicked and cannot be freed", async () => {
@@ -173,7 +183,8 @@ describe("the in-page game host", () => {
         expect(tried.error).toBe("Not a Game Boy file");
         expect(trial.calls).toContain("free()");
         expect(running.calls.filter((c) => c.startsWith("load_rom"))).toEqual([]);
-        expect(host.core()?.inst).toBe(running.core);
+        await host.request({ type: "runFrame", watchStops: false });
+        expect(running.calls).toContain("render_frame_rgba()");
     });
 
     it("tries the firmware, then the file, then the moment it is to start from", async () => {
@@ -277,8 +288,8 @@ describe("the in-page game host", () => {
         const { host } = hostWith({ nes: fakeCore() });
         await host.request({ type: "create", kind: "nes", options: {} });
         await host.request({ type: "drop" });
-        expect(host.core()).toBeNull();
         expect(host.facts()).toBeNull();
+        await expect(host.request({ type: "runFrame", watchStops: false })).rejects.toThrow(/no core/);
     });
 });
 
@@ -642,6 +653,13 @@ describe("the host's messages", () => {
             { type: "stopRun" },
             { type: "clearRun" },
             { type: "debug", method: "debugger_add_breakpoint", args: [0, "8000"] },
+            { type: "lcdFilter", starting: true, on: false },
+            { type: "cyclePalette" },
+            { type: "palettes" },
+            { type: "paletteTo", name: "Palette: A" },
+            { type: "colorChoices" },
+            { type: "setColorCorrection", on: true },
+            { type: "setOriginalGamesOnColor", on: false },
         ];
         const inputs: HostInput[] = [
             { type: "call", method: "set_button", args: [1, 2, true] },
@@ -715,8 +733,194 @@ describe("the debugger through the host", () => {
                 requests.push(request);
                 return Promise.resolve(true as never);
             },
+            generation: () => 1,
         });
         expect(await debug.debugger_watch_add("0200", 8)).toBe(true);
         expect(requests).toEqual([{ type: "debug", method: "debugger_watch_add", args: ["0200", 8] }]);
+    });
+});
+
+describe("the picture settings through the host (nr-99pa.9.6)", () => {
+    /** A core whose palettes are `names`, stepped by `cycle_palette` as F8 steps them. */
+    function paletteCore(names: string[], extra: Record<string, unknown> = {}) {
+        let at = 0;
+        return fakeCore({
+            palette_label: () => names[at],
+            cycle_palette: () => {
+                at = (at + 1) % names.length;
+                return names[at];
+            },
+            ...extra,
+        });
+    }
+
+    it("carries the palette, the colours and whether a Game Boy game is an original one in its facts", async () => {
+        const gb = paletteCore(["Palette: DMG Green"], { color_label: "Colors: Raw", cgb_color_correction: true, is_original_game: true });
+        const { host } = hostWith({ gb });
+        const facts = await host.request({ type: "create", kind: "gb", options: {} });
+        expect(facts.picture).toEqual({ paletteLabel: "Palette: DMG Green", colorLabel: "Colors: Raw", colorCorrection: true, isOriginalGame: true });
+    });
+
+    it("reads the Game Boy Advance's own colour correction, and no palette", async () => {
+        const gba = fakeCore({ color_label: "Colors: LCD", color_correction: true, palette_label: "never asked" });
+        const { host } = hostWith({ gba });
+        const facts = await host.request({ type: "create", kind: "gba", options: {} });
+        expect(facts.picture).toEqual({ paletteLabel: "", colorLabel: "Colors: LCD", colorCorrection: true, isOriginalGame: false });
+        expect(gba.calls).not.toContain("palette_label()");
+    });
+
+    it("has no picture settings on a console without them", async () => {
+        const { host } = hostWith({ snes: fakeCore() });
+        const facts = await host.request({ type: "create", kind: "snes", options: {} });
+        expect(facts.picture).toEqual({ paletteLabel: "", colorLabel: "", colorCorrection: false, isOriginalGame: false });
+    });
+
+    it("lists the palettes and leaves the one in use", async () => {
+        const nes = paletteCore(["Palette: A", "Palette: B", "Palette: C"]);
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "palettes" })).toEqual(["Palette: A", "Palette: B", "Palette: C"]);
+        expect(host.facts()?.picture.paletteLabel).toBe("Palette: A");
+    });
+
+    it("steps to a named palette, and says when there is none by that name", async () => {
+        const nes = paletteCore(["Palette: A", "Palette: B", "Palette: C"]);
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "paletteTo", name: "Palette: C" })).toBe(true);
+        expect(host.facts()?.picture.paletteLabel).toBe("Palette: C");
+        expect(await host.request({ type: "paletteTo", name: "Palette: Z" })).toBe(false);
+        expect(host.facts()?.picture.paletteLabel).toBe("Palette: C");
+    });
+
+    it("answers F8 with the core's corner message and the facts after it", async () => {
+        const nes = paletteCore(["Palette: A", "Palette: B"]);
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "cyclePalette" })).toBe("Palette: B");
+        expect(host.facts()?.picture.paletteLabel).toBe("Palette: B");
+    });
+
+    it("lists the colour correction off and on in the core's words, leaving it as it was", async () => {
+        for (const [kind, getter, setter] of [
+            ["gb", "cgb_color_correction", "set_cgb_color_correction"],
+            ["gba", "color_correction", "set_color_correction"],
+        ] as const) {
+            let on = true;
+            const core = fakeCore({
+                [getter]: () => on,
+                [setter]: (value: boolean) => {
+                    on = value;
+                },
+                color_label: () => (on ? "Colors: LCD" : "Colors: Raw"),
+            });
+            const { host } = hostWith({ [kind]: core });
+            await host.request({ type: "create", kind, options: {} });
+            expect(await host.request({ type: "colorChoices" })).toEqual({ labels: ["Colors: Raw", "Colors: LCD"], on: true });
+            expect(on).toBe(true);
+            const facts = await host.request({ type: "setColorCorrection", on: false });
+            expect(on).toBe(false);
+            expect(facts.picture).toMatchObject({ colorLabel: "Colors: Raw", colorCorrection: false });
+        }
+    });
+
+    it("has no colour choices on a console without colour correction", async () => {
+        const { host } = hostWith({ nes: fakeCore() });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "colorChoices" })).toEqual({ labels: [], on: false });
+    });
+
+    it("starts or switches the Game Boy LCD filter and answers its palette", async () => {
+        const gb = fakeCore({ lcd_filter_palette_rgba: new Uint8Array([7, 7, 7, 255]) });
+        const { host } = hostWith({ gb });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        expect([...(await host.request({ type: "lcdFilter", starting: true, on: true }))]).toEqual([7, 7, 7, 255]);
+        await host.request({ type: "lcdFilter", starting: false, on: false });
+        expect(gb.calls).toContain("start_lcd_filter(true)");
+        expect(gb.calls).toContain("set_lcd_filter_active(false)");
+    });
+
+    it("tells a Game Boy which console original games run on", async () => {
+        const gb = fakeCore();
+        const { host } = hostWith({ gb });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        await host.request({ type: "setOriginalGamesOnColor", on: true });
+        expect(gb.calls).toContain("set_original_games_on_color(true)");
+    });
+});
+
+describe("a debugger bound to its core (nr-99pa.9.6)", () => {
+    type Snap = { debugger_snapshot_json(): string };
+    /** Lets every answer on its way arrive. */
+    const settle = async () => {
+        for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    };
+    /** Whether `promise` has settled by now, and how. */
+    function watch<T>(promise: Promise<T>) {
+        const seen = { settled: false, value: undefined as T | undefined, error: undefined as unknown };
+        promise.then(
+            (value) => Object.assign(seen, { settled: true, value }),
+            (error: unknown) => Object.assign(seen, { settled: true, error }),
+        );
+        return seen;
+    }
+
+    it("answers while its core is the host's", async () => {
+        const { host } = hostWith({ nes: fakeCore({ debugger_snapshot_json: "{}" }) });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const debug = hostDebugger<Snap>(host);
+        expect(await debug.debugger_snapshot_json()).toBe("{}");
+    });
+
+    it("never answers a call whose answer comes after another game started, so the old console's panel is never drawn", async () => {
+        let answer: (value: string) => void = () => {};
+        let generation = 1;
+        const debug = hostDebugger<Snap>({
+            request: () => new Promise((resolve) => (answer = resolve as (value: string) => void)) as never,
+            generation: () => generation,
+        });
+        const seen = watch(debug.debugger_snapshot_json());
+        generation = 2;
+        answer("{}");
+        await settle();
+        expect(seen.settled).toBe(false);
+    });
+
+    it("never fails either, so a drawing abandoned with its game leaves nothing uncaught", async () => {
+        let fail: (error: unknown) => void = () => {};
+        let generation = 1;
+        const debug = hostDebugger<Snap>({
+            request: () => new Promise((_resolve, reject) => (fail = reject)) as never,
+            generation: () => generation,
+        });
+        const seen = watch(debug.debugger_snapshot_json());
+        generation = 2;
+        fail(new Error("unreachable"));
+        await settle();
+        expect(seen.settled).toBe(false);
+    });
+
+    it("asks nothing of the host once another game started", async () => {
+        const gb = fakeCore();
+        const { host } = hostWith({ nes: fakeCore(), gb });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const debug = hostDebugger<Snap>(host);
+        await host.request({ type: "create", kind: "gb", options: {} });
+        const seen = watch(debug.debugger_snapshot_json());
+        await settle();
+        expect(seen.settled).toBe(false);
+        expect(gb.calls).not.toContain("debugger_snapshot_json()");
+    });
+
+    it("passes on its own core's error", async () => {
+        const { host } = hostWith({
+            nes: fakeCore({
+                debugger_snapshot_json: () => {
+                    throw new Error("no snapshot");
+                },
+            }),
+        });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        await expect(hostDebugger<Snap>(host).debugger_snapshot_json()).rejects.toThrow("no snapshot");
     });
 });

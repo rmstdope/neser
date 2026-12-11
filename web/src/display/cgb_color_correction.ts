@@ -18,12 +18,12 @@ export function cgbColorButtonVisible(state: {
     return correctable && state.running;
 }
 
-/** The part of the Game Boy core the colour state talks to. */
+/** The running Game Boy game's colour correction, as the game host offers it (nr-99pa.9.6). */
 export interface CgbColorCore {
-    set_cgb_color_correction(enabled: boolean): void;
-    cgb_color_correction(): boolean;
-    /** The colour correction's state in the words of its corner message (the button label). */
-    color_label(): string;
+    /** Whether it is on, as the host's facts last said. */
+    colorCorrection(): boolean;
+    /** Turns it on or off; answers its state in the words of its corner message (the button label). */
+    setColorCorrection(enabled: boolean): Promise<string>;
 }
 
 /**
@@ -36,16 +36,16 @@ export function createCgbColorControl(view: { refreshButton(): void; showMessage
     let enabled = false;
     return {
         enabled: (): boolean => enabled,
-        /** The Colors button: switch the running game, relabel and show the core's message. */
-        click(core: CgbColorCore): void {
-            enabled = !core.cgb_color_correction();
-            core.set_cgb_color_correction(enabled);
+        /** The Colors button: switch the running game, then relabel and show the core's message. */
+        async click(core: CgbColorCore): Promise<void> {
+            enabled = !core.colorCorrection();
+            const label = await core.setColorCorrection(enabled);
             view.refreshButton();
-            view.showMessage(core.color_label());
+            view.showMessage(label);
         },
         /** Remember the running game's state (F8 may have changed it) for the next game. */
-        follow(core: CgbColorCore): void {
-            enabled = core.cgb_color_correction();
+        follow(on: boolean): void {
+            enabled = on;
         }
     };
 }
