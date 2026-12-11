@@ -9,3 +9,4 @@ nr-99pa.10.3	Timing: Data cache Size
 nr-99pa.10.4	Timing: Load from uncached (with VI enabled)
 nr-99pa.10.4	Timing: Load from uncached (with VI disabled)
 nr-99pa.10.5	Timing: CPU register dependency
+nr-99pa.10.4	RSP Timing: Clock is just 24 bit
