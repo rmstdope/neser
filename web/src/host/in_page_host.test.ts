@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConsoleKind } from "../console/consoles";
 import type { KeyBindingRow } from "../input/key_bindings";
-import { inputCore, type CreateOptions, type HostInput, type HostRequest } from "./game_host";
+import { hostCartridgeSave, hostSaveState, inputCore, type CreateOptions, type HostInput, type HostRequest } from "./game_host";
 import { createInPageHost, type HostCore } from "./in_page_host";
 
 /** A core that records every call made on it, with the answers a test gives it. */
@@ -321,6 +321,99 @@ describe("the host's keys", () => {
     });
 });
 
+describe("saves through the game host", () => {
+    it("answers a save state with the core's bytes", async () => {
+        const nes = fakeCore({ save_state_bytes: new Uint8Array([7, 8, 9]) });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "saveState" })).toEqual(new Uint8Array([7, 8, 9]));
+    });
+
+    it("gives the core a state to load and answers with the facts after it", async () => {
+        let width = 256;
+        const snes = fakeCore({
+            load_state_bytes: () => {
+                width = 512;
+            },
+            frame_width: () => width,
+        });
+        const { host } = hostWith({ snes });
+        await host.request({ type: "create", kind: "snes", options: {} });
+        const facts = await host.request({ type: "loadState", bytes: new Uint8Array([1, 2]) });
+        expect(snes.calls).toContain("load_state_bytes(1,2)");
+        expect(facts.frameWidth).toBe(512);
+        expect(host.facts()?.frameWidth).toBe(512);
+    });
+
+    it("passes back the core's own error for a state it cannot load", async () => {
+        const nes = fakeCore({
+            load_state_bytes: () => {
+                throw "Not a save state";
+            },
+        });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        await expect(host.request({ type: "loadState", bytes: new Uint8Array([0]) })).rejects.toBe("Not a save state");
+    });
+
+    it("says whether a Game Boy game runs on the Color, and no other console's does", async () => {
+        const gb = fakeCore({ is_color: true });
+        const nes = fakeCore({ is_color: true });
+        const { host } = hostWith({ gb, nes });
+        expect((await host.request({ type: "create", kind: "gb", options: {} })).isColor).toBe(true);
+        expect((await host.request({ type: "create", kind: "nes", options: {} })).isColor).toBe(false);
+    });
+
+    it("hands out the cartridge save only when the game changed it", async () => {
+        let changed: Uint8Array | undefined = new Uint8Array([4, 2]);
+        const n64 = fakeCore({
+            take_changed_cartridge_save: () => {
+                const taken = changed;
+                changed = undefined;
+                return taken;
+            },
+        });
+        const { host } = hostWith({ n64 });
+        await host.request({ type: "create", kind: "n64", options: {} });
+        expect(await host.request({ type: "takeCartridgeSave" })).toEqual(new Uint8Array([4, 2]));
+        expect(await host.request({ type: "takeCartridgeSave" })).toBeNull();
+    });
+
+    it("answers no cartridge save for a console that keeps none", async () => {
+        const nes = fakeCore({ take_changed_cartridge_save: undefined });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        expect(await host.request({ type: "takeCartridgeSave" })).toBeNull();
+    });
+
+    it("puts a kept cartridge save back, refusing one that does not fit", async () => {
+        const n64 = fakeCore({
+            restore_cartridge_save: (bytes: unknown) => {
+                if ((bytes as Uint8Array).length !== 2) throw new Error("wrong size");
+            },
+        });
+        const { host } = hostWith({ n64 });
+        await host.request({ type: "create", kind: "n64", options: {} });
+        await host.request({ type: "restoreCartridgeSave", bytes: new Uint8Array([1, 2]) });
+        expect(n64.calls).toContain("restore_cartridge_save(1,2)");
+        await expect(host.request({ type: "restoreCartridgeSave", bytes: new Uint8Array([1]) })).rejects.toThrow("wrong size");
+    });
+
+    it("gives the save modules the host in the shapes they take", async () => {
+        const n64 = fakeCore({ save_state_bytes: new Uint8Array([5]), take_changed_cartridge_save: new Uint8Array([6]) });
+        const { host } = hostWith({ n64 });
+        await host.request({ type: "create", kind: "n64", options: {} });
+        const states = hostSaveState(host);
+        expect(await states.save_state_bytes()).toEqual(new Uint8Array([5]));
+        await states.load_state_bytes(new Uint8Array([3]));
+        expect(n64.calls).toContain("load_state_bytes(3)");
+        const cartridge = hostCartridgeSave(host);
+        expect(await cartridge.take_changed_cartridge_save()).toEqual(new Uint8Array([6]));
+        await cartridge.restore_cartridge_save(new Uint8Array([9]));
+        expect(n64.calls).toContain("restore_cartridge_save(9)");
+    });
+});
+
 describe("the host's messages", () => {
     it("are plain data a worker could be sent", () => {
         const requests: HostRequest[] = [
@@ -335,6 +428,10 @@ describe("the host's messages", () => {
             { type: "keys", rows: [{ key: "z", console: "nes", input: "pad", player: 1, button: 0 }], ports: [1], pressed: true, repeat: false, debuggerHeld: false },
             { type: "drop" },
             { type: "facts" },
+            { type: "saveState" },
+            { type: "loadState", bytes: new Uint8Array([1, 2]) },
+            { type: "restoreCartridgeSave", bytes: new Uint8Array([3]) },
+            { type: "takeCartridgeSave" },
         ];
         const inputs: HostInput[] = [
             { type: "call", method: "set_button", args: [1, 2, true] },

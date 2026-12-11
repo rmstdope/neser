@@ -139,3 +139,32 @@ it("load handler logs errors", async () => {
     expect(result).toBe(false);
     expect(calls.length).toBe(1);
 });
+
+/** A controller over `runtime`, recording what it stored, said and announced. */
+function controllerOver(runtime: object, stored: Uint8Array | null = new Uint8Array([9])) {
+    const calls: unknown[] = [];
+    const controller = createSaveStateController({
+        runtime,
+        db: { name: "db" },
+        key: "rom:Late.nes:1:abc",
+        saveStateFn: async (_db: unknown, _key: unknown, bytes: Uint8Array) => {
+            calls.push({ stored: Array.from(bytes) });
+        },
+        loadStateFn: async () => stored,
+        setStatus: (error: string) => calls.push({ error }),
+        announce: (message: string) => calls.push({ announced: message }),
+    } as any);
+    return { controller, calls };
+}
+
+it("a save waits for a runtime that answers later (nr-99pa.9.2)", async () => {
+    const { controller, calls } = controllerOver({ save_state_bytes: async () => new Uint8Array([4, 5]) });
+    expect(await controller.save()).toBe(true);
+    expect(calls).toEqual([{ stored: [4, 5] }, { announced: "State saved" }]);
+});
+
+it("a state the runtime refuses later is a failed load, not a loaded one (nr-99pa.9.2)", async () => {
+    const { controller, calls } = controllerOver({ load_state_bytes: async () => Promise.reject("Not a save state") });
+    expect(await controller.load()).toBe(false);
+    expect(calls).toEqual([{ error: "Failed to load state" }]);
+});

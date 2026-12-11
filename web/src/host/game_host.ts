@@ -5,8 +5,9 @@
  * back whole with the sound made during it. Nothing here touches wasm; `in_page_host.ts` is the
  * backend that runs the core on the page's main thread.
  *
- * Saves, save states, recording, the debugger and playing together still reach the core through
- * `core()`, the escape hatch, until their own parts move them onto messages.
+ * Save states and the cartridge save go through it too (nr-99pa.9.2). Recording, the debugger and
+ * playing together still reach the core through `core()`, the escape hatch, until their own parts
+ * move them onto messages.
  */
 import type { ConsoleKind } from "../console/consoles";
 import type { KeyBindingRow } from "../input/key_bindings";
@@ -21,6 +22,8 @@ export interface CoreFacts {
     /** The size of the frame drawn last, where it can change from frame to frame (the SNES); else null. */
     frameWidth: number | null;
     frameHeight: number | null;
+    /** A Game Boy game running on the Game Boy Color; false on every other console. */
+    isColor: boolean;
     /** The core's answers to its device questions, keyed `method(port)` or `method()`. */
     devices: Record<string, boolean>;
 }
@@ -66,7 +69,13 @@ export type HostRequest =
     | { type: "keys"; rows: KeyBindingRow[]; ports: number[]; pressed: boolean; repeat: boolean; debuggerHeld: boolean }
     | { type: "drop" }
     /** The facts as they are now, after something reached the core through the escape hatch. */
-    | { type: "facts" };
+    | { type: "facts" }
+    | { type: "saveState" }
+    | { type: "loadState"; bytes: Uint8Array }
+    /** Puts a kept cartridge save back; rejects when it does not fit the game. */
+    | { type: "restoreCartridgeSave"; bytes: Uint8Array }
+    /** The cartridge save when the game changed it since last taken; else null. */
+    | { type: "takeCartridgeSave" };
 
 export interface HostReplies {
     create: CoreFacts;
@@ -81,6 +90,10 @@ export interface HostReplies {
     keys: { turbo: boolean | null };
     drop: void;
     facts: CoreFacts | null;
+    saveState: Uint8Array;
+    loadState: CoreFacts;
+    restoreCartridgeSave: void;
+    takeCartridgeSave: Uint8Array | null;
 }
 
 export type ReplyTo<R extends HostRequest> = HostReplies[R["type"]];
@@ -177,4 +190,20 @@ export function inputCore(host: Pick<GameHost, "facts" | "post">): InputCore {
     const questions = Object.fromEntries(DEVICE_QUESTIONS.map(([method]) => [method, ask(method)]));
     const setters = Object.fromEntries(INPUT_METHODS.map((method) => [method, call(method)]));
     return { ...questions, ...setters } as unknown as InputCore;
+}
+
+/** The host as the save-state controller's runtime: the core's whole state, by message. */
+export function hostSaveState(host: Pick<GameHost, "request">) {
+    return {
+        save_state_bytes: () => host.request({ type: "saveState" }),
+        load_state_bytes: (bytes: Uint8Array) => host.request({ type: "loadState", bytes }),
+    };
+}
+
+/** The host as the cartridge-save keeper's core: the game's own save, by message. */
+export function hostCartridgeSave(host: Pick<GameHost, "request">) {
+    return {
+        restore_cartridge_save: (bytes: Uint8Array) => host.request({ type: "restoreCartridgeSave", bytes }),
+        take_changed_cartridge_save: () => host.request({ type: "takeCartridgeSave" }),
+    };
 }
