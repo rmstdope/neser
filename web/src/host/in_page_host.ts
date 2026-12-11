@@ -50,6 +50,11 @@ export interface HostCore {
     has_superscope_on_port?(port: number): boolean;
     set_superscope_pause?(port: number, pressed: boolean): void;
     toggle_superscope_turbo?(port: number): boolean | undefined;
+    is_color?(): boolean;
+    save_state_bytes?(): Uint8Array;
+    load_state_bytes?(bytes: Uint8Array): void;
+    restore_cartridge_save?(bytes: Uint8Array): void;
+    take_changed_cartridge_save?(): Uint8Array | undefined;
 }
 
 /** Makes a core of `kind` as `options` say; in a worker this is the only place wasm is touched. */
@@ -79,6 +84,7 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
             screenHeight: core.inst.screen_height(),
             frameWidth: core.inst.frame_width?.() ?? null,
             frameHeight: core.inst.frame_height?.() ?? null,
+            isColor: core.kind === "gb" && Boolean(core.inst.is_color?.()),
             devices,
         };
     }
@@ -231,6 +237,16 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                 return undefined;
             case "facts":
                 return refresh();
+            case "saveState":
+                return current().inst.save_state_bytes!();
+            case "loadState":
+                current().inst.load_state_bytes!(request.bytes);
+                return refresh()!;
+            case "restoreCartridgeSave":
+                current().inst.restore_cartridge_save?.(request.bytes);
+                return undefined;
+            case "takeCartridgeSave":
+                return current().inst.take_changed_cartridge_save?.() ?? null;
         }
     }
 
