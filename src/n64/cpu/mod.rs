@@ -257,7 +257,7 @@ impl Vr4300 {
     fn coprocessor_of_next(&mut self, bus: &mut impl Bus) -> Option<u8> {
         let (paddr, _) = self.translate(self.next_pc, false).ok()?;
         let word = bus.read32(paddr);
-        (word >> 28 == 4).then(|| ((word >> 26) & 3) as u8)
+        (word >> 28 == 4).then_some(((word >> 26) & 3) as u8)
     }
 
     /// Enters the exception handler for `e`, whose instruction `pc` still names. The cycles are the
