@@ -19,7 +19,13 @@ export function throughHost<C extends object>(fake: C): HostDebugger<C> {
     });
 }
 
-/** Lets every answer on its way arrive, and the panel be drawn with it. */
+/**
+ * Lets every answer on its way arrive, and the panel be drawn with it. Each answer costs a few
+ * turns (the fake's own, then the awaits in the view); the longest chain a panel makes is a Game
+ * Boy drawing with the Sprites tab open, up to 40 sprite pictures after its snapshot, so about
+ * 150 turns. 1000 leaves room for that to grow, and a test still drawing past it would read a
+ * half-done panel, so a test that only checks something did not happen could pass wrongly.
+ */
 export async function settle(): Promise<void> {
-    for (let turn = 0; turn < 200; turn++) await Promise.resolve();
+    for (let turn = 0; turn < 1000; turn++) await Promise.resolve();
 }
