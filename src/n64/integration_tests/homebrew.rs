@@ -1,5 +1,6 @@
 //! The N64 homebrew game the MVP plays, N64brew Game Jam 2024 (release 1.2.1), fetched by
-//! `scripts/fetch_n64_homebrew.sh` and never committed: every test here skips when it is absent.
+//! `scripts/fetch_n64_homebrew.sh` and never committed: every test here skips when it is absent,
+//! except on CI (`CI` set), where a missing ROM fails the run instead of skipping it.
 
 use crate::n64::cartridge::Cartridge;
 use crate::n64::console::{N64Console, button_id};
@@ -7,14 +8,34 @@ use crate::n64::system::N64;
 use crate::platform::app_context::AppContext;
 use crate::platform::emulator::Emulator;
 
-fn game() -> Option<Vec<u8>> {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("roms/n64/homebrew/gamejam2024.z64");
-    let rom = std::fs::read(path).ok();
+/// A missing ROM skips the test locally, and fails it on CI, where a skip would hide a red.
+fn rom_or_skip(rom: Option<Vec<u8>>, on_ci: bool) -> Option<Vec<u8>> {
     if rom.is_none() {
+        assert!(
+            !on_ci,
+            "gamejam2024.z64 is missing on CI: the workflow must run scripts/fetch_n64_homebrew.sh"
+        );
         eprintln!("skipped: run scripts/fetch_n64_homebrew.sh to fetch gamejam2024.z64");
     }
     rom
+}
+
+fn game() -> Option<Vec<u8>> {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("roms/n64/homebrew/gamejam2024.z64");
+    rom_or_skip(std::fs::read(path).ok(), std::env::var_os("CI").is_some())
+}
+
+#[test]
+#[should_panic(expected = "missing on CI")]
+fn a_missing_game_jam_fails_on_ci() {
+    rom_or_skip(None, true);
+}
+
+#[test]
+fn a_missing_game_jam_skips_off_ci_and_a_present_one_is_returned() {
+    assert!(rom_or_skip(None, false).is_none());
+    assert_eq!(rom_or_skip(Some(vec![1]), true), Some(vec![1]));
 }
 
 #[test]
@@ -168,7 +189,6 @@ fn the_game_jams_eeprom_save_is_found_again_on_the_next_boot() {
 
     let mut player = boot(None);
     player.wait(1600); // the logos, to the title
-    let title = player.console.screen_snapshot();
     assert!(player.black() < 0.5, "a blank cartridge boots to the title");
     player.hold(&[button_id::START], 50);
     player.wait(400); // "I want to play": For glory!
