@@ -64,7 +64,9 @@ export type HostRequest =
     | { type: "setMuted"; muted: boolean }
     | { type: "setAudioSampleRate"; rate: number }
     | { type: "keys"; rows: KeyBindingRow[]; ports: number[]; pressed: boolean; repeat: boolean; debuggerHeld: boolean }
-    | { type: "drop" };
+    | { type: "drop" }
+    /** The facts as they are now, after something reached the core through the escape hatch. */
+    | { type: "facts" };
 
 export interface HostReplies {
     create: CoreFacts;
@@ -78,6 +80,7 @@ export interface HostReplies {
     /** A key flipped a Super Scope's Turbo: which way it is now, else null. */
     keys: { turbo: boolean | null };
     drop: void;
+    facts: CoreFacts | null;
 }
 
 export type ReplyTo<R extends HostRequest> = HostReplies[R["type"]];

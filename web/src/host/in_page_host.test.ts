@@ -130,6 +130,23 @@ describe("the in-page game host", () => {
         expect(loaded.toasts).toEqual(["a note"]);
     });
 
+    it("passes back the error of a core that panicked while loading", async () => {
+        const panic = new Error("unreachable");
+        const nes = fakeCore({
+            load_rom: () => {
+                throw panic;
+            },
+            drain_toasts: () => {
+                throw new Error("recursive use of an object");
+            },
+        });
+        const { host } = hostWith({ nes });
+        await host.request({ type: "create", kind: "nes", options: {} });
+        const loaded = await host.request({ type: "load", rom: new Uint8Array([1]), name: "x.nes", firmware: null });
+        expect(loaded.error).toBe(panic);
+        expect(loaded.toasts).toEqual([]);
+    });
+
     it("gives a DSP game its firmware before it loads", async () => {
         const snes = fakeCore();
         const { host } = hostWith({ snes });
@@ -167,6 +184,16 @@ describe("the in-page game host", () => {
         await host.request({ type: "setMuted", muted: true });
         expect(await host.request({ type: "setAudioSampleRate", rate: 48000 })).toBe(true);
         expect(n64.calls).toEqual(expect.arrayContaining(["reset(true)", "set_audio_muted(true)", "set_audio_sample_rate(48000)"]));
+    });
+
+    it("reads the facts again on request, after the core changed behind its back", async () => {
+        let rate = 59.7;
+        const { host } = hostWith({ gb: fakeCore({ frame_rate_hz: () => rate }) });
+        await host.request({ type: "create", kind: "gb", options: {} });
+        rate = 60;
+        expect(host.facts()?.frameRateHz).toBe(59.7);
+        expect((await host.request({ type: "facts" }))?.frameRateHz).toBe(60);
+        expect(host.facts()?.frameRateHz).toBe(60);
     });
 
     it("forgets a core that is dropped", async () => {
@@ -307,6 +334,7 @@ describe("the host's messages", () => {
             { type: "setAudioSampleRate", rate: 44100 },
             { type: "keys", rows: [{ key: "z", console: "nes", input: "pad", player: 1, button: 0 }], ports: [1], pressed: true, repeat: false, debuggerHeld: false },
             { type: "drop" },
+            { type: "facts" },
         ];
         const inputs: HostInput[] = [
             { type: "call", method: "set_button", args: [1, 2, true] },

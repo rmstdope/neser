@@ -171,7 +171,12 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                     core.inst.load_rom(request.rom, request.name);
                     return { error: null, toasts: toasts(core.inst), facts: refresh() };
                 } catch (error: unknown) {
-                    return { error, toasts: toasts(core.inst), facts: refresh() };
+                    // A core that panicked answers nothing more: its error is what is passed back.
+                    try {
+                        return { error, toasts: toasts(core.inst), facts: refresh() };
+                    } catch {
+                        return { error, toasts: [], facts: null };
+                    }
                 }
             }
             case "tryLoad": {
@@ -199,8 +204,11 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                 return { frame, audio, stopped, facts: refresh()! };
             }
             case "takeAudio": {
+                // Playing together made the frame: its size is read again with its sound.
                 const core = current();
-                return getPlaybackAudioSamples(core.kind, core.inst);
+                const audio = getPlaybackAudioSamples(core.kind, core.inst);
+                refresh();
+                return audio;
             }
             case "reset":
                 current().inst.reset?.(request.soft);
@@ -221,6 +229,8 @@ export function createInPageHost<Inst extends HostCore>(makeCore: CoreFactory<In
                 active = null;
                 facts = null;
                 return undefined;
+            case "facts":
+                return refresh();
         }
     }
 

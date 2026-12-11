@@ -16,6 +16,10 @@ import init, {
     snes_dsp_firmware_is_genuine,
     snes_rom_dsp_chip
 } from "../pkg/neser";
+import { createInPageHost } from "./host/in_page_host";
+import { inputCore, type InputCore, type PlaybackAudio } from "./host/game_host";
+import { createFrameGate } from "./host/frame_gate";
+import { activeEmulator, makeWasmCore, type ActiveEmulator } from "./host/wasm_cores";
 import { createFirmwareSidebar, obtainSnesFirmware, requestSnesFirmware } from "./firmware/snes_firmware_dialog";
 import { createSnesFirmwareStore } from "./firmware/snes_firmware_store";
 import {
@@ -67,8 +71,6 @@ import { createFrameLimiter } from "./audio/frame_limiter";
 import { computePlaybackRate } from "./audio/audio_resampler";
 import { AUDIO_PROFILES, resolveAudioProfileName } from "./audio/audio_profiles";
 import { monoSampleNormalizer, normalizeGbaSample } from "./audio/audio_normalizer";
-import { configureEmulatorAudioSampleRate } from "./audio/audio_output_rate";
-import { getPlaybackAudioSamples } from "./audio/playback_samples";
 import { planFrame } from "./audio/frame_plan";
 import { createAudioFade, fadeSecondsFor, type AudioFade } from "./audio/audio_fade";
 import { gameTitle } from "./ui/game_title";
@@ -81,7 +83,7 @@ import { DEFAULT_VOLUME, parseStoredVolume, readStoredVolume, volumeIconState, v
 import { filterLibrary, groupLibrary, renderLibrary, renderNewsWave, type LibraryGroup, type LibrarySystem } from "./ui/library";
 import { applyPendingThumbnail, createRecentGamesStore, keepThumbnail, renderRecentGames, type RecentGame } from "./rom/recent_games";
 import { frameThumbnail } from "./display/thumbnail";
-import { frameSizeChange } from "./display/frame_size";
+import { frameSizeChange, type FrameSizeSource } from "./display/frame_size";
 import { createSavePreviewStore, savedAgo, savedAtLine, type SavePreview } from "./save-state/save_preview";
 import { createSettingsPanel, gamepadLines, renderKeyList, settingsKeyTexts } from "./ui/settings_panel";
 import { belongsToOpenDialog, isEditableKeyboardTarget } from "./shortcuts/keyboard_target";
@@ -245,6 +247,11 @@ const toastContainer = createToastContainer(screenWrap);
 
 const toastOverlay = createToastOverlay({ container: toastContainer });
 /** Nintendo 64 support is experimental: each game started says so once, briefly (nr-yjxh.1). */
+/** Shows the notes a core made (a load's "loaded" and timing notes), as draining them did. */
+function showToasts(toasts: unknown[]) {
+    drainNesToasts({ drain_toasts: () => toasts }, toastOverlay);
+}
+
 const experimentalNote = createExperimentalNote((message, ms) => toastOverlay.show(message, ms));
 
 const PLAY_TOGETHER_N64 = "Play together is not available for Nintendo 64 games yet";
@@ -822,14 +829,23 @@ const gbaPipeline = createGbaPipeline(gl, {
     positionBuffer: () => positionBuffer,
 });
 
+/** The size of the frame the host delivered last, as `frameSizeChange` reads a core's. */
+function hostFrameSize(): FrameSizeSource {
+    const facts = host.facts();
+    if (facts?.frameWidth == null || facts.frameHeight == null) return {};
+    const { frameWidth, frameHeight } = facts;
+    return { frame_width: () => frameWidth, frame_height: () => frameHeight };
+}
+
 /** The console's own lines (224 for a SNES), whatever size its current frame has. */
 function nominalLines(): number {
-    return emulator?.kind === "snes" ? emulator.inst.screen_height() : height;
+    const facts = host.facts();
+    return emulator?.kind === "snes" && facts ? facts.screenHeight : height;
 }
 
 function renderFrameWithCurrentPipeline(frame: Uint8Array, sourceFormat: number = gl.RGBA): boolean {
     // A SNES frame is 512x448 in hi-res and interlace: the texture follows it, unaveraged.
-    const resized = emulator?.kind === "snes" ? frameSizeChange({ width, height }, emulator.inst) : null;
+    const resized = emulator?.kind === "snes" ? frameSizeChange({ width, height }, hostFrameSize()) : null;
     if (resized) {
         ({ width, height } = resized);
         if (nesTexture) {
@@ -987,14 +1003,19 @@ function showFilter(selection: FilterSelection) {
     updateFilterToggleButtonLabel();
 }
 
-type ActiveEmulator =
-    | { kind: "nes"; inst: WasmNes }
-    | { kind: "gb"; inst: WasmGb }
-    | { kind: "gba"; inst: WasmGba }
-    | { kind: "snes"; inst: WasmSnes }
-    | { kind: "n64"; inst: WasmN64 };
+/**
+ * The game host (nr-99pa.9.1): loading, the frame loop, the picture, sound, input and resetting go
+ * through its messages. Its backend runs the core on this page.
+ */
+const host = createInPageHost(makeWasmCore);
+/** The host's input as a core-shaped object: device questions from its facts, setters as messages. */
+const hostInput = inputCore(host);
 
-/** Master emulator state — set by the loaded ROM's console kind. */
+/**
+ * The host's core, for what still reaches it directly (saves, save states, recording, the
+ * debugger, playing together, picture settings) until those parts move onto messages. Set by
+ * `createEmulatorInstance` from `host.core()`.
+ */
 let emulator: ActiveEmulator | null = null;
 /** Convenience alias for NES-specific code paths. Non-null only when emulator.kind === "nes". */
 let nes: WasmNes | null = null;
@@ -1458,7 +1479,7 @@ document.getElementById("game-error-reset")!.addEventListener("click", async () 
     running = false;
     paused = false;
     updateEmulationButtons();
-    if (kind) createEmulatorInstance(kind);
+    if (kind) await createEmulatorInstance(kind);
     await start();
     if (running) canvas.focus();
 });
@@ -1630,38 +1651,28 @@ function skipGbaBiosIntroForTests(): boolean {
 }
 
 /** Create a fresh emulator instance and update kind-dependent UI. */
-function createEmulatorInstance(kind: ConsoleKind): void {
+async function createEmulatorInstance(kind: ConsoleKind): Promise<void> {
     resetGamepadState();
     // A new console starts with the debugger closed; the old panel belonged to the old game.
     hideDebuggerPanel();
-    // Free the previous WASM instance to avoid leaking its linear memory.
-    try {
-        emulator?.inst.free();
-    } catch {
-        // A core that panicked cannot be freed; it is simply dropped.
-    }
     nes = null;
+    emulator = null;
     cpuDebugger = null;
-    if (kind === "gb") {
-        const gb = new WasmGb();
-        gb.set_cgb_color_correction(cgbColor.enabled());
-        gb.set_original_games_on_color(gbHardware === "cgb");
-        emulator = { kind: "gb", inst: gb };
-    } else if (kind === "gba") {
-        const gba = WasmGba.new_with_skip_bios_intro(skipGbaBiosIntroForTests());
-        gba.set_color_correction(gbaColorCorrection);
-        emulator = { kind: "gba", inst: gba };
-    } else if (kind === "snes") {
-        const snes = new WasmSnes();
-        emulator = { kind: "snes", inst: snes };
-    } else if (kind === "n64") {
-        emulator = { kind: "n64", inst: new WasmN64() };
-        // A fresh controller holds nothing, so the pad's next state is sent whole.
-        lastN64GamepadState = emptyN64GamepadState();
-    } else {
-        nes = new WasmNes();
-        emulator = { kind: "nes", inst: nes };
-    }
+    // The host frees the previous core to avoid leaking its linear memory.
+    await host.request({
+        type: "create",
+        kind,
+        options: {
+            cgbColorCorrection: cgbColor.enabled(),
+            originalGamesOnColor: gbHardware === "cgb",
+            gbaColorCorrection,
+            skipGbaBiosIntro: skipGbaBiosIntroForTests(),
+        },
+    });
+    emulator = activeEmulator(host.core());
+    if (emulator?.kind === "nes") nes = emulator.inst;
+    // A fresh controller holds nothing, so the pad's next state is sent whole.
+    if (kind === "n64") lastN64GamepadState = emptyN64GamepadState();
     updateNesDisplayDimensions();
     resizeCanvasForCurrentDisplayMode();
     updateEmulatorKindUI();
@@ -1706,9 +1717,10 @@ function updateEmulatorKindUI() {
  * Must be called after `emulator` is created so the correct resolution is reflected.
  */
 function updateNesDisplayDimensions() {
-    if (!emulator) return;
-    width = emulator.inst.screen_width();
-    height = emulator.inst.screen_height();
+    const facts = host.facts();
+    if (!emulator || !facts) return;
+    width = facts.screenWidth;
+    height = facts.screenHeight;
     NES_ASPECT_RATIO = width / height;
     // Reallocate the texture with the correct dimensions.
     if (nesTexture) {
@@ -1957,7 +1969,7 @@ async function loadRomFile(file: File) {
     // The picked name is set first: the error names the file that failed, not the game running.
     const previousPick = lastPickedName;
     lastPickedName = file.name;
-    if (refusesToLoad(bytes, file.name)) return;
+    if (await refusesToLoad(bytes, file.name)) return;
     const firmware = await firmwareBeforeLeaving(bytes, file.name);
     if (firmware === null || !mayLeaveGameForNetplay() || !(await mayLeaveRecording(file.name))) {
         lastPickedName = previousPick;
@@ -1994,28 +2006,23 @@ async function loadRomFile(file: File) {
  * is shown and nothing else changes. A game chosen with none under way, and a DSP game whose
  * firmware the console is given first, are left to start() as before.
  */
-function refusesToLoad(bytes: Uint8Array, name: string): boolean {
+async function refusesToLoad(bytes: Uint8Array, name: string): Promise<boolean> {
     if (!running || !emulator) return false;
     const kind = webRomConsoleKindForName(name);
     if (!kind) return false;
-    let trial: { load_rom(rom: Uint8Array, name: string): void; free(): void } | null = null;
+    let err: unknown;
     try {
         if (kind === "snes" && snes_rom_dsp_chip(bytes)) return false;
-        trial = kind === "gb" ? new WasmGb() : kind === "gba" ? WasmGba.new_with_skip_bios_intro(true) : kind === "snes" ? new WasmSnes() : kind === "n64" ? new WasmN64() : new WasmNes();
-        trial.load_rom(bytes, name);
-        return false;
-    } catch (err: unknown) {
-        // A core refuses a file with its reason as a string; anything else is a fault of ours.
-        if (typeof err === "string") sayRefused(name, err);
-        else setStatus(`Failed to load ROM: ${err}`);
-        return true;
-    } finally {
-        try {
-            trial?.free();
-        } catch {
-            // A console that panicked cannot be freed; it is simply dropped.
-        }
+        // The host tries it on a core of its own and frees that one after.
+        ({ error: err } = await host.request({ type: "tryLoad", kind, rom: bytes, name }));
+    } catch (thrown: unknown) {
+        err = thrown;
     }
+    if (err === null) return false;
+    // A core refuses a file with its reason as a string; anything else is a fault of ours.
+    if (typeof err === "string") sayRefused(name, err);
+    else setStatus(`Failed to load ROM: ${err}`);
+    return true;
 }
 
 /** Says in the library that `name` is no game NESER knows; a game under way is left, as for any pick. */
@@ -2112,11 +2119,11 @@ async function initAudioContext(): Promise<void> {
     }
 }
 
-function configureActiveEmulatorAudioSampleRate() {
+async function configureActiveEmulatorAudioSampleRate() {
     if (!emulator || !audioContext) {
         return;
     }
-    const configured = configureEmulatorAudioSampleRate(emulator.inst, audioContext.sampleRate);
+    const configured = await host.request({ type: "setAudioSampleRate", rate: audioContext.sampleRate });
     if (!configured) {
         console.warn("Unable to configure emulator audio sample rate");
     }
@@ -2230,7 +2237,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         }
 
         if (shouldCreateFreshEmulatorForRomStart(emulator?.kind ?? null, consoleKind)) {
-            createEmulatorInstance(consoleKind);
+            await createEmulatorInstance(consoleKind);
         }
 
         // ── A recording starts before the game is loaded, so its first frame is power-on ──
@@ -2241,6 +2248,8 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         // A DSP game needs the player's firmware for its chip before it can load.
         const firmwareChip = consoleKind === "snes" ? chipByKey(snes_rom_dsp_chip(romBytes) ?? "") : undefined;
         currentFirmware = null;
+        // The firmware goes to the core with the game, just before it loads.
+        let loadFirmware: { chip: string; image: Uint8Array } | null = null;
         if (firmwareChip) {
             // A game from the host of a network game brings its firmware; it is not stored here.
             const firmware = receivedGame ? (receivedGame.firmware?.image ?? null) : (chosenFirmware ?? (await obtainFirmwareForChip(firmwareChip)));
@@ -2252,13 +2261,18 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
                 libraryChooseBtn.focus();
                 return false;
             }
-            (emulator!.inst as WasmSnes).set_dsp_firmware(firmwareChip.key, firmware);
-            currentFirmware = { chip: firmwareChip.key, image: firmware };
+            loadFirmware = { chip: firmwareChip.key, image: firmware };
+            currentFirmware = loadFirmware;
         }
 
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
         loading = true;
-        emulator!.inst.load_rom(romBytes, romName);
+        const loaded = await host.request({ type: "load", rom: romBytes, name: romName, firmware: loadFirmware });
+        if (loaded.error !== null) {
+            // The notes the core made while refusing are shown, as before.
+            showToasts(loaded.toasts);
+            throw loaded.error;
+        }
         loading = false;
         loadedGame = receivedGame ? null : { bytes: romBytes, metadata: romMetadata };
         attachCpuDebugger(romName);
@@ -2277,7 +2291,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         }
         syncGbPaletteWithFilter(true);
         updatePaletteButton();
-        drainNesToasts(emulator?.inst ?? null, toastOverlay);
+        showToasts(loaded.toasts);
 
         // ── A replay is armed after loading; the core restores its checkpoint when it starts at one ──
         if (runCore && run?.mode === "replay") {
@@ -2294,18 +2308,18 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
             }
         }
 
-        frameLimiter.setTargetFps(emulator!.inst.frame_rate_hz());
+        // Read again: arming a replay may have moved a Game Boy game to the console it was recorded on.
+        frameLimiter.setTargetFps((await host.request({ type: "facts" }))!.frameRateHz);
         // Initialize audio context on user interaction (browser requirement)
         await initAudioContext();
-        configureActiveEmulatorAudioSampleRate();
-        emulator!.inst.set_audio_muted(audioMuted);
+        await configureActiveEmulatorAudioSampleRate();
+        await host.request({ type: "setMuted", muted: audioMuted });
         await refreshSaveStateController();
         await keepN64CartridgeSave();
 
         // Update pointer visibility and Zapper overlay after ROM is loaded
         updateMouseCursorState();
     } catch (err: unknown) {
-        drainNesToasts(emulator?.inst ?? null, toastOverlay);
         const noWebGl = err instanceof Error && err.message.includes("WebGL");
         if (loading && typeof err === "string") sayRefused(romName, err);
         else setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
@@ -2320,6 +2334,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         // Only reset emulator if wasm/webgl initialization failed
         // Don't reset on simple ROM load errors so we can retry
         if (err instanceof Error && err.message.includes("WebGL")) {
+            void host.request({ type: "drop" });
             emulator = null;
             nes = null;
             webglInitialized = false;
@@ -3510,8 +3525,19 @@ function renderNtscPass(frame: Uint8Array) {
     return true;
 }
 
+/** A frame asked of the game host and not yet delivered: the loop never asks for a second meanwhile. */
+const frameGate = createFrameGate();
+
 function step(timestamp: number) {
     if (!running || paused) return;
+    if (!frameGate.begin()) {
+        scheduleFrameLoop();
+        return;
+    }
+    void runStep(timestamp).finally(() => frameGate.end());
+}
+
+async function runStep(timestamp: number) {
     lastFrameTime = timestamp;
     // Playing together, every animation frame tells how fast this computer is (nr-ayk5.7).
     play?.animationFrame(timestamp);
@@ -3530,6 +3556,7 @@ function step(timestamp: number) {
 
         const wasmT0 = performance.now();
         let frame: Uint8Array;
+        let audio: PlaybackAudio;
         if (play) {
             // A frame of the shared game runs only once both pads for it are known.
             if (play.tick() === 0 || !playFrame) {
@@ -3537,15 +3564,21 @@ function step(timestamp: number) {
                 return;
             }
             frame = playFrame;
+            // The shared game's frame was made by playing together; its sound comes from the host.
+            audio = await host.request({ type: "takeAudio" });
         } else {
-            frame = emulator!.kind === "gba" ? emulator!.inst.render_frame_rgb() : emulator!.inst.render_frame_rgba();
+            // The host runs the frame and hands back its picture and sound; with a debugger
+            // attached it also says whether a breakpoint, step over or run-to stopped the game.
+            const delivery = await host.request({ type: "runFrame", watchStops: cpuDebugger !== null });
+            // Stopped while the frame was on its way: nothing more is drawn or played.
+            if (!running) return;
+            frame = delivery.frame;
+            audio = delivery.audio;
             // A breakpoint, or the end of a step over or run-to: the panel opens or shows where it stopped.
-            if (cpuDebugger?.core.debugger_take_stop()) {
+            if (delivery.stopped && cpuDebugger) {
                 runToWait?.end();
                 if (!debuggerPanelShown()) cpuDebugger.view.opened();
                 showDebuggerPanel();
-                // The held game does not run: this is the picture as it stopped.
-                frame = emulator!.kind === "gba" ? emulator!.inst.render_frame_rgb() : emulator!.inst.render_frame_rgba();
             }
             // A cartridge save the game just wrote is kept at once.
             if (cartridgeSave && emulator?.inst === cartridgeSave.core) void cartridgeSave.keeper.poll();
@@ -3585,8 +3618,7 @@ function step(timestamp: number) {
         // Wrap at 3600 to prevent float precision issues (60 frames/sec * 60 sec = 3600 frames/min)
         frameCount = (frameCount + 1) % 3600;
 
-        // Get and play audio samples
-        const audio = getPlaybackAudioSamples(emulator!.kind, emulator!.inst);
+        // Play the frame's sound
         if (audio.samples.length > 0) {
             playAudioSamples(audio.samples, audio.channels);
         }
@@ -3658,7 +3690,7 @@ muteBtn!.addEventListener("click", async () => {
     audioMuted = !audioMuted;
     updateMuteButton();
     if (emulator) {
-        emulator.inst.set_audio_muted(audioMuted);
+        await host.request({ type: "setMuted", muted: audioMuted });
     }
     if (audioContext) {
         try {
@@ -4055,11 +4087,11 @@ async function checkReceivedGame(game: GamePackage): Promise<number | null> {
 }
 
 /** Runs one frame from the loaded moment and draws it, so the count shows the picture both start from. */
-function showFirstFrame() {
+async function showFirstFrame() {
     const frame = emulator!.inst.render_frame_rgba();
+    // That frame's sound would play as a blip under the count; taking it also reads the frame's size.
+    await host.request({ type: "takeAudio" });
     renderFrameWithCurrentPipeline(frame, frameTextureFormat());
-    // That frame's sound would play as a blip under the count.
-    getPlaybackAudioSamples(emulator!.kind, emulator!.inst);
 }
 
 /**
@@ -4109,7 +4141,7 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
     netplayCounting = true;
     try {
         core.load_state_bytes(game.state);
-        showFirstFrame();
+        await showFirstFrame();
     } catch (error) {
         console.error("Could not start from the host's moment", error);
     }
@@ -4227,7 +4259,7 @@ function beginPlaying(role: Role, inputDelay: number) {
 
 /** The game's own frames a second; before a game is set up, a typical one. */
 function gameFrameRate(): number {
-    return emulator?.inst.frame_rate_hz() ?? 60;
+    return host.facts()?.frameRateHz ?? 60;
 }
 
 /** The note that says why both games run slower, once each time players play together. */
@@ -4500,39 +4532,32 @@ function keyBindings(): KeyBindingRow[] {
     return keyBindingTable;
 }
 
-/** What a key-binding row may do to the running console. */
-function keyBindingSink(active: ActiveEmulator): KeyBindingSink {
-    switch (active.kind) {
-        case "nes": {
-            const nesInst = active.inst;
-            return {
-                pad: (port, button, pressed) => {
-                    if (!playPress(port, button, pressed)) applyJoypadButtonIfAllowed(nesInst, port, button, pressed);
-                },
-                snesPad: (port, button, pressed) => !playing() && nesInst.set_snes_button(port, button, pressed),
-                // A coin's pulse made while the debugger holds the game would be seen later.
-                vsCoin: () => {
-                    if (!playing() && !debuggerHeld()) nesInst.insert_vs_coin(0);
-                },
-            };
-        }
-        case "snes": {
-            const snesInst = active.inst;
-            return {
-                pad: (port, button, pressed) => {
-                    if (playPress(port, button, pressed)) return;
-                    if (!shouldSuppressSnesJoypadInput(snesInst, port)) {
-                        snesInst.set_button(port, button, pressed);
-                    }
-                },
-                scope: (action, pressed, repeat) => applySuperScopeKey(snesInst, action, pressed, repeat),
-            };
-        }
-        default: {
-            const inst = active.inst;
-            return { pad: (port, button, pressed) => inst.set_button(port, button, pressed) };
-        }
-    }
+/**
+ * What a key-binding row does while playing together: a pad key drives the shared game's pad,
+ * an SNES pad in an NES port and the coin slot take nothing, and a plugged Super Scope's keys
+ * reach neither the scope nor a pad.
+ */
+function playKeySink(kind: ConsoleKind): KeyBindingSink {
+    return {
+        pad: (port, button, pressed) => void playPress(port, button, pressed),
+        snesPad: () => false,
+        vsCoin: () => {},
+        ...(kind === "snes" ? { scope: () => superScopePort() !== null } : {}),
+    };
+}
+
+/**
+ * Which rows a key's event stops at, for whether the browser's default is prevented; the host
+ * applies them. An SNES pad in an NES port is taken to refuse here: the event is claimed either
+ * way, since its row reached a port. A Super Scope's keys are its own wherever one is plugged in.
+ */
+function claimKeySink(kind: ConsoleKind): KeyBindingSink {
+    return {
+        pad: () => {},
+        snesPad: () => false,
+        vsCoin: () => {},
+        ...(kind === "snes" ? { scope: () => superScopePort() !== null } : {}),
+    };
 }
 
 /**
@@ -4540,11 +4565,24 @@ function keyBindingSink(active: ActiveEmulator): KeyBindingSink {
  * console key; without it the key also keeps what it does in the page.
  */
 function applyKeyboardBindings(event: KeyboardEvent, active: ActiveEmulator, pressed: boolean, claim: boolean) {
-    const ports = keyboardPorts(active.kind, connectedGamepads.length, nes?.is_four_score_enabled?.() ?? false);
+    const ports = keyboardPorts(active.kind, connectedGamepads.length, nes ? hostInput.is_four_score_enabled() : false);
     const rows = keyBindingsFor(keyBindings(), active.kind, event.key);
-    if (applyKeyBindings(rows, keyBindingSink(active), ports, event, pressed) && claim) {
+    if (playing()) {
+        if (applyKeyBindings(rows, playKeySink(active.kind), ports, event, pressed) && claim) event.preventDefault();
+        return;
+    }
+    if (applyKeyBindings(rows, claimKeySink(active.kind), ports, event, pressed) && claim) {
         event.preventDefault();
     }
+    if (rows.length === 0) return;
+    // The host applies the rows to the core: an SNES pad before the NES joypad, a Super Scope
+    // before Select/Start. A coin's pulse made while the debugger holds the game would be seen later.
+    void host
+        .request({ type: "keys", rows, ports, pressed, repeat: event.repeat, debuggerHeld: debuggerHeld() })
+        .then(({ turbo }) => {
+            // The scope's Turbo switch was flipped.
+            if (turbo !== null) toastOverlay.show(superScopeTurboMessage(turbo));
+        });
 }
 
 /** The 1-based port the Super Scope is plugged into, or null when none is. */
@@ -4552,8 +4590,7 @@ function superScopePort(): number | null {
     if (emulator?.kind !== "snes") {
         return null;
     }
-    const snesInst = emulator.inst;
-    return [1, 2].find((port) => snesInst.has_superscope_on_port(port)) ?? null;
+    return [1, 2].find((port) => hostInput.has_superscope_on_port(port)) ?? null;
 }
 
 /** The 1-based ports an SNES Mouse is plugged into. */
@@ -4561,8 +4598,7 @@ function snesMousePorts(): number[] {
     if (emulator?.kind !== "snes") {
         return [];
     }
-    const snesInst = emulator.inst;
-    return [1, 2].filter((port) => snesInst.has_mouse_on_port(port));
+    return [1, 2].filter((port) => hostInput.has_mouse_on_port(port));
 }
 
 /**
@@ -4584,8 +4620,8 @@ function releaseSnesMouseButtons() {
         return;
     }
     for (const port of snesMousePorts()) {
-        applySnesMouseButton(emulator.inst, port, 0, false);
-        applySnesMouseButton(emulator.inst, port, 2, false);
+        applySnesMouseButton(hostInput, port, 0, false);
+        applySnesMouseButton(hostInput, port, 2, false);
     }
 }
 
@@ -4593,33 +4629,9 @@ function releaseSnesMouseButtons() {
 function releaseSuperScopeButtons() {
     const port = superScopePort();
     if (emulator?.kind === "snes" && port !== null) {
-        applySnesSuperScopeButton(emulator.inst, port, 0, false);
-        applySnesSuperScopeButton(emulator.inst, port, 2, false);
+        applySnesSuperScopeButton(hostInput, port, 0, false);
+        applySnesSuperScopeButton(hostInput, port, 2, false);
     }
-}
-
-/**
- * A plugged Super Scope takes the table's scope keys (4 flips its Turbo switch, 5 is its
- * Pause button) before they reach port 1, so one press never pauses twice. Returns false
- * when no scope is plugged in.
- */
-function applySuperScopeKey(snesInst: WasmSnes, action: "turbo" | "pause", pressed: boolean, repeat: boolean): boolean {
-    // Playing together the scope's keys reach neither the scope nor a pad.
-    if (playing()) return superScopePort() !== null;
-    const port = superScopePort();
-    if (port === null) {
-        return false;
-    }
-    if (action === "pause") {
-        snesInst.set_superscope_pause(port, pressed);
-    } else if (pressed && !repeat && !debuggerHeld()) {
-        // The Turbo switch is flipped, not held: it waits for the game to run.
-        const on = snesInst.toggle_superscope_turbo(port);
-        if (on !== undefined) {
-            toastOverlay.show(superScopeTurboMessage(on));
-        }
-    }
-    return true;
 }
 
 async function handleKeyDown(event: KeyboardEvent) {
@@ -4702,13 +4714,13 @@ function handleTouchButton(button: number, pressed: boolean) {
     if (!emulator) return;
     if (playPress(1, button, pressed)) return;
     if (nes) {
-        applyJoypadButtonIfAllowed(nes, 1, button, pressed);
+        applyJoypadButtonIfAllowed(hostInput, 1, button, pressed);
     } else if (emulator.kind === "snes") {
-        if (!shouldSuppressSnesJoypadInput(emulator.inst, 1)) {
-            emulator.inst.set_button(1, button, pressed);
+        if (!shouldSuppressSnesJoypadInput(hostInput, 1)) {
+            hostInput.set_button(1, button, pressed);
         }
     } else {
-        emulator.inst.set_button(1, button, pressed);
+        hostInput.set_button(1, button, pressed);
     }
 }
 
@@ -4721,7 +4733,7 @@ function handleMouseMotion(event: MouseEvent) {
     if (playing()) return;
     // SNES peripherals: handle mouse and superscope for the standalone SNES emulator.
     if (emulator?.kind === "snes") {
-        const snesInst = emulator.inst;
+        const snesInst = hostInput;
         const rect = canvas.getBoundingClientRect();
         if (rect.width <= 1 || rect.height <= 1) return;
 
@@ -4749,7 +4761,7 @@ function handleMouseMotion(event: MouseEvent) {
 
     if (!nes) return;
 
-    const mouseControllerActive = isMouseControllerActive(nes);
+    const mouseControllerActive = isMouseControllerActive(nes && hostInput);
     const pointerLocked = document.pointerLockElement === canvas;
     if (mouseControllerActive && !shouldForwardArkanoidMouseInput({ pointerLocked })) {
         return;
@@ -4775,7 +4787,7 @@ function handleMouseMotion(event: MouseEvent) {
         lockedPointerY = y;
     }
 
-    applyMouseMotion(nes, x, y, rect.width, rect.height);
+    applyMouseMotion(hostInput, x, y, rect.width, rect.height);
     
     // Update crosshair position if visible
     if (crosshair && crosshair.visible) {
@@ -4783,7 +4795,7 @@ function handleMouseMotion(event: MouseEvent) {
     }
 }
 
-function isArkanoidControllerActive(nesInstance: WasmNes | null) {
+function isArkanoidControllerActive(nesInstance: InputCore | null) {
     if (!nesInstance) {
         return false;
     }
@@ -4795,7 +4807,7 @@ function isArkanoidControllerActive(nesInstance: WasmNes | null) {
     return mouseOnAnyPort && !isZapperActive(nesInstance);
 }
 
-function isMouseControllerActive(nesInstance: WasmNes | null) {
+function isMouseControllerActive(nesInstance: InputCore | null) {
     if (!nesInstance) {
         return false;
     }
@@ -4830,7 +4842,7 @@ function setCrosshairVisible(visible: boolean, pictureWidth = 256) {
 function updateMouseCursorState() {
     // SNES emulator: show crosshair for superscope; hide cursor for SNES mouse.
     if (emulator?.kind === "snes") {
-        const snesInst = emulator.inst;
+        const snesInst = hostInput;
         if (isSnesSuperScopeActive(snesInst)) {
             // The sight and the hidden pointer belong to a captured mouse only.
             const captured = superScopeSession.captured();
@@ -4861,7 +4873,7 @@ function updateMouseCursorState() {
         return;
     }
 
-    const zapperActive = isZapperActive(nes);
+    const zapperActive = isZapperActive(hostInput);
     const pointerLocked = document.pointerLockElement === canvas;
     setCrosshairVisible(zapperActive && pointerLocked, width);
 
@@ -4870,7 +4882,7 @@ function updateMouseCursorState() {
         return;
     }
 
-    const arkanoidActive = isArkanoidControllerActive(nes);
+    const arkanoidActive = isArkanoidControllerActive(nes && hostInput);
 
     const keepPointerLocked = shouldKeepPointerLocked({
         arkanoidActive,
@@ -4893,7 +4905,7 @@ function handleMouseButton(event: MouseEvent, pressed: boolean) {
     if (playing()) return;
     // SNES peripherals: handle mouse and superscope buttons.
     if (emulator?.kind === "snes") {
-        const snesInst = emulator.inst;
+        const snesInst = hostInput;
         // Presses reach the SNES Mouse only while captured; a release always does, so a
         // press forwarded with a capturing click never stays held when the lock arrives late
         // or is refused.
@@ -4914,13 +4926,13 @@ function handleMouseButton(event: MouseEvent, pressed: boolean) {
 
     if (!nes) return;
 
-    const mouseControllerActive = isMouseControllerActive(nes);
+    const mouseControllerActive = isMouseControllerActive(nes && hostInput);
     const pointerLocked = document.pointerLockElement === canvas;
     if (mouseControllerActive && !shouldForwardArkanoidMouseInput({ pointerLocked })) {
         return;
     }
 
-    applyMouseButton(nes, event.button, pressed);
+    applyMouseButton(hostInput, event.button, pressed);
 }
 
 window.addEventListener("mousemove", handleMouseMotion);
@@ -4938,11 +4950,11 @@ canvas.addEventListener("mousedown", (event) => {
         }
         if (forward) {
             const aim = superScopeSession.position();
-            applySnesSuperScopePosition(emulator.inst, scopePort, aim.x, aim.y, rect.width, rect.height);
-            applySnesSuperScopeButton(emulator.inst, scopePort, event.button, true);
+            applySnesSuperScopePosition(hostInput, scopePort, aim.x, aim.y, rect.width, rect.height);
+            applySnesSuperScopeButton(hostInput, scopePort, event.button, true);
             // A mouse chosen for the other port follows the scope's capture.
             for (const port of snesMousePorts()) {
-                applySnesMouseButton(emulator.inst, port, event.button, true);
+                applySnesMouseButton(hostInput, port, event.button, true);
             }
         }
         return;
@@ -4957,7 +4969,7 @@ canvas.addEventListener("mousedown", (event) => {
         }
         if (forward) {
             for (const port of mousePorts) {
-                applySnesMouseButton(emulator.inst, port, event.button, true);
+                applySnesMouseButton(hostInput, port, event.button, true);
             }
         }
         return;
@@ -5232,7 +5244,7 @@ async function resetAction() {
         await restartGbaSession();
         return;
     }
-    emulator.inst.reset(true);
+    await host.request({ type: "reset", soft: true });
     refreshAfterGbConsoleChange();
     showSnesDebuggerAfterReset();
     clearStatus();
@@ -5249,7 +5261,7 @@ async function hardResetAction() {
         await restartGbaSession();
         return;
     }
-    emulator.inst.reset(false);
+    await host.request({ type: "reset", soft: false });
     refreshAfterGbConsoleChange();
     showSnesDebuggerAfterReset();
     clearStatus();
@@ -5270,17 +5282,19 @@ async function restartGbaSession() {
     if (!romBytes || !romMetadata) return;
     const shouldScheduleFrameLoop = !running || paused;
     try {
-        createEmulatorInstance("gba");
-        emulator!.inst.load_rom(romBytes, romMetadata.name);
+        await createEmulatorInstance("gba");
+        const loaded = await host.request({ type: "load", rom: romBytes, name: romMetadata.name, firmware: null });
+        // The notes the core made while loading, or while refusing, are shown.
+        showToasts(loaded.toasts);
+        if (loaded.error !== null) throw loaded.error;
         // Reset makes a new core: its debugger starts closed, with the game's kept breakpoints.
         attachCpuDebugger(romMetadata.name);
         gbaPipeline.restartHistory();
-        drainNesToasts(emulator?.inst ?? null, toastOverlay);
-        frameLimiter.setTargetFps(emulator!.inst.frame_rate_hz());
+        frameLimiter.setTargetFps(loaded.facts!.frameRateHz);
         await initAudioContext();
         if (audioContext) nextAudioTime = audioContext.currentTime;
-        configureActiveEmulatorAudioSampleRate();
-        emulator!.inst.set_audio_muted(audioMuted);
+        await configureActiveEmulatorAudioSampleRate();
+        await host.request({ type: "setMuted", muted: audioMuted });
         await refreshSaveStateController();
         running = true;
         paused = false;
@@ -5301,7 +5315,6 @@ async function restartGbaSession() {
             scheduleFrameLoop();
         }
     } catch (err) {
-        drainNesToasts(emulator?.inst ?? null, toastOverlay);
         running = false;
         paused = false;
         setStatus(`Failed to reset GBA: ${err}`);
@@ -5698,7 +5711,7 @@ function pollGamepad() {
     // The Nintendo 64 has one controller, with an analog stick: the first pad drives it whole.
     if (emulator?.kind === "n64") {
         const state = mapN64Gamepad(connectedGamepads[0] ?? null);
-        applyN64Gamepad(emulator.inst, state, lastN64GamepadState);
+        applyN64Gamepad(hostInput, state, lastN64GamepadState);
         lastN64GamepadState = state;
         return;
     }
@@ -5736,13 +5749,12 @@ interface GamepadButtonState {
 function applyGamepadState(state: GamepadButtonState, controller: number, lastState: GamepadButtonState) {
     if (!emulator) return;
     if (emulator.kind === "gba" && controller !== 1) return;
-    const nesRuntime = nes;
     const applyButton = (button: number, pressed: boolean) => {
         if (playPress(controller, button, pressed)) return;
-        if (nesRuntime) {
-            applyJoypadButtonIfAllowed(nesRuntime, controller, button, pressed);
+        if (nes) {
+            applyJoypadButtonIfAllowed(hostInput, controller, button, pressed);
         } else {
-            emulator!.inst.set_button(controller, button, pressed);
+            hostInput.set_button(controller, button, pressed);
         }
     };
     const applySnesButton = (
@@ -5760,26 +5772,9 @@ function applyGamepadState(state: GamepadButtonState, controller: number, lastSt
             return;
         }
 
-        if (nesRuntime?.set_snes_button(controller, snesButtonId, pressed)) {
-            return;
-        }
-
-        if (emulator!.kind === "snes") {
-            if (!shouldSuppressSnesJoypadInput(emulator!.inst, controller)) {
-                emulator!.inst.set_button(
-                    controller,
-                    // WasmNes expects legacy SNES ids (B/Y/.../R), while WasmSnes set_button
-                    // uses platform ids (A/B/.../Y), so remap for direct SNES runtime.
-                    remapLegacySnesButtonId(snesButtonId),
-                    pressed
-                );
-            }
-            return;
-        }
-
-        if (fallbackNesButton !== undefined) {
-            applyButton(fallbackNesButton, pressed);
-        }
+        // The host tries an SNES pad in an NES port first, remaps the id for the SNES core (and
+        // holds it back on a port a scope or mouse takes), else presses the NES fallback.
+        host.post({ type: "snesPadButton", port: controller, legacyButton: snesButtonId, pressed, nesFallback: fallbackNesButton ?? null });
     };
 
     // Button mappings: [state key, SNES button ID, fallback NES button].
@@ -5815,7 +5810,7 @@ function applyGamepadState(state: GamepadButtonState, controller: number, lastSt
 
 function resetGamepadState() {
     if (emulator?.kind === "n64") {
-        applyN64Gamepad(emulator.inst, emptyN64GamepadState(), lastN64GamepadState);
+        applyN64Gamepad(hostInput, emptyN64GamepadState(), lastN64GamepadState);
     }
     lastN64GamepadState = emptyN64GamepadState();
     const emptyState = createEmptyGamepadState();
