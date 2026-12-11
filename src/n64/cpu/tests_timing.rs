@@ -27,8 +27,8 @@ const fn branch(op: u32, rs: u32, rt: u32, offset: u32) -> u32 {
 }
 const BREAK: u32 = 0x0D;
 const SYSCALL: u32 = 0x0C;
-/// MFC1 $t, $f0: a COP1 move out, which does not interlock.
-const MFC1: u32 = (0x11 << 26) | (5 << 16) | (0 << 11);
+/// MFC1 $5, $f0: a COP1 move out, which does not interlock.
+const MFC1: u32 = (0x11 << 26) | (5 << 16);
 
 /// Steps `n` times and returns the CPU cycles they took.
 fn cycles_of(cpu: &mut Vr4300, ram: &mut Ram, n: usize) -> u64 {
