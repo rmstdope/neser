@@ -1,0 +1,140 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How does the whole screen fit on the card? · The picture on a Continue playing card shows the whole last screen</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.frame{background:#070b12;color:#dbe6f3;font-family:Inter,system-ui,sans-serif;padding:18px;border-radius:10px}
+.head{font-size:13px;font-weight:600;margin-bottom:12px}.note{font-weight:400;font-size:12px;color:#7d8fa6;margin-left:8px}
+.row{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;align-items:start}
+.card{display:flex;flex-direction:column;overflow:hidden;border-radius:14px;background:rgba(20,32,50,.72);border:1px solid rgba(130,170,215,.14)}
+.pic{position:relative;overflow:hidden;background:#000;display:block}
+.pic.fit{aspect-ratio:16/11}.pic.shape{aspect-ratio:8/7}
+.pic svg{display:block;width:100%;height:100%}
+.sb{position:absolute;left:8px;top:8px;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:600;letter-spacing:.1em;color:#06101c}
+.pic.bottom .sb{top:auto;bottom:8px}
+.wh .sb{position:static;display:inline-block;margin-right:6px;padding:1px 5px;font-size:9px;vertical-align:1px}
+.sb[data-s=NES]{background:#f0a9a0}.sb[data-s=SNES]{background:#d9b2e8}.sb[data-s=GBA]{background:#8fa3f5}
+.nm{padding:10px 12px 0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wh{padding:0 12px 10px;font-size:11.5px;color:#7d8fa6}
+.cap{font-size:13px;color:#555;margin:10px 2px 0}
+.today{margin-top:18px;opacity:.85}.today .lab{font-size:12px;color:#888;margin-bottom:6px}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">The picture on a Continue playing card shows the whole last screen</div>
+<h1 class="ux-heading">How does the whole screen fit on the card?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Whole picture, dark bands beside it<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — The picture box takes the screen&#39;s shape</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — Keep filling the box, line it up at the top</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Whole picture, dark bands beside it<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">Thin black bands at the sides of square-ish screens; cards keep today&#39;s size</p>
+<p class="ux-why">Recommended: The usual way game libraries show screenshots; every console&#39;s screen is shown whole and every card stays the same size</p>
+</div>
+<div class="ux-draw">
+<div class="frame"><div class="head">Continue playing <span class="note">Your last 4 games</span></div><div class="row"><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid meet"><rect width="256" height="224" fill="#000"/><text x="16" y="22" font-family="monospace" font-size="8" fill="#fff">Running tests... Success</text><text x="16" y="46" font-family="monospace" font-size="8" fill="#fff">01-implied ok</text><text x="16" y="58" font-family="monospace" font-size="8" fill="#fff">02-immediate ok</text><text x="16" y="70" font-family="monospace" font-size="8" fill="#fff">03-zero page ok</text><text x="16" y="82" font-family="monospace" font-size="8" fill="#fff">...</text><text x="16" y="206" font-family="monospace" font-size="8" fill="#fff">Passed all tests</text></svg><span class="sb" data-s="NES">NES</span></span><span class="nm">cputest</span><span class="wh">Today</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid meet"><rect width="256" height="224" fill="#000"/><text x="72" y="22" font-family="monospace" font-size="8" fill="#fff">MAPPER 31 TEST</text><text x="40" y="70" font-family="monospace" font-size="8" fill="#fff">PRG BANKS    OK</text><text x="40" y="82" font-family="monospace" font-size="8" fill="#fff">CHR RAM      OK</text><text x="40" y="94" font-family="monospace" font-size="8" fill="#fff">MIRRORING    OK</text><text x="96" y="206" font-family="monospace" font-size="8" fill="#fff">PASSED</text></svg><span class="sb" data-s="NES">NES</span></span><span class="nm">31_test_16</span><span class="wh">Today</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid meet"><rect width="256" height="224" fill="#5fa8f0"/><rect y="168" width="256" height="56" fill="#3f8a3a"/><rect y="168" width="256" height="6" fill="#7ccf5a"/><circle cx="60" cy="60" r="18" fill="#fff6b0"/><rect x="120" y="140" width="16" height="28" fill="#d23"/><rect x="0" y="0" width="256" height="16" fill="#0008"/><text x="8" y="12" font-family="monospace" font-size="9" fill="#fff">SCORE 001200   TIME 287</text><text x="8" y="216" font-family="monospace" font-size="9" fill="#fff">LIVES x3</text></svg><span class="sb" data-s="SNES">SNES</span></span><span class="nm">Sky Runner</span><span class="wh">Yesterday</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 240 160" preserveAspectRatio="xMidYMid meet"><rect width="240" height="160" fill="#2a2350"/><rect y="118" width="240" height="42" fill="#6b4a2a"/><circle cx="190" cy="36" r="14" fill="#ffe"/><rect x="100" y="94" width="14" height="24" fill="#2bd"/><text x="6" y="12" font-family="monospace" font-size="9" fill="#fff">HP 32/40</text></svg><span class="sb" data-s="GBA">GBA</span></span><span class="nm">Cave Quest</span><span class="wh">3 days ago</span></div></div></div>
+<p class="cap">Every line of the screen is on the card. NES, SNES and Game Boy screens are narrower than the box, so a black band fills each side; a Game Boy Advance screen nearly fills it. The console tag stays where it is today in this drawing; where it goes is the next question.</p>
+<div class="today"><div class="lab">Today, for comparison</div><div class="frame"><div class="head">Continue playing <span class="note">Your last 4 games</span></div><div class="row"><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid slice"><rect width="256" height="224" fill="#000"/><text x="16" y="22" font-family="monospace" font-size="8" fill="#fff">Running tests... Success</text><text x="16" y="46" font-family="monospace" font-size="8" fill="#fff">01-implied ok</text><text x="16" y="58" font-family="monospace" font-size="8" fill="#fff">02-immediate ok</text><text x="16" y="70" font-family="monospace" font-size="8" fill="#fff">03-zero page ok</text><text x="16" y="82" font-family="monospace" font-size="8" fill="#fff">...</text><text x="16" y="206" font-family="monospace" font-size="8" fill="#fff">Passed all tests</text></svg><span class="sb" data-s="NES">NES</span></span><span class="nm">cputest</span><span class="wh">Today</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid slice"><rect width="256" height="224" fill="#000"/><text x="72" y="22" font-family="monospace" font-size="8" fill="#fff">MAPPER 31 TEST</text><text x="40" y="70" font-family="monospace" font-size="8" fill="#fff">PRG BANKS    OK</text><text x="40" y="82" font-family="monospace" font-size="8" fill="#fff">CHR RAM      OK</text><text x="40" y="94" font-family="monospace" font-size="8" fill="#fff">MIRRORING    OK</text><text x="96" y="206" font-family="monospace" font-size="8" fill="#fff">PASSED</text></svg><span class="sb" data-s="NES">NES</span></span><span class="nm">31_test_16</span><span class="wh">Today</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid slice"><rect width="256" height="224" fill="#5fa8f0"/><rect y="168" width="256" height="56" fill="#3f8a3a"/><rect y="168" width="256" height="6" fill="#7ccf5a"/><circle cx="60" cy="60" r="18" fill="#fff6b0"/><rect x="120" y="140" width="16" height="28" fill="#d23"/><rect x="0" y="0" width="256" height="16" fill="#0008"/><text x="8" y="12" font-family="monospace" font-size="9" fill="#fff">SCORE 001200   TIME 287</text><text x="8" y="216" font-family="monospace" font-size="9" fill="#fff">LIVES x3</text></svg><span class="sb" data-s="SNES">SNES</span></span><span class="nm">Sky Runner</span><span class="wh">Yesterday</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 240 160" preserveAspectRatio="xMidYMid slice"><rect width="240" height="160" fill="#2a2350"/><rect y="118" width="240" height="42" fill="#6b4a2a"/><circle cx="190" cy="36" r="14" fill="#ffe"/><rect x="100" y="94" width="14" height="24" fill="#2bd"/><text x="6" y="12" font-family="monospace" font-size="9" fill="#fff">HP 32/40</text></svg><span class="sb" data-s="GBA">GBA</span></span><span class="nm">Cave Quest</span><span class="wh">3 days ago</span></div></div></div></div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — The picture box takes the screen&#39;s shape</h2>
+<p class="ux-cost">Cards get taller; wide screens (Game Boy Advance, N64) get bands above and below instead</p>
+</div>
+<div class="ux-draw">
+<div class="frame"><div class="head">Continue playing <span class="note">Your last 4 games</span></div><div class="row"><div class="card"><span class="pic shape"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid meet"><rect width="256" height="224" fill="#000"/><text x="16" y="22" font-family="monospace" font-size="8" fill="#fff">Running tests... Success</text><text x="16" y="46" font-family="monospace" font-size="8" fill="#fff">01-implied ok</text><text x="16" y="58" font-family="monospace" font-size="8" fill="#fff">02-immediate ok</text><text x="16" y="70" font-family="monospace" font-size="8" fill="#fff">03-zero page ok</text><text x="16" y="82" font-family="monospace" font-size="8" fill="#fff">...</text><text x="16" y="206" font-family="monospace" font-size="8" fill="#fff">Passed all tests</text></svg><span class="sb" data-s="NES">NES</span></span><span class="nm">cputest</span><span class="wh">Today</span></div><div class="card"><span class="pic shape"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid meet"><rect width="256" height="224" fill="#000"/><text x="72" y="22" font-family="monospace" font-size="8" fill="#fff">MAPPER 31 TEST</text><text x="40" y="70" font-family="monospace" font-size="8" fill="#fff">PRG BANKS    OK</text><text x="40" y="82" font-family="monospace" font-size="8" fill="#fff">CHR RAM      OK</text><text x="40" y="94" font-family="monospace" font-size="8" fill="#fff">MIRRORING    OK</text><text x="96" y="206" font-family="monospace" font-size="8" fill="#fff">PASSED</text></svg><span class="sb" data-s="NES">NES</span></span><span class="nm">31_test_16</span><span class="wh">Today</span></div><div class="card"><span class="pic shape"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMid meet"><rect width="256" height="224" fill="#5fa8f0"/><rect y="168" width="256" height="56" fill="#3f8a3a"/><rect y="168" width="256" height="6" fill="#7ccf5a"/><circle cx="60" cy="60" r="18" fill="#fff6b0"/><rect x="120" y="140" width="16" height="28" fill="#d23"/><rect x="0" y="0" width="256" height="16" fill="#0008"/><text x="8" y="12" font-family="monospace" font-size="9" fill="#fff">SCORE 001200   TIME 287</text><text x="8" y="216" font-family="monospace" font-size="9" fill="#fff">LIVES x3</text></svg><span class="sb" data-s="SNES">SNES</span></span><span class="nm">Sky Runner</span><span class="wh">Yesterday</span></div><div class="card"><span class="pic shape"><svg viewBox="0 0 240 160" preserveAspectRatio="xMidYMid meet"><rect width="240" height="160" fill="#2a2350"/><rect y="118" width="240" height="42" fill="#6b4a2a"/><circle cx="190" cy="36" r="14" fill="#ffe"/><rect x="100" y="94" width="14" height="24" fill="#2bd"/><text x="6" y="12" font-family="monospace" font-size="9" fill="#fff">HP 32/40</text></svg><span class="sb" data-s="GBA">GBA</span></span><span class="nm">Cave Quest</span><span class="wh">3 days ago</span></div></div></div>
+<p class="cap">The box is reshaped to the NES/SNES screen, so those fill it exactly. The row gets about a quarter taller, and a wide screen now has bands top and bottom.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — Keep filling the box, line it up at the top</h2>
+<p class="ux-cost">The top lines are back, but about a quarter of the screen&#39;s bottom is cut instead</p>
+</div>
+<div class="ux-draw">
+<div class="frame"><div class="head">Continue playing <span class="note">Your last 4 games</span></div><div class="row"><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMin slice"><rect width="256" height="224" fill="#000"/><text x="16" y="22" font-family="monospace" font-size="8" fill="#fff">Running tests... Success</text><text x="16" y="46" font-family="monospace" font-size="8" fill="#fff">01-implied ok</text><text x="16" y="58" font-family="monospace" font-size="8" fill="#fff">02-immediate ok</text><text x="16" y="70" font-family="monospace" font-size="8" fill="#fff">03-zero page ok</text><text x="16" y="82" font-family="monospace" font-size="8" fill="#fff">...</text><text x="16" y="206" font-family="monospace" font-size="8" fill="#fff">Passed all tests</text></svg><span class="sb" data-s="NES">NES</span></span><span class="nm">cputest</span><span class="wh">Today</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMin slice"><rect width="256" height="224" fill="#000"/><text x="72" y="22" font-family="monospace" font-size="8" fill="#fff">MAPPER 31 TEST</text><text x="40" y="70" font-family="monospace" font-size="8" fill="#fff">PRG BANKS    OK</text><text x="40" y="82" font-family="monospace" font-size="8" fill="#fff">CHR RAM      OK</text><text x="40" y="94" font-family="monospace" font-size="8" fill="#fff">MIRRORING    OK</text><text x="96" y="206" font-family="monospace" font-size="8" fill="#fff">PASSED</text></svg><span class="sb" data-s="NES">NES</span></span><span class="nm">31_test_16</span><span class="wh">Today</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 256 224" preserveAspectRatio="xMidYMin slice"><rect width="256" height="224" fill="#5fa8f0"/><rect y="168" width="256" height="56" fill="#3f8a3a"/><rect y="168" width="256" height="6" fill="#7ccf5a"/><circle cx="60" cy="60" r="18" fill="#fff6b0"/><rect x="120" y="140" width="16" height="28" fill="#d23"/><rect x="0" y="0" width="256" height="16" fill="#0008"/><text x="8" y="12" font-family="monospace" font-size="9" fill="#fff">SCORE 001200   TIME 287</text><text x="8" y="216" font-family="monospace" font-size="9" fill="#fff">LIVES x3</text></svg><span class="sb" data-s="SNES">SNES</span></span><span class="nm">Sky Runner</span><span class="wh">Yesterday</span></div><div class="card"><span class="pic fit"><svg viewBox="0 0 240 160" preserveAspectRatio="xMidYMin slice"><rect width="240" height="160" fill="#2a2350"/><rect y="118" width="240" height="42" fill="#6b4a2a"/><circle cx="190" cy="36" r="14" fill="#ffe"/><rect x="100" y="94" width="14" height="24" fill="#2bd"/><text x="6" y="12" font-family="monospace" font-size="9" fill="#fff">HP 32/40</text></svg><span class="sb" data-s="GBA">GBA</span></span><span class="nm">Cave Quest</span><span class="wh">3 days ago</span></div></div></div>
+<p class="cap">The card looks exactly as today but is lined up with the top of the screen. cputest's first line is visible; "Passed all tests" and the mapper test's "PASSED" at the bottom are cut off.</p>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
