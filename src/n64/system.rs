@@ -88,6 +88,10 @@ pub struct SystemBus {
     /// access outside RDRAM and SP memory catches them up first, so none of this shows.
     owed: u64,
     due: u64,
+    /// CPU cycles the timed devices have been advanced by, in all: with `owed`, the time the RDP's
+    /// clock counter tells.
+    #[serde(default)]
+    advanced: u64,
 }
 
 impl SystemBus {
@@ -144,6 +148,7 @@ impl SystemBus {
             },
             owed: 0,
             due: 0,
+            advanced: 0,
         }
     }
 
@@ -175,6 +180,8 @@ impl SystemBus {
 
     #[inline(never)]
     fn run_rsp(&mut self, cycles: u64) {
+        // The time at the end of these cycles, which `owed` does not hold yet.
+        self.rdp.clock3 = (self.advanced + self.owed + cycles) * 2;
         let mut env = Env {
             sp: &mut self.sp_mem,
             rdram: &mut self.rdram,
@@ -214,6 +221,7 @@ impl SystemBus {
     #[inline(never)]
     fn advance_devices(&mut self) {
         let cycles = std::mem::take(&mut self.owed);
+        self.advanced += cycles;
         if self.vi.tick(cycles) {
             self.mi.raise(Source::Vi);
         }
@@ -501,7 +509,10 @@ impl Bus for SystemBus {
             }
             0x0404_0000..=0x0407_FFFF => self.rsp.read_reg(addr >> 2),
             0x0408_0000..=0x040F_FFFF if addr & 4 == 0 => self.rsp.pc(),
-            0x0410_0000..=0x041F_FFFF => self.rdp.read(addr),
+            0x0410_0000..=0x041F_FFFF => {
+                self.rdp.clock3 = (self.advanced + self.owed) * 2;
+                self.rdp.read(addr)
+            }
             0x0430_0000..=0x043F_FFFF => self.mi.read(addr),
             0x0440_0000..=0x044F_FFFF => self.vi.read(addr),
             0x0450_0000..=0x045F_FFFF => self.ai.read(addr),
@@ -787,6 +798,72 @@ mod tests {
         b.write32(0x0410_0024, 0x1008);
         assert_eq!(b.read32(0x0410_0008), 0x1008);
         assert!(b.mi.line());
+    }
+
+    #[test]
+    fn the_rdp_clock_runs_at_four_thirds_of_the_cpu_clock_in_24_bits_and_ignores_writes() {
+        let mut b = bus();
+        let first = b.read32(0x0410_0010);
+        b.tick(30_000);
+        let delta = b.read32(0x0410_0010).wrapping_sub(first) & 0x00FF_FFFF;
+        // The RDP clock is the CPU's Count (half the CPU clock) times 4/3: 2/3 of the CPU cycles.
+        assert_eq!(delta, 20_000);
+        b.write32(0x0410_0010, 0x00AB_CDEF);
+        let after = b.read32(0x0410_0010);
+        assert!(
+            after.wrapping_sub(first) & 0x00FF_FFFF < 20_100,
+            "a write moved it"
+        );
+        // 24 bits: far past 2^24 RDP cycles the upper byte is still zero.
+        b.tick(30_000_000);
+        assert_eq!(b.read32(0x0410_0010) >> 24, 0);
+        // 30,030,000 CPU cycles in all: 20,020,000 RDP cycles, wrapped.
+        assert_eq!(
+            b.read32(0x0410_0010).wrapping_sub(first) & 0x00FF_FFFF,
+            20_020_000 & 0x00FF_FFFF
+        );
+    }
+
+    #[test]
+    fn an_rsp_instruction_takes_one_rdp_clock_cycle() {
+        // One CPU cycle per tick runs at most one RSP instruction a tick; one big tick runs them
+        // all, each of which must still read its own time.
+        for (ticks, cycles) in [(200, 1), (1, 200), (7, 29)] {
+            an_rsp_program_reads_ten_clock_cycles_across_ten_instructions(ticks, cycles);
+        }
+    }
+
+    fn an_rsp_program_reads_ten_clock_cycles_across_ten_instructions(ticks: u32, cycles: u64) {
+        let mut b = bus();
+        const NOP: u32 = 0;
+        let mfc0 = |rt: u32| 0x4000_0000 | rt << 16 | 12 << 11; // MFC0 rt, DPC_CLOCK
+        let sw = |rt: u32, at: u32| 0xAC00_0000 | rt << 16 | at;
+        let program = [
+            mfc0(26),
+            NOP,
+            NOP,
+            NOP,
+            NOP,
+            0x0005_2140, // SLL a0, a1, 5
+            NOP,
+            NOP,
+            NOP,
+            NOP,
+            mfc0(27),
+            sw(26, 0xFF8),
+            sw(27, 0xFFC),
+            0x0000_000D, // BREAK
+        ];
+        for (i, w) in program.iter().enumerate() {
+            b.write32(0x0400_1000 + 4 * i as u32, *w);
+        }
+        b.write32(0x0404_0010, 1); // SP_STATUS: clear halt
+        for _ in 0..ticks {
+            b.tick(cycles);
+        }
+        let delta = b.read32(0x0400_0FFC).wrapping_sub(b.read32(0x0400_0FF8)) & 0x00FF_FFFF;
+        // Ten instructions from one read to the next, SLL among them.
+        assert_eq!(delta, 10);
     }
 
     #[test]

@@ -233,10 +233,15 @@ impl Rsp {
             return;
         }
         self.budget += cpu_cycles * 2;
+        // The owner left the RCP's time at the end of these cycles in the RDP: an instruction
+        // runs `budget` thirds of an RDP cycle before it, and one RDP cycle apart from the last.
+        let end = env.dp.clock3;
         while self.budget >= 3 && !self.halted {
+            env.dp.clock3 = end.wrapping_sub(self.budget);
             self.budget -= 3;
             self.step(env);
         }
+        env.dp.clock3 = end;
     }
 
     fn dmem_read(sp: &[u8], addr: u32, n: u32) -> u32 {
