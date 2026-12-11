@@ -1,0 +1,12 @@
+BEQ: Within delay slot of J
+BEQ: Within delay slot of JR
+BGEZAL: Within delay slot of BEQ
+BGEZAL: Within delay slot of J
+Fire exception through CTC1 (followed by MFC1)
+Fire exception through CTC1 (followed by MFC2)
+icache: Modify target of branch (from within delay slot) (cycle accurate)
+icache: Self-modifying code within basic block (multiple writes)
+icache: Self-modifying code within basic block (single write) (cycle accurate)
+icache: Self-modifying code within basic block (with explicit dcache HitWriteBack) (cycle accurate)
+icache: Self-modifying code within basic block (with i-cache invalidation) (cycle accurate)
+icache: Self-modifying code within basic block (with implicit dcache write back) (cycle accurate)

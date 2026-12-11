@@ -849,7 +849,7 @@ IRQ timing and S-DSP refinements remain incremental; HDMA scanline scheduling is
 | `src/n64/integration_tests/krom_rdp.rs` | Runs Krom's RDP ROMs (fill, copy, triangle, texture, combiner and 2-cycle demos) and pins raw frame buffers against `golden/*.png`; `CombinerLongTailConstants` and `RDPTex0And1` are compared with the console screenshot itself (the RDP's framebuffer goldens, before the VI; compared with ares by `scripts/reference_capture/compare_ares_n64.py`, nr-k2zh). `NESER_UPDATE_GOLDEN=1` rewrites them. |
 | `src/n64/integration_tests/krom_sound.rs` | Runs Krom's Sound/PCM SingleShot and DoubleShot ROMs: frame count, DAC rate and content against the RDRAM buffer (no public suite checks the AI itself). |
 | `src/n64/integration_tests/save_state.rs` | A state saved mid-run in a drawing and a sound ROM, loaded into a freshly booted console, runs on to the same picture, sound and state. |
-| `src/n64/integration_tests/nemu64.rs` | Runs nemu64-test and asserts the groups CP0 and CP1 own (`cp0_tests.txt`), the memory map's (`memory_map_tests.txt`) the RSP's (`rsp_tests.txt`) and the RDP's interface (`rdp_tests.txt`) pass except a ratcheted `known_failures.txt`. |
+| `src/n64/integration_tests/nemu64.rs` | Runs nemu64-test and asserts the groups CP0 and CP1 own (`cp0_tests.txt`), the memory map's (`memory_map_tests.txt`) the RSP's (`rsp_tests.txt`), the RDP's interface (`rdp_tests.txt`) and the `timing` and `cycle` feature sets the ROM is built with (`timing_tests.txt`, `cycle_tests.txt`) pass except a ratcheted `known_failures.txt`, each entry naming the bead that owns its fix, and every entry an asserted test. |
 
 ### `web/` — Browser Frontend
 
@@ -959,7 +959,7 @@ Shader presets using the Slang shading language, loaded via librashader:
 | `roms/n64/automated_tests/krom_cputest_cp1/` | 29 prebuilt Krom CPUTest CP1 (FPU) ROMs (Unlicense), run by `krom_cp1.rs`. |
 | `roms/n64/automated_tests/krom_rdp/` | 24 prebuilt Krom RDP ROMs (fill, copy, TLUT copy, RDPTestCPU, triangles, texture formats, combiner, alpha compare; Unlicense), their console screenshots and NESER's `golden/` frames, run by `krom_rdp.rs`. |
 | `roms/n64/automated_tests/krom_sound/` | Two prebuilt Krom Sound/PCM ROMs (Unlicense) with their sources, run by `krom_sound.rs`. |
-| `roms/n64/automated_tests/nemu64_test/` | nemu64-test (MIT) with `cp0_tests.txt`, `memory_map_tests.txt`, `rsp_tests.txt`, `rdp_tests.txt` and `known_failures.txt` (README there), run by `nemu64.rs`. |
+| `roms/n64/automated_tests/nemu64_test/` | nemu64-test (MIT) with `cp0_tests.txt`, `memory_map_tests.txt`, `rsp_tests.txt`, `rdp_tests.txt`, `timing_tests.txt`, `cycle_tests.txt` and `known_failures.txt` (README there, with the build command: `--features timing,cycle`), run by `nemu64.rs`. |
 | `roms/n64/automated_tests/krom_cputest/` | 44 prebuilt Krom CPUTest integer-core ROMs (Unlicense, source commit in its README), run headless by `src/n64/integration_tests/krom_cpu.rs`: pass/fail is read from the green/red PASS/FAIL text each ROM draws into the RDRAM frame buffer. |
 | `roms/nes/automated_tests/mapper_verification/` | Custom mapper verification ROMs built from assembly source with per-mapper test definitions. |
 | `roms/games/` | Game ROMs: git-ignored, local to each checkout. Subdirectories organized by mapper number for autorun regression tests. |

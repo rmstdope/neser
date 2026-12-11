@@ -599,6 +599,39 @@ document, has to pin the penalties down.
   too fast.
 - Every golden frame captured at a fixed step count shifts.
 
+**The check.** nemu64-test is built with its `timing` and `cycle` feature sets (nr-99pa.10.1), and
+`src/n64/integration_tests/nemu64.rs` asserts their 38 tests. Before any timing change, 4 pass and
+34 fail, each listed in `known_failures.txt` with the bead that owns it: nr-99pa.10.2 (multiply,
+divide, FPU), .3 (cache misses), .4 (uncached and write-buffer), .5 (register dependency), .6
+(Count, Random, MTC0, likely branches, exceptions, Compare), and outside this work nr-pbte (the
+cycle-accurate tests) and nr-dcce (the RDP clock and RSP Timing).
+
+**The baseline (nr-99pa.10.1)**, 2026-12-11, Apple M5 Pro, Chrome 158, before any timing change:
+
+```text
+Scene                   native              browser (Chrome)
+64Beats                 93%  slowest 48%    76%  slowest 37%
+Mario, castle grounds   70%  slowest 46%    53%  slowest 40%
+
+Where the browser's time goes
+                        CPU   glue  RSP   RDP   VI
+64Beats                 46%   13%   10%   29%   1%
+Mario, castle grounds   27%   10%   24%   36%   3%
+
+Waiting in idle loops       per frame, on average
+                            in idle loops   all instructions   share
+64Beats                       0.1 M            1.6 M             9%
+Mario, castle grounds         1.4 M            1.6 M            89%
+```
+
+- **Instructions emulated per console second: 93.75 M in both scenes**, because every instruction
+  counts as one cycle. `--idle-loops`' 1.6 M instructions per frame is the same figure (93.75 M
+  over about 60 fields a second). Each part of nr-99pa.10 that charges real cycles lowers it.
+- **Taken on a quiet machine** (load average 4 to 8). Two runs the same afternoon with other builds
+  running (load average 15 to 67) gave 64Beats 70–81% natively and 48–68% in the browser, and Mario
+  40–47% and 35%, with slowest seconds down to 17%; where the browser's time goes did not move.
+  As 2.4 says, compare an after only with a before taken under the same load.
+
 ### 4.7 Exact idle-loop skipping
 
 **What it is.** Detect loops whose only effect is to pass time until an event, and jump straight to
