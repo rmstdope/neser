@@ -217,10 +217,10 @@ fn the_game_jams_eeprom_save_is_found_again_on_the_next_boot() {
     calm.wait(1600);
     // The title's character is drawn at random: libdragon's getentropy mixes in DP_CLOCK (the RDP
     // clock, which advances since nr-dcce) and the boot that reads a save takes different time.
-    // Everything outside the character's band under the title's words (x 100..220, from y 72 down:
-    // outstretched arms and feet differ by character) and the second random element in the top
-    // right (x 214..264, y 31..85, which nr-99pa.10.2's real cycle counts moved into view) is the
-    // same title.
+    // Everything outside the character's band under the title's words (x 80..270, from y 72 down:
+    // a dinosaur's tail or outstretched arms differ by character) and the second random element in
+    // the top right (x 214..270, y 31..85, which nr-99pa.10.2's real cycle counts moved into view)
+    // is the same title.
     let calm_frame = calm.console.screen_snapshot();
     let width = calm.console.screen_width() as usize;
     let differs_outside_the_character = calm_frame
@@ -229,8 +229,8 @@ fn the_game_jams_eeprom_save_is_found_again_on_the_next_boot() {
         .enumerate()
         .filter(|(i, (a, b))| {
             let (x, y) = (i % width, i / width);
-            let random = ((100..220).contains(&x) && y >= 72)
-                || ((214..264).contains(&x) && (31..85).contains(&y));
+            let random = ((80..270).contains(&x) && y >= 72)
+                || ((214..270).contains(&x) && (31..85).contains(&y));
             !random && a != b
         })
         .count();
