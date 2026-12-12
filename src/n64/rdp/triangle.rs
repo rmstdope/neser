@@ -32,6 +32,22 @@ pub struct SpanOrigin {
     late: bool,
 }
 
+/// An attribute set along one scanline: each channel's value at column `x` and its step.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Line {
+    x: i32,
+    base: [i32; 4],
+    step: [i32; 4],
+}
+
+impl Line {
+    /// Channel `c` at pixel `x`.
+    #[inline(always)]
+    pub fn at(&self, c: usize, x: i32) -> i32 {
+        self.base[c].wrapping_add((x - self.x).wrapping_mul(self.step[c]))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Triangle {
     /// The major edge (xh) is the left one.
@@ -179,14 +195,14 @@ impl Triangle {
         }
     }
 
-    /// Scanline `y`'s anti-aliasing coverage: the first pixel and one 8-sample mask per pixel
-    /// (see `coverage`).
-    pub fn coverage(&self, y: i32) -> Option<(i32, Vec<u8>)> {
+    /// Scanline `y`'s anti-aliasing coverage in the columns `clip`: one 8-sample mask per pixel
+    /// (see `coverage`) at the start of `buf`, as the first pixel and how many.
+    pub fn coverage(&self, y: i32, clip: (i32, i32), buf: &mut [u8]) -> Option<(i32, usize)> {
         let subs = [0, 1, 2, 3].map(|i| {
             let (l, r) = self.edges(y * 4 + i)?;
             Some((coverage::edge_eighths(l), coverage::edge_eighths(r)))
         });
-        coverage::masks(subs)
+        coverage::masks_into(subs, clip, buf)
     }
 }
 
@@ -218,19 +234,22 @@ impl Interp {
             & !0x3FF
     }
 
-    fn pixel(&self, c: usize, x: i32, o: &SpanOrigin, step: i32) -> i32 {
-        self.start(c, o, (self.dx[c] >> 8) & !1)
-            .wrapping_add((x - o.x).wrapping_mul(step))
+    fn line(&self, o: &SpanOrigin, step: [i32; 4]) -> Line {
+        Line {
+            x: o.x,
+            base: [0, 1, 2, 3].map(|c| self.start(c, o, (self.dx[c] >> 8) & !1)),
+            step,
+        }
     }
 
-    /// Colour or texture channel `c` at pixel `x`.
-    pub fn at(&self, c: usize, x: i32, o: &SpanOrigin) -> i32 {
-        self.pixel(c, x, o, self.dx[c] & !0x1F)
+    /// The colour or texture channels along the scanline at `o`.
+    pub fn line_at(&self, o: &SpanOrigin) -> Line {
+        self.line(o, self.dx.map(|d| d & !0x1F))
     }
 
-    /// Depth at pixel `x`: its step across keeps every bit.
-    pub fn depth_at(&self, x: i32, o: &SpanOrigin) -> i32 {
-        self.pixel(0, x, o, self.dx[0])
+    /// The depth along the scanline at `o`, as channel 0: its step across keeps every bit.
+    pub fn depth_line_at(&self, o: &SpanOrigin) -> Line {
+        self.line(o, self.dx)
     }
 
     /// Channel `c` at pixel `x` in copy mode, which starts at the span's pixel on the major side

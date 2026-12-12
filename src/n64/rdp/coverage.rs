@@ -29,15 +29,22 @@ fn right_samples(x: i32, fmask: u32) -> u32 {
 /// edges have crossed.
 pub type SubSpan = Option<(i32, i32)>;
 
-/// The per-pixel masks of one scanline from its four sub-scanline spans: the first pixel and one
-/// mask per pixel. `None` when no sub-scanline is valid.
-pub fn masks(subs: [SubSpan; 4]) -> Option<(i32, Vec<u8>)> {
-    let first = subs.iter().flatten().map(|s| s.0 >> 3).min()?;
-    let last = subs.iter().flatten().map(|s| s.1 >> 3).max()?;
+/// The per-pixel masks of one scanline from its four sub-scanline spans, for the columns
+/// `lo..=hi`: written to the start of `buf`, which holds at least that many, and returned as the
+/// first pixel and how many. `None` when no sub-scanline is valid or the span misses the columns.
+pub fn masks_into(
+    subs: [SubSpan; 4],
+    (lo, hi): (i32, i32),
+    buf: &mut [u8],
+) -> Option<(i32, usize)> {
+    let first = subs.iter().flatten().map(|s| s.0 >> 3).min()?.max(lo);
+    let last = subs.iter().flatten().map(|s| s.1 >> 3).max()?.min(hi);
     if last < first {
         return None;
     }
-    let mut buf = vec![0xFFu8; (last - first + 1) as usize];
+    let len = (last - first + 1) as usize;
+    let buf = &mut buf[..len];
+    buf.fill(0xFF);
     let at = |px: i32| (px - first) as usize;
     for (i, sub) in subs.iter().enumerate() {
         let fmask = 0xAu32 >> (i & 1);
@@ -54,15 +61,19 @@ pub fn masks(subs: [SubSpan; 4]) -> Option<(i32, Vec<u8>)> {
         for px in ri.max(first)..=last {
             buf[at(px)] &= clear;
         }
+        let mut set = |px: i32, samples: u32| {
+            if (first..=last).contains(&px) {
+                buf[at(px)] |= (samples << shift) as u8;
+            }
+        };
         if ri > li {
-            buf[at(li)] |= (left_samples(left, fmask) << shift) as u8;
-            buf[at(ri)] |= (right_samples(right, fmask) << shift) as u8;
+            set(li, left_samples(left, fmask));
+            set(ri, right_samples(right, fmask));
         } else if ri == li {
-            buf[at(li)] |=
-                ((left_samples(left, fmask) & right_samples(right, fmask)) << shift) as u8;
+            set(li, left_samples(left, fmask) & right_samples(right, fmask));
         }
     }
-    Some((first, buf))
+    Some((first, len))
 }
 
 /// How many of a pixel's 8 samples are covered.
@@ -96,6 +107,13 @@ pub fn finalize(cvg_dest: u32, blend_en: bool, cvg: u32, mem: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The whole scanline's masks.
+    fn masks(subs: [SubSpan; 4]) -> Option<(i32, Vec<u8>)> {
+        let mut buf = [0u8; 4096];
+        let (first, len) = masks_into(subs, (0, i32::MAX), &mut buf)?;
+        Some((first, buf[..len].to_vec()))
+    }
 
     /// Eighths from whole pixels and eighths.
     fn e(px: i32, eighths: i32) -> i32 {
@@ -136,6 +154,32 @@ mod tests {
         let (_, m) = masks([sub, sub, sub, None]).unwrap();
         assert_eq!(m, vec![0xFA, 0xFA, 0x00]);
         assert_eq!(count(m[0]), 6);
+    }
+
+    #[test]
+    fn masks_clipped_to_a_column_range_are_those_of_the_whole_scanline() {
+        // Edges leaning both ways, an absent sub-scanline and crossed edges, against every range.
+        let subs = [
+            Some((e(2, 3), e(9, 5))),
+            Some((e(4, 1), e(7, 2))),
+            None,
+            Some((e(6, 6), e(6, 7))),
+        ];
+        let (first, all) = masks(subs).unwrap();
+        for lo in 0..12 {
+            for hi in 0..12 {
+                let mut buf = [0u8; 32];
+                let got =
+                    masks_into(subs, (lo, hi), &mut buf).map(|(at, len)| (at, buf[..len].to_vec()));
+                let want: Vec<u8> = (first..)
+                    .zip(&all)
+                    .filter(|&(px, _)| px >= lo && px <= hi)
+                    .map(|(_, &m)| m)
+                    .collect();
+                let want = (!want.is_empty()).then(|| (first.max(lo), want));
+                assert_eq!(got, want, "columns {lo}..={hi}");
+            }
+        }
     }
 
     #[test]

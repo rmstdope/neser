@@ -12,6 +12,7 @@
 mod coverage;
 mod lod;
 mod pipeline;
+mod plan;
 mod raster;
 mod tmem;
 mod triangle;
@@ -473,5 +474,7 @@ impl Rdp {
     }
 }
 
+#[cfg(test)]
+mod pinned_tests;
 #[cfg(test)]
 mod tests;

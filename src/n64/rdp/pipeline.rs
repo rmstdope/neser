@@ -8,11 +8,15 @@
 //! 3-bit exponent and 11-bit mantissa in bits 15..2, with the low two bits of the pixel's dz in
 //! bits 1..0 (the other two bits of dz sit in RDRAM's hidden ninth bits, which are not modelled
 //! for the Z buffer).
+//!
+//! The registers are decoded once per primitive (`plan.rs`, nr-99pa.11); the span loops are built
+//! once for each of 1-cycle and 2-cycle mode, with and without a texture.
 
 use super::coverage;
 use super::lod;
-use super::tmem::Tmem;
-use super::triangle::{Interp, SpanOrigin, Triangle};
+use super::plan::{self, BlendStage, Plan};
+use super::tmem::{Axis, Tmem};
+use super::triangle::{Line, SpanOrigin, Triangle};
 use super::{Image, Tile};
 use std::cell::{Cell, RefCell};
 
@@ -75,7 +79,8 @@ const Z_BANDS: [(u32, u32); 8] = [
 /// An 18-bit depth as the 14-bit code the Z buffer stores (exponent in bits 13..11).
 pub(super) fn z_compress(z: u32) -> u16 {
     let z = z & 0x3FFFF;
-    let e = Z_BANDS.iter().rposition(|&(_, add)| z >= add).unwrap_or(0);
+    // Each band is half the one before: the exponent is the count of leading ones of the 18 bits.
+    let e = (z << 14).leading_ones().min(7) as usize;
     let (shift, add) = Z_BANDS[e];
     ((e as u16) << 11) | (((z - add) >> shift) as u16 & 0x7FF)
 }
@@ -107,18 +112,6 @@ fn bits(v: u64, hi: u32, lo: u32) -> u32 {
     ((v >> lo) & ((1 << (hi - lo + 1)) - 1)) as u32
 }
 
-/// A 9-bit combiner value read as the A, B and D inputs do (range -0.5..1.5).
-fn abd(v: i32) -> i32 {
-    let v = v & 0x1FF;
-    if v >= 0x180 { v - 0x200 } else { v }
-}
-
-/// A 9-bit combiner value read as the C input does (range -1..1).
-fn c_in(v: i32) -> i32 {
-    let v = v & 0x1FF;
-    if v >= 0x100 { v - 0x200 } else { v }
-}
-
 fn clamp9(v: i32) -> i32 {
     let v = v & 0x1FF;
     if v >= 0x180 {
@@ -130,121 +123,20 @@ fn clamp9(v: i32) -> i32 {
     }
 }
 
-/// Everything the combiner can take as an input for one pixel; each colour is r, g, b, a.
-struct Inputs {
-    combined: [i32; 4],
-    tex0: [i32; 4],
-    tex1: [i32; 4],
-    prim: [i32; 4],
-    shade: [i32; 4],
-    env: [i32; 4],
-    prim_lod_frac: i32,
-    lod_frac: i32,
-    k4: i32,
-    k5: i32,
-    key_center: [i32; 3],
-    key_scale: [i32; 3],
-}
-
-fn combine_cycle(w: u64, second: bool, i: &Inputs) -> [i32; 4] {
-    // The field positions of Set Combine Mode, cycle 0 then cycle 1.
-    let f = |hi, lo| bits(w, hi, lo) as usize;
-    let (ra, rb, rc, rd, aa, ab, ac, ad) = if second {
-        (
-            f(40, 37),
-            f(27, 24),
-            f(36, 32),
-            f(8, 6),
-            f(23, 21),
-            f(5, 3),
-            f(20, 18),
-            f(2, 0),
-        )
-    } else {
-        (
-            f(55, 52),
-            f(31, 28),
-            f(51, 47),
-            f(17, 15),
-            f(46, 44),
-            f(14, 12),
-            f(43, 41),
-            f(11, 9),
-        )
-    };
-    let rgb = |c: usize| [i.combined, i.tex0, i.tex1, i.prim, i.shade, i.env][c];
-    let a_in = |s: usize, c: usize| match s {
-        0..=5 => rgb(s)[c],
-        6 => 0x100,
-        _ => 0,
-    };
-    let a_rgb = |c| match ra {
-        7 => 0x20,
-        _ => a_in(ra, c),
-    };
-    let b_rgb = |c| match rb {
-        0..=5 => rgb(rb)[c],
-        6 => i.key_center[c],
-        7 => i.k4,
-        _ => 0,
-    };
-    let c_rgb = |c| match rc {
-        0..=5 => rgb(rc)[c],
-        6 => i.key_scale[c],
-        7 => i.combined[3],
-        8 => i.tex0[3],
-        9 => i.tex1[3],
-        10 => i.prim[3],
-        11 => i.shade[3],
-        12 => i.env[3],
-        13 => i.lod_frac,
-        14 => i.prim_lod_frac,
-        15 => i.k5,
-        _ => 0,
-    };
-    let d_rgb = |c| a_in(rd, c);
-    let alpha = |s: usize| match s {
-        0..=5 => rgb(s)[3],
-        6 => 0x100,
-        _ => 0,
-    };
-    let c_alpha = match ac {
-        0 => i.lod_frac,
-        1 => i.tex0[3],
-        2 => i.tex1[3],
-        3 => i.prim[3],
-        4 => i.shade[3],
-        5 => i.env[3],
-        6 => i.prim_lod_frac,
-        _ => 0,
-    };
-    let mut out = [0; 4];
-    for (c, o) in out.iter_mut().enumerate().take(3) {
-        *o = ((abd(a_rgb(c)) - abd(b_rgb(c))) * c_in(c_rgb(c)) + (abd(d_rgb(c)) << 8) + 0x80) >> 8;
-    }
-    out[3] =
-        ((abd(alpha(aa)) - abd(alpha(ab))) * c_in(c_alpha) + (abd(alpha(ad)) << 8) + 0x80) >> 8;
-    out.map(|v| v & 0x1FF)
-}
-
 /// One texture lookup of a tile at (s, t) in s10.5 with the filter the other modes pick.
-fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
-    let m = tg.regs.modes;
+fn sample(tg: &Target, p: &Plan, axes: &[[Axis; 2]; 8], tile: usize, s: i32, t: i32) -> [i32; 4] {
+    let [across, down] = &axes[tile & 7];
     let tile = &tg.tiles[tile & 7];
-    let tlut = bits(m, 47, 47) == 1;
-    let tlut_ia = bits(m, 46, 46) == 1;
-    let (s, t) = (Tmem::shifted(tile, 0, s), Tmem::shifted(tile, 1, t));
+    let (s, t) = (across.shifted(s), down.shifted(t));
     // A YUV tile with bi_lerp_0 (bit 43, the first filter cycle, which 1-cycle mode uses) clear goes through the texture filter's colour
     // conversion (Set Convert), one texel, no bilinear mix. The texel is the floored one even with
     // sample_type set: ares and angrylion-rdp-plus take the diagonal texel by the fraction there,
     // Krom's console screenshot does not (nr-no02).
-    if tile.format == 1 && bits(m, 43, 43) == 0 {
-        let [y, u, v] = tg.tmem.texel_yuv(
-            tile,
-            Tmem::wrap(tile, 0, s >> 5, true),
-            Tmem::wrap(tile, 1, t >> 5, true),
-        );
-        let [k0, k1, k2, k3] = tg.regs.convert;
+    if tile.format == 1 && p.convert_yuv {
+        let [y, u, v] = tg
+            .tmem
+            .texel_yuv(tile, across.wrap(s >> 5), down.wrap(t >> 5));
+        let [k0, k1, k2, k3] = p.convert;
         let f = |v: i32| v & 0x1FF;
         return [
             f(y + ((k0 * v + 0x80) >> 8)),
@@ -254,16 +146,11 @@ fn sample(tg: &Target, tile: usize, s: i32, t: i32) -> [i32; 4] {
         ];
     }
     let fetch = |si: i32, ti: i32| {
-        tg.tmem.texel(
-            tile,
-            tlut,
-            tlut_ia,
-            Tmem::wrap(tile, 0, si, true),
-            Tmem::wrap(tile, 1, ti, true),
-        )
+        tg.tmem
+            .texel(tile, p.tlut, p.tlut_ia, across.wrap(si), down.wrap(ti))
     };
-    if bits(m, 45, 45) == 0 {
-        return fetch(s >> 5, t >> 5).map(|v| v as i32);
+    if !p.filter {
+        return fetch(s >> 5, t >> 5).map(i32::from);
     }
     let (s0, t0) = (s >> 5, t >> 5);
     let (sf, tf) = (s & 31, t & 31);
@@ -296,13 +183,14 @@ struct Blend {
 }
 
 /// The blender's P or M colour input `sel` (bits 31..30 / 23..22 of the other modes).
-fn pick(sel: u32, cycle: usize, prev: [i32; 3], b: &Blend, tg: &Target) -> [i32; 3] {
+#[inline(always)]
+fn pick(sel: u8, cycle: usize, prev: [i32; 3], b: &Blend, p: &Plan) -> [i32; 3] {
     match sel {
         0 if cycle == 0 => b.pixel,
         0 => prev,
         1 => b.memory,
-        2 => [0, 1, 2].map(|i| tg.regs.blend[i] as i32),
-        _ => [0, 1, 2].map(|i| tg.regs.fog[i] as i32),
+        2 => p.blend_color,
+        _ => p.fog_color,
     }
 }
 
@@ -328,45 +216,35 @@ fn bldiv(i: u32) -> i32 {
     res as i32
 }
 
-fn blend_cycle(
-    m: u64,
-    cycle: usize,
-    prev: [i32; 3],
-    b: &Blend,
-    tg: &Target,
-    divide: bool,
-) -> [i32; 3] {
-    let sh = 2 * cycle as u32;
-    let (m1a, m1b, m2a, m2b) = (
-        bits(m, 31 - sh, 30 - sh),
-        bits(m, 27 - sh, 26 - sh),
-        bits(m, 23 - sh, 22 - sh),
-        bits(m, 19 - sh, 18 - sh),
-    );
-    let alpha1 = match m1b {
+fn blend_cycle(cycle: usize, prev: [i32; 3], b: &Blend, p: &Plan, divide: bool) -> [i32; 3] {
+    let stage: BlendStage = p.blend[cycle];
+    let alpha1 = match stage.a {
         0 => b.cc_alpha,
-        1 => tg.regs.fog[3] as i32,
+        1 => p.fog_alpha,
         2 => b.shade_alpha,
         _ => 0,
     };
     let mut a1 = alpha1 >> 3;
-    let mut a2 = match m2b {
+    let mut a2 = match stage.b {
         0 => (!alpha1 & 0xFF) >> 3,
         1 => b.memory_alpha >> 3,
         2 => 0xFF >> 3,
         _ => 0,
     };
-    if m2b == 1 {
+    if stage.b == 1 {
         // Memory alpha as the weight: the pixel's weight keeps its top four bits, the memory's
         // gains the two low ones (the Z comparison's shifters are not modelled).
         a1 &= 0x3C;
         a2 |= 3;
     }
-    let (p, mm) = (pick(m1a, cycle, prev, b, tg), pick(m2a, cycle, prev, b, tg));
+    let (first, second) = (
+        pick(stage.p, cycle, prev, b, p),
+        pick(stage.m, cycle, prev, b, p),
+    );
     let mulb = a2 + 1;
     let mut out = [0; 3];
     for k in 0..3 {
-        let sum = p[k] * a1 + mm[k] * mulb;
+        let sum = first[k] * a1 + second[k] * mulb;
         out[k] = if divide {
             let weights = ((a1 & !3) + (a2 & !3) + 4) << 9;
             bldiv((weights as u32) | ((sum >> 2) & 0x7FF) as u32)
@@ -403,26 +281,396 @@ fn alpha_dither(rgb_sel: u32, alpha_sel: u32, x: i32, y: i32) -> i32 {
     }
 }
 
-/// What one pixel's inputs come from: a triangle's interpolators or a rectangle's steps.
-struct Source<'a> {
-    tile: usize,
-    /// The mip levels below `tile`.
-    max_level: u32,
+/// What a pixel brings of its own: a triangle's interpolated values or a rectangle's constants.
+struct Fragment {
     shade: [i32; 4],
-    /// 18-bit (15.3) depth and its step.
+    /// 18-bit (15.3) depth.
     z: i32,
-    dz: i32,
     /// The pixel's coverage: samples covered (0..=8) and the one sample AA_EN off uses.
     cvg: u32,
     cvbit: bool,
-    /// The (s, t) of a pixel column in s10.5 on this scanline, None without a texture.
-    st: Option<&'a dyn Fn(i32) -> (i32, i32)>,
-    /// The same on the next scanline, for the LOD's step down.
-    st_next: Option<&'a dyn Fn(i32) -> (i32, i32)>,
 }
 
-fn two_cycle(tg: &Target) -> bool {
-    bits(tg.regs.modes, 53, 52) == 1
+/// The texture coordinates along one scanline.
+trait Coords {
+    /// The (s, t) of pixel column `x` in s10.5.
+    fn st(&self, x: i32) -> (i32, i32);
+}
+
+/// A triangle's: s, t and w interpolated, divided by w when the modes say so.
+#[derive(Default)]
+struct TriangleCoords {
+    line: Line,
+    perspective: bool,
+}
+
+impl Coords for TriangleCoords {
+    #[inline(always)]
+    fn st(&self, x: i32) -> (i32, i32) {
+        let chan = |c: usize| self.line.at(c, x) >> 16;
+        let (mut s, mut t) = (chan(0), chan(1));
+        if self.perspective {
+            let w = chan(2) as i16 as i64;
+            if w > 0 {
+                s = ((s as i64 * 0x8000) / w).clamp(-0x8000, 0x7FFF) as i32;
+                t = ((t as i64 * 0x8000) / w).clamp(-0x8000, 0x7FFF) as i32;
+            }
+        }
+        (s, t)
+    }
+}
+
+/// A rectangle's: s steps along the scanline, t is the same all along it.
+struct RectCoords {
+    s: i32,
+    t: i32,
+    /// The rectangle's left column, where `s` is taken.
+    left: i32,
+    dsdx: i32,
+}
+
+impl Coords for RectCoords {
+    #[inline(always)]
+    fn st(&self, x: i32) -> (i32, i32) {
+        (self.s + (((x - self.left) * self.dsdx) >> 5), self.t)
+    }
+}
+
+/// One primitive being drawn: its plan and what its pixels share.
+struct Primitive<'a, 'b> {
+    tg: &'a Target<'b>,
+    plan: Plan,
+    tile: usize,
+    /// The mip levels below `tile`.
+    max_level: u32,
+    /// The depth step of its pixels, in 15.3 units.
+    dz: i32,
+    /// The s and t axes of the eight tiles, filled for a textured primitive.
+    axes: [[Axis; 2]; 8],
+    /// The combiner's inputs; each pixel writes its own rows.
+    inputs: plan::Inputs,
+    /// The LOD is computed per pixel: something reads the tiles or the fraction it picks.
+    need_lod: bool,
+    last_memory: ([u8; 3], u32),
+}
+
+/// Writes `value` as an input and its alpha as that input's alpha row.
+#[inline(always)]
+fn set_input(inputs: &mut plan::Inputs, colour: u8, alpha: u8, value: [i32; 4]) {
+    inputs[usize::from(colour)] = value;
+    inputs[usize::from(alpha)] = [value[3]; 4];
+}
+
+impl<'a, 'b> Primitive<'a, 'b> {
+    fn new(tg: &'a Target<'b>, tile: usize, max_level: u32, dz: i32, textured: bool) -> Self {
+        let plan = Plan::new(tg.regs);
+        let axes = if textured {
+            std::array::from_fn(|i| [0, 1].map(|axis| Axis::new(&tg.tiles[i], axis, true)))
+        } else {
+            Default::default()
+        };
+        let sampled = plan.samples != plan::Samples::default();
+        let need_lod = textured && (plan.reads_lod_frac || plan.tex_lod && sampled);
+        let mut inputs = plan.inputs;
+        inputs[usize::from(plan::LOD_FRAC)] = [LOD_FRACTION; 4];
+        Self {
+            tg,
+            plan,
+            tile,
+            max_level,
+            dz,
+            axes,
+            inputs,
+            need_lod,
+            last_memory: tg.last_memory.get(),
+        }
+    }
+
+    /// The tiles and LOD fraction of the pixel at column `x`: from how far (s, t) moves to the
+    /// next pixel and to the next scanline.
+    #[inline(always)]
+    fn lod<C: Coords>(&self, x: i32, here: &C, next: &C) -> lod::Lod {
+        let (at, right, down) = (here.st(x), here.st(x + 1), next.st(x));
+        let modes = lod::Modes {
+            tex_lod: self.plan.tex_lod,
+            sharpen: self.plan.sharpen,
+            detail: self.plan.detail,
+            max_level: self.max_level,
+            min_level: self.plan.min_level,
+        };
+        lod::compute(
+            self.tile & 7,
+            &modes,
+            [right.0 - at.0, right.1 - at.1],
+            [down.0 - at.0, down.1 - at.1],
+        )
+    }
+
+    /// The combiner's r, g, b, a for the pixel at column `x`, its texels sampled as the plan says.
+    #[inline(always)]
+    fn combine<const TWO: bool, const TEX: bool, C: Coords>(
+        &mut self,
+        x: i32,
+        shade: [i32; 4],
+        here: &C,
+        next: &C,
+    ) -> [i32; 4] {
+        set_input(&mut self.inputs, plan::SHADE, plan::SHADE_ALPHA, shade);
+        let mut tiles = (self.tile & 7, (self.tile + 1) & 7);
+        if TEX && self.need_lod {
+            let lod = self.lod(x, here, next);
+            tiles = (lod.tile0, lod.tile1);
+            self.inputs[usize::from(plan::LOD_FRAC)] = [lod.frac; 4];
+        }
+        let (tg, plan, axes) = (self.tg, &self.plan, &self.axes);
+        let wanted = plan.samples;
+        let texel = |wanted: bool, tile: usize, px: i32| {
+            if TEX && wanted {
+                let (s, t) = here.st(px);
+                sample(tg, plan, axes, tile, s, t)
+            } else {
+                [0; 4]
+            }
+        };
+        let inputs = &mut self.inputs;
+        if TWO {
+            // Pipeline bug: the second cycle's TEX0 is the first cycle's TEX1 and its TEX1 the
+            // next pixel's TEX0.
+            let first = texel(wanted.first, tiles.0, x);
+            let second = texel(wanted.second, tiles.1, x);
+            if TEX {
+                set_input(inputs, plan::TEX0, plan::TEX0_ALPHA, first);
+                set_input(inputs, plan::TEX1, plan::TEX1_ALPHA, second);
+            }
+            set_input(inputs, plan::COMBINED, plan::COMBINED_ALPHA, [0; 4]);
+            let combined = plan.combine[0].combine(inputs);
+            set_input(inputs, plan::COMBINED, plan::COMBINED_ALPHA, combined);
+            if TEX {
+                set_input(inputs, plan::TEX0, plan::TEX0_ALPHA, second);
+                let next_pixel = texel(wanted.next, tiles.0, x + 1);
+                set_input(inputs, plan::TEX1, plan::TEX1_ALPHA, next_pixel);
+            }
+        } else if TEX {
+            // 1-cycle: only the second cycle's setup is used, TEX1 is the next pixel's TEX0.
+            let first = texel(wanted.first, tiles.0, x);
+            set_input(inputs, plan::TEX0, plan::TEX0_ALPHA, first);
+            let next_pixel = texel(wanted.next, tiles.0, x + 1);
+            set_input(inputs, plan::TEX1, plan::TEX1_ALPHA, next_pixel);
+        }
+        plan.combine[1].combine(inputs)
+    }
+
+    #[inline(always)]
+    fn pixel<const TWO: bool, const TEX: bool, C: Coords>(
+        &mut self,
+        x: i32,
+        y: i32,
+        frag: &Fragment,
+        here: &C,
+        next: &C,
+        rdram: &mut [u8],
+    ) {
+        let mut cc = self
+            .combine::<TWO, TEX, C>(x, frag.shade, here, next)
+            .map(clamp9);
+        let (tg, p) = (self.tg, &self.plan);
+        let mut cvg = frag.cvg;
+        if p.cvg_times_alpha {
+            // CVG_TIMES_ALPHA: the coverage is scaled by the combiner alpha.
+            let temp = (cc[3] as u32 * cvg + 4) >> 3;
+            cvg = (temp >> 5) & 0xF;
+            if p.alpha_cvg_select {
+                cc[3] = temp.min(255) as i32;
+            }
+        } else if p.alpha_cvg_select {
+            // ALPHA_CVG_SELECT: the coverage is the alpha.
+            cc[3] = (cvg << 5).min(255) as i32;
+        }
+
+        // The alpha dither value is added to the alpha that the blender and the alpha compare
+        // read, unless the coverage is that alpha, and always to the shade alpha the blender can
+        // read (n64brew `Reality Display Processor/Pipeline`, Dither Shade Alpha;
+        // angrylion-rdp-plus `combiner_1cycle`).
+        let alpha_d = alpha_dither(p.rgb_dither, p.alpha_dither, x, y);
+        if !p.alpha_cvg_select {
+            cc[3] = (cc[3] + alpha_d).min(255);
+        }
+        let shade_alpha = (frag.shade[3] + alpha_d).min(255);
+
+        // The stored coverage of the pixel being drawn over, and its colour for the blender. The
+        // console reads them for every pixel of a span, those rejected below included.
+        let bytes = 1usize << (tg.color_image.size - 1);
+        let at =
+            tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
+        let (memory, memcvg) = if p.image_read {
+            read_pixel(rdram, tg.hidden, at, bytes)
+        } else {
+            ([0; 3], 7)
+        };
+        // Without image read the register keeps its colour; only the coverage is set to full.
+        let (previous, previous_cvg) = self.last_memory;
+        self.last_memory = (if p.image_read { memory } else { previous }, memcvg);
+
+        // Alpha compare: an alpha just under the threshold survives in the pixels the dither
+        // lifts (Krom's AlphaCompare).
+        if p.alpha_compare && cc[3] < p.alpha_threshold {
+            return;
+        }
+        // Without anti-aliasing only one sample of the mask decides; with it any covered sample.
+        if if p.aa { cvg == 0 } else { !frag.cvbit } {
+            return;
+        }
+
+        let overflow = (memcvg + cvg) & 8 != 0;
+
+        // Z buffer: 18-bit (15.3) depth, stored compressed.
+        let (z, dz) = p.prim_depth.unwrap_or((frag.z, self.dz));
+        let z_at = tg.regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
+        let mut farther = true;
+        if p.z_compare {
+            let Some(old) = rdram.get(z_at..z_at + 2) else {
+                return;
+            };
+            let old = z_decompress(u16::from_be_bytes([old[0], old[1]]) >> 2) as i32;
+            if !z_passes(p.z_mode, z, old, dz) {
+                return;
+            }
+            farther = z >= old;
+        }
+        if p.z_update
+            && let Some(slot) = rdram.get_mut(z_at..z_at + 2)
+        {
+            // The stored bits are the low two of log2 of the integer dz; `dz` is that in 15.3
+            // units.
+            let dz_code = (dz >> 3).max(1).ilog2() as u16 & 3;
+            slot.copy_from_slice(&((z_compress(z as u32) << 2) | dz_code).to_be_bytes());
+        }
+        // Only edge pixels blend without force blend: those that do not overflow the stored
+        // coverage.
+        let blend_en = p.force_blend || (!overflow && p.aa && farther);
+
+        // Blender and write.
+        let b = Blend {
+            pixel: [cc[0], cc[1], cc[2]],
+            memory: memory.map(i32::from),
+            memory_alpha: (memcvg << 5) as i32,
+            cc_alpha: cc[3],
+            shade_alpha,
+        };
+        let cycle = TWO as usize;
+        let mut out = if TWO {
+            // The current pixel's memory colour only arrives for the second cycle
+            // (angrylion-rdp-plus `pre_memory_color`).
+            let first = Blend {
+                memory: previous.map(i32::from),
+                memory_alpha: (previous_cvg << 5) as i32,
+                ..b
+            };
+            blend_cycle(0, b.pixel, &first, p, false)
+        } else {
+            b.pixel
+        };
+        let stage = p.blend[cycle];
+        // A pixel that is fully opaque (alpha 255) in the plain pixel-over-memory blend is not
+        // blended.
+        let opaque = stage.a == 0 && stage.b == 0 && cc[3] >= 0xFF;
+        out = if p.color_on_cvg && !overflow {
+            pick(stage.m, cycle, out, &b, p)
+        } else if !blend_en || opaque {
+            pick(stage.p, cycle, out, &b, p)
+        } else {
+            blend_cycle(cycle, out, &b, p, !p.force_blend)
+        };
+        let d = match p.rgb_dither {
+            0 => Some(MAGIC[((y & 3) * 4 + (x & 3)) as usize]),
+            1 => Some(BAYER[((y & 3) * 4 + (x & 3)) as usize]),
+            _ => None,
+        };
+        let c = out.map(|v| v.clamp(0, 255));
+        let c = match d {
+            Some(d) if bytes == 2 => c.map(|v| dither(v, d)),
+            _ => c,
+        };
+        let stored = coverage::finalize(p.cvg_dest, blend_en, cvg, memcvg);
+        write_pixel(rdram, tg.hidden, at, bytes, c, stored as u8);
+    }
+
+    /// The scanlines of `tri`, clipped to the scissor.
+    fn triangle<const TWO: bool, const TEX: bool>(&mut self, tri: &Triangle, rdram: &mut [u8]) {
+        let (row0, row1) = tri.rows();
+        let (x0c, y0c, x1c, y1c) = scissor(self.tg);
+        // A scissored scanline is at most as wide as the scissor's 10 bits of whole pixels.
+        let mut masks = [0u8; 0x400];
+        let coords = |origin: &SpanOrigin, perspective| {
+            tri.texture
+                .as_ref()
+                .map_or_else(TriangleCoords::default, |t| TriangleCoords {
+                    line: t.line_at(origin),
+                    perspective,
+                })
+        };
+        for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
+            let Some((first, len)) = tri.coverage(y, (x0c, x1c), &mut masks) else {
+                continue;
+            };
+            let origin = tri.origin(y);
+            let shade = tri.shade.as_ref().map(|i| i.line_at(&origin));
+            let depth = tri.depth.as_ref().map(|d| d.depth_line_at(&origin));
+            let here = coords(&origin, self.plan.perspective);
+            let next = if TEX && self.need_lod {
+                coords(&tri.origin(y + 1), self.plan.perspective)
+            } else {
+                TriangleCoords::default()
+            };
+            // A span runs away from its major edge, which the order of memory reads depends on.
+            for n in 0..len {
+                let i = if tri.flip { n } else { len - 1 - n };
+                let mask = masks[i];
+                let x = first + i as i32;
+                let frag = Fragment {
+                    shade: shade.as_ref().map_or([0; 4], |l| {
+                        [0, 1, 2, 3].map(|c| (l.at(c, x) >> 16).clamp(0, 255))
+                    }),
+                    z: depth
+                        .as_ref()
+                        .map_or(0, |d| (d.at(0, x) >> 13).clamp(0, 0x3FFFF)),
+                    cvg: coverage::count(mask),
+                    cvbit: coverage::bit(mask),
+                };
+                self.pixel::<TWO, TEX, _>(x, y, &frag, &here, &next, rdram);
+            }
+        }
+    }
+
+    /// The pixels of a rectangle, clipped to the scissor (see `draw_rect`).
+    fn rectangle<const TWO: bool, const TEX: bool>(
+        &mut self,
+        rect: [u32; 4],
+        texture: Option<([i32; 2], [i32; 2])>,
+        rdram: &mut [u8],
+    ) {
+        let (x0c, y0c, x1c, y1c) = scissor(self.tg);
+        let (xh, yh) = ((rect[0] >> 2) as i32, (rect[1] >> 2) as i32);
+        let ([s, t], [dsdx, dtdy]) = texture.unwrap_or_default();
+        let coords = |y: i32| RectCoords {
+            s,
+            t: t + (((y - yh) * dtdy) >> 5),
+            left: xh,
+            dsdx,
+        };
+        let frag = Fragment {
+            shade: [0; 4],
+            z: 0,
+            cvg: 8,
+            cvbit: true,
+        };
+        for y in yh.max(y0c)..=(((rect[3] + 3) >> 2) as i32 - 1).min(y1c) {
+            let (here, next) = (coords(y), coords(y + 1));
+            for x in xh.max(x0c)..=(((rect[2] + 3) >> 2) as i32 - 1).min(x1c) {
+                self.pixel::<TWO, TEX, _>(x, y, &frag, &here, &next, rdram);
+            }
+        }
+    }
 }
 
 /// The scissor as inclusive pixel limits `(x0, y0, x1, y1)`.
@@ -437,9 +685,6 @@ fn scissor(tg: &Target) -> (i32, i32, i32, i32) {
 
 /// Draws `tri` into the colour image.
 pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
-    let m = tg.regs.modes;
-    let (row0, row1) = tri.rows();
-    let (x0c, y0c, x1c, y1c) = scissor(tg);
     if tg.color_image.size < 2 {
         return;
     }
@@ -449,53 +694,15 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
         let step = (d.dx[0].unsigned_abs() as u64 + d.dy[0].unsigned_abs() as u64) >> 16;
         (1 << step.max(1).ilog2().min(15)) << 3
     });
-    for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
-        let Some((first, masks)) = tri.coverage(y) else {
-            continue;
-        };
-        let origin = tri.origin(y);
-        let chan =
-            |i: &Option<Interp>, c: usize, px: i32| i.as_ref().map_or(0, |i| i.at(c, px, &origin));
-        let st_at = |px: i32, origin: &SpanOrigin| {
-            let chan = |c: usize| tri.texture.as_ref().map_or(0, |i| i.at(c, px, origin));
-            let (mut s, mut t) = (chan(0) >> 16, chan(1) >> 16);
-            if bits(m, 51, 51) == 1 {
-                let w = (chan(2) >> 16) as i16 as i64;
-                if w > 0 {
-                    s = ((s as i64 * 0x8000) / w).clamp(-0x8000, 0x7FFF) as i32;
-                    t = ((t as i64 * 0x8000) / w).clamp(-0x8000, 0x7FFF) as i32;
-                }
-            }
-            (s, t)
-        };
-        let st = |px: i32| st_at(px, &origin);
-        let next = tri.origin(y + 1);
-        let st_next = |px: i32| st_at(px, &next);
-        // A span runs away from its major edge, which the order of memory reads depends on.
-        for n in 0..masks.len() {
-            let i = if tri.flip { n } else { masks.len() - 1 - n };
-            let mask = masks[i];
-            let x = first + i as i32;
-            if x < x0c || x > x1c {
-                continue;
-            }
-            let src = Source {
-                tile: tri.tile,
-                max_level: tri.max_level,
-                shade: [0, 1, 2, 3].map(|c| (chan(&tri.shade, c, x) >> 16).clamp(0, 255)),
-                z: tri
-                    .depth
-                    .as_ref()
-                    .map_or(0, |d| (d.depth_at(x, &origin) >> 13).clamp(0, 0x3FFFF)),
-                dz,
-                cvg: coverage::count(mask),
-                cvbit: coverage::bit(mask),
-                st: tri.texture.is_some().then_some(&st),
-                st_next: tri.texture.is_some().then_some(&st_next),
-            };
-            pixel(tg, x, y, &src, rdram);
-        }
+    let textured = tri.texture.is_some();
+    let mut p = Primitive::new(tg, tri.tile, tri.max_level, dz, textured);
+    match (p.plan.two_cycle, textured) {
+        (false, false) => p.triangle::<false, false>(tri, rdram),
+        (false, true) => p.triangle::<false, true>(tri, rdram),
+        (true, false) => p.triangle::<true, false>(tri, rdram),
+        (true, true) => p.triangle::<true, true>(tri, rdram),
     }
+    tg.last_memory.set(p.last_memory);
 }
 
 /// A rectangle in 1-cycle or 2-cycle mode: `rect` is xh, yh, xl, yl in u10.2, `st` the texture
@@ -511,263 +718,15 @@ pub fn draw_rect(
     if tg.color_image.size < 2 {
         return;
     }
-    let (x0c, y0c, x1c, y1c) = scissor(tg);
-    let (xh, yh) = ((rect[0] >> 2) as i32, (rect[1] >> 2) as i32);
-    for y in yh.max(y0c)..=(((rect[3] + 3) >> 2) as i32 - 1).min(y1c) {
-        let st = |px: i32| {
-            let ([s, t], [dsdx, dtdy]) = texture.unwrap_or_default();
-            (s + (((px - xh) * dsdx) >> 5), t + (((y - yh) * dtdy) >> 5))
-        };
-        let st_next = |px: i32| {
-            let ([s, t], [dsdx, dtdy]) = texture.unwrap_or_default();
-            (
-                s + (((px - xh) * dsdx) >> 5),
-                t + (((y + 1 - yh) * dtdy) >> 5),
-            )
-        };
-        for x in xh.max(x0c)..=(((rect[2] + 3) >> 2) as i32 - 1).min(x1c) {
-            let src = Source {
-                tile,
-                max_level: 0,
-                shade: [0; 4],
-                z: 0,
-                dz: 8,
-                cvg: 8,
-                cvbit: true,
-                st: texture.is_some().then_some(&st),
-                st_next: texture.is_some().then_some(&st_next),
-            };
-            pixel(tg, x, y, &src, rdram);
-        }
+    let textured = texture.is_some();
+    let mut p = Primitive::new(tg, tile, 0, 8, textured);
+    match (p.plan.two_cycle, textured) {
+        (false, false) => p.rectangle::<false, false>(rect, texture, rdram),
+        (false, true) => p.rectangle::<false, true>(rect, texture, rdram),
+        (true, false) => p.rectangle::<true, false>(rect, texture, rdram),
+        (true, true) => p.rectangle::<true, true>(rect, texture, rdram),
     }
-}
-
-/// Whether a combine word reads the LOD fraction as the RGB C input (13) or the alpha C input (0).
-fn combine_reads_lod(w: u64) -> bool {
-    [(51, 47), (36, 32)]
-        .iter()
-        .any(|&(h, l)| bits(w, h, l) == 13)
-        || [(43, 41), (20, 18)]
-            .iter()
-            .any(|&(h, l)| bits(w, h, l) == 0)
-}
-
-/// The tiles and LOD fraction of the pixel at column `x`: from how far (s, t) moves to the next
-/// pixel and to the next scanline, when texture LOD is on or the combiner reads the fraction.
-fn pixel_lod(tg: &Target, x: i32, src: &Source) -> lod::Lod {
-    let m = tg.regs.modes;
-    let tex_lod = bits(m, 48, 48) == 1;
-    let plain = lod::Lod {
-        tile0: src.tile & 7,
-        tile1: (src.tile + 1) & 7,
-        frac: LOD_FRACTION,
-    };
-    let (Some(st), Some(st_next)) = (src.st, src.st_next) else {
-        return plain;
-    };
-    if !tex_lod && !combine_reads_lod(tg.regs.combine) {
-        return plain;
-    }
-    let (here, right, down) = (st(x), st(x + 1), st_next(x));
-    let modes = lod::Modes {
-        tex_lod,
-        sharpen: bits(m, 49, 49) == 1,
-        detail: bits(m, 50, 50) == 1,
-        max_level: src.max_level,
-        min_level: tg.regs.prim_min_level as i32,
-    };
-    lod::compute(
-        src.tile & 7,
-        &modes,
-        [right.0 - here.0, right.1 - here.1],
-        [down.0 - here.0, down.1 - here.1],
-    )
-}
-
-fn pixel(tg: &Target, x: i32, y: i32, src: &Source, rdram: &mut [u8]) {
-    let regs = tg.regs;
-    let m = regs.modes;
-    let two_cycle = two_cycle(tg);
-    let shade = src.shade;
-    let lod = pixel_lod(tg, x, src);
-    let tex = |tile: usize, px: i32| match src.st {
-        Some(st) => {
-            let (s, t) = st(px);
-            sample(tg, tile & 7, s, t)
-        }
-        None => [0; 4],
-    };
-    let widen = |c: [u8; 4]| c.map(|v| v as i32);
-    let mut inp = Inputs {
-        combined: [0; 4],
-        tex0: tex(lod.tile0, x),
-        tex1: tex(lod.tile1, x),
-        prim: widen(regs.prim),
-        shade,
-        env: widen(regs.env),
-        prim_lod_frac: regs.prim_lod_frac as i32,
-        lod_frac: lod.frac,
-        k4: regs.k4,
-        k5: regs.k5,
-        key_center: regs.key_center,
-        key_scale: regs.key_scale,
-    };
-    let combined = if two_cycle {
-        // Pipeline bug: the second cycle's TEX0 is the first cycle's TEX1 and its TEX1 the next
-        // pixel's TEX0.
-        let first = combine_cycle(regs.combine, false, &inp);
-        inp.combined = first;
-        inp.tex0 = tex(lod.tile1, x);
-        inp.tex1 = tex(lod.tile0, x + 1);
-        combine_cycle(regs.combine, true, &inp)
-    } else {
-        // 1-cycle: only the second cycle's setup is used, TEX1 is the next pixel's TEX0.
-        inp.tex1 = tex(lod.tile0, x + 1);
-        combine_cycle(regs.combine, true, &inp)
-    };
-    let mut cc = combined.map(clamp9);
-    let aa = bits(m, 3, 3) == 1;
-    let mut cvg = src.cvg;
-    if bits(m, 12, 12) == 1 {
-        // CVG_TIMES_ALPHA: the coverage is scaled by the combiner alpha.
-        let temp = (cc[3] as u32 * cvg + 4) >> 3;
-        cvg = (temp >> 5) & 0xF;
-        if bits(m, 13, 13) == 1 {
-            cc[3] = temp.min(255) as i32;
-        }
-    } else if bits(m, 13, 13) == 1 {
-        // ALPHA_CVG_SELECT: the coverage is the alpha.
-        cc[3] = (cvg << 5).min(255) as i32;
-    }
-
-    // The alpha dither value is added to the alpha that the blender and the alpha compare read,
-    // unless the coverage is that alpha, and always to the shade alpha the blender can read
-    // (n64brew `Reality Display Processor/Pipeline`, Dither Shade Alpha; angrylion-rdp-plus
-    // `combiner_1cycle`).
-    let alpha_d = alpha_dither(bits(m, 39, 38), bits(m, 37, 36), x, y);
-    if bits(m, 13, 13) == 0 {
-        cc[3] = (cc[3] + alpha_d).min(255);
-    }
-    let shade_alpha = (shade[3] + alpha_d).min(255);
-
-    // The stored coverage of the pixel being drawn over, and its colour for the blender. The
-    // console reads them for every pixel of a span, those rejected below included.
-    let bytes = 1usize << (tg.color_image.size - 1);
-    let at = tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
-    let image_read = bits(m, 6, 6) == 1;
-    let (memory, memcvg) = if image_read {
-        read_pixel(rdram, tg.hidden, at, bytes)
-    } else {
-        ([0; 3], 7)
-    };
-    // Without image read the register keeps its colour; only the coverage is set to full.
-    let (previous, previous_cvg) = tg.last_memory.get();
-    tg.last_memory
-        .set((if image_read { memory } else { previous }, memcvg));
-
-    // Alpha compare: an alpha just under the threshold survives in the pixels the dither lifts
-    // (Krom's AlphaCompare).
-    if bits(m, 0, 0) == 1 && cc[3] < regs.blend[3] as i32 {
-        return;
-    }
-    // Without anti-aliasing only one sample of the mask decides; with it any covered sample.
-    if if aa { cvg == 0 } else { !src.cvbit } {
-        return;
-    }
-
-    let overflow = (memcvg + cvg) & 8 != 0;
-
-    // Z buffer: 18-bit (15.3) depth, stored compressed.
-    let (z, dz) = if bits(m, 2, 2) == 1 {
-        (
-            (regs.prim_z as i32 & 0x7FFF) << 3,
-            (1 << regs.prim_dz.max(1).ilog2()) << 3,
-        )
-    } else {
-        (src.z, src.dz)
-    };
-    let z_at = regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
-    let mut farther = true;
-    if bits(m, 4, 4) == 1 {
-        let Some(old) = rdram.get(z_at..z_at + 2) else {
-            return;
-        };
-        let old = z_decompress(u16::from_be_bytes([old[0], old[1]]) >> 2) as i32;
-        if !z_passes(bits(m, 11, 10), z, old, dz) {
-            return;
-        }
-        farther = z >= old;
-    }
-    if bits(m, 5, 5) == 1
-        && let Some(slot) = rdram.get_mut(z_at..z_at + 2)
-    {
-        // The stored bits are the low two of log2 of the integer dz; `dz` is that in 15.3 units.
-        let dz_code = (dz >> 3).max(1).ilog2() as u16 & 3;
-        slot.copy_from_slice(&((z_compress(z as u32) << 2) | dz_code).to_be_bytes());
-    }
-    let force_blend = bits(m, 14, 14) == 1;
-    // Only edge pixels blend without force blend: those that do not overflow the stored coverage.
-    let blend_en = force_blend || (!overflow && aa && farther);
-
-    // Blender and write.
-    let b = Blend {
-        pixel: [cc[0], cc[1], cc[2]],
-        memory: memory.map(|v| v as i32),
-        memory_alpha: (memcvg << 5) as i32,
-        cc_alpha: cc[3],
-        shade_alpha,
-    };
-    let color_on_cvg = bits(m, 7, 7) == 1;
-    // A pixel that is fully opaque (alpha 255) in the plain pixel-over-memory blend is not blended.
-    let opaque = |cycle: usize| {
-        let sh = 2 * cycle as u32;
-        bits(m, 27 - sh, 26 - sh) == 0 && bits(m, 19 - sh, 18 - sh) == 0 && cc[3] >= 0xFF
-    };
-    let mut out = if two_cycle {
-        // The current pixel's memory colour only arrives for the second cycle (angrylion-rdp-plus
-        // `pre_memory_color`).
-        let first = Blend {
-            memory: previous.map(|v| v as i32),
-            memory_alpha: (previous_cvg << 5) as i32,
-            ..b
-        };
-        blend_cycle(m, 0, b.pixel, &first, tg, false)
-    } else {
-        b.pixel
-    };
-    let cycle = two_cycle as usize;
-    out = if color_on_cvg && !overflow {
-        pick(
-            bits(m, 23 - 2 * cycle as u32, 22 - 2 * cycle as u32),
-            cycle,
-            out,
-            &b,
-            tg,
-        )
-    } else if !blend_en || opaque(cycle) {
-        pick(
-            bits(m, 31 - 2 * cycle as u32, 30 - 2 * cycle as u32),
-            cycle,
-            out,
-            &b,
-            tg,
-        )
-    } else {
-        blend_cycle(m, cycle, out, &b, tg, !force_blend)
-    };
-    let rgb_dither = bits(m, 39, 38);
-    let d = match rgb_dither {
-        0 => Some(MAGIC[((y & 3) * 4 + (x & 3)) as usize]),
-        1 => Some(BAYER[((y & 3) * 4 + (x & 3)) as usize]),
-        _ => None,
-    };
-    let c = out.map(|v| v.clamp(0, 255));
-    let c = match d {
-        Some(d) if bytes == 2 => c.map(|v| dither(v, d)),
-        _ => c,
-    };
-    let stored = coverage::finalize(bits(m, 9, 8), blend_en, cvg, memcvg);
-    write_pixel(rdram, tg.hidden, at, bytes, c, stored as u8);
+    tg.last_memory.set(p.last_memory);
 }
 
 /// The colour and stored coverage (0..=7) of the colour image pixel at `at`. 16-bit: the coverage
