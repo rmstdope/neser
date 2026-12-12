@@ -696,6 +696,50 @@ Waiting in idle loops   per frame, on average             before    after
   dependency`) pass and are out of `known_failures.txt`; 21 of the 38 timing and cycle tests are
   still listed, with the bead that owns each.
 
+**What nr-99pa.10.3 changed (cache line fills and write-backs)**, 2026-12-12, same machine,
+Chrome 158, Super Mario 64 from `--mario`. n64brew gives no figures. A data line fill or write-back
+is 41 cycles, two fills in five one more, fitted to nemu64-test's `Timing: Load Miss` (42 cycles in
+all, the load's own among them, average a little above that); an instruction line fill is ares's 48,
+which no test measures. A CACHE instruction's own transfers are not charged. Before is main with
+nr-99pa.10.2 (b8c8dace), after adds this part; runs in the order before, after, after, before, with
+two decimals for the instruction counts:
+
+```text
+                      before 1   after 1    after 2    before 2     load average
+64Beats  native       82% / 47%  57% / 22%  82% / 44%  73% / 43%    before 1 16 to 18, after 1 18
+         browser      65% / 35%  57% / 33%  60% / 33%  57% / 34%    to 7, after 2 7 to 8,
+Mario    native       67% / 48%  73% / 50%  74% / 53%  40% / 19%    before 2 8 to 14
+         browser      51% / 36%  55% / 38%  58% / 42%  35% / 19%    (% of real time / slowest second)
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats                before   51%   12%   10%   25%   1%
+                       after    53%   11%    8%   27%   1%
+Mario, castle grounds  before   31%   10%   24%   32%   3%
+                       after    30%    9%   24%   34%   3%
+
+Waiting in idle loops   per frame, on average             before    after
+                        all instructions   64Beats        1.49 M    1.32 M
+                                           Mario          1.53 M    1.05 M
+                        in idle loops      64Beats        0.13 M    0.12 M
+                                           Mario          1.37 M    0.88 M
+```
+
+- **Instructions emulated per console second** fall a lot for the first time: 64Beats about 93.1 M
+  → 82.5 M (−11%), Mario about 91.4 M → 62.7 M (−31%). Mario does the same work (the instructions
+  outside idle loops are 0.16 and 0.17 M a frame before and after) and waits less in its idle loop
+  for it. 64Beats is idle for only 9% of its instructions, and runs fewer outside its idle loops too
+  (1.36 M → 1.20 M a frame): what waits for cache lines is not done in that frame.
+- **Speed.** The runs were taken under a load average of 6 to 18, so single figures swing by
+  20 points or more between runs of the same build. Mario's runs after are no slower than either run
+  before, as fewer instructions a second would have it; 64Beats shows nothing beyond the load. As
+  2.4 says, compare only runs taken under the same load.
+- **The check.** `Timing: Data cache Size` and both `Timing: Load Miss` tests pass, as does
+  `RSP Timing: Clock is just 24 bit`; all four are out of `known_failures.txt`.
+- **What the fills needed besides their cost.** An MFC0 of Count waits for the fill of a line the
+  fetch runs into three instructions on; the bus is told of a fill before the instruction's own
+  accesses, so the clocks it reads include it; and a cartridge-bus write is ignored while the latch
+  still holds an earlier one, which until now the PI's busy time alone did.
+
 ### 4.7 Exact idle-loop skipping
 
 **What it is.** Detect loops whose only effect is to pass time until an event, and jump straight to
