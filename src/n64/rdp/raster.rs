@@ -37,19 +37,34 @@ pub fn fill_rectangle(
     }
     let bytes = 1 << (image.size - 1);
     let (x0, x1, y0, y1) = clipped(scissor, rect);
+    if x1 < x0 {
+        return;
+    }
     for y in y0..=y1 {
-        for x in x0..=x1 {
-            let at = image.addr as usize + (y * image.width + x) as usize * bytes;
-            for i in 0..bytes {
-                // The fill colour is laid over memory by address: byte `at + i` takes byte
-                // `(at + i) & 3` of the big-endian word.
-                if let Some(b) = rdram.get_mut(at + i) {
-                    *b = fill.to_be_bytes()[(at + i) & 3];
-                }
-            }
-            if bytes == 2 {
-                set_hidden(hidden, rdram, at);
-            }
+        let at = image.addr as usize + (y * image.width + x0) as usize * bytes;
+        fill_row(rdram, hidden, at, (x1 - x0 + 1) as usize, bytes, fill);
+    }
+}
+
+/// `pixels` pixels of `bytes` bytes from `at`, filled with the fill colour, as far as RDRAM goes.
+fn fill_row(
+    rdram: &mut [u8],
+    hidden: &RefCell<Vec<u8>>,
+    at: usize,
+    pixels: usize,
+    bytes: usize,
+    fill: u32,
+) {
+    // The fill colour is laid over memory by address: byte `a` takes byte `a & 3` of the
+    // big-endian word.
+    let word = fill.to_be_bytes();
+    let end = (at + pixels * bytes).min(rdram.len());
+    for (a, b) in rdram.iter_mut().enumerate().take(end).skip(at) {
+        *b = word[a & 3];
+    }
+    if bytes == 2 {
+        for pixel in 0..pixels {
+            set_hidden(hidden, rdram, at + pixel * 2);
         }
     }
 }
@@ -122,16 +137,10 @@ pub fn fill_triangle(
         if x0 >= right || x1 < left {
             continue;
         }
-        for x in x0.max(left)..=x1.min(right) {
-            let at = image.addr as usize + (y * image.width as i32 + x) as usize * bytes;
-            for i in 0..bytes {
-                if let Some(b) = rdram.get_mut(at + i) {
-                    *b = fill.to_be_bytes()[(at + i) & 3];
-                }
-            }
-            if bytes == 2 {
-                set_hidden(hidden, rdram, at);
-            }
+        let (x0, x1) = (x0.max(left), x1.min(right));
+        if x1 >= x0 {
+            let at = image.addr as usize + (y * image.width as i32 + x0) as usize * bytes;
+            fill_row(rdram, hidden, at, (x1 - x0 + 1) as usize, bytes, fill);
         }
     }
 }

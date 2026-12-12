@@ -12,6 +12,7 @@
 mod coverage;
 mod lod;
 mod pipeline;
+mod plan;
 mod raster;
 mod tmem;
 mod triangle;

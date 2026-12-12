@@ -17,6 +17,73 @@ pub struct Tmem {
     pub(super) bytes: [u8; SIZE],
 }
 
+/// One axis of a tile as a texture coordinate meets it: its shift, its upper-left corner, and
+/// its clamp, mask and mirror.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Axis {
+    shift_right: u32,
+    shift_left: u32,
+    origin: i32,
+    clamp: bool,
+    max: i32,
+    /// All ones when the axis has no mask.
+    mask: i32,
+    /// The bit whose set value mirrors a coordinate, 0 without mirroring.
+    mirror: i32,
+}
+
+impl Axis {
+    /// Axis 0 is s, 1 is t. In the pixel pipeline (`implicit_clamp`) a coordinate with no mask has
+    /// nothing to wrap on and clamps to the tile's size; COPY mode reads past it (Krom's palette
+    /// demos depend on that).
+    pub fn new(tile: &Tile, axis: usize, implicit_clamp: bool) -> Self {
+        let (low, high) = if axis == 0 {
+            (tile.sl, tile.sh)
+        } else {
+            (tile.tl, tile.th)
+        };
+        let (shift_right, shift_left) = match tile.shift[axis] {
+            n @ 0..=10 => (n, 0),
+            n => (0, 16 - n),
+        };
+        let mask = tile.mask[axis];
+        Self {
+            shift_right,
+            shift_left,
+            origin: (low as i32) << 3,
+            clamp: tile.clamp[axis] || (implicit_clamp && mask == 0),
+            max: ((high >> 2) as i32 - (low >> 2) as i32).max(0),
+            mask: if mask == 0 { -1 } else { (1 << mask) - 1 },
+            mirror: if mask != 0 && tile.mirror[axis] {
+                1 << mask
+            } else {
+                0
+            },
+        }
+    }
+
+    /// A texture coordinate (s10.5) after the tile's shift, relative to the tile's upper-left
+    /// corner: texel units of 1/32.
+    #[inline(always)]
+    pub fn shifted(&self, v: i32) -> i32 {
+        ((v >> self.shift_right) << self.shift_left) - self.origin
+    }
+
+    /// The texel a whole-texel coordinate names after the clamp, mask and mirror.
+    #[inline(always)]
+    pub fn wrap(&self, mut c: i32) -> usize {
+        if self.clamp {
+            c = c.clamp(0, self.max);
+        } else {
+            if c & self.mirror != 0 {
+                c = !c;
+            }
+            c &= self.mask;
+        }
+        c.max(0) as usize
+    }
+}
+
 /// Bytes per texel of an image or tile size (0 = 4 bit .. 3 = 32 bit); None for 4 bit.
 fn texel_bytes(size: u32) -> Option<usize> {
     (size > 0).then(|| 1 << (size - 1))
@@ -137,47 +204,15 @@ impl Tmem {
         }
     }
 
-    /// A texture coordinate (s10.5) after the tile's shift, relative to the tile's upper-left
-    /// corner: texel units of 1/32.
-    pub fn shifted(tile: &Tile, axis: usize, v: i32) -> i32 {
-        let v = match tile.shift[axis] {
-            0 => v,
-            n @ 1..=10 => v >> n,
-            n => v << (16 - n),
-        };
-        v - ((if axis == 0 { tile.sl } else { tile.tl } as i32) << 3)
-    }
-
-    /// The texel a whole-texel coordinate names after the tile's clamp, mask and mirror.
-    pub fn wrap(tile: &Tile, axis: usize, mut c: i32, implicit_clamp: bool) -> usize {
-        let (low, high) = if axis == 0 {
-            (tile.sl, tile.sh)
-        } else {
-            (tile.tl, tile.th)
-        };
-        let max = ((high >> 2) as i32 - (low >> 2) as i32).max(0);
-        // In the pixel pipeline a coordinate with no mask has nothing to wrap on and clamps to the
-        // tile's size; COPY mode reads past it (Krom's palette demos depend on that).
-        if tile.clamp[axis] || (implicit_clamp && tile.mask[axis] == 0) {
-            c = c.clamp(0, max);
-        } else if tile.mask[axis] != 0 {
-            let mask = (1i32 << tile.mask[axis]) - 1;
-            if tile.mirror[axis] && c & (mask + 1) != 0 {
-                c = !c;
-            }
-            c &= mask;
-        }
-        c.max(0) as usize
-    }
-
     /// The 16-bit value COPY mode writes for texel (s, t) (s10.5) of a tile: the TMEM word as it
     /// is, or the palette entry a colour-index texel names when TLUT is on. None where COPY has
     /// no such texel (8 and 32 bit tiles, indexes without a palette).
     pub fn texel16(&self, tile: &Tile, s: i32, t: i32, tlut: bool) -> Option<u16> {
-        let (s, t) = (
-            Self::wrap(tile, 0, Self::shifted(tile, 0, s) >> 5, false),
-            Self::wrap(tile, 1, Self::shifted(tile, 1, t) >> 5, false),
-        );
+        let wrap = |axis, v| {
+            let axis = Axis::new(tile, axis, false);
+            axis.wrap(axis.shifted(v) >> 5)
+        };
+        let (s, t) = (wrap(0, s), wrap(1, t));
         let word = |offset| u16::from_be_bytes([self.bytes[offset], self.bytes[offset + 1]]);
         let indexed = tile.format == 2;
         match (tile.size, indexed) {
