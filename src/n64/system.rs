@@ -166,6 +166,13 @@ impl SystemBus {
         (self.vi.origin() as usize, self.vi.width() as usize)
     }
 
+    /// Takes back what [`Bus::elapse`] told of instructions that no [`Self::tick`] will follow:
+    /// the boot's decompressor runs on the CPU with the machine's clocks standing still.
+    pub(crate) fn discard_elapsed(&mut self) {
+        // A register access may already have given some of it to the devices.
+        self.owed = self.owed.saturating_sub(std::mem::take(&mut self.credited));
+    }
+
     /// Advances the RCP by `cycles` CPU cycles: the RSP at once, the timed devices when one of
     /// them is due.
     ///
@@ -987,6 +994,18 @@ mod tests {
         assert_eq!(b.read32(0x0460_0010) & 2, 0, "the PI is done");
         b.write32(0x1000_0100, 0xFFFF_FFFF);
         assert_eq!(b.read32(0x1000_0100), 0x1234_5678);
+    }
+
+    #[test]
+    fn discarded_cycles_never_reach_the_clocks() {
+        let mut b = bus();
+        let first = b.read32(0x0410_0010);
+        b.elapse(3_000);
+        b.discard_elapsed();
+        assert_eq!(b.read32(0x0410_0010), first);
+        // The next instruction's cycles are all its own.
+        b.tick(30);
+        assert_eq!(b.read32(0x0410_0010) - first, 20);
     }
 
     #[test]
