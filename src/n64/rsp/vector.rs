@@ -263,8 +263,16 @@ impl Vu {
         }
     }
 
-    /// Executes a COP2 computational instruction (bit 25 set).
+    /// Executes a COP2 computational instruction (bit 25 set), on the SIMD route where it has
+    /// one.
     pub fn execute(&mut self, instr: u32) {
+        if !super::simd::execute(self, instr) {
+            self.execute_scalar(instr);
+        }
+    }
+
+    /// The scalar reference for every instruction, which the SIMD route is fuzzed against.
+    pub fn execute_scalar(&mut self, instr: u32) {
         let op = instr & 0x3F;
         let e = (instr >> 21 & 0xF) as usize;
         let vt = (instr >> 16 & 31) as usize;

@@ -9,10 +9,11 @@
 
 pub mod dma;
 #[cfg(test)]
-mod fuzz;
+pub(crate) mod fuzz;
 #[cfg(test)]
 mod pinned_tests;
 pub mod replay;
+mod simd;
 pub mod tape;
 mod vector;
 mod vmem;

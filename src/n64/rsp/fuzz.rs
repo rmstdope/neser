@@ -1,4 +1,8 @@
-//! Random vector unit states and instructions (nr-99pa.12).
+//! Random vector unit states and instructions (nr-99pa.12), and the fuzzer that holds the SIMD
+//! route to the scalar reference. It runs natively and, from the web build's tests, in the
+//! browser.
+
+use super::vector::Vu;
 
 /// A small generator of its own (SplitMix64), so pinned numbers do not move with a crate.
 pub(crate) struct Random(u64);
@@ -32,4 +36,55 @@ impl Random {
         let x = self.next() as u32;
         0x4A00_0000 | (x & 0x01FF_FFFF)
     }
+}
+
+/// The instructions with a SIMD form: VMULF, VMUDL, VMUDN, VMADM, VMADN, VMADH, VADD, VSUB.
+const SIMD_OPS: [u32; 8] = [0x00, 0x04, 0x06, 0x0D, 0x0E, 0x0F, 0x10, 0x11];
+
+/// A vector unit with every register, accumulator and flag drawn at random.
+fn random_unit(random: &mut Random) -> Vu {
+    let mut vu = Vu::new();
+    for r in 0..32 {
+        for i in 0..8 {
+            vu.set_lane(r, i, random.lane());
+        }
+    }
+    for i in 0..8 {
+        vu.acc.hi[i] = random.lane();
+        vu.acc.md[i] = random.lane();
+        vu.acc.lo[i] = random.lane();
+    }
+    for c in 0..3 {
+        vu.set_control(c, random.next() as u16);
+    }
+    vu
+}
+
+/// Runs `cases` random states through [`Vu::execute`] and [`Vu::execute_scalar`], a few
+/// instructions each, and requires the whole unit to end the same. Mostly the instructions with a
+/// SIMD form, often on registers that are each other.
+pub(crate) fn check_against_scalar(cases: u64) {
+    let mut random = Random::new(0x5151_D000);
+    for case in 0..cases {
+        let mut route = random_unit(&mut random);
+        let mut scalar = route.clone();
+        for _ in 0..4 {
+            let mut word = random.instruction();
+            let x = random.next();
+            if x % 8 != 0 {
+                word = word & !0x3F | SIMD_OPS[(x >> 8) as usize % SIMD_OPS.len()];
+            }
+            if x >> 32 & 3 == 0 {
+                word &= !(0x1C << 16 | 0x1C << 11 | 0x1C << 6);
+            }
+            route.execute(word);
+            scalar.execute_scalar(word);
+            assert_eq!(route, scalar, "case {case}, instruction {word:#010x}");
+        }
+    }
+}
+
+#[test]
+fn the_simd_route_ends_as_the_scalar_reference_does() {
+    check_against_scalar(200_000);
 }
