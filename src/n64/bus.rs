@@ -16,6 +16,11 @@ pub trait Bus {
         self.write32(addr, value);
     }
 
+    /// The CPU has spent `cycles` before the access it makes next (a cache line fill), which the
+    /// bus is told of again as part of the instruction's cycles when the instruction is over: a
+    /// timed device sees the time as it is when the access reaches it (nr-99pa.10.3).
+    fn elapse(&mut self, _cycles: u64) {}
+
     fn read8(&mut self, addr: u32) -> u8 {
         let word = self.read32(addr & !3);
         (word >> ((3 - (addr & 3)) * 8)) as u8

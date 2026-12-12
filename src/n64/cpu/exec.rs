@@ -53,6 +53,12 @@ fn trap(condition: bool) -> Result<(), Exception> {
     }
 }
 
+/// Whether instruction `i` is MFC0 or DMFC0 of Count.
+#[inline]
+pub(super) fn reads_count(i: u32) -> bool {
+    i >> 26 == 0x10 && rs_of(i) <= 1 && rd_of(i) == 9
+}
+
 /// Whether instruction `i` reads GPR `r` (not 0) as a source: what the interlock after a CP0 move
 /// looks at. Immediate ALU operations, loads and the register moves out of a coprocessor write
 /// their `rt`; a store, a branch or a register ALU operation reads it.
@@ -271,6 +277,7 @@ impl Vr4300 {
             let mut view = CachedData::new(&mut cache, bus, vaddr);
             self.fpu_access(op, ft, fr, paddr, size, &mut view);
             self.dcache = cache;
+            self.charge_dcache();
         } else {
             self.fpu_access(op, ft, fr, paddr, size, bus);
         }
@@ -589,6 +596,7 @@ impl Vr4300 {
             let mut view = CachedData::new(&mut cache, bus, vaddr);
             let result = self.memory_access(op, rt, paddr, size, &mut view);
             self.dcache = cache;
+            self.charge_dcache();
             result
         } else {
             self.memory_access(op, rt, paddr, size, bus)

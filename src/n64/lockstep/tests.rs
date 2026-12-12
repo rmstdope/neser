@@ -25,6 +25,8 @@ fn looping() -> N64 {
     }
     n64.cpu.set_gpr(9, DATA);
     n64.cpu.reset_to(CODE);
+    // The loop has its line: the tests count one cycle a step.
+    n64.cpu.warm_icache(&mut n64.bus);
     n64
 }
 

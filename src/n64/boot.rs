@@ -269,6 +269,8 @@ fn decompress_segment(n64: &mut N64, function: u32, vaddr: u32, size: u32, paddr
         n64.cpu.step(&mut n64.bus);
         steps += 1;
     }
+    // None of this takes the machine any time.
+    n64.bus.discard_elapsed();
     let dec_size = n64.cpu.gpr(2) as u32;
     // The decompressed bytes must be in RDRAM, not in the data cache, before the leftover
     // compressed bytes are cleared.

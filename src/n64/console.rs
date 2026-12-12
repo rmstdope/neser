@@ -787,6 +787,9 @@ mod tests {
     fn console() -> N64Console {
         let mut c = N64Console::new(AppContext::new());
         c.load_rom(&looping_rom(), "loop.z64").unwrap();
+        // A spinning program that has its line: the tests count one cycle a step.
+        let n64 = c.machine.as_mut().unwrap();
+        n64.cpu.warm_icache(&mut n64.bus);
         c
     }
 

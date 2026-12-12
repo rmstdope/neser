@@ -35,6 +35,7 @@ pub(super) fn setup(program: &[u32]) -> (Vr4300, Ram) {
     let mut cpu = Vr4300::new();
     cpu.cp0_mut().write(STATUS, 0);
     cpu.reset_to(BASE);
+    cpu.warm_icache(&mut ram);
     (cpu, ram)
 }
 

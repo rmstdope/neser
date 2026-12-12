@@ -399,3 +399,117 @@ mod late_stores {
         assert_eq!(run(SW_UNCACHED, INDEX_INVALIDATE, 7, 8), 0x2222);
     }
 }
+
+/// What a line fill and a write-back cost (nr-99pa.10.3). nemu64-test measures a data cache load
+/// miss at 41 to 42 cycles in all, one of them the load's own; ares charges a data line 40 and an
+/// instruction line 48 (an implementation reference, the specification gives no figure).
+mod costs {
+    use super::*;
+
+    const D_LINE: u64 = 41;
+    const I_LINE: u64 = 48;
+    /// The same index, one 8 KiB way further: the line that evicts `DATA`'s.
+    const ALIAS: u32 = DATA + 0x2000;
+
+    fn cycles_of_lw(t: &mut Rig) -> u64 {
+        let before = t.cpu.cycles();
+        t.lw();
+        t.cpu.cycles() - before
+    }
+
+    #[test]
+    fn a_load_that_misses_the_data_cache_spends_the_line_fill() {
+        let mut t = Rig::new();
+        assert_eq!(cycles_of_lw(&mut t), 1 + D_LINE);
+    }
+
+    #[test]
+    fn a_load_that_hits_costs_nothing_extra() {
+        let mut t = Rig::new();
+        t.lw();
+        assert_eq!(cycles_of_lw(&mut t), 1);
+    }
+
+    #[test]
+    fn a_store_that_misses_allocates_the_line_at_the_same_cost() {
+        let mut t = Rig::new();
+        let before = t.cpu.cycles();
+        t.sw_cached(7);
+        assert_eq!(t.cpu.cycles() - before, 1 + D_LINE);
+    }
+
+    #[test]
+    fn evicting_a_dirty_line_adds_its_write_back() {
+        let mut t = Rig::new();
+        t.sw_cached(7);
+        t.cpu.set_gpr(1, KSEG0 + ALIAS as u64);
+        assert_eq!(cycles_of_lw(&mut t), 1 + 2 * D_LINE);
+    }
+
+    #[test]
+    fn evicting_a_clean_line_adds_no_write_back() {
+        let mut t = Rig::new();
+        t.lw();
+        t.cpu.set_gpr(1, KSEG0 + ALIAS as u64);
+        assert_eq!(cycles_of_lw(&mut t), 1 + D_LINE);
+    }
+
+    #[test]
+    fn a_cache_instructions_own_write_back_is_not_charged_to_a_later_load() {
+        let mut t = Rig::new();
+        t.sw_cached(7);
+        // Create Dirty Exclusive over the other way's address evicts the dirty line.
+        t.cpu.set_gpr(1, KSEG0 + ALIAS as u64);
+        t.cache(D_CREATE_DIRTY_EXCLUSIVE);
+        assert_eq!(cycles_of_lw(&mut t), 1, "a hit");
+    }
+
+    #[test]
+    fn an_uncached_load_has_no_line_fill() {
+        let mut t = Rig::new();
+        let before = t.cpu.cycles();
+        t.exec(i(LW, 2, 3, 0)).unwrap();
+        assert_eq!(t.cpu.cycles() - before, 1);
+    }
+
+    #[test]
+    fn an_instruction_fetch_that_misses_spends_the_line_fill_once_per_line() {
+        let mut ram = Ram(vec![0; 0x10000]);
+        let mut cpu = Vr4300::new();
+        cpu.reset_to(KSEG0 + PROGRAM as u64);
+        let before = cpu.cycles();
+        cpu.step_raw(&mut ram).unwrap();
+        assert_eq!(cpu.cycles() - before, 1 + I_LINE);
+        // The other seven words of the 32-byte line are in the cache.
+        let before = cpu.cycles();
+        for _ in 0..7 {
+            cpu.step_raw(&mut ram).unwrap();
+        }
+        assert_eq!(cpu.cycles() - before, 7);
+        // The next line is a miss again.
+        let before = cpu.cycles();
+        cpu.step_raw(&mut ram).unwrap();
+        assert_eq!(cpu.cycles() - before, 1 + I_LINE);
+    }
+
+    #[test]
+    fn two_data_line_fills_in_five_take_a_cycle_more() {
+        let mut t = Rig::new();
+        let mut costs = Vec::new();
+        for n in 0..7 {
+            t.cpu.set_gpr(1, KSEG0 + (DATA + 16 * n) as u64);
+            costs.push(cycles_of_lw(&mut t));
+        }
+        let (a, b) = (1 + D_LINE, 2 + D_LINE);
+        assert_eq!(costs, [a, a, b, b, a, a, a]);
+    }
+
+    #[test]
+    fn the_fill_cycles_run_count_too() {
+        let mut t = Rig::new();
+        let count = t.cpu.cp0().cycles();
+        t.lw();
+        // `step_raw` leaves the instruction's own cycle to `step`; the fill is a stall before it.
+        assert_eq!(t.cpu.cp0().cycles() - count, D_LINE);
+    }
+}

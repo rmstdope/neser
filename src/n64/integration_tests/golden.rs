@@ -125,7 +125,9 @@ fn a_cp0_exception_rom_matches_its_golden_frame() {
 
 #[test]
 fn a_cp1_rom_matches_its_golden_frame() {
-    check("krom_cputest_cp1/CP1ADD.N64", "CP1ADD.png", ODD_STATE);
+    // With the line fills' cycles (nr-99pa.10.3) this ROM goes idle a retrace later in the
+    // flip, so it settles the whole `SETTLE_FRAMES` to the field ares shows.
+    check("krom_cputest_cp1/CP1ADD.N64", "CP1ADD.png", SETTLE_FRAMES);
 }
 
 // Krom's SetScreen and FrameBuffer ROMs, the suites the research skill names for the VI
