@@ -217,6 +217,7 @@ These costs are what the optimisations below remove:
   with `from_be_bytes` per lane.
 - **RDP.** Each pixel re-extracts mode bits from the 64-bit Other Modes and Combine words and calls
   through closures for texture coordinates. `Triangle::coverage` allocates a `Vec<u8>` per row.
+  Since nr-99pa.11 the modes are decoded once per primitive (4.8).
 - **VI.** Once per field, the scan-out re-runs the anti-alias or dither filter for the same
   frame-buffer pixel about six times (section 4.10).
 
@@ -913,6 +914,51 @@ This is what angrylion does in C with its per-mode function pointers.
 - **Speed:** 2–3× on RDP time, about 1.06–1.1× overall in the game jam and 1.13–1.16× in Super
   Mario 64 (RDP 21%), and much more in fill-
   and texture-heavy games.
+
+**What was built (nr-99pa.11)**, 2026-12-12. Each 1-cycle and 2-cycle primitive decodes the
+registers once into a plan (`src/n64/rdp/plan.rs`): the combiner's selectors as indices into one
+input table, the blender's selections, the flags, and which of the three texel samples and the LOD
+anything reads. The span loop is one of four variants (1-cycle or 2-cycle, with or without a
+texture); a texel nothing reads is not sampled; each tile's shift, clamp, mask and mirror are
+worked out once; interpolants are a base and a step per scanline; coverage goes into a stack buffer
+clipped to the scissor instead of a `Vec` per row; FILL writes a row at a time. COPY is as it was.
+
+Pixels are bit for bit as before: the Krom RDP and golden frames are unchanged, 10 000 random
+primitives leave the memory and hidden bits the old pipeline left (`rdp::pinned_tests`), and RDRAM
+with the hidden bits, hashed after each of the 160 console seconds of the two scenes, is identical.
+
+Same machine as above, Chrome 158, Super Mario 64 from `--mario`; before is main with nr-99pa.10.5
+(913ac25a). Runs in the order before, after, after, before:
+
+```text
+                      before 1     after 1       after 2       before 2
+64Beats  native       100% / 51%   134% / 65%    137% / 66%    109% / 53%
+         browser      56% / 33%    111% / 54%    109% / 53%    86% / 38%
+Mario    native       65% / 49%    91% / 68%     91% / 66%     69% / 41%
+         browser      55% / 32%    73% / 53%     71% / 52%     49% / 35%
+load average          10 to 17     6             5 to 6        5 to 6      (% of real time / slowest second)
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats                before   43%   11%   10%   35%   1%
+                       after    55%   14%   12%   18%   2%
+Mario, castle grounds  before   31%   9%    24%   33%   3%
+                       after    38%   11%   30%   17%   4%
+
+RDP time over a scene's 80 s of console time          before 1   after 1   after 2   before 2
+browser (80 s / speed x share)   64Beats              50 s       13 s      13 s      33 s
+                                 Mario                49 s       19 s      19 s      54 s
+```
+
+The native report has no shares, so the RDP was also timed natively with a temporary clock around
+the command processing, the two builds run one after the other (load average 6 to 7): 64Beats
+23.9 s to 10.1 s, Mario 36.9 s to 15.5 s.
+
+- **RDP time falls 2.4× natively and 2.6 to 2.8× in the browser in Mario** (against either run
+  before), so the acceptance's 2× is met in both places.
+- **Speed.** Against the run before at the same load (before 2), Mario gains 49% to 71-73% of real
+  time in the browser and 69% to 91% natively; 64Beats 86% to 109-111% and 109% to 134-137%.
+- **What is left** of the RDP is the per-pixel work itself: texel fetch and filtering, the combiner,
+  the blender and the memory accesses. Threads (below) are still undecided.
 
 **Threads (native first).** Split each primitive's rows across worker threads by `y mod N`, as
 angrylion-rdp-plus does: each worker replays the command buffer on its own copy of the RDP state
@@ -1632,7 +1678,7 @@ CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
      steps, which are then measured against the final timing.
    - The pre-decoded interpreter (step 8) carries each instruction's cycle cost in its decoded
      entry. That is easier to design once the costs are known.
-6. **RDP per-primitive specialisation (4.8).**
+6. **RDP per-primitive specialisation (4.8, built in nr-99pa.11).**
 7. **RSP vector unit:**
    - evaluate the SIMD candidates on the RSP benchmark (8.1.1);
    - then the new layout and the winning SIMD route, with a fuzzer against the scalar reference
