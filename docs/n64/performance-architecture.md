@@ -841,7 +841,8 @@ Mario, castle grounds               93.75 M    about 62 M (-34%)
 
 - **Instructions** follow from the frame's 1.57 M at one cycle each: 0.82 M (64Beats) and 1.03 M
   (Mario) now.
-- **64Beats is about a quarter faster natively and a sixth faster in the browser**, almost all of it
+- **Against the baseline measured again, 64Beats is about a quarter faster natively and a sixth
+  faster in the browser**, almost all of it
   from nr-99pa.10.4's register polls.
 - **Mario gains little** although it runs a third fewer instructions: nearly all of those are turns
   of its idle loop, which were the cheapest to emulate.
