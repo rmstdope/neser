@@ -1,0 +1,138 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Where does the gliding line ride, in a browser without a graphics card? · Release news that doesn&#39;t freeze slow browsers</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.gl-card{position:relative;overflow:hidden;border-radius:22px;padding:30px;color:#e8f1fb;font-family:system-ui,sans-serif;
+  background:linear-gradient(160deg,#1d3150 0%,#0e1826 55%),#0e1826;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 0 0 1px rgba(127,176,227,.22),0 0 50px rgba(70,140,220,.16);
+  display:flex;flex-direction:column;justify-content:flex-end;gap:14px;max-width:760px;box-sizing:border-box}
+.gl-tall{min-height:330px;padding-top:76px}
+.gl-slim{min-height:290px;padding-top:58px}
+.gl-news{position:absolute;left:0;white-space:nowrap;font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:20px;line-height:30px;
+  font-weight:700;color:#b9dcff;text-shadow:0 0 14px rgba(127,176,227,.8);animation:gl-slide 18s linear infinite;animation-delay:-7s}
+.gl-tall .gl-news{top:34px}
+.gl-slim .gl-news{top:20px}
+@keyframes gl-slide{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
+.gl-card h2{margin:0;font-size:28px;font-weight:600}
+.gl-card p{margin:0;color:#7d8fa6}
+.gl-btn{display:inline-block;padding:9px 16px;border-radius:10px;background:#7fb0e3;color:#0e1826;font-weight:600;font-size:14px}
+.gl-note{font-family:system-ui,sans-serif;margin:12px 0 0;font-size:13px;color:#666;max-width:760px}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Release news that doesn&#39;t freeze slow browsers</div>
+<h1 class="ux-heading">Where does the gliding line ride, in a browser without a graphics card?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — Where the wave rode<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — A slimmer strip</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — Where the wave rode<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">the card keeps its height, with a little empty room under the line where the wave used to swing</p>
+<p class="ux-why">Recommended: the card looks the same in every browser; only the bobbing is missing</p>
+</div>
+<div class="ux-draw">
+<div class="gl-card gl-tall">
+  <div class="gl-news">This is NESER - Nintendo Emulation System Engine in Rust - an NES, SNES, GB, CGB, and GBA emulator…</div>
+  <h2>Drop a game anywhere to play</h2>
+  <p>NES, Famicom, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo and Nintendo 64 files. Nothing leaves your browser.</p>
+  <div><span class="gl-btn">Choose a file…</span></div>
+</div>
+<p class="gl-note">The line slides in from the right and leaves on the left, at the same speed and with the same glow as today. The letters stay in a straight row.</p>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — A slimmer strip</h2>
+<p class="ux-cost">the card is a little shorter here than in browsers that wave, so the library sits higher</p>
+</div>
+<div class="ux-draw">
+<div class="gl-card gl-slim">
+  <div class="gl-news">This is NESER - Nintendo Emulation System Engine in Rust - an NES, SNES, GB, CGB, and GBA emulator…</div>
+  <h2>Drop a game anywhere to play</h2>
+  <p>NES, Famicom, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo and Nintendo 64 files. Nothing leaves your browser.</p>
+  <div><span class="gl-btn">Choose a file…</span></div>
+</div>
+<p class="gl-note">The room kept for the wave's swing is taken away: the line sits closer to the heading.</p>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
