@@ -77,6 +77,9 @@ fn sign<S: Simd>(simd: S, v: u16x8<S>) -> u16x8<S> {
     unsigned(simd.shr_i16x8(signed(v), 15))
 }
 
+// `halves` reads the low half of a 32-bit lane as the even 16-bit lane.
+const _: () = assert!(cfg!(target_endian = "little"));
+
 /// The low and high halves of eight 32-bit products held as two vectors of four.
 #[inline(always)]
 fn halves<S: Simd>(simd: S, low: u32x4<S>, high: u32x4<S>) -> (u16x8<S>, u16x8<S>) {
@@ -269,10 +272,16 @@ fn route<S: Simd>(simd: S, vu: &mut Vu, op: u32, e: usize, vt: usize, vs: usize,
 }
 
 pub(super) fn execute(vu: &mut Vu, instr: u32) -> bool {
+    execute_at(Level::new(), vu, instr)
+}
+
+/// [`execute`] on the instruction set of `level`, so the fuzzer can run each one the host has.
+#[inline(always)]
+pub(super) fn execute_at(level: Level, vu: &mut Vu, instr: u32) -> bool {
     let (op, e, vt, vs, vd) = fields(instr);
     if !matches!(op, 0x00 | 0x04 | 0x06 | 0x0D | 0x0E | 0x0F | 0x10 | 0x11) {
         return false;
     }
-    dispatch!(Level::new(), simd => route(simd, vu, op, e, vt, vs, vd));
+    dispatch!(level, simd => route(simd, vu, op, e, vt, vs, vd));
     true
 }

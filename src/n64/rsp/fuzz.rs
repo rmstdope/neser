@@ -2,6 +2,9 @@
 //! route to the scalar reference. It runs natively and, from the web build's tests, in the
 //! browser.
 
+use fearless_simd::Level;
+
+use super::simd;
 use super::vector::Vu;
 
 /// A small generator of its own (SplitMix64), so pinned numbers do not move with a crate.
@@ -31,6 +34,18 @@ impl Random {
         }
     }
 
+    /// A lane for the fuzzer: also the values whose products sit at VMULF's rounding edge
+    /// (-0x4000). Apart from [`Random::lane`], whose draws the pinned numbers depend on.
+    fn fuzz_lane(&mut self) -> u16 {
+        const EDGES: [u16; 4] = [0x3FFF, 0x4000, 0xC000, 0xC001];
+        let x = self.next();
+        if x & 3 == 0 {
+            EDGES[(x >> 2) as usize & 3]
+        } else {
+            self.lane()
+        }
+    }
+
     /// A COP2 computational instruction: any opcode, element and registers.
     pub fn instruction(&mut self) -> u32 {
         let x = self.next() as u32;
@@ -46,13 +61,13 @@ fn random_unit(random: &mut Random) -> Vu {
     let mut vu = Vu::new();
     for r in 0..32 {
         for i in 0..8 {
-            vu.set_lane(r, i, random.lane());
+            vu.set_lane(r, i, random.fuzz_lane());
         }
     }
     for i in 0..8 {
-        vu.acc.hi[i] = random.lane();
-        vu.acc.md[i] = random.lane();
-        vu.acc.lo[i] = random.lane();
+        vu.acc.hi[i] = random.fuzz_lane();
+        vu.acc.md[i] = random.fuzz_lane();
+        vu.acc.lo[i] = random.fuzz_lane();
     }
     for c in 0..3 {
         vu.set_control(c, random.next() as u16);
@@ -60,10 +75,32 @@ fn random_unit(random: &mut Random) -> Vu {
     vu
 }
 
-/// Runs `cases` random states through [`Vu::execute`] and [`Vu::execute_scalar`], a few
-/// instructions each, and requires the whole unit to end the same. Mostly the instructions with a
-/// SIMD form, often on registers that are each other.
+/// The level the game runs on, and every lesser one the host has, so no x86-64 player runs a
+/// backend the reference was never compared with.
+fn levels() -> Vec<Level> {
+    #[allow(unused_mut)]
+    let mut levels = vec![Level::new()];
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        use fearless_simd::Simd;
+        let best = Level::new();
+        levels.extend(best.as_sse2().map(|t| t.level()));
+        levels.extend(best.as_sse4_2().map(|t| t.level()));
+        levels.extend(best.as_avx2().map(|t| t.level()));
+    }
+    levels
+}
+
+/// Runs `cases` random states through the SIMD route and [`Vu::execute_scalar`], a few
+/// instructions each, on every level the host has, and requires the whole unit to end the same.
+/// Mostly the instructions with a SIMD form, often on registers that are each other.
 pub(crate) fn check_against_scalar(cases: u64) {
+    for level in levels() {
+        check_level(level, cases);
+    }
+}
+
+fn check_level(level: Level, cases: u64) {
     let mut random = Random::new(0x5151_D000);
     for case in 0..cases {
         let mut route = random_unit(&mut random);
@@ -77,9 +114,14 @@ pub(crate) fn check_against_scalar(cases: u64) {
             if x >> 32 & 3 == 0 {
                 word &= !(0x1C << 16 | 0x1C << 11 | 0x1C << 6);
             }
-            route.execute(word);
+            if !simd::execute_at(level, &mut route, word) {
+                route.execute_scalar(word);
+            }
             scalar.execute_scalar(word);
-            assert_eq!(route, scalar, "case {case}, instruction {word:#010x}");
+            assert_eq!(
+                route, scalar,
+                "{level:?}, case {case}, instruction {word:#010x}"
+            );
         }
     }
 }
