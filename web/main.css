@@ -1413,7 +1413,7 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
   gap: 10px;
 }
 
-/* The release news, one letter per span, riding a slow wave across the top of the hero. */
+/* The release news, scrolling across the top of the hero; one letter per span rides a slow wave. */
 .library-news {
   position: absolute;
   top: var(--news-top);
@@ -1433,6 +1433,11 @@ body:not(.handheld) .app-topbar:has(#game-system[data-tip]:hover) {
   white-space: pre;
   animation: news-wave 2.4s ease-in-out infinite;
   animation-delay: calc(var(--i) * -0.09s);
+}
+
+/* Without a graphics card the news is one straight line: the same scroll, none of the bobbing. */
+.library-news-glide span {
+  animation: none;
 }
 
 /* From just past the hero's right edge until its last letter leaves on the left. */

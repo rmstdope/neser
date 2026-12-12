@@ -99,16 +99,21 @@ export function renderLibrary(
     );
 }
 
-/** The release news as a wave: one span per letter, numbered for the CSS animation. */
-export function renderNewsWave(el: HTMLElement, text: string): void {
+/** The wave bobs every letter as the news scrolls by; the glide moves it as one straight line. */
+export type NewsLook = "wave" | "glide";
+
+/** The release news. For the wave, one span per letter, numbered for the CSS animation. */
+export function renderNews(el: HTMLElement, text: string, look: NewsLook): void {
     // A marquee is the role for text that scrolls by; its name is the whole sentence.
     el.setAttribute("role", "marquee");
     el.setAttribute("aria-label", text);
+    el.classList.toggle("library-news-glide", look === "glide");
+    // A real space: kept wide by the CSS while the news scrolls, and a place to wrap when still.
+    const pieces = look === "wave" ? [...text] : [text];
     el.replaceChildren(
-        ...[...text].map((letter, index) => {
+        ...pieces.map((piece, index) => {
             const span = document.createElement("span");
-            // A real space: kept wide by the CSS while the letters wave, and a place to wrap when still.
-            span.textContent = letter;
+            span.textContent = piece;
             span.style.setProperty("--i", String(index));
             span.setAttribute("aria-hidden", "true");
             return span;

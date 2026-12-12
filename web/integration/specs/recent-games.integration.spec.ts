@@ -46,13 +46,6 @@ const pixelShare = (page: Page, src: string, kind: "white" | "lit") =>
     );
 
 test.describe("Continue playing", () => {
-    // Loading a game over another passes through the library, where every letter of the release news
-    // animates by itself. Drawn in software, as in CI, that stalled the page for seconds and timed
-    // the load out (nr-rcmo). Nothing here looks at the news.
-    test.beforeEach(async ({ page }) => {
-        await page.emulateMedia({ reducedMotion: "reduce" });
-    });
-
     test("Given a game was played, then the library keeps it with a picture across a reload, plays it again, and Clear forgets it", async ({ page }) => {
         await openApp(page);
         await expect(page.locator("#recent")).toBeHidden();

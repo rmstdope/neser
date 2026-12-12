@@ -76,7 +76,8 @@ import { closeOpenChoiceMenus, createChoiceMenu } from "./ui/choice_menu";
 import { phoneFpsChip, sheetDragCloses } from "./ui/handheld";
 import { drawFpsCounter, fpsCounterTexts, watchFpsCounterFit } from "./ui/fps_counter";
 import { DEFAULT_VOLUME, parseStoredVolume, readStoredVolume, volumeIconState, volumeToGain, writeStoredVolume } from "./ui/volume";
-import { filterLibrary, groupLibrary, renderLibrary, renderNewsWave, type LibraryGroup, type LibrarySystem } from "./ui/library";
+import { filterLibrary, groupLibrary, renderLibrary, renderNews, type LibraryGroup, type LibrarySystem } from "./ui/library";
+import { drawsWithGraphicsCard } from "./ui/graphics_card";
 import { applyPendingThumbnail, createRecentGamesStore, keepThumbnail, renderRecentGames, type RecentGame } from "./rom/recent_games";
 import { frameThumbnail } from "./display/thumbnail";
 import { followsFrameSize, frameSizeChange, type FrameSizeSource } from "./display/frame_size";
@@ -5672,7 +5673,8 @@ updateFullscreenButton();
 updateZoomButtonState();
 updateFilterToggleButtonLabel();
 updateSaveStateButtons();
-renderNewsWave(document.getElementById("library-news") as HTMLElement, SCROLLER_TEXT);
+// Picked once per page: hundreds of bobbing letters stall a browser that draws in software (nr-rznu).
+renderNews(document.getElementById("library-news") as HTMLElement, SCROLLER_TEXT, drawsWithGraphicsCard() ? "wave" : "glide");
 // WebGL starts with the page, so a browser without it says so before any game is picked.
 if (!webglInitialized && !initWebGL()) {
     setStatus(BROWSER_CANNOT_DRAW);
