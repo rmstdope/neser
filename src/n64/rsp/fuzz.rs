@@ -34,13 +34,18 @@ impl Random {
         }
     }
 
-    /// A lane for the fuzzer: also the values whose products sit at VMULF's rounding edge
-    /// (-0x4000). Apart from [`Random::lane`], whose draws the pinned numbers depend on.
+    /// A lane for the fuzzer: also the operands that land on the route's comparisons.
+    /// Apart from [`Random::lane`], whose draws the pinned numbers depend on.
     fn fuzz_lane(&mut self) -> u16 {
-        const EDGES: [u16; 4] = [0x3FFF, 0x4000, 0xC000, 0xC001];
+        const EDGES: [u16; 16] = [
+            0x3FFF, 0x4000, 0xC000, 0xC001, // VMULF's rounding
+            0x001F, 0x0020, 0x003F, 0x0040, // VMACQ's bit 21 and its "above zero"
+            0x00FF, 0x0100, 0xFF00, 0xFEFF, // VMULQ's clamp, at products of 65536 and -65536
+            0x7FDF, 0x8020, 0xFFE0, 0xFFE1, // sums around zero and the ends
+        ];
         let x = self.next();
         if x & 3 == 0 {
-            EDGES[(x >> 2) as usize & 3]
+            EDGES[(x >> 2) as usize & 15]
         } else {
             self.lane()
         }
@@ -52,9 +57,6 @@ impl Random {
         0x4A00_0000 | (x & 0x01FF_FFFF)
     }
 }
-
-/// The instructions with a SIMD form: VMULF, VMUDL, VMUDN, VMADM, VMADN, VMADH, VADD, VSUB.
-const SIMD_OPS: [u32; 8] = [0x00, 0x04, 0x06, 0x0D, 0x0E, 0x0F, 0x10, 0x11];
 
 /// A vector unit with every register, accumulator and flag drawn at random.
 fn random_unit(random: &mut Random) -> Vu {
@@ -93,7 +95,8 @@ fn levels() -> Vec<Level> {
 
 /// Runs `cases` random states through the SIMD route and [`Vu::execute_scalar`], a few
 /// instructions each, on every level the host has, and requires the whole unit to end the same.
-/// Mostly the instructions with a SIMD form, often on registers that are each other.
+/// The first instruction of each case takes every opcode in turn, and registers are often each
+/// other.
 pub(crate) fn check_against_scalar(cases: u64) {
     for level in levels() {
         check_level(level, cases);
@@ -105,18 +108,15 @@ fn check_level(level: Level, cases: u64) {
     for case in 0..cases {
         let mut route = random_unit(&mut random);
         let mut scalar = route.clone();
-        for _ in 0..4 {
+        for step in 0..4 {
             let mut word = random.instruction();
-            let x = random.next();
-            if !x.is_multiple_of(8) {
-                word = word & !0x3F | SIMD_OPS[(x >> 8) as usize % SIMD_OPS.len()];
+            if step == 0 {
+                word = word & !0x3F | (case % 64) as u32;
             }
-            if x >> 32 & 3 == 0 {
+            if random.next() & 3 == 0 {
                 word &= !(0x1C << 16 | 0x1C << 11 | 0x1C << 6);
             }
-            if !simd::execute_at(level, &mut route, word) {
-                route.execute_scalar(word);
-            }
+            simd::execute_at(level, &mut route, word);
             scalar.execute_scalar(word);
             assert_eq!(
                 route, scalar,

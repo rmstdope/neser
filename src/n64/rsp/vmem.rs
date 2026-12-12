@@ -25,35 +25,35 @@ pub fn load(vu: &mut Vu, dmem: &[u8], op: u32, vt: usize, e: usize, off: i32, ba
     let addr = base.wrapping_add((off * scale) as u32);
     match op {
         0..=3 => {
-            let size = 1usize << op;
-            let mut v = vu.bytes(vt);
-            for i in 0..size {
+            for i in 0..1usize << op {
                 if e + i < 16 {
-                    v[e + i] = rd(dmem, addr + i as u32);
+                    vu.set_byte(vt, e + i, rd(dmem, addr + i as u32));
                 }
             }
-            vu.set_bytes(vt, v);
+        }
+        4 if e == 0 && addr & 15 == 0 => {
+            // LQV of a whole block: eight byte-swapped lanes
+            let at = (addr & 0xFFF) as usize;
+            for (l, pair) in dmem[at..at + 16].as_chunks::<2>().0.iter().enumerate() {
+                vu.set_lane(vt, l, u16::from_be_bytes(*pair));
+            }
         }
         4 => {
             // LQV: up to the end of the 16-byte block
             let n = 16 - (addr & 15) as usize;
-            let mut v = vu.bytes(vt);
             for i in 0..n {
                 if e + i < 16 {
-                    v[e + i] = rd(dmem, addr + i as u32);
+                    vu.set_byte(vt, e + i, rd(dmem, addr + i as u32));
                 }
             }
-            vu.set_bytes(vt, v);
         }
         5 => {
             // LRV: the start of the block up to the address, right-aligned
             let start = e + 16 - (addr & 15) as usize;
             let block = addr & !15;
-            let mut v = vu.bytes(vt);
             for (d, a) in (start..16).zip(block..) {
-                v[d] = rd(dmem, a);
+                vu.set_byte(vt, d, rd(dmem, a));
             }
-            vu.set_bytes(vt, v);
         }
         6 | 7 => {
             // LPV / LUV
@@ -96,10 +96,9 @@ pub fn load(vu: &mut Vu, dmem: &[u8], op: u32, vt: usize, e: usize, off: i32, ba
                 let w = (rd(dmem, block + (off & 15)) as u16) << 7;
                 tmp[2 * l..2 * l + 2].copy_from_slice(&w.to_be_bytes());
             }
-            let end = (e + 8).min(16);
-            let mut v = vu.bytes(vt);
-            v[e..end].copy_from_slice(&tmp[e..end]);
-            vu.set_bytes(vt, v);
+            for (b, &byte) in tmp.iter().enumerate().take((e + 8).min(16)).skip(e) {
+                vu.set_byte(vt, b, byte);
+            }
         }
         0xB => {
             // LTV
@@ -129,23 +128,36 @@ pub fn store(vu: &Vu, dmem: &mut [u8], op: u32, vt: usize, e: usize, off: i32, b
         _ => 16,
     };
     let addr = base.wrapping_add((off * scale) as u32);
-    let v = vu.bytes(vt);
+    // Byte `b` of VT, wrapping in the register.
+    let v = |b: usize| vu.byte(vt, b & 15);
     match op {
         0..=3 => {
             for i in 0..1usize << op {
-                wr(dmem, addr + i as u32, v[(e + i) & 15]);
+                wr(dmem, addr + i as u32, v(e + i));
+            }
+        }
+        4 if e == 0 && addr & 15 == 0 => {
+            // SQV of a whole block: eight byte-swapped lanes
+            let at = (addr & 0xFFF) as usize;
+            for (l, pair) in dmem[at..at + 16]
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                *pair = vu.lane(vt, l).to_be_bytes();
             }
         }
         4 => {
             for i in 0..16 - (addr & 15) {
-                wr(dmem, addr + i, v[(e + i as usize) & 15]);
+                wr(dmem, addr + i, v(e + i as usize));
             }
         }
         5 => {
             let n = addr & 15;
             let block = addr & !15;
             for i in 0..n {
-                wr(dmem, block + i, v[(i as usize + 16 - n as usize + e) & 15]);
+                wr(dmem, block + i, v(i as usize + 16 - n as usize + e));
             }
         }
         6 | 7 => {
@@ -153,7 +165,7 @@ pub fn store(vu: &Vu, dmem: &mut [u8], op: u32, vt: usize, e: usize, off: i32, b
             for (i, k) in (e..e + 8).enumerate() {
                 let idx = k & 15;
                 let lane = idx & 7;
-                let hi = v[2 * lane];
+                let hi = v(2 * lane);
                 let packed = (vu.lane(vt, lane) >> 7) as u8;
                 let byte = if (idx < 8) == (op == 6) { hi } else { packed };
                 wr(dmem, addr + i as u32, byte);
@@ -165,7 +177,7 @@ pub fn store(vu: &Vu, dmem: &mut [u8], op: u32, vt: usize, e: usize, off: i32, b
             let block = addr & !7;
             for l in 0..8usize {
                 let b = e + l * 2;
-                let data = (v[b & 15] << 1) | (v[(b + 1) & 15] >> 7);
+                let data = (v(b) << 1) | (v(b + 1) >> 7);
                 wr(dmem, block + ((index + l as u32 * 2) & 15), data);
             }
         }
@@ -195,7 +207,7 @@ pub fn store(vu: &Vu, dmem: &mut [u8], op: u32, vt: usize, e: usize, off: i32, b
             // SWV
             let block = addr & !7;
             for (k, b) in (e..e + 16).zip(addr & 7..) {
-                wr(dmem, block + (b & 15), v[k & 15]);
+                wr(dmem, block + (b & 15), v(k));
             }
         }
         0xB => {
@@ -205,10 +217,13 @@ pub fn store(vu: &Vu, dmem: &mut [u8], op: u32, vt: usize, e: usize, off: i32, b
             let mut b = (addr & 7) as i32 - (e & !1) as i32;
             let block = addr & !7;
             for k in 0..8usize {
-                let r = vu.bytes(vtbase + k);
                 let el = (element + 2 * k as i32) as usize;
-                wr(dmem, block + (b & 15) as u32, r[el & 15]);
-                wr(dmem, block + ((b + 1) & 15) as u32, r[(el + 1) & 15]);
+                wr(dmem, block + (b & 15) as u32, vu.byte(vtbase + k, el & 15));
+                wr(
+                    dmem,
+                    block + ((b + 1) & 15) as u32,
+                    vu.byte(vtbase + k, (el + 1) & 15),
+                );
                 b += 2;
             }
         }
