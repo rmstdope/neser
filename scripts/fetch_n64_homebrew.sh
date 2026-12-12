@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fetches the N64 homebrew game the MVP plays, N64brew Game Jam 2024 (release 1.2.1), into
 # roms/n64/homebrew/ (gitignored: 11.9 MB, minigame assets under mixed licences) and checks its
-# hash. Tests that need the ROM skip when it is absent.
+# hash. Tests that need the ROM skip when it is absent,
+# except on CI (CI set), where they fail.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

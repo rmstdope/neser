@@ -263,6 +263,10 @@ jobs:
         with:
           name: nextest-archive
           path: .
+      - name: Fetch the N64 game jam (nr-7o1m)
+        # n64::integration_tests::homebrew reads it and, with CI set, fails when it is missing
+        # instead of skipping; the script checks the pinned hash.
+        run: scripts/fetch_n64_homebrew.sh
       - name: Compute test filter from changed paths
         id: test-filter
         env:
@@ -406,6 +410,11 @@ jobs:
         run: ./target/release/n64_lockstep --candidate batched --steps 20000000 roms/n64/automated_tests/krom_*/*.[nN]64
       - name: The game jam's 64Beats scene
         run: ./target/release/n64_lockstep --candidate batched --scene 64Beats
+      - name: The game jam's cargo tests (nr-7o1m)
+        # Release, because the minigame and save tests are ignored in a debug build (billions of
+        # instructions), and the debug test archive of rust-test-run therefore never runs them.
+        # CI is set here, so a missing ROM fails these tests instead of skipping them.
+        run: cargo test --release --no-default-features --lib -- n64::integration_tests::homebrew
 
   wasm:
     runs-on: ubuntu-latest
