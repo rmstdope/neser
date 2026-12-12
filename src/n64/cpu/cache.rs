@@ -269,7 +269,7 @@ impl Default for ICache {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DCache {
     lines: Vec<DLine>,
-    /// Data line fills so far, modulo `SLOW_FILL_EVERY`.
+    /// Data line fills so far, modulo `SLOW_FILL_CYCLE`.
     #[serde(default)]
     fills: u8,
     /// Cycles the fills and write-backs since the last `take_penalty` cost.
@@ -512,6 +512,9 @@ impl Vr4300 {
                 // later, and a line that hit keeps its flag (nemu64-test).
                 if !self.dcache.hits(di, paddr) {
                     self.dcache.allocate(bus, di, paddr, false);
+                    // A CACHE instruction's own transfers are not charged, here or to the
+                    // next access (nr-99pa.10.3).
+                    self.dcache.take_penalty();
                 }
             }
             D_HIT_INVALIDATE => {

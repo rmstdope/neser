@@ -455,6 +455,16 @@ mod costs {
     }
 
     #[test]
+    fn a_cache_instructions_own_write_back_is_not_charged_to_a_later_load() {
+        let mut t = Rig::new();
+        t.sw_cached(7);
+        // Create Dirty Exclusive over the other way's address evicts the dirty line.
+        t.cpu.set_gpr(1, KSEG0 + ALIAS as u64);
+        t.cache(D_CREATE_DIRTY_EXCLUSIVE);
+        assert_eq!(cycles_of_lw(&mut t), 1, "a hit");
+    }
+
+    #[test]
     fn an_uncached_load_has_no_line_fill() {
         let mut t = Rig::new();
         let before = t.cpu.cycles();

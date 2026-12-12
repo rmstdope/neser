@@ -422,6 +422,10 @@ impl Vr4300 {
     /// miss stalls the pipeline before the count is read, and the count holds the fill of a line
     /// the read is about to run into (nemu64-test, "RSP Timing: Clock CPU vs RDP", which reads
     /// Count three instructions before the end of a line and then the RDP's clock).
+    ///
+    /// It takes the code to run straight on: a branch or jump within those instructions can
+    /// leave before the line is reached, and the line is then filled, and paid for, all the same.
+    /// No test says what the console does there.
     #[inline(never)]
     fn fill_ahead(&mut self, bus: &mut impl Bus) {
         const FETCH_AHEAD: u64 = 12;
