@@ -13,11 +13,14 @@ export function drawsWithGraphicsCard(makeCanvas: () => HTMLCanvasElement = () =
     try {
         const gl = makeCanvas().getContext("webgl", { failIfMajorPerformanceCaveat: true });
         if (!gl) return false;
-        const info = gl.getExtension("WEBGL_debug_renderer_info");
-        const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "");
-        // A page may hold only a few WebGL contexts, so this one is given back at once.
-        gl.getExtension("WEBGL_lose_context")?.loseContext();
-        return !WITHHELD_NAMES.includes(name.toLowerCase()) && !SOFTWARE_RENDERERS.test(name);
+        try {
+            const info = gl.getExtension("WEBGL_debug_renderer_info");
+            const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "");
+            return !WITHHELD_NAMES.includes(name.toLowerCase()) && !SOFTWARE_RENDERERS.test(name);
+        } finally {
+            // A page may hold only a few WebGL contexts, so this one is given back at once.
+            gl.getExtension("WEBGL_lose_context")?.loseContext();
+        }
     } catch {
         return false;
     }

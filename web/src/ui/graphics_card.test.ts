@@ -71,4 +71,16 @@ describe("drawsWithGraphicsCard", () => {
         drawsWithGraphicsCard(canvas.make);
         expect(canvas.loseContext).toHaveBeenCalledOnce();
     });
+
+    it("Given reading the renderer throws, Then there is none and the context is still given back", () => {
+        const loseContext = vi.fn();
+        const gl = {
+            getExtension: (name: string) => (name === "WEBGL_lose_context" ? { loseContext } : null),
+            getParameter: () => {
+                throw new Error("blocked");
+            }
+        };
+        expect(drawsWithGraphicsCard(() => ({ getContext: () => gl }) as unknown as HTMLCanvasElement)).toBe(false);
+        expect(loseContext).toHaveBeenCalledOnce();
+    });
 });
