@@ -508,6 +508,9 @@ fn a_load_makes_the_next_instruction_wait_when_it_names_the_loaded_register() {
         ("a load's base", 8, mem(0x23, 9, 8, 4), 1),
         ("a second load into it", 8, lw(8), 1),
         ("a second load", 8, lw(9), 0),
+        // The second half of an unaligned load merges into the first's register.
+        ("LWR into it", 8, mem(0x26, 8, 3, 3), 1),
+        ("a load into R0", 0, addiu(9, 0, 0), 0),
         ("a store's data", 8, mem(0x2B, 8, 3, 4), 1),
         ("a store's base", 8, mem(0x2B, 9, 8, 4), 1),
         ("CACHE's operation", 5, mem(0x2F, 5, 3, 0), 1),

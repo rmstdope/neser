@@ -95,7 +95,9 @@ pub(super) fn reads_gpr(i: u32, r: usize) -> bool {
 /// *Load Delay Interlock*). J and JAL have no register fields, the COP1 moves compare `rt` alone,
 /// FPU operations and BC1 nothing, and a coprocessor's loads and stores their base alone, their
 /// `rt` being a coprocessor register (nemu64-test, `Timing: CPU register dependency`; the COP2
-/// forms are unmeasured and taken as COP1's memory transfers and COP0's moves).
+/// forms are unmeasured and taken as COP1's memory transfers and COP0's moves). So is what the
+/// field rule makes of ERET and the TLB instructions, whose CO bit sits in `rs`: they wait after
+/// a load into r16.
 fn waits_for_gpr_load(i: u32, r: usize) -> bool {
     let (rs, rt) = (rs_of(i) == r, rt_of(i) == r);
     match i >> 26 {
