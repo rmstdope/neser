@@ -37,6 +37,7 @@ fn setup(program: &[u32], fr: bool) -> (Vr4300, Ram) {
     cpu.cp0_mut()
         .write(STATUS, (CU1 | if fr { FR } else { 0 }) as u64);
     cpu.reset_to(BASE);
+    cpu.warm_icache(&mut ram);
     (cpu, ram)
 }
 

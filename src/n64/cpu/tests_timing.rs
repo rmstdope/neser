@@ -7,6 +7,7 @@ use super::Vr4300;
 use super::cp0::*;
 use super::exec::reads_gpr;
 use super::tests_cp0::{BASE, ERET, NOP, Ram, mfc0, mtc0, setup};
+use crate::n64::bus::Bus;
 
 const fn dmtc0(rt: u32, rd: u32) -> u32 {
     (0x10 << 26) | (5 << 21) | (rt << 16) | (rd << 11)
@@ -407,4 +408,26 @@ fn reads_gpr_names_the_registers_each_kind_of_instruction_reads() {
     }
     let mfc1 = (0x11 << 26) | (2 << 16);
     assert!(!reads_gpr(mfc1, 2), "MFC1 writes its rt");
+}
+
+// ---- The fetch runs ahead of Count (nr-99pa.10.3) --------------------------------------------
+
+/// Runs `lead` NOPs from a cold instruction cache, then an MFC0 of Count, and returns the cycles
+/// the MFC0 and the three NOPs after it took, one by one.
+fn count_read_after(lead: usize) -> [u64; 4] {
+    let mut ram = Ram(vec![0; 0x10000]);
+    ram.write32(0x1000 + 4 * lead as u32, mfc0(9, 9));
+    let mut cpu = Vr4300::new();
+    cpu.cp0_mut().write(STATUS, 0);
+    cpu.reset_to(BASE);
+    cycles_of(&mut cpu, &mut ram, lead);
+    std::array::from_fn(|_| cycles_of(&mut cpu, &mut ram, 1))
+}
+
+#[test]
+fn an_mfc0_of_count_three_instructions_before_a_line_end_waits_for_the_next_lines_fill() {
+    // The line's fifth word, with its end three instructions on: the fill comes before the read.
+    assert_eq!(count_read_after(5), [49, 1, 1, 1]);
+    // One word earlier the fourth instruction is still in this line.
+    assert_eq!(count_read_after(4), [1, 1, 1, 1]);
 }

@@ -92,6 +92,9 @@ pub struct SystemBus {
     /// clock counter tells.
     #[serde(default)]
     advanced: u64,
+    /// Cycles of the instruction running that were already given to `owed` by [`Bus::elapse`].
+    #[serde(skip)]
+    credited: u64,
 }
 
 impl SystemBus {
@@ -149,6 +152,7 @@ impl SystemBus {
             owed: 0,
             due: 0,
             advanced: 0,
+            credited: 0,
         }
     }
 
@@ -172,7 +176,7 @@ impl SystemBus {
         if self.rsp.needs_tick() && !self.rsp.bank(cycles) {
             self.run_rsp(cycles);
         }
-        self.owed += cycles;
+        self.owed += cycles - std::mem::take(&mut self.credited);
         if self.owed >= self.due {
             self.advance_devices();
         }
@@ -181,7 +185,7 @@ impl SystemBus {
     #[inline(never)]
     fn run_rsp(&mut self, cycles: u64) {
         // The time at the end of these cycles, which `owed` does not hold yet.
-        self.rdp.clock3 = (self.advanced + self.owed + cycles) * 2;
+        self.rdp.clock3 = (self.advanced + self.owed + cycles - self.credited) * 2;
         let mut env = Env {
             sp: &mut self.sp_mem,
             rdram: &mut self.rdram,
@@ -440,6 +444,11 @@ fn open_bus(addr: u32) -> u32 {
 }
 
 impl Bus for SystemBus {
+    fn elapse(&mut self, cycles: u64) {
+        self.owed += cycles;
+        self.credited += cycles;
+    }
+
     // The PI bus reads a halfword pair from the address, whatever the width asked for, and the CPU
     // picks its part from the word it assumes starts at the aligned address (n64brew `Memory map`).
     fn read8(&mut self, addr: u32) -> u8 {
@@ -615,8 +624,13 @@ impl Bus for SystemBus {
                 self.si.direct_write(&mut self.pif_ram);
             }
             // The PI latches a write to the cartridge bus and is busy with it a while; the ROM
-            // itself ignores it. A write while busy is ignored.
-            0x0500_0000..=0x1FBF_FFFF | 0x1FD0_0000..=0x7FFF_FFFF if self.cart_write_busy == 0 => {
+            // itself ignores it. A write while busy is ignored, and so is one that no device
+            // answers while the bus still holds the last word: only the first of several matters
+            // (nemu64-test, cart-writing), however far apart line fills put them.
+            0x0500_0000..=0x1FBF_FFFF | 0x1FD0_0000..=0x7FFF_FFFF
+                if self.cart_write_busy == 0
+                    && (self.cart_latch.is_none() || self.device_answers(addr)) =>
+            {
                 let d = if in_domain_2(addr) {
                     self.pi.dom2
                 } else {
@@ -759,12 +773,12 @@ impl N64 {
             self.cpu.step(&mut self.bus);
             let cycles = self.cpu.cycles() - before;
             ran += 1;
-            if self.bus.owed + cycles >= self.bus.due {
+            if self.bus.owed + cycles - self.bus.credited >= self.bus.due {
                 self.bus.tick(cycles);
                 self.cpu.set_interrupt_line(0, self.bus.mi.line());
                 break;
             }
-            self.bus.owed += cycles;
+            self.bus.owed += cycles - std::mem::take(&mut self.bus.credited);
         }
         ran
     }
@@ -961,6 +975,30 @@ mod tests {
             0,
             "the second read finds the ROM again"
         );
+    }
+
+    #[test]
+    fn a_second_cartridge_bus_write_is_ignored_while_the_latch_is_held() {
+        // The PI is done long before the latch fades; only the first of several writes matters
+        // (nemu64-test, cart-writing), however far apart line fills put them.
+        let mut b = bus();
+        b.write32(0x1000_0100, 0x1234_5678);
+        b.tick(60);
+        assert_eq!(b.read32(0x0460_0010) & 2, 0, "the PI is done");
+        b.write32(0x1000_0100, 0xFFFF_FFFF);
+        assert_eq!(b.read32(0x1000_0100), 0x1234_5678);
+    }
+
+    #[test]
+    fn cycles_the_cpu_has_already_spent_show_in_the_clocks_and_count_once() {
+        let mut b = bus();
+        let first = b.read32(0x0410_0010);
+        b.elapse(3_000);
+        let elapsed = b.read32(0x0410_0010);
+        assert_eq!(elapsed - first, 2_000);
+        // The instruction's cycles hold the 3000 already told.
+        b.tick(3_000);
+        assert_eq!(b.read32(0x0410_0010), elapsed);
     }
 
     #[test]
@@ -1443,6 +1481,8 @@ mod tests {
         let mut n = N64::new(cart(|_| {}));
         n.bus.rdram[0x1000..0x1004].copy_from_slice(&0x0800_0400u32.to_be_bytes());
         n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
+        // The loop has its line: the tests count one cycle a step.
+        n.cpu.warm_icache(&mut n.bus);
         n
     }
 

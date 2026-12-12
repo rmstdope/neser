@@ -5,8 +5,9 @@
 //! instruction and counts one cycle, plus the few the console is measured to spend on top of it
 //! (nr-99pa.10.6): two for MTC0/DMTC0 and ERET, one for the annulled slot of a not-taken likely
 //! branch, one for the first reader of an MFC0 result, and 4 to 6 for an exception's entry; and the
-//! multiply and divide unit's and the FPU's latencies (nr-99pa.10.2). The rest of the pipeline's
-//! hazards and costs are not modelled yet (nr-99pa.10.3 to .5).
+//! multiply and divide unit's and the FPU's latencies (nr-99pa.10.2) and the cache line fills and
+//! write-backs (nr-99pa.10.3). The rest of the pipeline's
+//! hazards and costs are not modelled yet (nr-99pa.10.4 and .5).
 //!
 //! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors, TLB faults
 //! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
@@ -359,12 +360,23 @@ impl Vr4300 {
             bus.read32(paddr)
         };
         self.fetched = instruction;
+        if cached {
+            let fill = self.icache.take_penalty();
+            if fill != 0 {
+                self.stall(fill);
+                // The instruction about to run reads the devices' clocks after the fill.
+                bus.elapse(fill);
+            }
+        }
         if self.pending_load != 0 {
             let loaded = usize::from(self.pending_load);
             self.pending_load = 0;
             if exec::reads_gpr(instruction, loaded) {
                 self.stall(1);
             }
+        }
+        if exec::reads_count(instruction) {
+            self.fill_ahead(bus);
         }
         let (pc, next_pc, in_delay_slot) = (self.pc, self.next_pc, self.in_delay_slot);
         self.pc = next_pc;
@@ -387,6 +399,52 @@ impl Vr4300 {
             self.cycles -= 1;
         }
         result
+    }
+
+    /// Fills the instruction cache from the first 8 KiB of RAM, free of charge: a test that
+    /// counts cycles measures its program, not the line fills (nr-99pa.10.3).
+    #[cfg(test)]
+    pub(crate) fn warm_icache(&mut self, bus: &mut impl Bus) {
+        for paddr in (0..0x2000u32).step_by(32) {
+            let _ = self.icache.fetch(
+                bus,
+                0xFFFF_FFFF_8000_0000 | u64::from(paddr),
+                paddr,
+                None,
+                0,
+            );
+        }
+        self.icache.take_penalty();
+    }
+
+    /// The line fill of the instruction `FETCH_AHEAD` bytes past `pc`'s, made before `pc`'s
+    /// instruction runs: the fetch runs three instructions ahead of an MFC0 reading Count, so a
+    /// miss stalls the pipeline before the count is read, and the count holds the fill of a line
+    /// the read is about to run into (nemu64-test, "RSP Timing: Clock CPU vs RDP", which reads
+    /// Count three instructions before the end of a line and then the RDP's clock).
+    #[inline(never)]
+    fn fill_ahead(&mut self, bus: &mut impl Bus) {
+        const FETCH_AHEAD: u64 = 12;
+        let vaddr = self.pc.wrapping_add(FETCH_AHEAD);
+        if let Ok((paddr, true)) = self.translate(vaddr, false) {
+            let now = self.instr_count;
+            let log = self.recent_writes.as_deref();
+            let _ = self.icache.fetch(bus, vaddr, paddr, log, now);
+            let fill = self.icache.take_penalty();
+            if fill != 0 {
+                self.stall(fill);
+                bus.elapse(fill);
+            }
+        }
+    }
+
+    /// Spends the cycles the data cache's last access took on line fills and write-backs.
+    #[inline]
+    fn charge_dcache(&mut self) {
+        let fill = self.dcache.take_penalty();
+        if fill != 0 {
+            self.stall(fill);
+        }
     }
 
     /// Virtual to physical through the segments and the TLB.

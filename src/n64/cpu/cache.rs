@@ -8,7 +8,7 @@
 //! RAM only when its line is written back. The dirty flag is set only by a store and cleared only by
 //! a fill or a hit write back: invalidating, or CACHE store tag, leave it as it was, so a dirty line
 //! made invalid and valid again by hand is still written back (nr-tdsc). Timing and parity are not
-//! modelled.
+//! modelled; the cycles of a fill and of a write-back caused by an access are (nr-99pa.10.3).
 //!
 //! The one pipeline effect that is: the instruction fetch runs ahead of the stores before it. A line
 //! fill therefore does not see an uncached store of the last 3 instructions or a write back of the
@@ -19,6 +19,18 @@ use super::{Exception, Vr4300};
 use crate::n64::bus::Bus;
 
 const LINES: usize = 512;
+
+/// CPU cycles a line costs over RDRAM, each way: an instruction line fill, a data line fill and a
+/// data line's write-back. The specification gives no figure. nemu64-test ("Timing: Load Miss",
+/// measured on a console) has a data load that misses take a median of 41 to 43 cycles in all, one
+/// of them the load's own, with an average above that of 42: a fill is 41, and `SLOW_FILLS` in
+/// every `SLOW_FILL_CYCLE` take a cycle more, a deterministic stand-in for the RDRAM refresh and
+/// the VI reads that hold a fill up now and then on the console. An instruction line is ares's 48
+/// (`ICache::Line::fill`), which no test measures.
+const I_LINE_CYCLES: u64 = 48;
+const D_LINE_CYCLES: u64 = 41;
+const SLOW_FILL_CYCLE: u8 = 5;
+const SLOW_FILLS: u8 = 2;
 
 /// Instructions an uncached store, and one that writes a data cache line back, stay invisible to
 /// an instruction fetch, and one that the CACHE invalidate of an instruction line does not reach.
@@ -172,6 +184,9 @@ fn line_address(tag: u32, index: usize, shift: u32) -> u32 {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ICache {
     lines: Vec<ILine>,
+    /// Cycles the fills since the last `take_penalty` cost.
+    #[serde(skip)]
+    penalty: u64,
     /// The line the last CACHE invalidate took away: its index, tag and the instruction count.
     #[serde(skip)]
     invalidated: Option<(usize, u32, u64)>,
@@ -185,8 +200,15 @@ impl ICache {
     pub fn new() -> Self {
         Self {
             lines: vec![ILine::default(); LINES],
+            penalty: 0,
             invalidated: None,
         }
+    }
+
+    /// The cycles the fetches since the last call spent filling lines.
+    #[inline]
+    pub(super) fn take_penalty(&mut self) -> u64 {
+        std::mem::take(&mut self.penalty)
     }
 
     pub(super) fn forget_invalidate(&mut self) {
@@ -230,6 +252,7 @@ impl ICache {
             let stale = matches!(self.invalidated, Some((i, tag, at))
                 if i == index && tag == paddr >> 12 && now.wrapping_sub(at) < INVALIDATE_DELAY);
             if !stale {
+                self.penalty += I_LINE_CYCLES;
                 self.fill(bus, index, paddr, log, now);
             }
         }
@@ -246,6 +269,12 @@ impl Default for ICache {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DCache {
     lines: Vec<DLine>,
+    /// Data line fills so far, modulo `SLOW_FILL_EVERY`.
+    #[serde(default)]
+    fills: u8,
+    /// Cycles the fills and write-backs since the last `take_penalty` cost.
+    #[serde(skip)]
+    penalty: u64,
 }
 
 impl DCache {
@@ -256,13 +285,25 @@ impl DCache {
     pub fn new() -> Self {
         Self {
             lines: vec![DLine::default(); LINES],
+            fills: 0,
+            penalty: 0,
         }
     }
 
     /// A cache with no lines at all: what `Vr4300` swaps in while a cached access borrows the real
     /// one. Never accessed.
     pub fn taken() -> Self {
-        Self { lines: Vec::new() }
+        Self {
+            lines: Vec::new(),
+            fills: 0,
+            penalty: 0,
+        }
+    }
+
+    /// The cycles the accesses since the last call spent on fills and write-backs.
+    #[inline]
+    pub(super) fn take_penalty(&mut self) -> u64 {
+        std::mem::take(&mut self.penalty)
     }
 
     fn hits(&self, index: usize, paddr: u32) -> bool {
@@ -290,10 +331,15 @@ impl DCache {
     /// Makes the line for `paddr` the one at `index`: writes the victim back, then loads it (or,
     /// for create dirty exclusive, leaves the data as it was). The new line is clean.
     fn allocate(&mut self, bus: &mut impl Bus, index: usize, paddr: u32, load: bool) {
+        if self.lines[index].valid && self.lines[index].dirty {
+            self.penalty += D_LINE_CYCLES;
+        }
         self.write_back(bus, index);
         let base = paddr & !0xF;
         let line = &mut self.lines[index];
         if load {
+            self.fills = (self.fills + 1) % SLOW_FILL_CYCLE;
+            self.penalty += D_LINE_CYCLES + u64::from(self.fills >= SLOW_FILL_CYCLE - SLOW_FILLS);
             for (n, word) in line.data.iter_mut().enumerate() {
                 *word = bus.read32(base + 4 * n as u32);
             }
