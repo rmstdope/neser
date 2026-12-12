@@ -237,8 +237,8 @@ audio code, is out of scope. It is not discussed further.
 
 Two facts about today's core matter for what counts as a loss:
 
-- **Timing is already approximate.** The VR4300 counts one cycle per instruction, bar the few costs
-  nr-99pa.10.6 added (`src/n64/cpu/mod.rs` lists them) and the rest of nr-99pa.10 still to come. The RDP runs
+- **Timing is already approximate.** The VR4300 charges the costs nr-99pa.10 measured
+  (`src/n64/cpu/mod.rs` lists them) and one cycle for everything else. The RDP runs
   each command to completion when it is fetched. A technique that keeps today's timing loses
   nothing. A technique that makes timing more real is an accuracy *gain*.
 - **The VR4300 caches are emulated with their coherence rules.** The I-cache in particular is only
@@ -790,6 +790,62 @@ Waiting in idle loops   per frame, on average             before    after
   cycles with a retail header, as measured, where the old formula gave 176; and it now has a floor
   when a program has zeroed the timing registers, which nemu64-test's `check PI.STATUS IOBUSY`
   needs now that reading the status takes longer than the old 9 cycles of busy.
+
+**What nr-99pa.10.5 changed (load-use interlocks)**, 2026-12-12, same machine, Chrome 158, Super
+Mario 64 from `--mario`. An instruction that names, in its `rs` or `rt` field, the register the
+load just before it wrote waits one cycle, whether or not it reads it (n64brew, *Load Delay
+Interlock*; nemu64-test says which fields each kind of instruction compares); an FPU load makes
+only the next FPU instruction wait, on the fields naming FPRs, which no test measures. The same
+test needs CACHE Index Load Tag (data) to take 6 cycles; no other CACHE operation is measured.
+Before is main with nr-99pa.10.4 (36d48b00), after adds this part; runs in the order before, after,
+after, before, then each natively once more with two decimals for the instruction counts:
+
+```text
+                      before 1     after 1      after 2      before 2     before 3   after 3
+64Beats  native       112% / 51%   111% / 49%   57% / 24%    106% / 51%   108% / 52% 108% / 51%
+         browser      87% / 43%    88% / 41%    70% / 34%    83% / 42%
+Mario    native       78% / 55%    77% / 55%    73% / 49%    74% / 53%    74% / 53%  74% / 52%
+         browser      59% / 40%    59% / 42%    55% / 34%    57% / 40%    (% of real time / slowest second)
+
+Waiting in idle loops   per frame, on average             before    after
+                        all instructions   64Beats        0.84 M    0.82 M
+                                           Mario          1.05 M    1.03 M
+                        in idle loops      64Beats        0.08 M    0.08 M
+                                           Mario          0.88 M    0.87 M
+```
+
+- **Instructions emulated per console second**: 64Beats about 50 M → 49 M (−2%), Mario about 63 M
+  → 62 M (−2%).
+- **Speed: nothing moved beyond load.** After 2 was taken while the load average rose to 11.
+- **The check.** `Timing: CPU register dependency` passes, so `known_failures.txt` is empty: every
+  nemu64-test test NESER asserts, the timing and cycle sets among them, passes. No golden picture
+  changed; CPUADD, CP1ADD and the two 32 bpp frame buffer ROMs go idle a retrace earlier or later
+  in their two-field flip and are captured at the retrace that shows the ares picture.
+
+**What nr-99pa.10 changed as a whole.** The baseline is nr-99pa.10.1's (fe9201b7, above), the
+after is this part. The baseline commit was built again and measured in the same session as the
+runs above (load average 4 to 8), so the two sides saw the same machine:
+
+```text
+                      nr-99pa.10.1 baseline        after nr-99pa.10.5
+                      recorded     measured again  (runs 1 and 3 above)
+64Beats  native       93% / 48%    88% / 48%       111% / 49%, 108% / 51%
+         browser      76% / 37%    76% / 37%       88% / 41%
+Mario    native       70% / 46%    72% / 47%       77% / 55%, 74% / 52%
+         browser      53% / 40%    57% / 42%       59% / 42%
+
+Instructions per console second     before     after
+64Beats                             93.75 M    about 49 M (-48%)
+Mario, castle grounds               93.75 M    about 62 M (-34%)
+```
+
+- **Instructions** follow from the frame's 1.57 M at one cycle each: 0.82 M (64Beats) and 1.03 M
+  (Mario) now.
+- **Against the baseline measured again, 64Beats is about a quarter faster natively and a sixth
+  faster in the browser**, almost all of it
+  from nr-99pa.10.4's register polls.
+- **Mario gains little** although it runs a third fewer instructions: nearly all of those are turns
+  of its idle loop, which were the cheapest to emulate.
 
 ### 4.7 Exact idle-loop skipping
 

@@ -431,3 +431,160 @@ fn an_mfc0_of_count_three_instructions_before_a_line_end_waits_for_the_next_line
     // One word earlier the fourth instruction is still in this line.
     assert_eq!(count_read_after(4), [1, 1, 1, 1]);
 }
+
+// ---- The load-use interlock (nr-99pa.10.5) ---------------------------------------------------
+
+/// Where the interlock tests' loads read and their stores write: a data cache line of its own,
+/// whose first word holds this address, so that a loaded register can be a base again.
+const DATA: u64 = BASE + 0x1000;
+
+/// An I-type word: a load, a store, CACHE or a coprocessor's memory transfer.
+const fn mem(op: u32, rt: u32, base: u32, offset: u32) -> u32 {
+    (op << 26) | (base << 21) | (rt << 16) | offset
+}
+const fn special(rs: u32, rt: u32, rd: u32, funct: u32) -> u32 {
+    (rs << 21) | (rt << 16) | (rd << 11) | funct
+}
+const fn lw(rt: u32) -> u32 {
+    mem(0x23, rt, 3, 0)
+}
+/// A COP1 word: `rs` is the move or the format, `rt` the GPR or ft, `rd` fs.
+const fn cop1(rs: u32, rt: u32, rd: u32, fd: u32, funct: u32) -> u32 {
+    (0x11 << 26) | (rs << 21) | (rt << 16) | (rd << 11) | (fd << 6) | funct
+}
+
+/// The cycles `user` waits when `load` runs just before it, against a NOP there. Both runs start
+/// with the same registers, the data line cached and `r` holding what the load leaves in it.
+fn load_stall(load: u32, r: u32, user: u32) -> u64 {
+    let run = |first: u32| {
+        // LW r0 first: it fills the line, and a load into r0 makes nobody wait.
+        let (mut cpu, mut ram) = setup(&[lw(0), first, user]);
+        ram.write32(0x2000, DATA as u32);
+        cpu.cp0_mut().write(STATUS, CU1);
+        cpu.set_gpr(3, DATA);
+        cpu.set_gpr(r as usize, DATA);
+        cycles_of(&mut cpu, &mut ram, 2);
+        let cycles = cycles_of(&mut cpu, &mut ram, 1);
+        assert_eq!(cpu.cp0().read(STATUS) & 2, 0, "{user:#x} took an exception");
+        cycles
+    };
+    run(load) - run(NOP)
+}
+
+#[test]
+fn a_load_makes_the_next_instruction_wait_when_it_names_the_loaded_register() {
+    // nemu64-test, `Timing: CPU register dependency`: the console compares the loaded register
+    // with the next instruction's rs and rt fields, whether or not they are sources.
+    let loads = [
+        0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x1A, 0x1B, 0x30, 0x34, 0x37,
+    ];
+    for op in loads {
+        let load = mem(op, 8, 3, 0);
+        assert_eq!(load_stall(load, 8, addiu(9, 8, 0)), 1, "load {op:#x}");
+        assert_eq!(load_stall(load, 8, addiu(9, 9, 0)), 0, "load {op:#x}");
+    }
+    let cases: &[(&str, u32, u32, u64)] = &[
+        ("ADDIU's rt, a destination", 8, addiu(8, 9, 0), 1),
+        ("LUI's rt", 8, mem(0x0F, 8, 0, 0), 1),
+        ("LUI's unused rs", 8, mem(0x0F, 9, 8, 0), 1),
+        ("ADD's rs", 8, special(8, 0, 0, 0x20), 1),
+        ("ADD's rt", 8, special(0, 8, 0, 0x20), 1),
+        ("ADD's rd", 8, special(0, 0, 8, 0x20), 0),
+        ("SLL's unused rs", 8, special(8, 0, 0, 0x00), 1),
+        ("SYNC's unused rt", 8, special(0, 8, 0, 0x0F), 1),
+        ("MFLO's rd", 8, special(0, 0, 8, 0x12), 0),
+        ("MFLO's unused rs", 8, special(8, 0, 9, 0x12), 1),
+        ("MULT's rt", 8, special(0, 8, 0, 0x18), 1),
+        ("BEQ's rt", 8, branch(0x04, 0, 8, 1), 1),
+        ("BLEZ's unused rt", 8, branch(0x06, 0, 8, 1), 1),
+        ("BGTZL's rs", 8, branch(0x17, 8, 0, 1), 1),
+        ("JR's rs", 8, special(8, 0, 0, 0x08), 1),
+        // J's target bits are no register fields.
+        ("J", 8, 0x0800_0000 | (8 << 21) | (8 << 16), 0),
+        ("JAL", 8, 0x0C00_0000 | (8 << 21) | (8 << 16), 0),
+        ("TGEI's rs", 10, branch(0x01, 10, 8, 0x7FFF), 1),
+        // TGEI's code, 8, sits in the rt field.
+        ("TGEI's rt", 8, branch(0x01, 0, 8, 0x7FFF), 1),
+        ("a load's base", 8, mem(0x23, 9, 8, 4), 1),
+        ("a second load into it", 8, lw(8), 1),
+        ("a second load", 8, lw(9), 0),
+        // The second half of an unaligned load merges into the first's register.
+        ("LWR into it", 8, mem(0x26, 8, 3, 3), 1),
+        ("a load into R0", 0, addiu(9, 0, 0), 0),
+        ("a store's data", 8, mem(0x2B, 8, 3, 4), 1),
+        ("a store's base", 8, mem(0x2B, 9, 8, 4), 1),
+        ("CACHE's operation", 5, mem(0x2F, 5, 3, 0), 1),
+        ("CACHE's base", 8, mem(0x2F, 5, 8, 0), 1),
+        // MTC0's own rs code is 4, DMTC0's 5.
+        ("MTC0's rt", 8, mtc0(8, 7), 1),
+        ("MTC0's code", 4, mtc0(0, 7), 1),
+        ("DMTC0's code", 5, dmtc0(0, 7), 1),
+        ("MFC0's rt", 8, mfc0(8, 7), 1),
+        ("MFC0, another register", 8, mfc0(9, 7), 0),
+        // The COP1 moves compare rt alone: their codes (0 to 6) are not registers.
+        ("MTC1's rt", 8, cop1(4, 8, 0, 0, 0), 1),
+        ("MTC1's code", 4, cop1(4, 9, 0, 0, 0), 0),
+        ("MFC1's rt", 8, cop1(0, 8, 0, 0, 0), 1),
+        ("DMTC1's code", 5, cop1(5, 9, 0, 0, 0), 0),
+        ("CFC1's code", 2, cop1(2, 9, 31, 0, 0), 0),
+        ("CTC1's rt", 8, cop1(6, 8, 0, 0, 0), 1),
+        // An FPU operation's ft is no GPR.
+        ("ADD.S's ft", 8, cop1(16, 8, 2, 4, 0), 0),
+        ("LWC1's base", 8, mem(0x31, 2, 8, 0), 1),
+        ("LWC1's ft", 8, mem(0x31, 8, 3, 0), 0),
+        ("SDC1's base", 8, mem(0x3D, 2, 8, 8), 1),
+        ("SDC1's ft", 8, mem(0x3D, 8, 3, 8), 0),
+    ];
+    for &(what, r, user, stall) in cases {
+        assert_eq!(load_stall(lw(r), r, user), stall, "{what}");
+    }
+}
+
+#[test]
+fn an_fpu_load_makes_the_next_fpu_instruction_wait() {
+    // n64brew: a load into an FPR interlocks with FPU instructions alone, through the fields that
+    // name FPRs.
+    let user: &[(&str, u32, u64)] = &[
+        ("ADD.S's fs", cop1(16, 4, 2, 6, 0), 1),
+        ("ADD.S's ft", cop1(16, 2, 4, 6, 0), 1),
+        ("ADD.S's fd", cop1(16, 4, 4, 2, 0), 0),
+        ("MOV.S's unused ft", cop1(16, 2, 4, 6, 6), 1),
+        ("C.F.S's fs", cop1(16, 4, 2, 0, 0x30), 1),
+        ("MFC1's fs", cop1(0, 9, 2, 0, 0), 1),
+        ("DMFC1's fs", cop1(1, 9, 2, 0, 0), 1),
+        ("MFC1's rt", cop1(0, 2, 4, 0, 0), 0),
+        ("MTC1's fs", cop1(4, 9, 2, 0, 0), 0),
+        ("SWC1's ft", mem(0x39, 2, 3, 4), 1),
+        ("SWC1's base", mem(0x39, 4, 2, 4), 0),
+        ("a second LWC1 into it", mem(0x31, 2, 3, 4), 1),
+        ("ADDIU reading GPR 2", addiu(9, 2, 0), 0),
+    ];
+    // The word at DATA + 8 is zero: a number the FPU takes, where DATA itself is a denormal.
+    for load in [mem(0x31, 2, 3, 8), mem(0x35, 2, 3, 8)] {
+        for &(what, word, stall) in user {
+            assert_eq!(load_stall(load, 2, word), stall, "{what} after {load:#x}");
+        }
+    }
+    // F0 is not exempt, as the zero register is.
+    let load = mem(0x31, 0, 3, 8);
+    assert_eq!(load_stall(load, 9, cop1(16, 2, 0, 6, 0)), 1, "F0");
+}
+
+#[test]
+fn a_load_that_faults_makes_nobody_wait() {
+    // LW r8, 1(r3) is misaligned: the handler's first instruction reads r8 without waiting.
+    let (mut cpu, mut ram) = setup(&[mem(0x23, 8, 3, 1)]);
+    ram.0[0x180..0x184].copy_from_slice(&addiu(9, 8, 0).to_be_bytes());
+    cpu.set_gpr(3, DATA);
+    cpu.step(&mut ram);
+    assert_eq!(cycles_of(&mut cpu, &mut ram, 1), 1);
+}
+
+#[test]
+fn a_data_cache_index_load_tag_takes_six_cycles() {
+    // nemu64-test, `Timing: CPU register dependency`: LD then CACHE (DataIndexLoadTag) is 7
+    // cycles, and 8 where the CACHE waits for the load.
+    let (mut cpu, mut ram) = setup(&[mem(0x2F, 0x05, 3, 0)]);
+    cpu.set_gpr(3, DATA);
+    assert_eq!(cycles_of(&mut cpu, &mut ram, 1), 6);
+}

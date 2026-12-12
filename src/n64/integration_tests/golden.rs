@@ -111,7 +111,7 @@ fn check(rom: &str, golden: &str, settle: u64) {
 
 #[test]
 fn cpuadd_matches_its_golden_frame() {
-    check("krom_cputest/CPUADD.N64", "CPUADD.png", SETTLE_FRAMES);
+    check("krom_cputest/CPUADD.N64", "CPUADD.png", ODD_STATE);
 }
 
 #[test]
@@ -125,9 +125,7 @@ fn a_cp0_exception_rom_matches_its_golden_frame() {
 
 #[test]
 fn a_cp1_rom_matches_its_golden_frame() {
-    // With the line fills' cycles (nr-99pa.10.3) this ROM goes idle a retrace later in the
-    // flip, so it settles the whole `ODD_STATE` to the field ares shows.
-    check("krom_cputest_cp1/CP1ADD.N64", "CP1ADD.png", ODD_STATE);
+    check("krom_cputest_cp1/CP1ADD.N64", "CP1ADD.png", SETTLE_FRAMES);
 }
 
 // Krom's SetScreen and FrameBuffer ROMs, the suites the research skill names for the VI
@@ -174,7 +172,7 @@ fn frame_buffer_cpu_32bpp_matches_its_golden_frame() {
     check(
         "krom_video/FrameBufferCPU32BPP640X480.N64",
         "FrameBufferCPU32BPP640X480.png",
-        SETTLE_FRAMES,
+        ODD_STATE,
     );
 }
 
@@ -183,7 +181,7 @@ fn frame_buffer_dma_32bpp_matches_its_golden_frame() {
     check(
         "krom_video/FrameBufferDMA32BPP640X480.N64",
         "FrameBufferDMA32BPP640X480.png",
-        ODD_STATE,
+        SETTLE_FRAMES,
     );
 }
 
@@ -244,8 +242,8 @@ fn the_cpu_and_dma_16bpp_pictures_are_the_same() {
 #[test]
 fn the_cpu_and_dma_32bpp_pictures_are_the_same() {
     assert_same_picture(
-        ("krom_video/FrameBufferCPU32BPP640X480.N64", ODD_STATE),
-        ("krom_video/FrameBufferDMA32BPP640X480.N64", SETTLE_FRAMES),
+        ("krom_video/FrameBufferCPU32BPP640X480.N64", SETTLE_FRAMES),
+        ("krom_video/FrameBufferDMA32BPP640X480.N64", ODD_STATE),
     );
 }
 

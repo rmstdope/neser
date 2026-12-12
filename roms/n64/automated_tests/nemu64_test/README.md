@@ -39,8 +39,9 @@ The ROM prints `Running <test>...` and each failure through ISViewer, and ends w
 - `cycle_tests.txt`: the tests of the `cycle` feature set (nr-99pa.10.1): a branch in a delay slot,
   an exception fired through CTC1, and self-modifying code within a basic block.
 
-The timing tests of Count, Random, Compare, MTC0, likely branches and exceptions (nr-99pa.10.6), the
-cache line fills (nr-99pa.10.3), the uncached loads and the write buffer (nr-99pa.10.4), the multiply and
-divide unit, the FPU's operations and its register dependencies (nr-99pa.10.2), and the cycle tests
-(nr-pbte) pass. The rest is in `known_failures.txt` with the bead that owns it. The filled-triangle RDP
+Every listed test passes, so `known_failures.txt` is empty: the timing tests of Count, Random,
+Compare, MTC0, likely branches and exceptions (nr-99pa.10.6), the cache line fills (nr-99pa.10.3), the
+uncached loads and the write buffer (nr-99pa.10.4), the multiply and divide unit, the FPU's operations
+and its register dependencies (nr-99pa.10.2), the CPU's register dependencies (nr-99pa.10.5), and the
+cycle tests (nr-pbte). The filled-triangle RDP
 tests (`experimental_rdp`), and the `cop0hazard` and `poorly_understood_quirk` sets, are not built.
