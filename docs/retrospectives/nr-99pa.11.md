@@ -39,3 +39,19 @@ navigator's to decide. Hashing RDRAM per console second in both scenes was worth
 it is a cheap bit-for-bit check on real game content for any exact change to the RDP or RSP.
 
 **Seen before:** nr-99pa.10.5 (the report cannot show a part's own effect).
+
+## A flaky browser test sent a change that does not touch the web back from shipping
+
+**What happened.** `ship` returned PR #3756: web-integration (5/8) was red after a re-run. The one
+failure was the recent-games test that loads a SNES game over tellinglys, although the change is in
+the N64 RDP only. The same test had failed a first attempt on main and on four other branches.
+
+**Why.** Not established beyond load: a SNES load can take more than the 15 s the specs allow on a
+busy machine. With 8 workers locally it failed 15 of 48 times on main's build and 4 of 48 on the
+branch's; idle, both builds emulate at 9 ms a frame and pass in about 3.5 s.
+
+**Cost.** About an hour and a half: one return from shipping, then finding out it was not the change.
+
+**Prevent by.** Fixing the test, filed as nr-rcmo. Passing on a retry hid it until it failed twice.
+
+**Seen before:** nr-39ib (another test of the same spec file) and nr-157p (a SNES spec failing on CI).
