@@ -1,11 +1,45 @@
-//! The candidate on the `fearless_simd` crate (nr-99pa.12): one source, with the instruction
-//! set picked from the crate's level (NEON or SSE natively, SIMD128 in the web build).
+//! The vector unit's SIMD route (nr-99pa.12), on the `fearless_simd` crate: one source, with the
+//! instruction set picked from the crate's level (NEON or SSE/AVX natively, SIMD128 in the web
+//! build). [`execute`] runs an instruction it has a SIMD form of and says so;
+//! [`Vu::execute_scalar`], the reference, runs the rest. The fuzzer ([`super::fuzz`]) holds the
+//! two to the same result, and the choice among four candidates is recorded in
+//! `docs/n64/performance-architecture.md`, 8.1.1.
 
 use fearless_simd::prelude::*;
 use fearless_simd::{Level, dispatch, i16x8, u8x16, u16x8, u32x4};
 
-use super::{BROADCAST, fields};
-use crate::n64::rsp::vector::{Lanes, Vu};
+use super::vector::{Lanes, Vu};
+
+/// An instruction's fields: function, element (broadcast), VT, VS and VD.
+fn fields(instr: u32) -> (u32, usize, usize, usize, usize) {
+    (
+        instr & 0x3F,
+        (instr >> 21 & 0xF) as usize,
+        (instr >> 16 & 31) as usize,
+        (instr >> 11 & 31) as usize,
+        (instr >> 6 & 31) as usize,
+    )
+}
+
+/// For each element field, which lane of VT each lane reads.
+const BROADCAST: [[u8; 8]; 16] = {
+    let mut table = [[0; 8]; 16];
+    let mut e = 0;
+    while e < 16 {
+        let mut i = 0;
+        while i < 8 {
+            table[e][i] = match e {
+                0 | 1 => i,
+                2 | 3 => (i & !1) | (e & 1),
+                4..=7 => (i & !3) | (e & 3),
+                _ => e & 7,
+            } as u8;
+            i += 1;
+        }
+        e += 1;
+    }
+    table
+};
 
 /// The byte shuffle of each element field.
 const SHUFFLES: [[u8; 16]; 16] = {
@@ -234,7 +268,7 @@ fn route<S: Simd>(simd: S, vu: &mut Vu, op: u32, e: usize, vt: usize, vs: usize,
     out.store_slice(&mut vu.vpr[vd]);
 }
 
-pub(crate) fn execute(vu: &mut Vu, instr: u32) -> bool {
+pub(super) fn execute(vu: &mut Vu, instr: u32) -> bool {
     let (op, e, vt, vs, vd) = fields(instr);
     if !matches!(op, 0x00 | 0x04 | 0x06 | 0x0D | 0x0E | 0x0F | 0x10 | 0x11) {
         return false;
