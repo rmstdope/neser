@@ -172,11 +172,12 @@ const TITLE_LETTERS: [u8; 3] = [240, 208, 152];
 /// DP_CLOCK (the RDP clock), so two boots that differ in timing show different ones (nr-3n73).
 fn title_layout(frame: &[u8], width: usize) -> Vec<(usize, [u8; 3])> {
     frame
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .enumerate()
-        .filter_map(|(i, pixel)| {
+        .filter_map(|(i, &pixel)| {
             let (x, y) = (i % width, i / width);
-            let pixel = [pixel[0], pixel[1], pixel[2]];
             let margin = x < 40 || x >= width - 40;
             let letter = (40..210).contains(&x) && (30..90).contains(&y) && pixel == TITLE_LETTERS;
             (margin || letter).then_some((i, pixel))
