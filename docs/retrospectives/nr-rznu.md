@@ -19,7 +19,7 @@ with motion off, so it measured the browser's startup.
 affected specs' durations on CI's 4-CPU runners against main's, and measure CPU per process
 (CDP `SystemInfo.getProcessInfo`), not frame gaps.
 
-**Seen before.** `docs/retrospectives` under the words above: nr-rcmo's stall is the origin.
+**Seen before.** `docs/retrospectives/nr-oi18.md`: the SwiftShader GPU process takes about 1.6 cores on CI.
 
 ## The content-exclusion guard refused a command over a broken symlink
 
