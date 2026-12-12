@@ -504,6 +504,9 @@ impl Vr4300 {
                 line.valid = false;
             }
             D_INDEX_LOAD_TAG => {
+                // 6 cycles in all (nemu64-test, `Timing: CPU register dependency`); no test
+                // measures the other operations, which take one.
+                self.cycles += 6 - 1;
                 let line = &self.dcache.lines[di];
                 let state = if line.valid { 3 } else { 0 };
                 self.cp0.set_tag_lo(tag_lo(line.tag, state));

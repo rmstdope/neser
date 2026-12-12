@@ -90,6 +90,54 @@ pub(super) fn reads_gpr(i: u32, r: usize) -> bool {
     }
 }
 
+/// Whether instruction `i` waits for a load that has just written GPR `r` (not 0): the VR4300
+/// compares the register with the `rs` and `rt` fields, whether or not they are sources (n64brew,
+/// *Load Delay Interlock*). J and JAL have no register fields, the COP1 moves compare `rt` alone,
+/// FPU operations and BC1 nothing, and a coprocessor's loads and stores their base alone, their
+/// `rt` being a coprocessor register (nemu64-test, `Timing: CPU register dependency`; the COP2
+/// forms are unmeasured and taken as COP1's memory transfers and COP0's moves).
+fn waits_for_gpr_load(i: u32, r: usize) -> bool {
+    let (rs, rt) = (rs_of(i) == r, rt_of(i) == r);
+    match i >> 26 {
+        0x02 | 0x03 => false,
+        0x11 => matches!(rs_of(i), 0..=2 | 4..=6) && rt,
+        0x31 | 0x32 | 0x35 | 0x36 | 0x39 | 0x3A | 0x3D | 0x3E => rs,
+        _ => rs || rt,
+    }
+}
+
+/// Whether instruction `i` waits for a load that has just written FPR `f`: only an instruction of
+/// the FPU does (n64brew), through the fields naming FPRs: `fs` and `ft` of an operation, used or
+/// not as with the result of an operation (nr-99pa.10.2), `fs` of MFC1 and DMFC1, `ft` of a load
+/// or a store. No test measures this side.
+fn waits_for_fpr_load(i: u32, f: usize) -> bool {
+    let (fs, ft) = (rd_of(i) == f, rt_of(i) == f);
+    match i >> 26 {
+        0x11 => match rs_of(i) {
+            0 | 1 => fs,
+            16..=31 => fs || ft,
+            _ => false,
+        },
+        0x31 | 0x35 | 0x39 | 0x3D => ft,
+        _ => false,
+    }
+}
+
+/// `pending_load`'s mark for the GPR of a memory load; the plain register number is a CP0 move's.
+pub(super) const LOADED_GPR: u8 = 32;
+/// `pending_load`'s mark for the FPR of LWC1 or LDC1, F0 included.
+pub(super) const LOADED_FPR: u8 = 64;
+
+/// Whether instruction `i` waits for `pending`, what the instruction before it left on its way.
+pub(super) fn interlocks(i: u32, pending: u8) -> bool {
+    let r = usize::from(pending & 31);
+    match pending & !31 {
+        LOADED_GPR => waits_for_gpr_load(i, r),
+        LOADED_FPR => waits_for_fpr_load(i, r),
+        _ => reads_gpr(i, r),
+    }
+}
+
 impl Vr4300 {
     /// Whether `i` is a real FPU operation on a fixed-point (W or L) format, which the VR4300 has
     /// none of: it raises the unimplemented-operation exception, a cycle later than the others.
@@ -285,6 +333,9 @@ impl Vr4300 {
                 self.wait_for_read(bus, paddr, size);
             }
             self.fpu_access(op, ft, fr, paddr, size, bus);
+        }
+        if !store {
+            self.pending_load = LOADED_FPR | ft as u8;
         }
         Ok(())
     }
@@ -602,6 +653,7 @@ impl Vr4300 {
             let result = self.memory_access(op, rt, paddr, size, &mut view);
             self.dcache = cache;
             self.charge_dcache();
+            self.note_load(store, rt);
             result
         } else {
             // Charged by the instruction, not by what it does on the bus: SWL and its kind read
@@ -611,7 +663,17 @@ impl Vr4300 {
             } else if !matches!(op, 0x38 | 0x3C) || self.ll_bit {
                 self.wait_to_write(bus, paddr);
             }
-            self.memory_access(op, rt, paddr, size, bus)
+            let result = self.memory_access(op, rt, paddr, size, bus);
+            self.note_load(store, rt);
+            result
+        }
+    }
+
+    /// A load into `rt` makes the next instruction wait if it names it; R0 never does.
+    #[inline]
+    fn note_load(&mut self, store: bool, rt: usize) {
+        if !store && rt != 0 {
+            self.pending_load = LOADED_GPR | rt as u8;
         }
     }
 

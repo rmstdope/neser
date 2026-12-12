@@ -7,8 +7,9 @@
 //! branch, one for the first reader of an MFC0 result, and 4 to 6 for an exception's entry; and the
 //! multiply and divide unit's and the FPU's latencies (nr-99pa.10.2), the cache line fills and
 //! write-backs (nr-99pa.10.3) and the waits for uncached memory and the RCP's registers, stores
-//! posted through the write buffer (nr-99pa.10.4). The rest of the pipeline's hazards are not
-//! modelled yet (nr-99pa.10.5).
+//! posted through the write buffer (nr-99pa.10.4); and one for an instruction naming the register
+//! the load just before it wrote, the load-use interlock (nr-99pa.10.5). The pipeline's other
+//! hazards are not modelled.
 //!
 //! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors, TLB faults
 //! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
@@ -96,8 +97,10 @@ pub struct Vr4300 {
     /// Whether the instruction `step` is about to run sits in a branch's delay slot.
     in_delay_slot: bool,
     cycles: u64,
-    /// The GPR the last instruction took from CP0 (MFC0, DMFC0), 0 for none: the next instruction
-    /// stalls a cycle if it reads it. The seam for the load-use interlock too (nr-99pa.10.5).
+    /// What the last instruction has on its way to a register, 0 for nothing: the GPR of MFC0 or
+    /// DMFC0 (nr-99pa.10.6), or the register of a memory load, marked `exec::LOADED_GPR` or
+    /// `exec::LOADED_FPR` (nr-99pa.10.5). The next instruction stalls a cycle if it needs it
+    /// (`exec::interlocks`).
     #[serde(default)]
     pending_load: u8,
     /// The register the last COP1 operation wrote, and the cycle count the next instruction sees
@@ -163,6 +166,7 @@ impl Vr4300 {
         self.next_pc = pc.wrapping_add(4);
         self.in_delay_slot = false;
         // A new start: nothing is in flight from before it.
+        self.pending_load = 0;
         self.recent_writes = None;
         self.icache.forget_invalidate();
     }
@@ -374,9 +378,8 @@ impl Vr4300 {
             self.charge_icache(bus);
         }
         if self.pending_load != 0 {
-            let loaded = usize::from(self.pending_load);
-            self.pending_load = 0;
-            if exec::reads_gpr(instruction, loaded) {
+            let pending = std::mem::take(&mut self.pending_load);
+            if exec::interlocks(instruction, pending) {
                 self.stall(1);
             }
         }

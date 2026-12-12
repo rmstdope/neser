@@ -2,6 +2,7 @@
 //! and the write buffer that uncached stores are posted through.
 
 use super::Vr4300;
+use super::cp0::STATUS;
 use crate::n64::bus::Bus;
 use crate::n64::cartridge::Cartridge;
 use crate::n64::system::SystemBus;
@@ -45,6 +46,8 @@ impl Rig {
         for (n, &word) in words.iter().enumerate() {
             self.bus.write32(PROGRAM + 4 * n as u32, word);
         }
+        // The line a run before this one filled would still hold its program.
+        self.cpu.flush_caches(&mut self.bus);
         self.cpu.warm_icache(&mut self.bus);
         self.cpu.set_gpr(2, KSEG1 + u64::from(address));
         self.cpu.reset_to(KSEG0 + u64::from(PROGRAM));
@@ -78,6 +81,7 @@ impl Rig {
 fn an_uncached_load_from_rdram_takes_thirty_two_cycles() {
     let mut rig = Rig::new();
     assert_eq!(rig.load(DATA), 32);
+    rig.cpu.cp0_mut().write(STATUS, 1 << 29); // COP1 usable
     assert_eq!(rig.cycles(DATA, &[i(LWC1, 2, 0)]), 32, "an FPU load too");
 }
 
