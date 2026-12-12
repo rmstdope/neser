@@ -54,9 +54,25 @@ fn color_image(r: &mut Random) -> u64 {
 
 /// Set Tile, Set Tile Size and one load into the tile.
 fn tile(r: &mut Random, index: u64) -> Vec<u64> {
+    // Mostly a format and size the RDP has texels for; any pair otherwise.
+    let (format, size) = match r.below(4) {
+        0 => (r.below(5), r.below(4)),
+        _ => [
+            (0, 2),
+            (0, 3),
+            (1, 2),
+            (2, 0),
+            (2, 1),
+            (3, 0),
+            (3, 1),
+            (3, 2),
+            (4, 0),
+            (4, 1),
+        ][r.below(10) as usize],
+    };
     let set = 0x35 << 56
-        | r.below(5) << 53
-        | r.below(4) << 51
+        | format << 53
+        | size << 51
         | r.below(9) << 41
         | r.below(512) << 32
         | index << 24
@@ -153,12 +169,93 @@ fn rectangle(r: &mut Random) -> Vec<u64> {
     ]
 }
 
+/// Set Other Modes' low bits: any, and half the time with the blender passing the pixel on, so
+/// that what the combiner made reaches memory.
+fn other_modes(r: &mut Random) -> u64 {
+    let modes = r.next() & 0x000F_FFFF_FFFF_FFFF;
+    match r.below(2) {
+        0 => modes & !0xFFFF_0000,
+        _ => modes,
+    }
+}
+
+/// Set Combine Mode whose colour and alpha each pass one input on through one selector, the rest
+/// naming nothing: a texel read through that selector alone shows. The second cycle does the
+/// same, or passes the first cycle's result on.
+fn single_reader(r: &mut Random) -> u64 {
+    let pick = |r: &mut Random, of: &[u64]| of[r.below(of.len() as u64) as usize];
+    let (a, b, c, d) = match r.below(3) {
+        // d; (1 - 0) * c; (a - 0) * env.
+        0 => (15, 15, 31, pick(r, &[1, 2])),
+        1 => (6, 15, pick(r, &[1, 2, 8, 9, 13]), 7),
+        _ => (pick(r, &[1, 2]), 15, 5, 7),
+    };
+    let (aa, ab, ac, ad) = match r.below(2) {
+        0 => (7, 7, 7, pick(r, &[1, 2])),
+        _ => (6, 7, pick(r, &[0, 1, 2]), 7),
+    };
+    let ([e, f, g, h], [ea, eb, ec, ed]) = match r.below(2) {
+        0 => ([15, 15, 31, 0], [7, 7, 7, 0]),
+        _ => ([a, b, c, d], [aa, ab, ac, ad]),
+    };
+    0x3C << 56
+        | a << 52
+        | c << 47
+        | aa << 44
+        | ac << 41
+        | e << 37
+        | g << 32
+        | b << 28
+        | f << 24
+        | ea << 21
+        | ec << 18
+        | d << 15
+        | ab << 12
+        | ad << 9
+        | h << 6
+        | eb << 3
+        | ed
+}
+
+/// Set Combine Mode: a single reader, or each selector half the time one that names a texel.
+fn combine_word(r: &mut Random) -> u64 {
+    if r.below(3) == 0 {
+        return single_reader(r);
+    }
+    let mut word = r.next() & 0x00FF_FFFF_FFFF_FFFF;
+    // Each selector's lowest bit, its width and the values that read TEX0 or TEX1.
+    for (lo, width, texels) in [
+        (52u32, 4u32, &[1, 2][..]),
+        (28, 4, &[1, 2]),
+        (47, 5, &[1, 2, 8, 9]),
+        (15, 3, &[1, 2]),
+        (37, 4, &[1, 2]),
+        (24, 4, &[1, 2]),
+        (32, 5, &[1, 2, 8, 9]),
+        (6, 3, &[1, 2]),
+        (44, 3, &[1, 2]),
+        (12, 3, &[1, 2]),
+        (41, 3, &[1, 2]),
+        (9, 3, &[1, 2]),
+        (21, 3, &[1, 2]),
+        (3, 3, &[1, 2]),
+        (18, 3, &[1, 2]),
+        (0, 3, &[1, 2]),
+    ] {
+        if r.below(2) == 0 {
+            let value = texels[r.below(texels.len() as u64) as usize];
+            word = word & !(((1 << width) - 1) << lo) | value << lo;
+        }
+    }
+    0x3C << 56 | word
+}
+
 /// The registers one primitive draws with, then the primitive.
 fn primitive(r: &mut Random) -> Vec<u64> {
     let cycle = [0, 0, 0, 1, 1, 1, 2, 3][r.below(8) as usize];
     let mut commands = vec![
-        0x2F << 56 | cycle << 52 | r.next() & 0x000F_FFFF_FFFF_FFFF,
-        0x3C << 56 | r.next() & 0x00FF_FFFF_FFFF_FFFF,
+        0x2F << 56 | cycle << 52 | other_modes(r),
+        combine_word(r),
         color_image(r),
     ];
     if r.below(4) == 0 {
@@ -247,24 +344,24 @@ fn random_primitives_draw_as_pinned() {
 }
 
 const PINNED: [u64; 20] = [
-    0x20e9_6b1f_6ece_1796,
-    0x4cf5_fcc4_9065_0c01,
-    0xd6c6_f5a7_9976_331d,
-    0x4159_e094_3437_a681,
-    0x311f_0f6f_e0ee_84e0,
-    0x4637_4c45_2522_fda8,
-    0xbfe4_b6d5_29a7_67f6,
-    0x7a81_63a1_8054_5cef,
-    0x7d88_7b7d_bbb8_da5d,
-    0xcf4f_2921_017b_8073,
-    0x64b4_ac08_f745_7ed5,
-    0x56b8_dc04_f1c1_1e3f,
-    0xba7b_022c_9cbb_cf1c,
-    0x79f1_c83a_459f_8672,
-    0xf1a7_ab4b_97da_5327,
-    0x3085_f684_6d8e_5e23,
-    0x109a_d5a4_8118_dce0,
-    0x97dd_158f_360f_c414,
-    0x76b1_10b9_3abd_ba67,
-    0x3334_1432_5a72_0eb3,
+    0x3797_b608_1404_442c,
+    0x5aa9_d7d1_8450_c610,
+    0xa59b_e128_5c11_ee22,
+    0x862d_6ba6_86b5_0aff,
+    0xe203_fbb9_fa8a_2f90,
+    0x4dcb_cf46_4004_3bab,
+    0x1307_cc6c_46b4_9885,
+    0x3fe1_ce9b_ccbe_776d,
+    0x1147_9f9d_ae23_4015,
+    0x93d5_a58f_7e55_7e8a,
+    0xe43e_b11a_6175_bc7c,
+    0x2739_a552_e607_ca88,
+    0xefe6_a9c6_265d_c4b2,
+    0xf98f_2081_ed09_5996,
+    0x2807_4343_4251_ba0b,
+    0x72eb_7e33_0cf8_da09,
+    0x28f7_84e8_b069_f787,
+    0x009b_7d39_4bc9_c9d0,
+    0xdad9_cf67_109b_b3cd,
+    0xb188_15cc_0a3f_4d10,
 ];
