@@ -3511,3 +3511,10 @@ fn n64_game_without_eeprom_keeps_no_cartridge_save() {
     assert_eq!(n64.take_changed_cartridge_save(), None);
     assert!(n64.restore_cartridge_save(&[0; 512]).is_err());
 }
+
+/// The RSP's SIMD route against its scalar reference, in the browser: the route for wasm only
+/// exists there (nr-99pa.12).
+#[wasm_bindgen_test]
+fn the_rsp_simd_route_ends_as_the_scalar_reference_does() {
+    crate::n64::rsp::fuzz::check_against_scalar(20_000);
+}

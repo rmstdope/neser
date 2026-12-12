@@ -8,7 +8,12 @@
 //! (DMEM at 0, IMEM at 0x1000), so every call that touches them receives [`Env`].
 
 pub mod dma;
+#[cfg(test)]
+pub(crate) mod fuzz;
+#[cfg(test)]
+mod pinned_tests;
 pub mod replay;
+mod simd;
 pub mod tape;
 mod vector;
 mod vmem;
@@ -377,17 +382,19 @@ impl Rsp {
                     let e = (i >> 7 & 15) as usize;
                     match rs {
                         0 => {
-                            let r = &self.vu.vpr[rd];
+                            let r = self.vu.bytes(rd);
                             let hi = r[e];
                             let lo = r[(e + 1) & 15];
                             self.gpr[rt] = i16::from_be_bytes([hi, lo]) as i32 as u32;
                         }
                         2 => self.gpr[rt] = self.vu.control(rd) as i16 as i32 as u32,
                         4 => {
-                            self.vu.vpr[rd][e] = (b >> 8) as u8;
+                            let mut r = self.vu.bytes(rd);
+                            r[e] = (b >> 8) as u8;
                             if e < 15 {
-                                self.vu.vpr[rd][e + 1] = b as u8;
+                                r[e + 1] = b as u8;
                             }
+                            self.vu.set_bytes(rd, r);
                         }
                         6 => self.vu.set_control(rd, b as u16),
                         _ => {}
@@ -648,7 +655,7 @@ mod tests {
         ]);
         r.run();
         assert_eq!(r.rsp.vu.lane(3, 0), 0x7FFF);
-        assert_eq!(r.rsp.vu.acc[0] & 0xFFFF, 0x8001);
+        assert_eq!(r.rsp.vu.acc(0) & 0xFFFF, 0x8001);
     }
 
     #[test]

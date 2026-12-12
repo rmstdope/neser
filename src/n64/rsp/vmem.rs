@@ -26,28 +26,34 @@ pub fn load(vu: &mut Vu, dmem: &[u8], op: u32, vt: usize, e: usize, off: i32, ba
     match op {
         0..=3 => {
             let size = 1usize << op;
+            let mut v = vu.bytes(vt);
             for i in 0..size {
                 if e + i < 16 {
-                    vu.vpr[vt][e + i] = rd(dmem, addr + i as u32);
+                    v[e + i] = rd(dmem, addr + i as u32);
                 }
             }
+            vu.set_bytes(vt, v);
         }
         4 => {
             // LQV: up to the end of the 16-byte block
             let n = 16 - (addr & 15) as usize;
+            let mut v = vu.bytes(vt);
             for i in 0..n {
                 if e + i < 16 {
-                    vu.vpr[vt][e + i] = rd(dmem, addr + i as u32);
+                    v[e + i] = rd(dmem, addr + i as u32);
                 }
             }
+            vu.set_bytes(vt, v);
         }
         5 => {
             // LRV: the start of the block up to the address, right-aligned
             let start = e + 16 - (addr & 15) as usize;
             let block = addr & !15;
+            let mut v = vu.bytes(vt);
             for (d, a) in (start..16).zip(block..) {
-                vu.vpr[vt][d] = rd(dmem, a);
+                v[d] = rd(dmem, a);
             }
+            vu.set_bytes(vt, v);
         }
         6 | 7 => {
             // LPV / LUV
@@ -91,7 +97,9 @@ pub fn load(vu: &mut Vu, dmem: &[u8], op: u32, vt: usize, e: usize, off: i32, ba
                 tmp[2 * l..2 * l + 2].copy_from_slice(&w.to_be_bytes());
             }
             let end = (e + 8).min(16);
-            vu.vpr[vt][e..end].copy_from_slice(&tmp[e..end]);
+            let mut v = vu.bytes(vt);
+            v[e..end].copy_from_slice(&tmp[e..end]);
+            vu.set_bytes(vt, v);
         }
         0xB => {
             // LTV
@@ -103,7 +111,7 @@ pub fn load(vu: &mut Vu, dmem: &[u8], op: u32, vt: usize, e: usize, off: i32, ba
                 let a = begin + ((start - begin + 2 * i as u32) & 15);
                 let word = [rd(dmem, a), rd(dmem, begin + ((a - begin + 1) & 15))];
                 let r = vtbase + ((vtoff + i) & 7);
-                vu.vpr[r][2 * i..2 * i + 2].copy_from_slice(&word);
+                vu.set_lane(r, i, u16::from_be_bytes(word));
             }
         }
         _ => {} // LWV and the undefined loads do nothing.
@@ -121,7 +129,7 @@ pub fn store(vu: &Vu, dmem: &mut [u8], op: u32, vt: usize, e: usize, off: i32, b
         _ => 16,
     };
     let addr = base.wrapping_add((off * scale) as u32);
-    let v = &vu.vpr[vt];
+    let v = vu.bytes(vt);
     match op {
         0..=3 => {
             for i in 0..1usize << op {
@@ -197,7 +205,7 @@ pub fn store(vu: &Vu, dmem: &mut [u8], op: u32, vt: usize, e: usize, off: i32, b
             let mut b = (addr & 7) as i32 - (e & !1) as i32;
             let block = addr & !7;
             for k in 0..8usize {
-                let r = &vu.vpr[vtbase + k];
+                let r = vu.bytes(vtbase + k);
                 let el = (element + 2 * k as i32) as usize;
                 wr(dmem, block + (b & 15) as u32, r[el & 15]);
                 wr(dmem, block + ((b + 1) & 15) as u32, r[(el + 1) & 15]);
@@ -221,24 +229,26 @@ mod tests {
         let mem = dmem();
         let mut vu = Vu::new();
         load(&mut vu, &mem, 4, 1, 0, 0, 0x28); // LQV at 0x28: bytes 0x28..0x30
-        assert_eq!(vu.vpr[1][..8], mem[0x28..0x30]);
-        assert_eq!(vu.vpr[1][8], 0);
+        assert_eq!(vu.bytes(1)[..8], mem[0x28..0x30]);
+        assert_eq!(vu.bytes(1)[8], 0);
         load(&mut vu, &mem, 5, 1, 0, 0, 0x30); // LRV at 0x30: bytes 0x30..0x30 are none
         load(&mut vu, &mem, 5, 1, 0, 0, 0x38); // LRV at 0x38: block 0x30..0x38 right-aligned
-        assert_eq!(vu.vpr[1][8..], mem[0x30..0x38]);
+        assert_eq!(vu.bytes(1)[8..], mem[0x30..0x38]);
     }
 
     #[test]
     fn sqv_and_srv_store_the_halves_around_an_unaligned_address() {
         let mut vu = Vu::new();
         for i in 0..16 {
-            vu.vpr[2][i] = i as u8 + 1;
+            let mut v = vu.bytes(2);
+            v[i] = i as u8 + 1;
+            vu.set_bytes(2, v);
         }
         let mut mem = vec![0u8; 0x1000];
         store(&vu, &mut mem, 4, 2, 0, 0, 0x14); // SQV at 0x14: v[0..12] to 0x14..0x20
-        assert_eq!(mem[0x14..0x20], vu.vpr[2][..12]);
+        assert_eq!(mem[0x14..0x20], vu.bytes(2)[..12]);
         store(&vu, &mut mem, 5, 2, 0, 0, 0x24); // SRV at 0x24: v[12..16] to 0x20..0x24
-        assert_eq!(mem[0x20..0x24], vu.vpr[2][12..]);
+        assert_eq!(mem[0x20..0x24], vu.bytes(2)[12..]);
     }
 
     #[test]

@@ -54,11 +54,87 @@ fn clamp_unsigned(acc: i64) -> u16 {
     }
 }
 
+/// The eight 16-bit lanes of a vector register, lane 0 first, in the host's byte order: what a
+/// host SIMD register holds. LWC2, SWC2 and the transfers see its big-endian bytes
+/// ([`Vu::bytes`]).
+pub type Lanes = [u16; 8];
+
+/// The eight 48-bit accumulators as three planes of lanes (bits 47..32, 31..16 and 15..0), so
+/// each slice is one vector register's worth.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Acc {
+    pub hi: Lanes,
+    pub md: Lanes,
+    pub lo: Lanes,
+}
+
+impl Acc {
+    /// Lane `i`'s accumulator, sign-extended from 48 bits.
+    pub fn get(&self, i: usize) -> i64 {
+        (self.hi[i] as i16 as i64) << 32 | (self.md[i] as i64) << 16 | self.lo[i] as i64
+    }
+
+    /// Lane `i`'s accumulator becomes the low 48 bits of `v`.
+    pub fn set(&mut self, i: usize, v: i64) {
+        self.hi[i] = (v >> 32) as u16;
+        self.md[i] = (v >> 16) as u16;
+        self.lo[i] = v as u16;
+    }
+}
+
+/// A save state holds the registers as the console's big-endian bytes and the accumulators as
+/// sign-extended integers, as it did before the registers were laid out for SIMD.
+mod saved {
+    use super::{Acc, Lanes};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub mod registers {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(vpr: &[Lanes; 32], s: S) -> Result<S::Ok, S::Error> {
+            vpr.map(super::super::to_bytes).serialize(s)
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[Lanes; 32], D::Error> {
+            <[[u8; 16]; 32]>::deserialize(d).map(|r| r.map(super::super::from_bytes))
+        }
+    }
+
+    pub mod accumulators {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(acc: &Acc, s: S) -> Result<S::Ok, S::Error> {
+            std::array::from_fn::<i64, 8, _>(|i| acc.get(i)).serialize(s)
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Acc, D::Error> {
+            let mut acc = Acc::default();
+            for (i, v) in <[i64; 8]>::deserialize(d)?.into_iter().enumerate() {
+                acc.set(i, v);
+            }
+            Ok(acc)
+        }
+    }
+}
+
+fn to_bytes(lanes: Lanes) -> [u8; 16] {
+    let mut bytes = [0; 16];
+    for (pair, lane) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(lanes) {
+        *pair = lane.to_be_bytes();
+    }
+    bytes
+}
+
+fn from_bytes(bytes: [u8; 16]) -> Lanes {
+    std::array::from_fn(|i| u16::from_be_bytes([bytes[2 * i], bytes[2 * i + 1]]))
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Vu {
-    /// Big-endian bytes: lane `i` is bytes `2i`, `2i + 1`.
-    pub vpr: [[u8; 16]; 32],
-    pub acc: [i64; 8],
+    #[serde(with = "saved::registers")]
+    pub(super) vpr: [Lanes; 32],
+    #[serde(with = "saved::accumulators")]
+    pub(super) acc: Acc,
     /// Bits 0..7: carry per lane; bits 8..15: not-equal per lane.
     pub vco: u16,
     /// Bits 0..7: the "less/equal" flag per lane; bits 8..15: the "greater/equal" flag.
@@ -114,8 +190,8 @@ impl Default for Vu {
 impl Vu {
     pub fn new() -> Self {
         Self {
-            vpr: [[0; 16]; 32],
-            acc: [0; 8],
+            vpr: [[0; 8]; 32],
+            acc: Acc::default(),
             vco: 0,
             vcc: 0,
             vce: 0,
@@ -128,11 +204,26 @@ impl Vu {
     }
 
     pub fn lane(&self, r: usize, i: usize) -> u16 {
-        u16::from_be_bytes([self.vpr[r][2 * i], self.vpr[r][2 * i + 1]])
+        self.vpr[r][i]
     }
 
     pub fn set_lane(&mut self, r: usize, i: usize, v: u16) {
-        self.vpr[r][2 * i..2 * i + 2].copy_from_slice(&v.to_be_bytes());
+        self.vpr[r][i] = v;
+    }
+
+    /// Register `r` as the console's bytes: lane `i` is bytes `2i`, `2i + 1`, high byte first.
+    pub fn bytes(&self, r: usize) -> [u8; 16] {
+        to_bytes(self.vpr[r])
+    }
+
+    pub fn set_bytes(&mut self, r: usize, bytes: [u8; 16]) {
+        self.vpr[r] = from_bytes(bytes);
+    }
+
+    /// Lane `i`'s 48-bit accumulator, sign-extended.
+    #[cfg(test)]
+    pub fn acc(&self, i: usize) -> i64 {
+        self.acc.get(i)
     }
 
     fn c(&self, i: usize) -> bool {
@@ -172,27 +263,40 @@ impl Vu {
         }
     }
 
-    /// Executes a COP2 computational instruction (bit 25 set).
+    /// Executes a COP2 computational instruction (bit 25 set), on the SIMD route where it has
+    /// one.
     pub fn execute(&mut self, instr: u32) {
+        if !super::simd::execute(self, instr) {
+            self.execute_scalar(instr);
+        }
+    }
+
+    /// The scalar reference for every instruction, which the SIMD route is fuzzed against.
+    pub fn execute_scalar(&mut self, instr: u32) {
         let op = instr & 0x3F;
         let e = (instr >> 21 & 0xF) as usize;
         let vt = (instr >> 16 & 31) as usize;
         let vs = (instr >> 11 & 31) as usize;
         let vd = (instr >> 6 & 31) as usize;
-        let t: [u16; 8] = std::array::from_fn(|i| self.lane(vt, broadcast(e, i)));
-        let s: [u16; 8] = std::array::from_fn(|i| self.lane(vs, i));
+        let t: Lanes = std::array::from_fn(|i| self.vpr[vt][broadcast(e, i)]);
+        let s = self.vpr[vs];
         let mut out = [0u16; 8];
         match op {
             0x00 | 0x01 | 0x08 | 0x09 => {
                 // VMULF, VMULU, VMACF, VMACU
                 for i in 0..8 {
                     let p = (s[i] as i16 as i64) * (t[i] as i16 as i64) * 2;
-                    let a = if op < 8 { p + 0x8000 } else { self.acc[i] + p };
-                    self.acc[i] = wrap48(a);
-                    out[i] = if op & 1 == 0 {
-                        clamp_signed(self.acc[i])
+                    let a = if op < 8 {
+                        p + 0x8000
                     } else {
-                        clamp_unsigned(self.acc[i])
+                        self.acc.get(i) + p
+                    };
+                    let a = wrap48(a);
+                    self.acc.set(i, a);
+                    out[i] = if op & 1 == 0 {
+                        clamp_signed(a)
+                    } else {
+                        clamp_unsigned(a)
                     };
                 }
             }
@@ -206,10 +310,11 @@ impl Vu {
                         2 => su * ts,         // VMUDN / VMADN
                         _ => (ss * ts) << 16, // VMUDH / VMADH
                     };
-                    self.acc[i] = wrap48(if op < 8 { p } else { self.acc[i] + p });
+                    let a = wrap48(if op < 8 { p } else { self.acc.get(i) + p });
+                    self.acc.set(i, a);
                     out[i] = match op & 3 {
-                        0 | 2 => clamp_low(self.acc[i]),
-                        _ => clamp_signed(self.acc[i]),
+                        0 | 2 => clamp_low(a),
+                        _ => clamp_signed(a),
                     };
                 }
             }
@@ -220,11 +325,12 @@ impl Vu {
                     if vs & 1 != 0 {
                         p <<= 16;
                     }
-                    let a = self.acc[i];
+                    let mut a = self.acc.get(i);
                     if (op == 0x02 && a >= 0) || (op == 0x0A && a < 0) {
-                        self.acc[i] = wrap48(a + p);
+                        a = wrap48(a + p);
+                        self.acc.set(i, a);
                     }
-                    out[i] = clamp_signed(self.acc[i]);
+                    out[i] = clamp_signed(a);
                 }
             }
             0x03 => {
@@ -234,14 +340,14 @@ impl Vu {
                     if p < 0 {
                         p += 31;
                     }
-                    self.acc[i] = wrap48((p as i64) << 16);
+                    self.acc.set(i, (p as i64) << 16);
                     out[i] = ((p >> 1).clamp(-32768, 32767) as u16) & !15;
                 }
             }
             0x0B => {
                 // VMACQ: nudge the accumulator by 0x20_0000 towards zero when its bit 21 is clear.
                 for i in 0..8 {
-                    let acc = self.acc[i];
+                    let acc = self.acc.get(i);
                     let acc = if acc & 0x20_0000 == 0 {
                         let upper = (acc >> 22) as i32;
                         if upper < 0 {
@@ -254,7 +360,7 @@ impl Vu {
                     } else {
                         acc
                     };
-                    self.acc[i] = acc;
+                    self.acc.set(i, acc);
                     let r = if acc < 0 {
                         if (!acc) >> 32 != 0 {
                             0x8000
@@ -321,14 +427,12 @@ impl Vu {
             }
             0x1D => {
                 // VSAR: a slice of the accumulator selected by the element field.
-                for i in 0..8 {
-                    out[i] = match e {
-                        8 => (self.acc[i] >> 32) as u16,
-                        9 => (self.acc[i] >> 16) as u16,
-                        10 => self.acc[i] as u16,
-                        _ => 0,
-                    };
-                }
+                out = match e {
+                    8 => self.acc.hi,
+                    9 => self.acc.md,
+                    10 => self.acc.lo,
+                    _ => [0; 8],
+                };
             }
             0x20..=0x23 => {
                 // VLT, VEQ, VNE, VGE
@@ -468,13 +572,11 @@ impl Vu {
                 }
             }
         }
-        for (i, v) in out.iter().enumerate() {
-            self.set_lane(vd, i, *v);
-        }
+        self.vpr[vd] = out;
     }
 
     fn set_acc_lo(&mut self, i: usize, v: u16) {
-        self.acc[i] = (self.acc[i] & !0xFFFF) | v as i64;
+        self.acc.lo[i] = v;
     }
 
     /// VMOV, VRCP*, VRSQ*: one lane in, one lane out.
@@ -483,9 +585,7 @@ impl Vu {
         // VMOV picks the lane by the broadcast table; the reciprocals by the element field's low bits.
         let se = if op == 0x33 { broadcast(e, de) } else { e & 7 };
         let input16 = self.lane(vt, se);
-        for (i, v) in t.iter().enumerate() {
-            self.set_acc_lo(i, *v);
-        }
+        self.acc.lo = *t;
         match op {
             0x33 => self.set_lane(vd, de, input16),
             0x32 | 0x36 => {
@@ -557,10 +657,13 @@ mod tests {
         let mut vu = Vu::new();
         set(&mut vu, 1, [0xFFFF; 8]);
         set(&mut vu, 2, [0x7FFF; 8]);
-        vu.acc = [0x0000_7FFF_0000; 8]; // hi 0, mid 0x7FFF: already past what the low slice can show
+        // hi 0, mid 0x7FFF: already past what the low slice can show
+        for i in 0..8 {
+            vu.acc.set(i, 0x0000_7FFF_0000);
+        }
         vu.execute(op(0x0E, 2, 1, 3));
         assert_eq!(vu.lane(3, 0), 0xFFFF, "overflowed: clamps to 0xFFFF");
-        assert_eq!(vu.acc[0], 0x0000_7FFF_0000 + 0xFFFF * 0x7FFF);
+        assert_eq!(vu.acc(0), 0x0000_7FFF_0000 + 0xFFFF * 0x7FFF);
     }
 
     #[test]
