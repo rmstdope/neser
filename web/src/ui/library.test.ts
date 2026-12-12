@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ConsoleKind } from "../console/consoles";
-import { filterLibrary, groupLibrary, renderLibrary, renderNewsWave } from "./library";
+import { filterLibrary, groupLibrary, renderLibrary, renderNews } from "./library";
 
 const kindFor = (name: string): ConsoleKind | null =>
     ({ nes: "nes", gb: "gb", gbc: "gb", gba: "gba", sfc: "snes", z64: "n64" } as Record<string, ConsoleKind>)[name.split(".").pop()!] ?? null;
@@ -124,14 +124,26 @@ describe("renderLibrary", () => {
     });
 });
 
-describe("renderNewsWave", () => {
+describe("renderNews", () => {
     it("Given the release news, When drawn, Then each letter is its own span numbered for the wave, spaces kept", () => {
         const el = document.createElement("div");
-        renderNewsWave(el, "Hi you");
+        renderNews(el, "Hi you", "wave");
         const spans = [...el.querySelectorAll("span")];
         expect(spans.map((s) => s.textContent)).toEqual(["H", "i", " ", "y", "o", "u"]);
         expect(spans[3].style.getPropertyValue("--i")).toBe("3");
         expect(el.getAttribute("aria-label")).toBe("Hi you");
+        expect(el.classList.contains("library-news-glide")).toBe(false);
+    });
+
+    it("Given a browser without a graphics card, When drawn, Then the news is one straight line, said once", () => {
+        const el = document.createElement("div");
+        renderNews(el, "Hi you", "glide");
+        const spans = [...el.querySelectorAll("span")];
+        expect(spans.map((s) => s.textContent)).toEqual(["Hi you"]);
+        expect(spans[0].getAttribute("aria-hidden")).toBe("true");
+        expect(el.getAttribute("role")).toBe("marquee");
+        expect(el.getAttribute("aria-label")).toBe("Hi you");
+        expect(el.classList.contains("library-news-glide")).toBe(true);
     });
 });
 
