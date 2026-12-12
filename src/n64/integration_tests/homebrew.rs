@@ -163,6 +163,70 @@ fn the_game_jam_plays_a_minigame_with_picture_sound_and_controls() {
     );
 }
 
+/// The fill of the title's "N64brew" letters, which no title character draws in.
+const TITLE_LETTERS: [u8; 3] = [240, 208, 152];
+
+/// What of a title no character can cover: the side margins (every character drawn so far stays
+/// within x 56..=266) with their colours, and where the title words' letters are, which the game
+/// draws on top of the character. The character is drawn at random: libdragon's getentropy mixes in
+/// DP_CLOCK (the RDP clock), so two boots that differ in timing show different ones (nr-3n73).
+fn title_layout(frame: &[u8], width: usize) -> Vec<(usize, [u8; 3])> {
+    frame
+        .chunks_exact(3)
+        .enumerate()
+        .filter_map(|(i, pixel)| {
+            let (x, y) = (i % width, i / width);
+            let pixel = [pixel[0], pixel[1], pixel[2]];
+            let margin = x < 40 || x >= width - 40;
+            let letter = (40..210).contains(&x) && (30..90).contains(&y) && pixel == TITLE_LETTERS;
+            (margin || letter).then_some((i, pixel))
+        })
+        .collect()
+}
+
+/// A title as `title_layout` sees it: a background, and letters where the game draws its name.
+fn synthetic_title() -> Vec<u8> {
+    let mut frame = [200, 200, 0].repeat(320 * 240);
+    paint(&mut frame, 50..200, 45..71, TITLE_LETTERS);
+    frame
+}
+
+fn paint(frame: &mut [u8], xs: std::ops::Range<usize>, ys: std::ops::Range<usize>, rgb: [u8; 3]) {
+    for y in ys {
+        for x in xs.clone() {
+            frame[(y * 320 + x) * 3..][..3].copy_from_slice(&rgb);
+        }
+    }
+}
+
+#[test]
+fn a_title_character_behind_the_words_and_between_the_margins_keeps_the_layout() {
+    let title = synthetic_title();
+    let mut with_character = title.clone();
+    // Behind the words: above, between the letters' rows and down to the bottom edge.
+    paint(&mut with_character, 40..280, 0..45, [240, 0, 0]);
+    paint(&mut with_character, 40..280, 71..240, [240, 0, 0]);
+    assert!(title_layout(&title, 320) == title_layout(&with_character, 320));
+}
+
+#[test]
+fn moved_or_missing_title_words_and_a_changed_margin_change_the_layout() {
+    let title = synthetic_title();
+    let background = [200, 200, 0];
+    let mut moved = title.clone();
+    paint(&mut moved, 50..200, 45..71, background);
+    paint(&mut moved, 51..201, 45..71, TITLE_LETTERS);
+    let mut missing = title.clone();
+    paint(&mut missing, 50..200, 45..71, background);
+    let mut left = title.clone();
+    paint(&mut left, 39..40, 239..240, [0, 0, 0]);
+    let mut right = title.clone();
+    paint(&mut right, 280..281, 0..1, [0, 0, 0]);
+    for changed in [moved, missing, left, right] {
+        assert!(title_layout(&title, 320) != title_layout(&changed, 320));
+    }
+}
+
 /// The game keeps its progress in a 4 Kbit EEPROM (`savestate.c`): a "For glory!" round marks it as
 /// under way, and a boot that finds that mark asks "A crash was detected. Would you like to restore
 /// the save?" on black instead of going to its title. That prompt is the game finding its save, as
@@ -215,21 +279,16 @@ fn the_game_jams_eeprom_save_is_found_again_on_the_next_boot() {
     // The save from before the round holds no mark: the game goes to its title as with none.
     let mut calm = boot(Some(&set_up));
     calm.wait(1600);
-    // The title's character is drawn at random: libdragon's getentropy mixes in DP_CLOCK (the RDP
-    // clock, which advances since nr-dcce) and the boot that reads a save takes different time.
-    // A character fills any height of the middle column (a dinosaur's tail, outstretched arms, a
-    // tall hat behind the title's words), which also holds the second random element in the top
-    // right. The margins beside it, the ends of the title's words among them, are the same title.
-    let calm_frame = calm.console.screen_snapshot();
     let width = calm.console.screen_width() as usize;
-    let differs_outside_the_character = calm_frame
-        .chunks(3)
-        .zip(title.chunks(3))
-        .enumerate()
-        .filter(|(i, (a, b))| !(80..270).contains(&(i % width)) && a != b)
-        .count();
-    assert_eq!(
-        differs_outside_the_character, 0,
+    let layout = title_layout(&title, width);
+    let letters = layout.iter().filter(|(_, p)| *p == TITLE_LETTERS).count();
+    assert!(
+        letters > 1000,
+        "the title words are drawn: {letters} pixels"
+    );
+    // Not `assert_eq!`, which would print tens of thousands of pixels.
+    assert!(
+        title_layout(&calm.console.screen_snapshot(), width) == layout,
         "the title is the same but for its character"
     );
 
