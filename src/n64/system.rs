@@ -7,6 +7,7 @@
 
 use crate::n64::ai::Ai;
 use crate::n64::bus::Bus;
+use crate::n64::bus_timing;
 use crate::n64::cartridge::Cartridge;
 use crate::n64::cpu::Vr4300;
 use crate::n64::flash::{CIR_OFFSET, Flash};
@@ -456,6 +457,33 @@ impl Bus for SystemBus {
         self.credited += cycles;
     }
 
+    fn read_wait(&mut self, addr: u32, size: u64) -> u64 {
+        let cycles = match addr {
+            0..=0x03EF_FFFF => bus_timing::rdram_read(size, self.vi.shows_from_bank(addr)),
+            0x0500_0000..=0x1FBF_FFFF | 0x1FD0_0000..=0x7FFF_FFFF => {
+                self.catch_up();
+                // The latch is the RCP's own answer, unless a device drives the bus or the latch
+                // fades before the answer is back.
+                let latched = self
+                    .cart_latch
+                    .is_some_and(|(_, left)| left >= bus_timing::RCP_READ);
+                if latched && !self.device_answers(addr & !1) {
+                    bus_timing::RCP_READ
+                } else if in_domain_2(addr) {
+                    bus_timing::cartridge_read(self.pi.dom2)
+                } else {
+                    bus_timing::cartridge_read(self.pi.dom1)
+                }
+            }
+            _ => bus_timing::register_read(addr),
+        };
+        cycles - 1
+    }
+
+    fn write_drain(&mut self, addr: u32) -> u64 {
+        bus_timing::write_drain(addr)
+    }
+
     // The PI bus reads a halfword pair from the address, whatever the width asked for, and the CPU
     // picks its part from the word it assumes starts at the aligned address (n64brew `Memory map`).
     fn read8(&mut self, addr: u32) -> u8 {
@@ -659,8 +687,7 @@ impl Bus for SystemBus {
                         *slot = byte;
                     }
                 }
-                let rcp = 2 * (d.lat + 1 + d.pwd + 1 + d.rls + 1) as u64;
-                self.cart_write_busy = rcp * 3 / 2;
+                self.cart_write_busy = bus_timing::cartridge_write_busy(d);
                 self.cart_latch = Some((value, CART_LATCH_CYCLES.max(self.cart_write_busy)));
                 self.pi.set_io_busy(true);
             }
@@ -1042,6 +1069,47 @@ mod tests {
         b.tick(300);
         assert_eq!(b.read32(0x0460_0010) & 2, 2, "still busy");
         assert_eq!(b.read32(0x1000_0100), 0x1234_5678);
+    }
+
+    /// Writes a word to the cartridge bus and returns whether the PI is still busy `cycles` on.
+    fn cartridge_busy_after(b: &mut SystemBus, cycles: u64) -> bool {
+        b.write32(0x1000_0100, 0x1234_5678);
+        b.tick(cycles);
+        b.read32(0x0460_0010) & 2 != 0
+    }
+
+    fn retail_timing(b: &mut SystemBus) {
+        b.write32(0x0460_0014, 0x40);
+        b.write32(0x0460_0018, 0x12);
+        b.write32(0x0460_0020, 0x03);
+    }
+
+    #[test]
+    fn a_cartridge_write_keeps_the_pi_busy_for_the_measured_134_rcp_cycles() {
+        let mut b = bus();
+        retail_timing(&mut b);
+        assert!(cartridge_busy_after(&mut b, 200));
+        let mut b = bus();
+        retail_timing(&mut b);
+        assert!(!cartridge_busy_after(&mut b, 201));
+    }
+
+    #[test]
+    fn a_cartridge_write_with_its_timing_zeroed_still_keeps_the_pi_busy_a_while() {
+        assert!(cartridge_busy_after(&mut bus(), 41));
+        assert!(!cartridge_busy_after(&mut bus(), 42));
+    }
+
+    #[test]
+    fn a_load_the_latch_fades_before_answering_takes_the_cartridge_buss_time() {
+        let mut b = bus();
+        retail_timing(&mut b);
+        b.write32(0x1000_0100, 0x1234_5678);
+        // The latch lasts 210 cycles: with 22 left it still answers, with 21 it has faded by then.
+        b.tick(188);
+        assert_eq!(b.read_wait(0x1000_0000, 4), 21);
+        b.tick(1);
+        assert_eq!(b.read_wait(0x1000_0000, 4), 215);
     }
 
     #[test]

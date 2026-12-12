@@ -21,6 +21,17 @@ pub trait Bus {
     /// timed device sees the time as it is when the access reaches it (nr-99pa.10.3).
     fn elapse(&mut self, _cycles: u64) {}
 
+    /// The cycles the CPU waits, past the instruction's own, for an uncached read of `size` bytes
+    /// at `addr` (nr-99pa.10.4).
+    fn read_wait(&mut self, _addr: u32, _size: u64) -> u64 {
+        0
+    }
+
+    /// The cycles an uncached write to `addr` takes to leave the CPU's write buffer.
+    fn write_drain(&mut self, _addr: u32) -> u64 {
+        0
+    }
+
     fn read8(&mut self, addr: u32) -> u8 {
         let word = self.read32(addr & !3);
         (word >> ((3 - (addr & 3)) * 8)) as u8

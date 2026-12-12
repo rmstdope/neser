@@ -4,8 +4,7 @@
 //! The ROM sets up a 320x240 32-bit frame buffer at RDRAM 0x100000, sends a joybus frame that polls
 //! the controller on channel 0 (one 64-byte SI DMA to the PIF), then once per video frame reads the
 //! answer back with an SI DMA and moves a white pixel, starting at (160, 120), one pixel per frame
-//! in each D-pad direction held. There is no video interface yet, so a frame here is the stub's
-//! 525 reads of VI_V_CURRENT_LINE, which the ROM's scanline wait spends once per loop.
+//! in each D-pad direction held.
 //! Analog stick and the other buttons are not read by this ROM: `si.rs` and `system.rs` pin them.
 
 use crate::n64::si::{ControllerState, button};
@@ -75,14 +74,15 @@ fn each_d_pad_direction_moves_the_pixel_that_way() {
         let mut n64 = boot();
         run_frames(&mut n64, 3);
         press(&mut n64, held);
-        // At the console's own pace the ROM moves the pixel on every poll, far faster than one a
-        // frame, and wraps it at an edge; so look only at the straight run it draws first.
-        run_frames(&mut n64, 1);
+        // The ROM reads the buttons with three loads from PIF RAM, which outlast the scanline it
+        // waits for (nr-99pa.10.4), so it moves the pixel once a frame.
+        run_frames(&mut n64, 6);
         let mut trail: Vec<_> = whites(&n64)
             .into_iter()
             .filter(|&(x, y)| if step.0 != 0 { y == 120 } else { x == 160 })
             .collect();
-        assert!(trail.len() >= 5, "{held:#06x}: {trail:?}");
+        // One pixel a frame for 6 frames, give or take the poll at either end.
+        assert!((5..=7).contains(&trail.len()), "{held:#06x}: {trail:?}");
         // The trail walks away from (160, 120) one pixel per poll, in the direction held.
         trail.sort_by_key(|&(x, y)| x as i32 * step.0 + y as i32 * step.1);
         for (i, &(x, y)) in trail.iter().enumerate() {

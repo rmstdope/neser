@@ -740,6 +740,57 @@ Waiting in idle loops   per frame, on average             before    after
   accesses, so the clocks it reads include it; and a cartridge-bus write is ignored while the latch
   still holds an earlier one, which until now the PI's busy time alone did.
 
+**What nr-99pa.10.4 changed (uncached memory, the RCP, the cartridge and the PIF)**, 2026-12-12,
+same machine, Chrome 158, Super Mario 64 from `--mario`. What a whole load takes, its own cycle
+included: 32 cycles from RDRAM (36 from the bank the VI shows, 35 for 64 bits), 22 from an RCP
+register or SP memory, 216 from a cartridge with a retail header's timing, 2961 from the PIF. An
+uncached instruction fetch costs what a load does. A store is posted through the four-entry write
+buffer and costs one cycle until that is full; an entry leaves in 18 cycles to RDRAM, 8 elsewhere,
+and every read of memory waits for the buffer to empty. `src/n64/bus_timing.rs` names each figure's
+source: nemu64-test and n64-systembench measure the reads, n64brew the RDRAM store rate; the 8 is an
+estimate. n64brew's "5 or 6 cycles" for an RCP register is not taken, as the measurement says 22.
+Before is main with nr-99pa.10.3 (b19d2e9f), after adds this part; runs in the order before, after,
+then both again natively:
+
+```text
+                      before 1     after 1      after 2      before 2
+64Beats  native       86% / 47%    112% / 57%   112% / 56%   86% / 47%
+         browser      67% / 36%    87% / 43%
+Mario    native       77% / 54%    77% / 56%    77% / 56%    78% / 56%
+         browser      59% / 42%    59% / 43%                 (% of real time / slowest second)
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats                before   52%   11%    8%   27%   1%
+                       after    44%   11%   11%   34%   1%
+Mario, castle grounds  before   30%    9%   24%   34%   3%
+                       after    30%    9%   24%   34%   3%
+
+Waiting in idle loops   per frame, on average             before    after
+                        all instructions   64Beats        1.32 M    0.84 M
+                                           Mario          1.05 M    1.05 M
+                        in idle loops      64Beats        0.12 M    0.08 M
+                                           Mario          0.88 M    0.88 M
+```
+
+- **Instructions emulated per console second**: 64Beats about 79 M → 50 M (−36%), Mario unchanged
+  at about 63 M.
+- **Why 64Beats.** It is not work left undone. 64Beats waits for the RSP by polling `SP_STATUS`,
+  `SP_PC` and the instruction there (libdragon's wait, which watches for an RSP crash), all three
+  RCP accesses: counted over the scene, about two thirds of its console cycles are now spent on
+  register reads, so the same wait takes far fewer turns. The idle-loop report does not count
+  this loop as idle. Its speed rises with the instructions saved: 86% to 112% natively, 67% to
+  87% in the browser.
+- **Mario** waits in an idle loop on a RAM flag, which costs what it did.
+- **The check.** Both `Timing: Load from uncached` tests pass and are out of `known_failures.txt`;
+  `Timing: 4 element write-buffer for uncached memory` still passes. No golden frame changed: four
+  Krom ROMs that flip between two fields go idle a retrace earlier or later, and are captured at
+  the retrace that shows the ares picture. Krom's InputCPU now moves its pixel once a frame, as its
+  three direct loads from PIF RAM outlast the scanline it waits for.
+- **What the reads needed besides their cost.** A cartridge write keeps the PI busy for 134 RCP
+  cycles with a retail header, as measured, where the old formula gave 176; and it now has a floor
+  when a program has zeroed the timing registers, which nemu64-test's `check PI.STATUS IOBUSY`
+  needs now that reading the status takes longer than the old 9 cycles of busy.
+
 ### 4.7 Exact idle-loop skipping
 
 **What it is.** Detect loops whose only effect is to pass time until an event, and jump straight to

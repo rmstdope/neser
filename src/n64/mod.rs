@@ -11,6 +11,7 @@ pub mod boot;
 #[cfg(test)]
 mod boot_compressed_tests;
 pub mod bus;
+mod bus_timing;
 pub mod cartridge;
 pub mod config;
 pub mod console;

@@ -1,3 +1,1 @@
-nr-99pa.10.4	Timing: Load from uncached (with VI enabled)
-nr-99pa.10.4	Timing: Load from uncached (with VI disabled)
 nr-99pa.10.5	Timing: CPU register dependency
