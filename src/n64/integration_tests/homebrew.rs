@@ -204,8 +204,10 @@ fn paint(frame: &mut [u8], xs: std::ops::Range<usize>, ys: std::ops::Range<usize
 fn a_title_character_behind_the_words_and_between_the_margins_keeps_the_layout() {
     let title = synthetic_title();
     let mut with_character = title.clone();
-    // Behind the words: above, between the letters' rows and down to the bottom edge.
+    // Behind the words: above and below them, and showing through their box beside the letters.
     paint(&mut with_character, 40..280, 0..45, [240, 0, 0]);
+    paint(&mut with_character, 40..50, 45..71, [240, 0, 0]);
+    paint(&mut with_character, 200..280, 45..71, [240, 0, 0]);
     paint(&mut with_character, 40..280, 71..240, [240, 0, 0]);
     assert!(title_layout(&title, 320) == title_layout(&with_character, 320));
 }
