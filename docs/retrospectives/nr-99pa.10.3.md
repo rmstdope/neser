@@ -35,3 +35,20 @@ push failed.
 **Cost:** a few minutes; the script was stopped by its pid.
 **Prevent by:** writing a second short script instead of editing the first.
 **Seen before:** nothing found.
+
+## What happened: green before hand-over, red in CI on the game jam's reboot test
+
+`ship` returned the pull request: `n64-lockstep` failed in "The game jam's cargo tests", a step
+main had gained (nr-7o1m, #3751) after this branch's base. The release-only EEPROM reboot test
+compares two title screens outside a box around the title's random character; this branch's timing
+drew a character whose outstretched arm and feet reach 4 pixels past it. The box is now the whole
+band under the title's words.
+
+**Why:** neither `gate_fast` nor `gate_full` runs the release-only tests (a debug build ignores
+them), the branch was not caught up with main before hand-over, and the box was fitted to the
+characters seen so far.
+**Cost:** one return from shipping and a second builder's pass.
+**Prevent by:** for a change to N64 timing, running CI's command in the plan's *Validation*, after
+merging main: `CI=1 cargo test --release --no-default-features --lib -- n64::integration_tests::homebrew`.
+**Seen before:** nr-99pa.10.2 moved a second random element into the same comparison, and nr-dcce
+(#3750) added the first box.
