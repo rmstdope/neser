@@ -474,4 +474,6 @@ impl Rdp {
 }
 
 #[cfg(test)]
+mod pinned_tests;
+#[cfg(test)]
 mod tests;
