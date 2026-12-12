@@ -104,6 +104,15 @@ impl<B: Bus> LoggedBus<'_, B> {
 }
 
 impl<B: Bus> Bus for LoggedBus<'_, B> {
+    fn elapse(&mut self, cycles: u64) {
+        self.bus.elapse(cycles);
+    }
+    fn read_wait(&mut self, addr: u32, size: u64) -> u64 {
+        self.bus.read_wait(addr, size)
+    }
+    fn write_drain(&mut self, addr: u32) -> u64 {
+        self.bus.write_drain(addr)
+    }
     fn read32(&mut self, addr: u32) -> u32 {
         self.bus.read32(addr)
     }

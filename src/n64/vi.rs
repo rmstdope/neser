@@ -92,6 +92,12 @@ impl Vi {
         self.regs[CTRL] & 3
     }
 
+    /// Whether the video interface is on and its picture starts in the 1 MiB bank of RDRAM that
+    /// `address` is in (nr-99pa.10.4).
+    pub(crate) fn shows_from_bank(&self, address: u32) -> bool {
+        self.regs[CTRL] & 3 != 0 && self.origin() >> 20 == address >> 20
+    }
+
     pub fn origin(&self) -> u32 {
         self.regs[ORIGIN]
     }

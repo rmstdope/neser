@@ -279,6 +279,11 @@ impl Vr4300 {
             self.dcache = cache;
             self.charge_dcache();
         } else {
+            if store {
+                self.wait_to_write(bus, paddr);
+            } else {
+                self.wait_for_read(bus, paddr, size);
+            }
             self.fpu_access(op, ft, fr, paddr, size, bus);
         }
         Ok(())
@@ -599,6 +604,13 @@ impl Vr4300 {
             self.charge_dcache();
             result
         } else {
+            // Charged by the instruction, not by what it does on the bus: SWL and its kind read
+            // and write there, but are one write; SC with the LLbit clear writes nothing.
+            if !store {
+                self.wait_for_read(bus, paddr, size);
+            } else if !matches!(op, 0x38 | 0x3C) || self.ll_bit {
+                self.wait_to_write(bus, paddr);
+            }
             self.memory_access(op, rt, paddr, size, bus)
         }
     }

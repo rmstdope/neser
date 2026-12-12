@@ -5,9 +5,10 @@
 //! instruction and counts one cycle, plus the few the console is measured to spend on top of it
 //! (nr-99pa.10.6): two for MTC0/DMTC0 and ERET, one for the annulled slot of a not-taken likely
 //! branch, one for the first reader of an MFC0 result, and 4 to 6 for an exception's entry; and the
-//! multiply and divide unit's and the FPU's latencies (nr-99pa.10.2) and the cache line fills and
-//! write-backs (nr-99pa.10.3). The rest of the pipeline's
-//! hazards and costs are not modelled yet (nr-99pa.10.4 and .5).
+//! multiply and divide unit's and the FPU's latencies (nr-99pa.10.2), the cache line fills and
+//! write-backs (nr-99pa.10.3) and the waits for uncached memory and the RCP's registers, stores
+//! posted through the write buffer (nr-99pa.10.4). The rest of the pipeline's hazards are not
+//! modelled yet (nr-99pa.10.5).
 //!
 //! What the integer core only *detects*: overflow, traps, SYSCALL/BREAK, address errors, TLB faults
 //! and unusable coprocessors come back from `step_raw` as an [`Exception`] with the instruction's
@@ -29,11 +30,15 @@ mod tests_cp0;
 mod tests_fpu;
 #[cfg(test)]
 mod tests_timing;
+#[cfg(test)]
+mod tests_uncached;
 pub mod tlb;
+mod write_buffer;
 
 use crate::n64::bus::Bus;
 use cache::{DCache, ICache, LoggedBus, RecentWrites};
 use cp0::{Cp0, code};
+use write_buffer::WriteBuffer;
 
 /// What the integer core reports instead of executing an instruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +109,9 @@ pub struct Vr4300 {
     cp0: Cp0,
     icache: ICache,
     dcache: DCache,
+    /// The uncached writes still on their way out (nr-99pa.10.4).
+    #[serde(default)]
+    write_buffer: WriteBuffer,
     /// What the COP2 moves read back: the last value written (the VR4300 has no COP2).
     cop2_latch: u64,
     fpu: fpu::Fpu,
@@ -140,6 +148,7 @@ impl Vr4300 {
             cp0: Cp0::new(),
             icache: ICache::new(),
             dcache: DCache::new(),
+            write_buffer: WriteBuffer::default(),
             cop2_latch: 0,
             fpu: fpu::Fpu::new(),
             fetched: 0,
@@ -357,16 +366,12 @@ impl Vr4300 {
                 self.instr_count,
             )
         } else {
+            self.wait_for_read(bus, paddr, 4);
             bus.read32(paddr)
         };
         self.fetched = instruction;
         if cached {
-            let fill = self.icache.take_penalty();
-            if fill != 0 {
-                self.stall(fill);
-                // The instruction about to run reads the devices' clocks after the fill.
-                bus.elapse(fill);
-            }
+            self.charge_icache(bus);
         }
         if self.pending_load != 0 {
             let loaded = usize::from(self.pending_load);
@@ -434,11 +439,18 @@ impl Vr4300 {
             let now = self.instr_count;
             let log = self.recent_writes.as_deref();
             let _ = self.icache.fetch(bus, vaddr, paddr, log, now);
-            let fill = self.icache.take_penalty();
-            if fill != 0 {
-                self.stall(fill);
-                bus.elapse(fill);
-            }
+            self.charge_icache(bus);
+        }
+    }
+
+    /// Spends the cycles an instruction line fill took, if the last fetch made one, and those it
+    /// waited for the write buffer first. The devices are told at once: the instruction about to
+    /// run reads their clocks after the fill.
+    #[inline]
+    fn charge_icache(&mut self, bus: &mut impl Bus) {
+        let fill = self.icache.take_penalty();
+        if fill != 0 {
+            self.wait_on_bus(bus, self.write_buffer.drain_wait(self.cycles) + fill);
         }
     }
 
@@ -447,7 +459,31 @@ impl Vr4300 {
     fn charge_dcache(&mut self) {
         let fill = self.dcache.take_penalty();
         if fill != 0 {
-            self.stall(fill);
+            self.stall(self.write_buffer.drain_wait(self.cycles) + fill);
+        }
+    }
+
+    /// Spends the cycles of an uncached read of `size` bytes at `paddr`: the writes still in the
+    /// buffer leave first, then the device answers.
+    fn wait_for_read(&mut self, bus: &mut impl Bus, paddr: u32, size: u64) {
+        self.wait_on_bus(bus, self.write_buffer.drain_wait(self.cycles));
+        let wait = bus.read_wait(paddr, size);
+        self.wait_on_bus(bus, wait);
+    }
+
+    /// Posts an uncached write to `paddr`, waiting only for a free entry of the write buffer.
+    fn wait_to_write(&mut self, bus: &mut impl Bus, paddr: u32) {
+        let drain = bus.write_drain(paddr);
+        let wait = self.write_buffer.push(self.cycles, drain);
+        self.wait_on_bus(bus, wait);
+    }
+
+    /// Stalls `cycles` on the bus, which the devices see as time passed.
+    #[inline]
+    fn wait_on_bus(&mut self, bus: &mut impl Bus, cycles: u64) {
+        if cycles != 0 {
+            self.stall(cycles);
+            bus.elapse(cycles);
         }
     }
 
