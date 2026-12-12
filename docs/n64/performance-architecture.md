@@ -1603,6 +1603,83 @@ code generation of its path is worth a look when the SIMD routes are compared.
 Enabling `+simd128` in the wasm build (7.3) does not wait for this. It is the baseline every
 candidate is measured from.
 
+**Evaluated in nr-99pa.12, and decided (navigator, 2026-12-12): `fearless_simd`.**
+
+- **What was prototyped.** The eight instructions with 1% or more of the browser's RSP time (VMADN,
+  VMADH, VMUDL, VMADM, VMUDN, VADD, VMULF, VSUB), four times over: plain 8-lane array loops for
+  LLVM to vectorise, `core::arch::wasm32`, `wide` 1.7 and `fearless_simd` 1.3. All four passed the
+  fuzzer against the scalar reference (200,000 random states natively, 20,000 in Chrome) before
+  they were timed, and each failed it when broken on purpose.
+- **The layout they share.** The vector registers are host-order `[u16; 8]` and the accumulator
+  three planes of lanes (high, middle, low). LWC2, SWC2 and MFC2/MTC2 see the console's
+  big-endian bytes, and a save state holds what it held before. The layout alone changes neither
+  the RSP's time nor its behaviour (a long random run is pinned).
+- **How they were timed.** Both scenes' tasks were recorded once and every build replayed that one
+  recording, through the same `Replay` as `n64_bench --rsp`, four times each, interleaved, natively
+  and in Chrome. 2026-12-12, Apple M5 Pro, Chrome 158, load average 4–6 for most runs (up to 52 for
+  single ones), so the fastest of the four is shown:
+
+```text
+RSP alone (replayed tasks)        64Beats                Mario, castle grounds
+                               native    browser         native     browser
+Before (scalar, byte layout)   2,509 ms  3,510 ms        11,547 ms  15,868 ms
+New layout, scalar             2,491 ms  3,454 ms        11,780 ms  15,820 ms
+Autovectorised                 2,279 ms  3,201 ms         8,848 ms  12,466 ms
+wide                           2,306 ms  3,110 ms         8,715 ms  11,037 ms
+fearless_simd                  2,254 ms  3,085 ms         8,102 ms  11,136 ms
+core::arch::wasm32             2,595 ms  3,213 ms        11,891 ms  10,935 ms
+                               (scalar natively)         (scalar natively)
+
+Time each in Mario, browser   scalar  auto   wide  fearless  wasm32
+VMADN                          11 ns   6 ns   4 ns   4 ns     3 ns
+VMADH                          11 ns   6 ns   4 ns   4 ns     4 ns
+VMUDL                          13 ns   5 ns   3 ns   3 ns     3 ns
+VMADM                          10 ns   7 ns   4 ns   4 ns     4 ns
+VMUDN                          12 ns   5 ns   3 ns   3 ns     3 ns
+VADD                            8 ns   5 ns   3 ns   3 ns     3 ns
+VMULF                          11 ns   5 ns   5 ns   5 ns     4 ns
+VSUB                            9 ns   6 ns   3 ns   3 ns     3 ns
+```
+
+- **What it says.** In the browser `wide`, `fearless_simd` and `core::arch::wasm32` are within
+  run-to-run noise of each other, about 30% less RSP time in Mario; the autovectorised loops reach
+  about 20%. Natively `fearless_simd` is fastest (30% less), and `core::arch::wasm32` gains nothing
+  without a second, NEON, path.
+- **Why `fearless_simd`.** Fastest natively and level in the browser, one source for every host, no
+  `unsafe` in NESER, and one dependency. On x86-64 it picks SSE2, SSE4.2 or wider at run time;
+  x86-64 was not timed. The losing prototypes are in the history of nr-99pa.12's pull request.
+- **64Beats gains less** (about 10%): more of its RSP time is outside these instructions.
+
+**In the whole game** (`n64_bench`, 2026-12-12, Apple M5 Pro, Chrome 158; before is main at
+bf0a496f, after is nr-99pa.12, the runs alternating). Native figures are four `--native-only` runs
+each at load average 3–7; browser figures are two full `--rsp --mario` runs each at load average
+5–13:
+
+```text
+Scene                   native                      browser (Chrome)
+                        before       after          before       after
+64Beats                 134–138%     139–140%       108–109%     109–110%
+Mario, castle grounds   92–93%       97–98%         69–70%       75–77%
+  slowest second        62–69%       68–71%         45–52%       57%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats, before                 54%   14%   12%   18%   2%
+64Beats, after                  55%   14%   12%   17%   2%
+Mario, castle grounds, before   38%   11%   30%   17%   4%
+Mario, castle grounds, after    40%   12%   26%   18%   4%
+
+RSP alone (replayed tasks)      native               browser (Chrome)
+64Beats, before                 2,540–2,636 ms       3,584–3,735 ms
+64Beats, after                  2,275–2,327 ms       3,223–3,340 ms
+Mario, castle grounds, before   12,381–12,674 ms     16,110–16,237 ms
+Mario, castle grounds, after    7,951–8,148 ms       10,981–11,272 ms
+```
+
+Super Mario 64 is faster in both places: about 5% natively and 8% in the browser. 64Beats, whose
+RSP share is 12%, moves by one or two points, within the noise. The two full runs' native scene
+figures swung too much with the load to use (Mario 76–82% before and 80–92% after), so the native
+row is from the `--native-only` runs.
+
 #### 8.1.2 Threads in the browser (4.8's RDP threads, and later the VI)
 
 Wasm threads need `SharedArrayBuffer` and cross-origin isolation. The VPS can send the headers
@@ -1680,9 +1757,9 @@ CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
      entry. That is easier to design once the costs are known.
 6. **RDP per-primitive specialisation (4.8, built in nr-99pa.11).**
 7. **RSP vector unit:**
-   - evaluate the SIMD candidates on the RSP benchmark (8.1.1);
-   - then the new layout and the winning SIMD route, with a fuzzer against the scalar reference
-     (4.3).
+   - evaluate the SIMD candidates on the RSP benchmark (8.1.1). Done in nr-99pa.12, which also
+     built the new layout, the fuzzer and the chosen route for the eight costliest instructions;
+   - then every other instruction on that route (4.3, nr-99pa.13).
 8. **Pre-decoded VR4300 interpreter** on I-cache lines (4.2), and pre-decoded RSP IMEM.
 9. **Exact idle-loop skipping (4.7),** if step 1 shows idle time worth taking.
 10. **Re-profile both games on the web.** Then decide on wasm threads for the RDP (8.1.2). A GPU RDP
