@@ -71,7 +71,7 @@ pub(crate) fn check_against_scalar(cases: u64) {
         for _ in 0..4 {
             let mut word = random.instruction();
             let x = random.next();
-            if x % 8 != 0 {
+            if !x.is_multiple_of(8) {
                 word = word & !0x3F | SIMD_OPS[(x >> 8) as usize % SIMD_OPS.len()];
             }
             if x >> 32 & 3 == 0 {

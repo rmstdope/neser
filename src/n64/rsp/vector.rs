@@ -119,8 +119,8 @@ mod saved {
 
 fn to_bytes(lanes: Lanes) -> [u8; 16] {
     let mut bytes = [0; 16];
-    for (pair, lane) in bytes.chunks_exact_mut(2).zip(lanes) {
-        pair.copy_from_slice(&lane.to_be_bytes());
+    for (pair, lane) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(lanes) {
+        *pair = lane.to_be_bytes();
     }
     bytes
 }
