@@ -7,6 +7,7 @@ session can run the suite in its own worktree without a throwaway configuration 
 import json
 import os
 import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -133,6 +134,8 @@ class ServeScriptTest(unittest.TestCase):
             (root / "dist" / "index.html").write_text("neser-test-page")
             (root / "web" / "roms").mkdir(parents=True)
             (root / "web" / "roms" / "roms.json").write_text('{"roms":[]}')
+            (root / "scripts").mkdir()
+            shutil.copy(SCRIPTS_ROOT / "serve_web.py", root / "scripts")
             port = _free_port()
             server = self._start(root, port)
             try:
