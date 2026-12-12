@@ -81,7 +81,8 @@ fn each_d_pad_direction_moves_the_pixel_that_way() {
             .into_iter()
             .filter(|&(x, y)| if step.0 != 0 { y == 120 } else { x == 160 })
             .collect();
-        assert!(trail.len() >= 5, "{held:#06x}: {trail:?}");
+        // One pixel a frame for 6 frames, give or take the poll at either end.
+        assert!((5..=7).contains(&trail.len()), "{held:#06x}: {trail:?}");
         // The trail walks away from (160, 120) one pixel per poll, in the direction held.
         trail.sort_by_key(|&(x, y)| x as i32 * step.0 + y as i32 * step.1);
         for (i, &(x, y)) in trail.iter().enumerate() {

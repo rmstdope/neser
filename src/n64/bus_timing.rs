@@ -38,7 +38,8 @@ const RCP_WRITE_DRAIN: u64 = 8;
 const RDRAM_REGISTERS: u32 = 0x03F0_0000;
 
 /// An RDRAM read of `size` bytes, `vi_bank` when the video interface shows a picture from the
-/// same bank.
+/// same bank. The extra for that bank was measured on a 32-bit read only; a 64-bit one is assumed
+/// to pay it too.
 pub fn rdram_read(size: u64, vi_bank: bool) -> u64 {
     let read = if size == 8 { RDRAM_READ_64 } else { RDRAM_READ };
     read + if vi_bank { VI_BANK_EXTRA } else { 0 }
