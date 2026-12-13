@@ -2,12 +2,17 @@
 //! and accumulator were laid out for SIMD (nr-99pa.12): a long random run of every COP2 opcode
 //! and every LWC2/SWC2 op, observed only through what the RSP can read, and the bytes a save
 //! state holds. A change to either number is a change of behaviour or of the save-state format.
+//!
+//! The whole RSP's is pinned too, from the core that decoded every instruction as it ran it,
+//! before IMEM was pre-decoded (nr-99pa.15): a long random run of the scalar and vector
+//! instructions, with branches, single stepping, halts and DMAs into both memories.
 
 use sha2::{Digest, Sha256};
 
 use super::fuzz::Random;
 use super::vector::Vu;
-use super::vmem;
+use super::{Env, Rsp, vmem};
+use crate::n64::rdp::Rdp;
 
 fn hex(hash: Sha256) -> String {
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -100,5 +105,91 @@ fn a_save_state_holds_the_same_bytes_and_loads_back() {
     assert_eq!(
         hex(json),
         "bfd1d4e1bcc2d2a5c8f7bb8ec3e7a544ddfc4bc0194fa556a7b2e258135bcf7e"
+    );
+}
+
+/// Any instruction the RSP knows, and some it does not, with random fields.
+fn any_instruction(random: &mut Random) -> u32 {
+    const OPCODES: [u32; 36] = [
+        0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 18, 18, 32, 33, 35, 36,
+        37, 39, 40, 41, 43, 50, 58, 20, 47, 48,
+    ];
+    const FUNCTIONS: [u32; 20] = [
+        0, 2, 3, 4, 6, 7, 8, 9, 13, 32, 33, 34, 35, 36, 37, 38, 39, 42, 43, 24,
+    ];
+    let x = random.next();
+    let op = OPCODES[(x >> 32) as usize % OPCODES.len()];
+    let mut word = op << 26 | x as u32 & 0x03FF_FFFF;
+    match op {
+        0 => word = word & !0x3F | FUNCTIONS[(x >> 40) as usize % FUNCTIONS.len()],
+        // MFC0 of any register, MTC0 of the RSP's own; a length register takes r0, so its
+        // DMA moves 8 bytes.
+        16 => {
+            let reg = (x >> 40) as u32 & 7;
+            let rs = [0, 4, 1][(x >> 48) as usize % 3];
+            let rt = if rs == 4 && matches!(reg, 2 | 3) {
+                0
+            } else {
+                word >> 16 & 31
+            };
+            word = op << 26 | rs << 21 | rt << 16 | reg << 11;
+        }
+        _ => {}
+    }
+    word
+}
+
+fn observe_rsp(rsp: &Rsp, sp: &[u8], hash: &mut Sha256) {
+    for r in rsp.gpr {
+        hash.update(r.to_le_bytes());
+    }
+    hash.update(rsp.pc.to_le_bytes());
+    hash.update(rsp.next_pc.to_le_bytes());
+    hash.update([
+        rsp.halted as u8,
+        rsp.broke as u8,
+        rsp.intbreak as u8,
+        rsp.sstep as u8,
+        rsp.interrupt as u8,
+        rsp.semaphore as u8,
+        rsp.sig,
+    ]);
+    observe(&rsp.vu, hash);
+    hash.update(sp);
+}
+
+#[test]
+fn a_random_run_of_the_whole_rsp_leaves_what_the_decoding_core_left() {
+    let mut hash = Sha256::new();
+    for seed in 1..=32 {
+        let mut random = Random::new(seed);
+        let mut sp: Vec<u8> = (0..0x2000).map(|_| random.next() as u8).collect();
+        for word in sp[0x1000..].as_chunks_mut::<4>().0 {
+            *word = any_instruction(&mut random).to_be_bytes();
+        }
+        let mut rdram: Vec<u8> = (0..0x1000).map(|_| random.next() as u8).collect();
+        let mut dp = Rdp::new();
+        let mut rsp = Rsp::new();
+        for step in 0..4096 {
+            let mut env = Env {
+                sp: &mut sp,
+                rdram: &mut rdram,
+                dp: &mut dp,
+                dp_synced: false,
+            };
+            if rsp.halted {
+                rsp.write_reg(4, 1, &mut env); // CLR_HALT
+                rsp.set_pc(random.next() as u32);
+            }
+            rsp.tick(3, &mut env);
+            if step % 256 == 0 {
+                observe_rsp(&rsp, &sp, &mut hash);
+            }
+        }
+        observe_rsp(&rsp, &sp, &mut hash);
+    }
+    assert_eq!(
+        hex(hash),
+        "fafeeef8fe14336b4c8c1c076dc79370ee2a602b5bd587060d3d97ca71d96568"
     );
 }

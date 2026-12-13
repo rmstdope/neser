@@ -489,6 +489,73 @@ mod tests {
         0x4880_0000 | rt << 16 | vs << 11 | byte << 7
     }
 
+    /// Runs `addiu r1,r0,1 ; break` once, then again after `change` has put another first
+    /// instruction there: what r1 then holds says which of the two ran.
+    fn runs_again_after(change: impl FnOnce(&mut Rig)) -> u32 {
+        let mut r = Rig::new();
+        r.load(&[addiu(1, 0, 1), BREAK]);
+        r.run();
+        assert_eq!(r.rsp.gpr[1], 1);
+        change(&mut r);
+        r.rsp.set_pc(0);
+        r.run();
+        r.rsp.gpr[1]
+    }
+
+    /// `addiu r1,r0,2 ; break` at RDRAM `at`, for a DMA of 8 bytes.
+    fn second_program(rig: &mut Rig, at: usize) {
+        rig.rdram[at..at + 4].copy_from_slice(&addiu(1, 0, 2).to_be_bytes());
+        rig.rdram[at + 4..at + 8].copy_from_slice(&BREAK.to_be_bytes());
+    }
+
+    #[test]
+    fn code_a_dma_writes_over_code_that_has_run_is_what_runs_next() {
+        let ran = runs_again_after(|r| {
+            second_program(r, 0x100);
+            r.write(0, 0x1000); // IMEM
+            r.write(1, 0x100);
+            r.write(2, 7); // RDLEN: 8 bytes
+        });
+        assert_eq!(ran, 2);
+    }
+
+    #[test]
+    fn code_a_queued_dma_writes_over_code_that_has_run_is_what_runs_next() {
+        let ran = runs_again_after(|r| {
+            second_program(r, 0x100);
+            r.write(0, 0); // DMEM, to keep the engine busy
+            r.write(1, 0x200);
+            r.write(2, 7);
+            r.write(0, 0x1000);
+            r.write(1, 0x100);
+            r.write(2, 7);
+            assert!(r.rsp.dma.is_full(), "the second transfer waits");
+        });
+        assert_eq!(ran, 2);
+    }
+
+    #[test]
+    fn code_a_dma_wraps_round_the_end_of_imem_over_is_what_runs_next() {
+        let ran = runs_again_after(|r| {
+            // 16 bytes from IMEM 0xFF8: the second 8 land on address 0.
+            second_program(r, 0x108);
+            r.write(0, 0x1FF8);
+            r.write(1, 0x100);
+            r.write(2, 15);
+        });
+        assert_eq!(ran, 2);
+    }
+
+    #[test]
+    fn a_state_loaded_over_code_that_has_run_runs_its_own_imem() {
+        let ran = runs_again_after(|r| {
+            let state = serde_json::to_string(&r.rsp).unwrap();
+            r.rsp = serde_json::from_str(&state).unwrap();
+            r.sp[0x1000..0x1004].copy_from_slice(&addiu(1, 0, 2).to_be_bytes());
+        });
+        assert_eq!(ran, 2);
+    }
+
     #[test]
     fn banked_cycles_run_the_same_instructions_as_ticked_ones() {
         let program = [addiu(1, 1, 1), 0x0800_0000, NOP];
