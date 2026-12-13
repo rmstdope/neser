@@ -36,3 +36,15 @@ gave 85% against 86% to 89%.
 **Prevent by.** Have the comparison script wait for a 1-minute load below 5 before each run, from
 the start.
 **Seen before.** nr-99pa retrospectives on benchmark percentages following the load average.
+
+## Green locally, red in CI: main had gained a new reader of RDRAM
+
+**What happened.** #3764 (nr-ojhi) merged a function that reads RDRAM as a byte slice while this
+pull request waited. Git saw no conflict, the gate had passed on the branch, and CI, which builds
+the merge with main, failed 13 jobs on one compile error.
+**Why.** A change that hides a field behind a type conflicts with every new user of the field, and
+only a compiler sees it.
+**Cost.** One return from shipping and a second full gate.
+**Prevent by.** `produce-bead`, *Shipping*: before handing over a change to a public type, fetch and
+rebase onto the default branch when it has moved, and compile.
+**Seen before.** Not found.
