@@ -944,7 +944,7 @@ mod tests {
     /// Everything that makes up where the game is, as a save state would hold it.
     fn whereabouts(c: &N64Console) -> (u64, u64, u32) {
         let m = c.machine.as_ref().unwrap();
-        let ram = crate::platform::crc32::crc32(&[&m.bus.rdram]);
+        let ram = crate::platform::crc32::crc32(&[&m.bus.rdram.to_be_vec()]);
         (m.cpu.cycles(), c.cycles_since_frame, ram)
     }
 
@@ -958,10 +958,10 @@ mod tests {
     fn a_loaded_state_puts_the_game_back_where_it_was_saved() {
         let mut c = console();
         run(&mut c, 1000);
-        c.machine.as_mut().unwrap().bus.rdram[0x1234] = 7;
+        c.machine.as_mut().unwrap().bus.rdram.set8(0x1234, 7);
         let saved = whereabouts(&c);
         let state = c.save_state_bytes().unwrap();
-        c.machine.as_mut().unwrap().bus.rdram[0x1234] = 9;
+        c.machine.as_mut().unwrap().bus.rdram.set8(0x1234, 9);
         run(&mut c, 1000);
         c.load_state_bytes(&state).unwrap();
         assert_eq!(whereabouts(&c), saved);
@@ -998,7 +998,7 @@ mod tests {
     fn a_state_whose_memory_is_the_wrong_size_is_refused() {
         let mut c = console();
         let whole = c.save_state_bytes().unwrap();
-        c.machine.as_mut().unwrap().bus.rdram.truncate(16);
+        c.machine.as_mut().unwrap().bus.rdram = crate::n64::rdram::Rdram::new(16);
         let cut = c.save_state_bytes().unwrap();
         c.load_rom(&looping_rom(), "loop.z64").unwrap();
         assert!(c.load_state_bytes(&cut).is_err());

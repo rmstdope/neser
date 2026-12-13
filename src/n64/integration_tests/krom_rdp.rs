@@ -35,7 +35,10 @@ fn raw_frame(n64: &crate::n64::system::N64, height: usize) -> Option<(usize, usi
     let mut rgb = Vec::with_capacity(width * height * 3);
     for i in 0..width * height {
         let at = origin + i * bytes_per_pixel;
-        let px = n64.bus.rdram.get(at..at + bytes_per_pixel)?;
+        let mut px = [0; 4];
+        if !n64.bus.rdram.copy_to_be(at, &mut px[..bytes_per_pixel]) {
+            return None;
+        }
         if bytes_per_pixel == 4 {
             rgb.extend_from_slice(&px[..3]);
         } else {

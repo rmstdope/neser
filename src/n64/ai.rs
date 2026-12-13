@@ -6,6 +6,8 @@
 //! per `DACRATE + 1` VI clocks; the samples it takes are collected for [`Ai::take_samples`].
 //! Unmodelled: AI_BITRATE (accepted, no effect on what is played) and the COUNT, WC and BC clock read-backs of AI_STATUS.
 
+use crate::n64::rdram::Rdram;
+
 /// The NTSC video clock the DAC divides, in Hz (n64brew: DACRATE 1103 gives 44136 Hz).
 pub const VI_CLOCK_NTSC: u64 = 48_681_812;
 /// The VR4300 clock the RCP is stepped in, in Hz.
@@ -131,7 +133,7 @@ impl Ai {
 
     /// Advances the DAC by `cycles` CPU cycles, taking frames from `rdram`; returns whether the AI
     /// interrupt starts (a buffer began playing).
-    pub fn tick(&mut self, cycles: u64, rdram: &[u8]) -> bool {
+    pub fn tick(&mut self, cycles: u64, rdram: &Rdram) -> bool {
         let mut interrupt = std::mem::take(&mut self.irq);
         if self.current.is_none() || !self.dma_enable {
             self.phase = 0;
@@ -151,16 +153,12 @@ impl Ai {
     }
 
     /// Plays one frame of the current buffer; moves on to the waiting one when it ends.
-    fn play_frame(&mut self, rdram: &[u8]) -> bool {
+    fn play_frame(&mut self, rdram: &Rdram) -> bool {
         let Some(cur) = &mut self.current else {
             return false;
         };
         let at = (cur.addr & 0x00FF_FFFF) as usize;
-        let word = |o: usize| {
-            rdram
-                .get(at + o..at + o + 2)
-                .map_or(0, |b| i16::from_be_bytes([b[0], b[1]]))
-        };
+        let word = |o: usize| rdram.get16(at + o).map_or(0, |half| half as i16);
         self.samples.push((word(0), word(2)));
         cur.addr = cur.addr.wrapping_add(4);
         cur.len -= 4;
@@ -187,8 +185,8 @@ mod tests {
 
     const CPU_PER_SAMPLE_44100: u64 = 2127; // 93.75 MHz * 1104 / 48.681812 MHz = 2126.08, rounded up
 
-    fn rdram() -> Vec<u8> {
-        (0..0x4000u32).map(|i| i as u8).collect()
+    fn rdram() -> Rdram {
+        Rdram::from((0..0x4000u32).map(|i| i as u8).collect::<Vec<u8>>())
     }
 
     fn started(addr: u32, len: u32) -> Ai {
@@ -289,9 +287,9 @@ mod tests {
 
     #[test]
     fn a_buffer_ending_on_an_8k_page_pushes_the_next_one_0x2000_on() {
-        let mut ram = rdram();
-        ram.resize(0x6000, 0);
-        ram[0x4000] = 0x55; // where the next buffer is really read from
+        let mut ram = Rdram::new(0x6000);
+        ram.copy_from_be(0, &rdram().be(0..0x4000));
+        ram.set8(0x4000, 0x55); // where the next buffer is really read from
         let mut ai = started(0x1FF8, 8);
         ai.write(0x00, 0x2000);
         ai.write(0x04, 8);

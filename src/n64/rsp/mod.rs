@@ -22,6 +22,7 @@ mod vector;
 mod vmem;
 
 use crate::n64::rdp::Rdp;
+use crate::n64::rdram::Rdram;
 use decode::{Code, Decoded, Op};
 use dma::{Dma, Transfer};
 use vector::Vu;
@@ -30,7 +31,7 @@ use vector::Vu;
 pub struct Env<'a> {
     /// DMEM then IMEM.
     pub sp: &'a mut [u8],
-    pub rdram: &'a mut [u8],
+    pub rdram: &'a mut Rdram,
     /// The RDP, whose command registers are RSP COP0 registers 8..15.
     pub dp: &'a mut Rdp,
     /// Set when a write to them ran a Sync Full: the bus raises the DP interrupt.
@@ -481,7 +482,7 @@ mod tests {
     struct Rig {
         rsp: Rsp,
         sp: Vec<u8>,
-        rdram: Vec<u8>,
+        rdram: Rdram,
         dp: Rdp,
     }
 
@@ -490,7 +491,7 @@ mod tests {
             Self {
                 rsp: Rsp::new(),
                 sp: vec![0; 0x2000],
-                rdram: vec![0; 0x1000],
+                rdram: Rdram::new(0x1000),
                 dp: Rdp::new(),
             }
         }
@@ -551,8 +552,8 @@ mod tests {
 
     /// `addiu r1,r0,2 ; break` at RDRAM `at`, for a DMA of 8 bytes.
     fn second_program(rig: &mut Rig, at: usize) {
-        rig.rdram[at..at + 4].copy_from_slice(&addiu(1, 0, 2).to_be_bytes());
-        rig.rdram[at + 4..at + 8].copy_from_slice(&BREAK.to_be_bytes());
+        rig.rdram.write32(at, addiu(1, 0, 2));
+        rig.rdram.write32(at + 4, BREAK);
     }
 
     #[test]

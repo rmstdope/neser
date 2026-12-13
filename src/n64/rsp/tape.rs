@@ -371,6 +371,7 @@ pub(super) mod tests {
     use super::super::Env;
     use super::*;
     use crate::n64::rdp::Rdp;
+    use crate::n64::rdram::Rdram;
 
     pub(crate) const BREAK: u32 = 0x0000_000D;
     pub(crate) fn addiu(rt: u32, rs: u32, imm: u16) -> u32 {
@@ -386,7 +387,7 @@ pub(super) mod tests {
     pub(crate) struct Rig {
         pub rsp: Rsp,
         pub sp: Vec<u8>,
-        pub rdram: Vec<u8>,
+        pub rdram: Rdram,
         pub dp: Rdp,
     }
 
@@ -399,7 +400,7 @@ pub(super) mod tests {
             Rig {
                 rsp: Rsp::new(),
                 sp,
-                rdram: (0..=255u8).cycle().take(0x1000).collect(),
+                rdram: Rdram::from((0..=255u8).cycle().take(0x1000).collect::<Vec<u8>>()),
                 dp: Rdp::new(),
             }
         }
@@ -474,7 +475,7 @@ pub(super) mod tests {
         let Data::In(blob) = copy.data else {
             panic!("a copy in")
         };
-        assert_eq!(recording.blobs[blob as usize], rig.rdram[0x200..0x208]);
+        assert_eq!(recording.blobs[blob as usize], rig.rdram.be(0x200..0x208));
         assert_eq!(task.steps, 9);
         assert_eq!(task.end.gpr[5], 0x0001_0203);
         assert_eq!(task.end.pc, 9 * 4);

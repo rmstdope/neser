@@ -7,6 +7,7 @@
 //! before IMEM was pre-decoded (nr-99pa.15): a long random run of the scalar and vector
 //! instructions, with branches, single stepping, halts and DMAs into both memories.
 
+use crate::n64::rdram::Rdram;
 use sha2::{Digest, Sha256};
 
 use super::fuzz::Random;
@@ -167,7 +168,11 @@ fn a_random_run_of_the_whole_rsp_leaves_what_the_decoding_core_left() {
         for word in sp[0x1000..].as_chunks_mut::<4>().0 {
             *word = any_instruction(&mut random).to_be_bytes();
         }
-        let mut rdram: Vec<u8> = (0..0x1000).map(|_| random.next() as u8).collect();
+        let mut rdram = Rdram::from(
+            (0..0x1000)
+                .map(|_| random.next() as u8)
+                .collect::<Vec<u8>>(),
+        );
         let mut dp = Rdp::new();
         let mut rsp = Rsp::new();
         for step in 0..4096 {

@@ -21,7 +21,7 @@ fn looping() -> N64 {
     ];
     for (i, word) in program.iter().enumerate() {
         let at = 0x1000 + i * 4;
-        n64.bus.rdram[at..at + 4].copy_from_slice(&word.to_be_bytes());
+        n64.bus.rdram.write32(at, *word);
     }
     n64.cpu.set_gpr(9, DATA);
     n64.cpu.reset_to(CODE);
@@ -72,7 +72,7 @@ fn a_changed_register_is_named_with_both_values() {
 fn a_changed_rdram_byte_is_named_by_its_address() {
     let mut a = looping();
     let mut b = a.clone();
-    b.bus.rdram[0x12_3456] = 7;
+    b.bus.rdram.set8(0x12_3456, 7);
     assert_eq!(
         compare(&mut a, &mut b),
         vec![Difference {
@@ -83,7 +83,7 @@ fn a_changed_rdram_byte_is_named_by_its_address() {
     );
     // The comparison leaves both machines whole.
     assert_eq!(a.bus.rdram.len(), b.bus.rdram.len());
-    assert_eq!(b.bus.rdram[0x12_3456], 7);
+    assert_eq!(b.bus.rdram.get8(0x12_3456), Some(7));
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn no_more_than_twenty_differences_are_listed() {
     let mut a = looping();
     let mut b = a.clone();
     for i in 0..100 {
-        b.bus.rdram[0x4000 + i] = 1;
+        b.bus.rdram.set8(0x4000 + i, 1);
     }
     assert_eq!(compare(&mut a, &mut b).len(), MAX_DIFFERENCES);
 }
@@ -105,7 +105,10 @@ fn the_interpreter_is_identical_to_itself_over_many_intervals() {
     );
     assert_eq!(lockstep.steps(), 10_500);
     // Both really ran: the loop stored its counter.
-    assert_ne!(lockstep.reference().bus.rdram[0x2000..0x2004], [0, 0, 0, 0]);
+    assert_ne!(
+        lockstep.reference().bus.rdram.be(0x2000..0x2004),
+        [0, 0, 0, 0]
+    );
 }
 
 fn diverged_at(at: u64, interval: u64) -> Divergence {
@@ -299,7 +302,7 @@ fn the_batched_candidate_follows_an_interrupt_the_cpu_raises_through_the_rsp_reg
     ];
     for (i, word) in program.iter().enumerate() {
         let at = 0x1000 + i * 4;
-        booted.bus.rdram[at..at + 4].copy_from_slice(&word.to_be_bytes());
+        booted.bus.rdram.write32(at, *word);
     }
     booted.bus.write32(0x0430_000C, 0b10); // MI_MASK: SP on
     booted.cpu.reset_to(CODE);

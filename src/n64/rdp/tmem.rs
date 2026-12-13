@@ -7,6 +7,7 @@
 //! above, at the same offsets.
 
 use super::{Image, Tile};
+use crate::n64::rdram::Rdram;
 
 const SIZE: usize = 0x1000;
 
@@ -89,10 +90,6 @@ fn texel_bytes(size: u32) -> Option<usize> {
     (size > 0).then(|| 1 << (size - 1))
 }
 
-fn rdram_slice(rdram: &[u8], addr: usize, len: usize) -> Option<&[u8]> {
-    rdram.get(addr..addr.checked_add(len)?)
-}
-
 impl Tmem {
     pub fn new() -> Self {
         Self { bytes: [0; SIZE] }
@@ -109,7 +106,7 @@ impl Tmem {
     pub fn load_tile(
         &mut self,
         image: &Image,
-        rdram: &[u8],
+        rdram: &Rdram,
         tile: Tile,
         [sl, tl, sh, th]: [u32; 4],
     ) {
@@ -118,11 +115,13 @@ impl Tmem {
         };
         for t in tl..=th {
             let src = image.addr as usize + (t * image.width + sl) as usize * bpp;
-            let Some(row) = rdram_slice(rdram, src, (sh + 1).saturating_sub(sl) as usize * bpp)
-            else {
+            let len = (sh + 1).saturating_sub(sl) as usize * bpp;
+            // A row that runs past the end of RDRAM is not loaded at all, nor is any after it.
+            if src.checked_add(len).is_none_or(|end| end > rdram.len()) {
                 return;
-            };
-            for (i, &b) in row.iter().enumerate() {
+            }
+            for i in 0..len {
+                let b = rdram.get8(src + i).unwrap_or(0);
                 if bpp == 4 {
                     // RGBA32 splits: red and green in the low half, blue and alpha 0x800 above.
                     let at = Self::address(&tile, (t - tl) as usize, (i / 4) * 2 + (i & 1));
@@ -140,7 +139,7 @@ impl Tmem {
     pub fn load_block(
         &mut self,
         image: &Image,
-        rdram: &[u8],
+        rdram: &Rdram,
         tile: Tile,
         (sl, tl, sh): (u32, u32, u32),
         dxt: u32,
@@ -156,9 +155,8 @@ impl Tmem {
         let mut counter = 0u32;
         for word in 0..(texels * bpp).div_ceil(8) {
             let mut w = [0u8; 8];
-            if let Some(chunk) = rdram.get(src + word * 8..src + word * 8 + 8) {
-                w.copy_from_slice(chunk);
-            }
+            // Past the end of RDRAM the word stays zero.
+            rdram.copy_to_be(src + word * 8, &mut w);
             let odd = (counter >> 11) & 1 == 1;
             counter += dxt;
             if bpp == 4 {
@@ -185,7 +183,7 @@ impl Tmem {
     pub fn load_tlut(
         &mut self,
         image: &Image,
-        rdram: &[u8],
+        rdram: &Rdram,
         sl: u32,
         tl: u32,
         sh: u32,
@@ -194,9 +192,10 @@ impl Tmem {
         let (sl, tl, sh) = (sl >> 2, tl >> 2, sh >> 2);
         for s in sl..=sh {
             let src = image.addr as usize + (tl * image.width + s) as usize * 2;
-            let Some(e) = rdram_slice(rdram, src, 2) else {
+            let Some(half) = rdram.get16(src) else {
                 return;
             };
+            let e = half.to_be_bytes();
             let at = tile.tmem as usize * 8 + (s - sl) as usize * 8;
             for i in 0..8 {
                 self.bytes[(at + i) & (SIZE - 1)] = e[i & 1];

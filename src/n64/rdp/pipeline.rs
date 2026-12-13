@@ -18,6 +18,7 @@ use super::plan::{self, BlendStage, Plan};
 use super::tmem::{Axis, Tmem};
 use super::triangle::{Line, SpanOrigin, Triangle};
 use super::{Image, Tile};
+use crate::n64::rdram::Rdram;
 use std::cell::{Cell, RefCell};
 
 /// The LOD fraction of a pixel with no texture, or whose LOD nothing reads: fully on, so a combiner
@@ -468,7 +469,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
         frag: &Fragment,
         here: &C,
         next: &C,
-        rdram: &mut [u8],
+        rdram: &mut Rdram,
     ) {
         let mut cc = self
             .combine::<TWO, TEX, C>(x, frag.shade, here, next)
@@ -528,22 +529,20 @@ impl<'a, 'b> Primitive<'a, 'b> {
         let z_at = tg.regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
         let mut farther = true;
         if p.z_compare {
-            let Some(old) = rdram.get(z_at..z_at + 2) else {
+            let Some(old) = rdram.get16(z_at) else {
                 return;
             };
-            let old = z_decompress(u16::from_be_bytes([old[0], old[1]]) >> 2) as i32;
+            let old = z_decompress(old >> 2) as i32;
             if !z_passes(p.z_mode, z, old, dz) {
                 return;
             }
             farther = z >= old;
         }
-        if p.z_update
-            && let Some(slot) = rdram.get_mut(z_at..z_at + 2)
-        {
+        if p.z_update {
             // The stored bits are the low two of log2 of the integer dz; `dz` is that in 15.3
             // units.
             let dz_code = (dz >> 3).max(1).ilog2() as u16 & 3;
-            slot.copy_from_slice(&((z_compress(z as u32) << 2) | dz_code).to_be_bytes());
+            rdram.set16(z_at, (z_compress(z as u32) << 2) | dz_code);
         }
         // Only edge pixels blend without force blend: those that do not overflow the stored
         // coverage.
@@ -596,7 +595,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
     }
 
     /// The scanlines of `tri`, clipped to the scissor.
-    fn triangle<const TWO: bool, const TEX: bool>(&mut self, tri: &Triangle, rdram: &mut [u8]) {
+    fn triangle<const TWO: bool, const TEX: bool>(&mut self, tri: &Triangle, rdram: &mut Rdram) {
         let (row0, row1) = tri.rows();
         let (x0c, y0c, x1c, y1c) = scissor(self.tg);
         // A scissored scanline is at most as wide as the scissor's 10 bits of whole pixels.
@@ -647,7 +646,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
         &mut self,
         rect: [u32; 4],
         texture: Option<([i32; 2], [i32; 2])>,
-        rdram: &mut [u8],
+        rdram: &mut Rdram,
     ) {
         let (x0c, y0c, x1c, y1c) = scissor(self.tg);
         let (xh, yh) = ((rect[0] >> 2) as i32, (rect[1] >> 2) as i32);
@@ -684,7 +683,7 @@ fn scissor(tg: &Target) -> (i32, i32, i32, i32) {
 }
 
 /// Draws `tri` into the colour image.
-pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
+pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
     if tg.color_image.size < 2 {
         return;
     }
@@ -713,7 +712,7 @@ pub fn draw_rect(
     rect: [u32; 4],
     tile: usize,
     texture: Option<([i32; 2], [i32; 2])>,
-    rdram: &mut [u8],
+    rdram: &mut Rdram,
 ) {
     if tg.color_image.size < 2 {
         return;
@@ -731,12 +730,11 @@ pub fn draw_rect(
 
 /// The colour and stored coverage (0..=7) of the colour image pixel at `at`. 16-bit: the coverage
 /// is the pixel's lowest bit over the two hidden bits; 32-bit: the top three bits of alpha.
-fn read_pixel(rdram: &[u8], hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) -> ([u8; 3], u32) {
-    let Some(px) = rdram.get(at..at + bytes) else {
-        return ([0; 3], 7);
-    };
+fn read_pixel(rdram: &Rdram, hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) -> ([u8; 3], u32) {
     if bytes == 2 {
-        let v = u16::from_be_bytes([px[0], px[1]]);
+        let Some(v) = rdram.get16(at) else {
+            return ([0; 3], 7);
+        };
         // The 5-bit channels sit in the top bits with the low three clear, not bit-replicated:
         // the dither then cannot carry an unchanged colour up a step (nr-qwhh.17).
         let e = |c: u16| (c << 3) as u8;
@@ -746,40 +744,43 @@ fn read_pixel(rdram: &[u8], hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) 
             ((v as u32 & 1) << 2) | low,
         )
     } else {
-        ([px[0], px[1], px[2]], (px[3] as u32 >> 5) & 7)
+        let Some(pixel) = rdram.get32(at) else {
+            return ([0; 3], 7);
+        };
+        let [r, g, b, a] = pixel.to_be_bytes();
+        ([r, g, b], (a as u32 >> 5) & 7)
     }
 }
 
 /// After a fill or copy wrote the 16-bit pixel at `at`: its hidden coverage bits are 3 when its
 /// lowest bit (the high coverage bit) is set and 0 otherwise, as the console writes them.
-pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &[u8], at: usize) {
-    let Some(px) = rdram.get(at..at + 2) else {
+pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &Rdram, at: usize) {
+    let Some(px) = rdram.get16(at) else {
         return;
     };
     let mut h = hidden.borrow_mut();
     if h.len() <= at >> 1 {
         h.resize((at >> 1) + 1, 3);
     }
-    h[at >> 1] = if px[1] & 1 == 1 { 3 } else { 0 };
+    h[at >> 1] = if px & 1 == 1 { 3 } else { 0 };
 }
 
 fn write_pixel(
-    rdram: &mut [u8],
+    rdram: &mut Rdram,
     hidden: &RefCell<Vec<u8>>,
     at: usize,
     bytes: usize,
     c: [i32; 3],
     cvg: u8,
 ) {
-    let Some(px) = rdram.get_mut(at..at + bytes) else {
-        return;
-    };
     if bytes == 2 {
         let v = (c[0] as u16 >> 3) << 11
             | (c[1] as u16 >> 3) << 6
             | (c[2] as u16 >> 3) << 1
             | (cvg >> 2) as u16;
-        px.copy_from_slice(&v.to_be_bytes());
+        if !rdram.set16(at, v) {
+            return;
+        }
         let mut h = hidden.borrow_mut();
         // A pixel never read back has the hidden bits of a full pixel.
         if h.len() <= at >> 1 {
@@ -787,13 +788,14 @@ fn write_pixel(
         }
         h[at >> 1] = cvg & 3;
     } else {
-        px.copy_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, cvg << 5]);
+        let pixel = [c[0] as u8, c[1] as u8, c[2] as u8, cvg << 5];
+        rdram.set32(at, u32::from_be_bytes(pixel));
     }
 }
 
 /// A triangle in COPY mode: texels go to a 16-bit colour image as they are, four to a cycle, so the
 /// horizontal step is dsdx / 4. A texel whose lowest bit is 0 is left out when alpha compare is on.
-pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
+pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
     let m = tg.regs.modes;
     let Some(tex) = tri.texture.as_ref() else {
         return;
@@ -829,9 +831,7 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut [u8]) {
             }
             let at =
                 tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
-            if let Some(px) = rdram.get_mut(at..at + 2) {
-                px.copy_from_slice(&texel.to_be_bytes());
-            }
+            rdram.set16(at, texel);
             set_hidden(tg.hidden, rdram, at);
         }
     }
@@ -844,7 +844,7 @@ mod tests {
     #[test]
     fn a_16_bit_pixel_round_trips_every_stored_coverage() {
         for cvg in 0..8u8 {
-            let mut rdram = vec![0u8; 16];
+            let mut rdram = Rdram::new(16);
             let hidden = RefCell::new(Vec::new());
             write_pixel(&mut rdram, &hidden, 4, 2, [255, 0, 0], cvg);
             let (rgb, back) = read_pixel(&rdram, &hidden, 4, 2);
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn a_32_bit_pixel_round_trips_every_stored_coverage() {
         for cvg in 0..8u8 {
-            let mut rdram = vec![0u8; 16];
+            let mut rdram = Rdram::new(16);
             let hidden = RefCell::new(Vec::new());
             write_pixel(&mut rdram, &hidden, 4, 4, [1, 2, 3], cvg);
             assert_eq!(read_pixel(&rdram, &hidden, 4, 4), ([1, 2, 3], cvg as u32));

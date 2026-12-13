@@ -48,13 +48,15 @@ pub fn simulate_boot(n64: &mut N64) {
         .min(BOOT_COPY_LEN)
         .min(RDRAM_SIZE.saturating_sub(phys));
     if len > 0 {
-        n64.bus.rdram[phys..phys + len].copy_from_slice(&rom[BOOT_COPY_FROM..BOOT_COPY_FROM + len]);
+        n64.bus
+            .rdram
+            .copy_from_be(phys, &rom[BOOT_COPY_FROM..BOOT_COPY_FROM + len]);
     }
 
     // The boot information the console leaves at the bottom of RDRAM.
     let pal = cart.is_pal();
     let mut info = |at: u32, value: u32| {
-        n64.bus.rdram[at as usize..at as usize + 4].copy_from_slice(&value.to_be_bytes());
+        n64.bus.rdram.write32(at as usize, value);
     };
     info(0x300, if pal { 0 } else { 1 }); // osTvType: 0 PAL, 1 NTSC
     info(0x304, 0); // osRomType: cartridge
@@ -214,7 +216,7 @@ fn boot_elf(n64: &mut N64, elf: usize) {
             .min(rom.len().saturating_sub(from))
             .min(RDRAM_SIZE.saturating_sub(to));
         if len > 0 {
-            n64.bus.rdram[to..to + len].copy_from_slice(&rom[from..from + len]);
+            n64.bus.rdram.copy_from_be(to, &rom[from..from + len]);
         }
         if is_decomp {
             decomp = Some(vaddr);
@@ -287,7 +289,7 @@ fn decompress_segment(n64: &mut N64, function: u32, vaddr: u32, size: u32, paddr
     if let Some((a, b)) = clear {
         let (a, b) = ((a & 0x1FFF_FFFF) as usize, (b & 0x1FFF_FFFF) as usize);
         if a < b && b <= RDRAM_SIZE {
-            n64.bus.rdram[a..b].fill(0);
+            n64.bus.rdram.fill(a..b, 0);
         }
     }
 }
@@ -323,28 +325,28 @@ mod tests {
         let rom = image(0x8000_0400, 0x20_0000, b'E');
         let n64 = booted(&rom);
         assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8000_0400);
-        assert_eq!(&n64.bus.rdram[0x400..0x500], &rom[0x1000..0x1100]);
+        assert_eq!(n64.bus.rdram.be(0x400..0x500), &rom[0x1000..0x1100]);
         // The copy is one mebibyte: the byte after it is untouched.
         assert_eq!(
-            &n64.bus.rdram[0x400 + 0xF_FFFC..0x400 + 0x10_0000],
+            n64.bus.rdram.be(0x400 + 0xF_FFFC..0x400 + 0x10_0000),
             &rom[0x1000 + 0xF_FFFC..0x1000 + 0x10_0000]
         );
-        assert_eq!(n64.bus.rdram[0x400 + 0x10_0000], 0);
+        assert_eq!(n64.bus.rdram.get8(0x400 + 0x10_0000).unwrap(), 0);
     }
 
     #[test]
     fn boot_copies_a_short_rom_whole_and_stops() {
         let rom = image(0x8000_0400, 0x2000, b'E');
         let n64 = booted(&rom);
-        assert_eq!(&n64.bus.rdram[0x400..0x1400], &rom[0x1000..0x2000]);
-        assert_eq!(n64.bus.rdram[0x1400], 0);
+        assert_eq!(n64.bus.rdram.be(0x400..0x1400), &rom[0x1000..0x2000]);
+        assert_eq!(n64.bus.rdram.get8(0x1400).unwrap(), 0);
     }
 
     #[test]
     fn boot_jumps_to_the_headers_entry_wherever_it_is() {
         let n64 = booted(&image(0x8010_2718, 0x4000, b'E'));
         assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8010_2718);
-        assert_eq!(n64.bus.rdram[0x10_2718], 1);
+        assert_eq!(n64.bus.rdram.get8(0x10_2718).unwrap(), 1);
     }
 
     #[test]
@@ -419,7 +421,7 @@ mod tests {
     fn an_appended_elf_is_loaded_by_its_segments_and_entered_at_its_entry_point() {
         let mut n64 = booted(&elf_image(0x8000_0400, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
         assert_eq!(
-            &n64.bus.rdram[0x400..0x40A],
+            n64.bus.rdram.be(0x400..0x40A),
             &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         );
         assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8000_0408);
@@ -451,7 +453,7 @@ mod tests {
         let rom = image(0x8012_5C00, 0x2000, b'E');
         let n64 = booted_as(&rom, Cic::Nus6103);
         assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8002_5C00);
-        assert_eq!(&n64.bus.rdram[0x2_5C00..0x2_5C10], &rom[0x1000..0x1010]);
+        assert_eq!(n64.bus.rdram.be(0x2_5C00..0x2_5C10), &rom[0x1000..0x1010]);
         assert_eq!(n64.cpu.gpr(22), 0x78, "the 6103's seed");
         let n64 = booted_as(&image(0x8022_5C00, 0x2000, b'E'), Cic::Nus6106);
         assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8002_5C00);

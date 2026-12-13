@@ -8,6 +8,7 @@
 //! meant to draw differently (an accuracy fix) takes the new hashes from the failure's message.
 
 use super::Rdp;
+use crate::n64::rdram::with_be;
 
 const RDRAM: usize = 0x4_0000;
 const TEXTURE: u64 = 0x1_0000;
@@ -300,13 +301,15 @@ fn draw(seed: u64, blocks: u32) -> Vec<u64> {
     }
     // The commands come from DMEM (XBUS), so no drawing can overwrite them.
     let mut dmem = vec![0u8; 0x1000];
-    rdp.write(0x0410_000C, 2, &mut rdram, &dmem);
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_000C, 2, m, &dmem));
     let mut send = |rdp: &mut Rdp, rdram: &mut [u8], commands: &[u64]| {
         for (i, c) in commands.iter().enumerate() {
             dmem[i * 8..i * 8 + 8].copy_from_slice(&c.to_be_bytes());
         }
-        rdp.write(0x0410_0000, 0, rdram, &dmem);
-        rdp.write(0x0410_0004, commands.len() as u32 * 8, rdram, &dmem);
+        with_be(&mut rdram[..], |m| rdp.write(0x0410_0000, 0, m, &dmem));
+        with_be(&mut rdram[..], |m| {
+            rdp.write(0x0410_0004, commands.len() as u32 * 8, m, &dmem)
+        });
     };
     let mut setup = vec![
         set_image(0x3D, 2, 32, TEXTURE),

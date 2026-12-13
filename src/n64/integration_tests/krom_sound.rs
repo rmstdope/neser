@@ -44,7 +44,7 @@ fn play(name: &str, frames_wanted: usize) -> Played {
             sample_at = at;
             buffer = (0..FRAMES)
                 .map(|i| {
-                    let b = &n64.bus.rdram[at + i * 4..at + i * 4 + 4];
+                    let b = n64.bus.rdram.be(at + i * 4..at + i * 4 + 4);
                     (
                         i16::from_be_bytes([b[0], b[1]]),
                         i16::from_be_bytes([b[2], b[3]]),

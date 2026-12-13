@@ -14,6 +14,7 @@ use crate::n64::flash::{CIR_OFFSET, Flash};
 use crate::n64::mi::{Mi, Source};
 use crate::n64::pi::{Pi, in_domain_2, plan_dma};
 use crate::n64::rdp::Rdp;
+use crate::n64::rdram::Rdram;
 use crate::n64::rsp::{Env, Rsp};
 use crate::n64::si::{Completed, ControllerState, Si};
 use crate::n64::vi::{Frame, Region, Vi};
@@ -46,7 +47,7 @@ const CART_LATCH_CYCLES: u64 = 70 * 3;
 #[serde_with::serde_as]
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SystemBus {
-    pub rdram: Vec<u8>,
+    pub rdram: Rdram,
     /// DMEM then IMEM (0x04000000..0x04002000).
     pub sp_mem: Vec<u8>,
     /// Not part of a save state: loading one keeps the cartridge that is in.
@@ -110,7 +111,7 @@ impl SystemBus {
         let sram_size = cartridge.sram_size();
         let flash = Flash::new(cartridge.flash_size());
         Self {
-            rdram: vec![0; RDRAM_SIZE],
+            rdram: Rdram::new(RDRAM_SIZE),
             sp_mem: vec![0; DMEM_SIZE],
             cartridge,
             mi: Mi::new(),
@@ -257,7 +258,7 @@ impl SystemBus {
                 // mode says, the ROM ignores them.
                 for i in 0..t.length {
                     let at = (t.dram_addr.wrapping_add(i) & 0x00FF_FFFF) as usize;
-                    let byte = self.rdram.get(at).copied().unwrap_or(0);
+                    let byte = self.rdram.get8(at).unwrap_or(0);
                     let pi_addr = t.cart_addr.wrapping_add(i);
                     if let Some(slot) = self.sram_slot(pi_addr) {
                         *slot = byte;
@@ -270,9 +271,7 @@ impl SystemBus {
                     for i in 0..chunk.len {
                         let byte = self.cart_byte(chunk.cart.wrapping_add(i));
                         let at = ((chunk.dram + i) & 0x00FF_FFFF) as usize;
-                        if let Some(slot) = self.rdram.get_mut(at) {
-                            *slot = byte;
-                        }
+                        self.rdram.set8(at, byte);
                     }
                 }
             }
@@ -281,16 +280,15 @@ impl SystemBus {
         match self.si.tick(cycles) {
             Some(Completed::ToRdram { dram_addr }) => {
                 let at = dram_addr as usize;
-                if let Some(dest) = self.rdram.get_mut(at..at + 64) {
-                    dest.copy_from_slice(&self.pif_ram);
+                if at + 64 <= self.rdram.len() {
+                    self.rdram.copy_from_be(at, &self.pif_ram);
                 }
                 self.mi.raise(Source::Si);
             }
             Some(Completed::ToPif { dram_addr }) => {
                 let at = dram_addr as usize;
-                if let Some(src) = self.rdram.get(at..at + 64) {
-                    self.pif_ram.copy_from_slice(src);
-                }
+                // All 64 or, past the end of RDRAM, none.
+                self.rdram.copy_to_be(at, &mut self.pif_ram);
                 self.si.pif.parse(&mut self.pif_ram);
                 self.mi.raise(Source::Si);
             }
@@ -406,7 +404,8 @@ impl SystemBus {
         let end = (addr & !7) + self.mi.repeat_count() + 1;
         for a in addr..end {
             let at = (addr & !0x7FF) | (a & 0x7FF);
-            self.rdram[at as usize] = bytes[(at & 7) as usize];
+            let held = self.rdram.set8(at as usize, bytes[(at & 7) as usize]);
+            assert!(held, "repeat mode writes inside RDRAM");
         }
         self.mi.end_repeat();
     }
@@ -545,7 +544,7 @@ impl Bus for SystemBus {
             self.touch_registers(addr);
         }
         match addr {
-            0..=0x007F_FFFF => u32::from_be_bytes(self.rdram[a..a + 4].try_into().unwrap()),
+            0..=0x007F_FFFF => self.rdram.read32(a),
             // DMEM and IMEM repeat through the 256 KiB window.
             0x0400_0000..=0x0403_FFFF => {
                 let a = a & 0x1FFF;
@@ -594,7 +593,7 @@ impl Bus for SystemBus {
                 let word = value as u64;
                 self.repeat_write(addr, (word << 32) | word);
             }
-            0..=0x007F_FFFF => self.rdram[a..a + 4].copy_from_slice(&value.to_be_bytes()),
+            0..=0x007F_FFFF => self.rdram.write32(a, value),
             0x0400_0000..=0x0403_FFFF => {
                 let a = a & 0x1FFF;
                 self.sp_mem[a..a + 4].copy_from_slice(&value.to_be_bytes());
@@ -1591,7 +1590,7 @@ mod tests {
     /// A console whose CPU loops for ever (`j .` at 0x80001000, cached), with nothing else on.
     fn spinning() -> N64 {
         let mut n = N64::new(cart(|_| {}));
-        n.bus.rdram[0x1000..0x1004].copy_from_slice(&0x0800_0400u32.to_be_bytes());
+        n.bus.rdram.write32(0x1000, 0x0800_0400);
         n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
         // The loop has its line: the tests count one cycle a step.
         n.cpu.warm_icache(&mut n.bus);
@@ -1726,7 +1725,7 @@ mod tests {
         let mut n = N64::new(cart(|_| {}));
         let program = [0x4080_0000u32, 0x0800_0400, 0x4080_0000]; // mtc0 $0, Index ; j . ; mtc0
         for (k, word) in program.iter().enumerate() {
-            n.bus.rdram[0x1000 + 4 * k..0x1004 + 4 * k].copy_from_slice(&word.to_be_bytes());
+            n.bus.rdram.write32(0x1000 + 4 * k, *word);
         }
         n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
         let until = n.cpu.cycles() + 777;

@@ -310,10 +310,10 @@ fn assert_loads(decomp: &[u8], encode: fn(&[Op]) -> Vec<u8>) {
     let paddr = 0x8000_1000;
     let n64 = boot(&compressed_rom(decomp, &stream, want.len(), paddr));
     let at = (paddr & 0x1FFF_FFFF) as usize;
-    assert_eq!(&n64.bus.rdram[at..at + want.len()], &want[..]);
+    assert_eq!(n64.bus.rdram.be(at..at + want.len()), &want[..]);
     // The compressed bytes the output did not overwrite are cleared, as IPL3 does.
     let tail = at + want.len();
-    assert!(n64.bus.rdram[tail..tail + 8].iter().all(|&b| b == 0));
+    assert!(n64.bus.rdram.be(tail..tail + 8).iter().all(|&b| b == 0));
     // The program starts at its entry point with the registers IPL3 leaves.
     assert_eq!(n64.cpu.pc(), 0xFFFF_FFFF_8000_1000);
     assert_eq!(n64.cpu.gpr(4), 0);
