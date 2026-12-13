@@ -350,6 +350,7 @@ impl Vr4300 {
         Ok(())
     }
 
+    #[inline(always)]
     fn special(&mut self, i: u32) -> Result<(), Exception> {
         let (rs, rt, rd) = (rs_of(i), rt_of(i), rd_of(i));
         let (a, b) = (self.gpr[rs], self.gpr[rt]);
@@ -509,6 +510,7 @@ impl Vr4300 {
         Ok(())
     }
 
+    #[inline(always)]
     fn regimm(&mut self, i: u32) -> Result<(), Exception> {
         let a = self.gpr[rs_of(i)];
         let s = a as i64;

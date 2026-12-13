@@ -249,6 +249,33 @@ impl Vr4300 {
     /// Runs one instruction, or takes the interrupt or exception that preempts it: afterwards `pc`
     /// is the next instruction to run, or the exception vector.
     pub fn step(&mut self, bus: &mut impl Bus) {
+        self.step_inline(bus);
+    }
+
+    /// Steps until `most` have run, one is due to start at or past cycle `until`, or `after`,
+    /// given each step's cycles, says to stop. Returns how many ran.
+    #[inline(never)]
+    pub(crate) fn run_steps<B: Bus>(
+        &mut self,
+        bus: &mut B,
+        most: u64,
+        until: u64,
+        mut after: impl FnMut(&mut B, u64) -> bool,
+    ) -> u64 {
+        let mut ran = 0;
+        while ran < most && self.cycles < until {
+            let before = self.cycles;
+            self.step_inline(bus);
+            ran += 1;
+            if after(bus, self.cycles - before) {
+                break;
+            }
+        }
+        ran
+    }
+
+    #[inline(always)]
+    fn step_inline(&mut self, bus: &mut impl Bus) {
         let (cycles, ticked) = (self.cycles, self.cp0.cycles());
         if self.cp0.interrupt_pending() {
             self.deliver(code::INT, None, None, 1);
