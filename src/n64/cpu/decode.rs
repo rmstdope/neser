@@ -23,6 +23,7 @@ pub(super) const LOADED_FPR: u8 = 64;
 
 const READS_COUNT: u8 = 1;
 const WIDE: u8 = 2;
+const ENDS_LINE_RUN: u8 = 4;
 
 /// One instruction word and what is known from it alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +49,10 @@ impl Decoded {
         }
         if is_wide(word) {
             flags |= WIDE;
+        }
+        // COP0 and CACHE.
+        if matches!(word >> 26, 0x10 | 0x2F) {
+            flags |= ENDS_LINE_RUN;
         }
         Self {
             word,
@@ -76,6 +81,14 @@ impl Decoded {
     #[inline]
     pub(super) fn wide(self) -> bool {
         self.flags & WIDE != 0
+    }
+
+    /// Whether this instruction can change what the fetch after it sees (the address
+    /// translation, the mode, the instruction cache) or what interrupts it: CP0's and CACHE.
+    /// A run through a line stops before one (`run`).
+    #[inline]
+    pub(super) fn ends_line_run(self) -> bool {
+        self.flags & ENDS_LINE_RUN != 0
     }
 
     /// Whether this instruction waits for `pending`, what the instruction before it left on its
@@ -267,6 +280,31 @@ mod tests {
         assert!(!Decoded::new(i(0x10, 4, 2, 9 << 11)).reads_count()); // MTC0
         assert!(!Decoded::new(i(0x10, 0, 2, 12 << 11)).reads_count()); // Status
         assert!(!Decoded::new(i(0x09, 0, 2, 9 << 11)).reads_count());
+    }
+
+    #[test]
+    fn cp0_and_cache_instructions_end_a_lines_run() {
+        // MFC0, MTC0, ERET, TLBWI and CACHE.
+        for word in [
+            0x4002_4800,
+            0x4082_4800,
+            0x4200_0018,
+            0x4200_0002,
+            i(0x2F, 1, 16, 0),
+        ] {
+            assert!(Decoded::new(word).ends_line_run(), "{word:#010x}");
+        }
+        // LW, ADD.S, MTC1, SYNC, SYSCALL and a branch do not.
+        for word in [
+            i(0x23, 1, 2, 0),
+            0x4600_0000,
+            0x4480_0000,
+            0x0F,
+            0x0C,
+            i(0x04, 0, 0, 1),
+        ] {
+            assert!(!Decoded::new(word).ends_line_run(), "{word:#010x}");
+        }
     }
 
     #[test]

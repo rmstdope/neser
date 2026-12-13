@@ -22,6 +22,7 @@ pub mod cp0;
 mod decode;
 mod exec;
 pub mod fpu;
+mod run;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -30,6 +31,8 @@ mod tests_cache;
 mod tests_cp0;
 #[cfg(test)]
 mod tests_fpu;
+#[cfg(test)]
+mod tests_run;
 #[cfg(test)]
 mod tests_timing;
 #[cfg(test)]
@@ -249,49 +252,33 @@ impl Vr4300 {
     /// Runs one instruction, or takes the interrupt or exception that preempts it: afterwards `pc`
     /// is the next instruction to run, or the exception vector.
     pub fn step(&mut self, bus: &mut impl Bus) {
-        self.step_inline(bus);
-    }
-
-    /// Steps until `most` have run, one is due to start at or past cycle `until`, or `after`,
-    /// given each step's cycles, says to stop. Returns how many ran.
-    #[inline(never)]
-    pub(crate) fn run_steps<B: Bus>(
-        &mut self,
-        bus: &mut B,
-        most: u64,
-        until: u64,
-        mut after: impl FnMut(&mut B, u64) -> bool,
-    ) -> u64 {
-        let mut ran = 0;
-        while ran < most && self.cycles < until {
-            let before = self.cycles;
-            self.step_inline(bus);
-            ran += 1;
-            if after(bus, self.cycles - before) {
-                break;
-            }
-        }
-        ran
-    }
-
-    #[inline(always)]
-    fn step_inline(&mut self, bus: &mut impl Bus) {
         let (cycles, ticked) = (self.cycles, self.cp0.cycles());
         if self.cp0.interrupt_pending() {
             self.deliver(code::INT, None, None, 1);
         } else if let Err(e) = self.step_raw(bus) {
-            if e == Exception::FloatingPoint && self.fetched >> 21 == COP1_CTC1 {
-                // CTC1 raises its exception while the next instruction is already in the pipeline,
-                // which decides Cause.CE (nemu64-test "Fire exception through CTC1").
-                let ce = self.coprocessor_of_next(bus);
-                self.deliver(code::FPE, ce, None, 5);
-            } else {
-                self.deliver_exception(e);
-            }
+            self.fault(bus, e);
         }
-        // CP0 has already run the cycles spent before the instruction (a stall) alongside it. A
-        // step counts as one instruction for Random whatever it did: an instruction, a fault or an
-        // interrupt taken in its place (no test measures the last two).
+        self.tick_step(cycles, ticked);
+    }
+
+    /// Delivers the exception the instruction at `pc` raised.
+    fn fault(&mut self, bus: &mut impl Bus, e: Exception) {
+        if e == Exception::FloatingPoint && self.fetched >> 21 == COP1_CTC1 {
+            // CTC1 raises its exception while the next instruction is already in the pipeline,
+            // which decides Cause.CE (nemu64-test "Fire exception through CTC1").
+            let ce = self.coprocessor_of_next(bus);
+            self.deliver(code::FPE, ce, None, 5);
+        } else {
+            self.deliver_exception(e);
+        }
+    }
+
+    /// Ends a step that began at `cycles`, when CP0 had run `ticked`. CP0 has already run the
+    /// cycles spent before the instruction (a stall) alongside it. A step counts as one
+    /// instruction for Random whatever it did: an instruction, a fault or an interrupt taken in
+    /// its place (no test measures the last two).
+    #[inline]
+    fn tick_step(&mut self, cycles: u64, ticked: u64) {
         let ran = self.cycles - cycles - (self.cp0.cycles() - ticked);
         self.cp0.tick(ran);
     }
@@ -406,6 +393,12 @@ impl Vr4300 {
         if cached {
             self.charge_icache(bus);
         }
+        self.retire(bus, decoded)
+    }
+
+    /// Runs the fetched instruction `decoded`, which sits at `pc`.
+    #[inline(always)]
+    fn retire(&mut self, bus: &mut impl Bus, decoded: Decoded) -> Result<(), Exception> {
         if self.pending_load != 0 {
             let pending = std::mem::take(&mut self.pending_load);
             if decoded.waits_for(pending) {

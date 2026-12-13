@@ -288,6 +288,20 @@ impl ICache {
         line.valid = true;
     }
 
+    /// The line holding the instruction at `paddr`, if one does: its index, for [`Self::entry`].
+    #[inline]
+    pub(super) fn hit(&self, vaddr: u64, paddr: u32) -> Option<usize> {
+        let index = iindex(vaddr, paddr);
+        let line = &self.lines[index];
+        (line.valid && line.tag == paddr >> 12).then_some(index)
+    }
+
+    /// Word `word` (0..8) of line `line`.
+    #[inline]
+    pub(super) fn entry(&self, line: usize, word: usize) -> Decoded {
+        self.lines[line].words[word]
+    }
+
     /// The instruction at `paddr`, filling the line on a miss.
     #[inline]
     pub(super) fn fetch(
