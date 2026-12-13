@@ -1,6 +1,6 @@
 //! Instruction decode and execution.
 
-use super::cache::{CachedData, DCache};
+use super::cache::DataPort;
 use super::decode::{Decoded, LOADED_FPR, LOADED_GPR};
 use super::{Exception, Vr4300, cp0};
 use crate::n64::bus::Bus;
@@ -232,10 +232,7 @@ impl Vr4300 {
         let (paddr, cached) = self.translate(vaddr, store)?;
         if cached {
             // As in `memory`: the data cache sits between the FPU transfer and the bus.
-            let mut cache = std::mem::replace(&mut self.dcache, DCache::taken());
-            let mut view = CachedData::new(&mut cache, bus, vaddr);
-            self.fpu_access(op, ft, fr, paddr, size, &mut view);
-            self.dcache = cache;
+            self.fpu_access::<true, _>(op, ft, fr, (vaddr, paddr), size, bus);
             self.charge_dcache();
         } else {
             if store {
@@ -243,7 +240,7 @@ impl Vr4300 {
             } else {
                 self.wait_for_read(bus, paddr, size);
             }
-            self.fpu_access(op, ft, fr, paddr, size, bus);
+            self.fpu_access::<false, _>(op, ft, fr, (vaddr, paddr), size, bus);
         }
         if !store {
             self.pending_load = LOADED_FPR | ft as u8;
@@ -251,15 +248,16 @@ impl Vr4300 {
         Ok(())
     }
 
-    /// The transfer of LWC1, LDC1, SWC1 or SDC1 at physical address `paddr`, through `bus`.
-    fn fpu_access(
+    /// The transfer of LWC1, LDC1, SWC1 or SDC1 at virtual and physical address `at`, through
+    /// the data cache when `CACHED`.
+    fn fpu_access<const CACHED: bool, B: Bus>(
         &mut self,
         op: u32,
         ft: usize,
         fr: bool,
-        paddr: u32,
+        (vaddr, paddr): (u64, u32),
         size: u64,
-        bus: &mut impl Bus,
+        bus: &mut B,
     ) {
         // In user mode with Status.RE the data bus is read as little endian: a word swaps halves.
         let paddr = if self.cp0.reverse_endian() && size == 4 {
@@ -267,11 +265,12 @@ impl Vr4300 {
         } else {
             paddr
         };
+        let mut port = DataPort::<B, CACHED>::new(&mut self.dcache, bus, vaddr);
         match op {
-            0x31 => self.fpu.set_word(ft, fr, bus.read32(paddr)),
-            0x35 => self.fpu.set_dword(ft, fr, bus.read64(paddr)),
-            0x39 => bus.write32(paddr, self.fpu.word(ft, fr)),
-            _ => bus.write64(paddr, self.fpu.dword(ft, fr)),
+            0x31 => self.fpu.set_word(ft, fr, port.read32(paddr)),
+            0x35 => self.fpu.set_dword(ft, fr, port.read64(paddr)),
+            0x39 => port.write32(paddr, self.fpu.word(ft, fr)),
+            _ => port.write64(paddr, self.fpu.dword(ft, fr)),
         }
     }
 
@@ -560,11 +559,7 @@ impl Vr4300 {
         }
         let (paddr, cached) = self.translate(vaddr, store)?;
         if cached {
-            // The cache is taken out of `self` so the view can borrow it beside the registers.
-            let mut cache = std::mem::replace(&mut self.dcache, DCache::taken());
-            let mut view = CachedData::new(&mut cache, bus, vaddr);
-            let result = self.memory_access(op, rt, paddr, size, &mut view);
-            self.dcache = cache;
+            let result = self.memory_access::<true, _>(op, rt, (vaddr, paddr), size, bus);
             self.charge_dcache();
             self.note_load(store, rt);
             result
@@ -576,7 +571,7 @@ impl Vr4300 {
             } else if !matches!(op, 0x38 | 0x3C) || self.ll_bit {
                 self.wait_to_write(bus, paddr);
             }
-            let result = self.memory_access(op, rt, paddr, size, bus);
+            let result = self.memory_access::<false, _>(op, rt, (vaddr, paddr), size, bus);
             self.note_load(store, rt);
             result
         }
@@ -590,105 +585,112 @@ impl Vr4300 {
         }
     }
 
-    /// A load or store of kind `op` at physical address `paddr`, through `bus`.
-    fn memory_access(
+    /// A load or store of kind `op` at virtual and physical address `at`, through the data cache
+    /// when `CACHED`.
+    fn memory_access<const CACHED: bool, B: Bus>(
         &mut self,
         op: u32,
         rt: usize,
-        paddr: u32,
+        (vaddr, paddr): (u64, u32),
         size: u64,
-        bus: &mut impl Bus,
+        bus: &mut B,
     ) -> Result<(), Exception> {
         let t = self.gpr[rt];
         if self.cp0.reverse_endian() {
             // User mode with Status.RE: the data bus is read as little endian.
-            return self.memory_reversed(op, rt, paddr, size, bus);
+            return self.memory_reversed::<CACHED, B>(op, rt, (vaddr, paddr), size, bus);
         }
+        let mut port = DataPort::<B, CACHED>::new(&mut self.dcache, bus, vaddr);
+        // What a load, or SC, leaves in `rt`.
+        let mut loaded = None;
         match op {
-            0x20 => self.set_gpr(rt, bus.read8(paddr) as i8 as i64 as u64),
-            0x21 => self.set_gpr(rt, bus.read16(paddr) as i16 as i64 as u64),
-            0x23 => self.set_gpr(rt, sext32(bus.read32(paddr))),
-            0x24 => self.set_gpr(rt, bus.read8(paddr) as u64),
-            0x25 => self.set_gpr(rt, bus.read16(paddr) as u64),
-            0x27 => self.set_gpr(rt, bus.read32(paddr) as u64),
-            0x37 => self.set_gpr(rt, bus.read64(paddr)),
+            0x20 => loaded = Some(port.read8(paddr) as i8 as i64 as u64),
+            0x21 => loaded = Some(port.read16(paddr) as i16 as i64 as u64),
+            0x23 => loaded = Some(sext32(port.read32(paddr))),
+            0x24 => loaded = Some(port.read8(paddr) as u64),
+            0x25 => loaded = Some(port.read16(paddr) as u64),
+            0x27 => loaded = Some(port.read32(paddr) as u64),
+            0x37 => loaded = Some(port.read64(paddr)),
             0x22 => {
                 let shift = (paddr & 3) * 8;
-                let word = bus.read32(paddr & !3);
+                let word = port.read32(paddr & !3);
                 let keep = (t as u32) & ((1u32 << shift) - 1);
-                self.set_gpr(rt, sext32((word << shift) | keep));
+                loaded = Some(sext32((word << shift) | keep));
             }
             0x26 => {
                 let shift = (3 - (paddr & 3)) * 8;
-                let word = bus.read32(paddr & !3);
+                let word = port.read32(paddr & !3);
                 let keep = (t as u32) & !(u32::MAX >> shift);
-                self.set_gpr(rt, lwr_result(t, (word >> shift) | keep, shift));
+                loaded = Some(lwr_result(t, (word >> shift) | keep, shift));
             }
             0x1A => {
                 let shift = (paddr & 7) * 8;
-                let word = bus.read64(paddr & !7);
+                let word = port.read64(paddr & !7);
                 let keep = t & ((1u64 << shift) - 1);
-                self.set_gpr(rt, (word << shift) | keep);
+                loaded = Some((word << shift) | keep);
             }
             0x1B => {
                 let shift = (7 - (paddr & 7)) * 8;
-                let word = bus.read64(paddr & !7);
+                let word = port.read64(paddr & !7);
                 let keep = t & !(u64::MAX >> shift);
-                self.set_gpr(rt, (word >> shift) | keep);
+                loaded = Some((word >> shift) | keep);
             }
-            0x28 => bus.store8(paddr, t),
-            0x29 => bus.store16(paddr, t),
-            0x2B => bus.write32(paddr, t as u32),
-            0x3F => bus.write64(paddr, t),
+            0x28 => port.store8(paddr, t),
+            0x29 => port.store16(paddr, t),
+            0x2B => port.write32(paddr, t as u32),
+            0x3F => port.write64(paddr, t),
             0x2A => {
                 let shift = (paddr & 3) * 8;
-                let word = bus.read32(paddr & !3);
+                let word = port.read32(paddr & !3);
                 let kept = word & !(u32::MAX >> shift);
-                bus.write32(paddr & !3, kept | ((t as u32) >> shift));
+                port.write32(paddr & !3, kept | ((t as u32) >> shift));
             }
             0x2E => {
                 let shift = (3 - (paddr & 3)) * 8;
-                let word = bus.read32(paddr & !3);
+                let word = port.read32(paddr & !3);
                 let kept = word & !(u32::MAX << shift);
-                bus.write32(paddr & !3, kept | ((t as u32) << shift));
+                port.write32(paddr & !3, kept | ((t as u32) << shift));
             }
             0x2C => {
                 let shift = (paddr & 7) * 8;
-                let word = bus.read64(paddr & !7);
+                let word = port.read64(paddr & !7);
                 let kept = word & !(u64::MAX >> shift);
-                bus.write64(paddr & !7, kept | (t >> shift));
+                port.write64(paddr & !7, kept | (t >> shift));
             }
             0x2D => {
                 let shift = (7 - (paddr & 7)) * 8;
-                let word = bus.read64(paddr & !7);
+                let word = port.read64(paddr & !7);
                 let kept = word & !(u64::MAX << shift);
-                bus.write64(paddr & !7, kept | (t << shift));
+                port.write64(paddr & !7, kept | (t << shift));
             }
             0x30 => {
-                self.set_gpr(rt, sext32(bus.read32(paddr)));
+                loaded = Some(sext32(port.read32(paddr)));
                 self.ll_bit = true;
                 self.cp0.set_ll_addr(paddr);
             }
             0x34 => {
-                self.set_gpr(rt, bus.read64(paddr));
+                loaded = Some(port.read64(paddr));
                 self.ll_bit = true;
                 self.cp0.set_ll_addr(paddr);
             }
             0x38 => {
                 if self.ll_bit {
-                    bus.write32(paddr, t as u32);
+                    port.write32(paddr, t as u32);
                 }
                 // SC leaves the LLbit set: only ERET clears it (nemu64-test).
-                self.set_gpr(rt, self.ll_bit as u64);
+                loaded = Some(self.ll_bit as u64);
             }
             0x3C => {
                 if self.ll_bit {
-                    bus.write64(paddr, t);
+                    port.write64(paddr, t);
                 }
                 // SC leaves the LLbit set: only ERET clears it (nemu64-test).
-                self.set_gpr(rt, self.ll_bit as u64);
+                loaded = Some(self.ll_bit as u64);
             }
             _ => return Err(Exception::ReservedInstruction),
+        }
+        if let Some(value) = loaded {
+            self.set_gpr(rt, value);
         }
         Ok(())
     }
@@ -697,13 +699,13 @@ impl Vr4300 {
     /// read as a little-endian integer: aligned accesses address the mirrored bytes (address
     /// XOR 7, 6 or 4 for bytes, halfwords and words), and the partial accesses work on the
     /// little-endian view of their word or doubleword.
-    fn memory_reversed(
+    fn memory_reversed<const CACHED: bool, B: Bus>(
         &mut self,
         op: u32,
         rt: usize,
-        paddr: u32,
+        (vaddr, paddr): (u64, u32),
         size: u64,
-        bus: &mut impl Bus,
+        bus: &mut B,
     ) -> Result<(), Exception> {
         let t = self.gpr[rt];
         let plain = paddr
@@ -717,85 +719,91 @@ impl Vr4300 {
         let word_addr = (paddr & !3) ^ 4;
         let o8 = (paddr & 7) as u64;
         let dword_addr = paddr & !7;
+        let mut port = DataPort::<B, CACHED>::new(&mut self.dcache, bus, vaddr);
+        // What a load, or SC, leaves in `rt`.
+        let mut loaded = None;
         match op {
-            0x20 => self.set_gpr(rt, bus.read8(plain) as i8 as i64 as u64),
-            0x21 => self.set_gpr(rt, bus.read16(plain) as i16 as i64 as u64),
-            0x23 => self.set_gpr(rt, sext32(bus.read32(plain))),
-            0x24 => self.set_gpr(rt, bus.read8(plain) as u64),
-            0x25 => self.set_gpr(rt, bus.read16(plain) as u64),
-            0x27 => self.set_gpr(rt, bus.read32(plain) as u64),
-            0x37 => self.set_gpr(rt, bus.read64(plain)),
-            0x28 => bus.store8(plain, t),
-            0x29 => bus.store16(plain, t),
-            0x2B => bus.write32(plain, t as u32),
-            0x3F => bus.write64(plain, t),
+            0x20 => loaded = Some(port.read8(plain) as i8 as i64 as u64),
+            0x21 => loaded = Some(port.read16(plain) as i16 as i64 as u64),
+            0x23 => loaded = Some(sext32(port.read32(plain))),
+            0x24 => loaded = Some(port.read8(plain) as u64),
+            0x25 => loaded = Some(port.read16(plain) as u64),
+            0x27 => loaded = Some(port.read32(plain) as u64),
+            0x37 => loaded = Some(port.read64(plain)),
+            0x28 => port.store8(plain, t),
+            0x29 => port.store16(plain, t),
+            0x2B => port.write32(plain, t as u32),
+            0x3F => port.write64(plain, t),
             0x22 => {
                 let shift = (3 - o) * 8;
-                let word = bus.read32(word_addr);
+                let word = port.read32(word_addr);
                 let keep = (t as u32) & ((1u32 << shift) - 1);
-                self.set_gpr(rt, sext32((word << shift) | keep));
+                loaded = Some(sext32((word << shift) | keep));
             }
             0x26 => {
                 let shift = o * 8;
-                let word = bus.read32(word_addr);
+                let word = port.read32(word_addr);
                 let keep = (t as u32) & !(u32::MAX >> shift);
-                self.set_gpr(rt, lwr_result(t, (word >> shift) | keep, shift));
+                loaded = Some(lwr_result(t, (word >> shift) | keep, shift));
             }
             0x1A => {
                 let shift = (7 - o8) * 8;
                 let keep = t & ((1u64 << shift) - 1);
-                self.set_gpr(rt, (bus.read64(dword_addr) << shift) | keep);
+                loaded = Some((port.read64(dword_addr) << shift) | keep);
             }
             0x1B => {
                 let shift = o8 * 8;
                 let keep = t & !(u64::MAX >> shift);
-                self.set_gpr(rt, (bus.read64(dword_addr) >> shift) | keep);
+                loaded = Some((port.read64(dword_addr) >> shift) | keep);
             }
             0x2A => {
-                let word = bus.read32(word_addr);
+                let word = port.read32(word_addr);
                 let kept = word & u32::MAX.checked_shl((o + 1) * 8).unwrap_or(0);
-                bus.write32(word_addr, kept | ((t as u32) >> ((3 - o) * 8)));
+                port.write32(word_addr, kept | ((t as u32) >> ((3 - o) * 8)));
             }
             0x2E => {
-                let word = bus.read32(word_addr);
+                let word = port.read32(word_addr);
                 let kept = word & !(u32::MAX << (o * 8));
-                bus.write32(word_addr, kept | ((t as u32) << (o * 8)));
+                port.write32(word_addr, kept | ((t as u32) << (o * 8)));
             }
             0x2C => {
-                let d = bus.read64(dword_addr);
+                let d = port.read64(dword_addr);
                 let kept = d & u64::MAX.checked_shl(((o8 + 1) * 8) as u32).unwrap_or(0);
-                bus.write64(dword_addr, kept | (t >> ((7 - o8) * 8)));
+                port.write64(dword_addr, kept | (t >> ((7 - o8) * 8)));
             }
             0x2D => {
-                let d = bus.read64(dword_addr);
+                let d = port.read64(dword_addr);
                 let kept = d & !(u64::MAX << (o8 * 8));
-                bus.write64(dword_addr, kept | (t << (o8 * 8)));
+                port.write64(dword_addr, kept | (t << (o8 * 8)));
             }
             0x30 => {
-                self.set_gpr(rt, sext32(bus.read32(plain)));
+                loaded = Some(sext32(port.read32(plain)));
                 self.ll_bit = true;
                 self.cp0.set_ll_addr(paddr);
             }
             0x34 => {
-                self.set_gpr(rt, bus.read64(plain));
+                loaded = Some(port.read64(plain));
                 self.ll_bit = true;
                 self.cp0.set_ll_addr(paddr);
             }
             0x38 => {
                 if self.ll_bit {
-                    bus.write32(plain, t as u32);
+                    port.write32(plain, t as u32);
                 }
                 // SC leaves the LLbit set: only ERET clears it (nemu64-test).
-                self.set_gpr(rt, self.ll_bit as u64);
+                loaded = Some(self.ll_bit as u64);
             }
             0x3C => {
                 if self.ll_bit {
-                    bus.write64(plain, t);
+                    port.write64(plain, t);
                 }
                 // SC leaves the LLbit set: only ERET clears it (nemu64-test).
-                self.set_gpr(rt, self.ll_bit as u64);
+                loaded = Some(self.ll_bit as u64);
             }
             _ => return Err(Exception::ReservedInstruction),
+        }
+        if let Some(value) = loaded {
+            self.set_gpr(rt, value);
         }
         Ok(())
     }

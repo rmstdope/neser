@@ -370,16 +370,6 @@ impl DCache {
         }
     }
 
-    /// A cache with no lines at all: what `Vr4300` swaps in while a cached access borrows the real
-    /// one. Never accessed.
-    pub fn taken() -> Self {
-        Self {
-            lines: Vec::new(),
-            fills: 0,
-            penalty: 0,
-        }
-    }
-
     /// The cycles the accesses since the last call spent on fills and write-backs.
     #[inline]
     pub(super) fn take_penalty(&mut self) -> u64 {
@@ -463,6 +453,54 @@ impl<B: Bus> Bus for CachedData<'_, B> {
         line.data[((addr >> 2) & 3) as usize] = value;
         line.dirty = true;
     }
+}
+
+/// The bus as a load or store sees it: through the data cache when `CACHED`, and else as it is.
+/// It borrows the cache and the bus apart, so neither has to leave the CPU for an access.
+pub(super) struct DataPort<'a, B: Bus, const CACHED: bool> {
+    cache: &'a mut DCache,
+    bus: &'a mut B,
+    vaddr: u64,
+}
+
+impl<'a, B: Bus, const CACHED: bool> DataPort<'a, B, CACHED> {
+    #[inline(always)]
+    pub(super) fn new(cache: &'a mut DCache, bus: &'a mut B, vaddr: u64) -> Self {
+        Self { cache, bus, vaddr }
+    }
+
+    #[inline(always)]
+    fn cached(&mut self) -> CachedData<'_, B> {
+        CachedData::new(self.cache, self.bus, self.vaddr)
+    }
+}
+
+macro_rules! port {
+    ($($name:ident($($arg:ident: $type:ty),*) $(-> $out:ty)?;)*) => {
+        impl<B: Bus, const CACHED: bool> Bus for DataPort<'_, B, CACHED> {
+            $(
+                #[inline(always)]
+                fn $name(&mut self, $($arg: $type),*) $(-> $out)? {
+                    if CACHED {
+                        self.cached().$name($($arg),*)
+                    } else {
+                        self.bus.$name($($arg),*)
+                    }
+                }
+            )*
+        }
+    };
+}
+
+port! {
+    read8(addr: u32) -> u8;
+    read16(addr: u32) -> u16;
+    read32(addr: u32) -> u32;
+    read64(addr: u32) -> u64;
+    write32(addr: u32, value: u32);
+    write64(addr: u32, value: u64);
+    store8(addr: u32, register: u64);
+    store16(addr: u32, register: u64);
 }
 
 // CACHE operations: the instruction's rt field is `operation << 2 | cache`, cache 0 the
