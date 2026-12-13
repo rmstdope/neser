@@ -1680,6 +1680,50 @@ RSP share is 12%, moves by one or two points, within the noise. The two full run
 figures swung too much with the load to use (Mario 76–82% before and 80–92% after), so the native
 row is from the `--native-only` runs.
 
+**Every other vector instruction on the route (nr-99pa.13)**, 2026-12-13. All 64 function codes
+of COP2 now run on `fearless_simd`. The scalar code moved to `src/n64/rsp/reference.rs`, which
+only the tests compile, and the fuzzer takes every opcode in turn (each new comparison of the
+route was broken once on purpose, and each time the fuzzer failed within the 20,000 cases the
+browser runs). VMOV and the reciprocals take their one lane and their ROM table in scalar code;
+the rest of each is SIMD. LWC2, SWC2 and MFC2/MTC2 no longer convert a whole register to
+big-endian bytes and back to touch a few of them, and a whole-block LQV or SQV is eight
+byte-swapped lanes.
+
+Apple M5 Pro, Chrome 158; before is main at 3edf17e3. The RSP's tasks of both scenes were
+recorded once and both builds replayed that one recording, natively and in Chrome, six times each,
+alternating; load average 4–18, so the medians are shown:
+
+```text
+RSP alone (replayed tasks)     native                  browser (Chrome)
+                               before      after       before       after
+64Beats                        2,326 ms    2,102 ms    3,293 ms     2,853 ms
+Mario, castle grounds          8,598 ms    7,680 ms    11,520 ms    10,359 ms
+```
+
+Every run after was faster than every run before, but for one native 64Beats run before at load
+18. The RSP takes about a tenth less time: the eight instructions of nr-99pa.12 were most of what
+SIMD had to give, and what is left is mainly the interpreter around them (nr-99pa.15).
+
+**In the whole game** (`n64_bench --mario`, two runs each way in the order before, after, after,
+before, load average 5–8):
+
+```text
+Scene                   native                    browser (Chrome)
+                        before       after        before       after
+64Beats                 135–136%     128–138%     106–110%     108–111%
+Mario, castle grounds   95–96%       93–94%       76%          75–76%
+  slowest second        69–72%       67–70%       57%          56–57%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats, before                 55%   14%   12%   18%   2%
+64Beats, after                  55%   14%   11%   18%   2%
+Mario, castle grounds, before   40%   12%   27%   18%   4%
+Mario, castle grounds, after    40%   12%   27%   18%   4%
+```
+
+**The whole game is no faster that this benchmark can tell.** A tenth of the RSP's share is 1% of
+64Beats' time and 3% of Mario's, within the runs' spread.
+
 #### 8.1.2 Threads in the browser (4.8's RDP threads, and later the VI)
 
 Wasm threads need `SharedArrayBuffer` and cross-origin isolation. The VPS can send the headers
@@ -1759,7 +1803,7 @@ CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
 7. **RSP vector unit:**
    - evaluate the SIMD candidates on the RSP benchmark (8.1.1). Done in nr-99pa.12, which also
      built the new layout, the fuzzer and the chosen route for the eight costliest instructions;
-   - then every other instruction on that route (4.3, nr-99pa.13).
+   - then every other instruction on that route (4.3). Done in nr-99pa.13.
 8. **Pre-decoded VR4300 interpreter** on I-cache lines (4.2), and pre-decoded RSP IMEM.
 9. **Exact idle-loop skipping (4.7),** if step 1 shows idle time worth taking.
 10. **Re-profile both games on the web.** Then decide on wasm threads for the RDP (8.1.2). A GPU RDP
