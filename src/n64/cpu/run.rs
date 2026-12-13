@@ -14,6 +14,10 @@ impl Vr4300 {
     /// Steps until `most` have run, one would start at or past cycle `until`, or `after`, given
     /// the cycles of the step just run, says to stop. Returns how many ran. What the CPU and the
     /// bus do is what [`Vr4300::step`] in a loop would do.
+    ///
+    /// Never inlined, so that a profile of the browser build counts it as the CPU's and not as the
+    /// console loop's.
+    #[inline(never)]
     pub(crate) fn run_steps<B: Bus>(
         &mut self,
         bus: &mut B,
