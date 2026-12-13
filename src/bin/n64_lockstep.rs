@@ -182,7 +182,10 @@ impl Checkpoints {
             return Ok(None);
         };
         let Some(recorded) = record::find(records, name, settings) else {
-            let why = format!("{path} has no record of this ROM");
+            let why = format!(
+                "{path} has no record of this ROM (a run that did not stay identical is not \
+                 recorded)"
+            );
             return Err(report::not_run(name, &why));
         };
         if recorded.settings != *settings {

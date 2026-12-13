@@ -220,7 +220,8 @@ cargo run --release --bin n64_lockstep -- --record /tmp/main.txt <ROM>...     # 
 cargo run --release --bin n64_lockstep -- --against /tmp/main.txt <ROM>...    # the new build
 ```
 
-Each ROM is reported as the same at every checkpoint, or with the first checkpoint that differs;
+ROMs are matched by file name and contents, not by path, so the two builds can be run from
+different checkouts. Each ROM is reported as the same at every checkpoint, or with the first checkpoint that differs;
 record both again with a smaller `--interval` to narrow it down. A build that saves the machine
 differently (a new field in the save state, say) differs before the first step, as its hashes
 cannot be compared.
