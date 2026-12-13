@@ -351,6 +351,6 @@ fn the_hash_follows_every_register_and_rdram_byte() {
     b.cpu.set_gpr(8, 0x2A);
     assert_ne!(machine_hash(&mut b), hash);
     let mut c = a.clone();
-    c.bus.rdram[0x12_3456] = 7;
+    c.bus.rdram.set8(0x12_3456, 7);
     assert_ne!(machine_hash(&mut c), hash);
 }

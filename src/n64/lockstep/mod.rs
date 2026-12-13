@@ -278,7 +278,8 @@ pub fn machine_hash(n64: &mut N64) -> [u8; 32] {
     let rest = encoded(n64);
     let mut hash = Sha256::new();
     hash.update((n64.bus.rdram.len() as u64).to_le_bytes());
-    hash.update(&n64.bus.rdram);
+    // The console's bytes: another build, or another host, may hold them in another order.
+    hash.update(n64.bus.rdram.to_be_vec());
     hash.update(&rest);
     hash.finalize().into()
 }
