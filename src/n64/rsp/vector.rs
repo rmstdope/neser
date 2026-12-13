@@ -181,6 +181,7 @@ impl Vu {
         (self.vpr[r][b >> 1] >> Self::shift(b)) as u8
     }
 
+    /// Writes one byte of register `r`, leaving the other byte of its lane.
     pub fn set_byte(&mut self, r: usize, b: usize, v: u8) {
         let lane = &mut self.vpr[r][b >> 1];
         *lane = *lane & !(0xFF << Self::shift(b)) | (v as u16) << Self::shift(b);

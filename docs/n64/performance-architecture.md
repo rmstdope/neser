@@ -1690,8 +1690,9 @@ big-endian bytes and back to touch a few of them, and a whole-block LQV or SQV i
 byte-swapped lanes.
 
 Apple M5 Pro, Chrome 158; before is main at 3edf17e3. The RSP's tasks of both scenes were
-recorded once and both builds replayed that one recording, natively and in Chrome, six times each,
-alternating; load average 4–18, so the medians are shown:
+recorded once (as `n64_bench --rsp` records them, the file kept by a temporary patch) and both
+builds replayed that one recording through the same `Replay`, natively and in Chrome, six times
+each, alternating; load average 4–18, so the medians are shown:
 
 ```text
 RSP alone (replayed tasks)     native                  browser (Chrome)
@@ -1721,7 +1722,7 @@ Mario, castle grounds, before   40%   12%   27%   18%   4%
 Mario, castle grounds, after    40%   12%   27%   18%   4%
 ```
 
-**The whole game is no faster that this benchmark can tell.** A tenth of the RSP's share is 1% of
+**The whole game is no faster than this benchmark can tell.** A tenth of the RSP's share is 1% of
 64Beats' time and 3% of Mario's, within the runs' spread.
 
 #### 8.1.2 Threads in the browser (4.8's RDP threads, and later the VI)
