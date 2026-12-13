@@ -202,8 +202,10 @@ fn swap_words(bytes: &mut [u8]) {
 }
 
 /// From the console's big-endian bytes.
+/// The console's big-endian bytes. Panics unless they are whole words.
 impl From<Vec<u8>> for Rdram {
     fn from(mut bytes: Vec<u8>) -> Self {
+        assert!(bytes.len().is_multiple_of(4), "RDRAM is whole words");
         swap_words(&mut bytes);
         Self { bytes }
     }
@@ -217,7 +219,11 @@ impl serde::Serialize for Rdram {
 
 impl<'de> serde::Deserialize<'de> for Rdram {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Vec::<u8>::deserialize(deserializer).map(Self::from)
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
+        if !bytes.len().is_multiple_of(4) {
+            return Err(serde::de::Error::custom("RDRAM is whole words"));
+        }
+        Ok(Self::from(bytes))
     }
 }
 
@@ -305,6 +311,12 @@ mod tests {
             ram.to_be_vec(),
             [0, 1, 2, 255, 255, 255, 255, 255, 255, 9, 10, 11]
         );
+    }
+
+    #[test]
+    fn a_save_state_that_is_not_whole_words_is_refused() {
+        let error = serde_json::from_str::<Rdram>("[0,1,2,3,4,5]").unwrap_err();
+        assert!(error.to_string().contains("whole words"), "{error}");
     }
 
     #[test]
