@@ -384,7 +384,8 @@ gains less from pre-decoding than from SIMD (4.3).
 **Cons.**
 - Memory: 512 lines × 8 entries.
 - The I-cache model gets a second representation that must never drift from the words. The
-  lockstep harness (5.1) and a debug assertion cover this.
+  lockstep harness (5.1) and a debug assertion cover this. (Built without a second copy: see
+  *Built in nr-99pa.14* below.)
 
 **Built in nr-99pa.14** for the VR4300 (`src/n64/cpu/decode.rs` and `run.rs`); the RSP's half is
 nr-99pa.15.

@@ -5,7 +5,6 @@
 use super::Vr4300;
 use super::cp0::*;
 use super::tests_cp0::{BASE, NOP, Ram, mtc0, setup};
-use crate::n64::bus::Bus;
 
 const KSEG1_BASE: u64 = 0xFFFF_FFFF_A000_1000;
 
@@ -174,5 +173,4 @@ fn a_run_stops_where_it_is_told_to() {
     let ran = cpu.run_steps(&mut ram, 100, until, |_: &mut Ram, _| false);
     assert_eq!(ran, 2);
     assert_eq!(cpu.cycles(), until);
-    let _ = ram.read32(0);
 }
