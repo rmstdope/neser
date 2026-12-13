@@ -19,6 +19,7 @@
 
 mod cache;
 pub mod cp0;
+mod decode;
 mod exec;
 pub mod fpu;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod write_buffer;
 use crate::n64::bus::Bus;
 use cache::{DCache, ICache, LoggedBus, RecentWrites};
 use cp0::{Cp0, code};
+use decode::Decoded;
 use write_buffer::WriteBuffer;
 
 /// What the integer core reports instead of executing an instruction.
@@ -98,9 +100,9 @@ pub struct Vr4300 {
     in_delay_slot: bool,
     cycles: u64,
     /// What the last instruction has on its way to a register, 0 for nothing: the GPR of MFC0 or
-    /// DMFC0 (nr-99pa.10.6), or the register of a memory load, marked `exec::LOADED_GPR` or
-    /// `exec::LOADED_FPR` (nr-99pa.10.5). The next instruction stalls a cycle if it needs it
-    /// (`exec::interlocks`).
+    /// DMFC0 (nr-99pa.10.6), or the register of a memory load, marked `decode::LOADED_GPR` or
+    /// `decode::LOADED_FPR` (nr-99pa.10.5). The next instruction stalls a cycle if it needs it
+    /// (`Decoded::waits_for`).
     #[serde(default)]
     pending_load: u8,
     /// The register the last COP1 operation wrote, and the cycle count the next instruction sees
@@ -361,7 +363,7 @@ impl Vr4300 {
         } else {
             paddr
         };
-        let instruction = if cached {
+        let decoded = if cached {
             self.icache.fetch(
                 bus,
                 self.pc,
@@ -371,19 +373,19 @@ impl Vr4300 {
             )
         } else {
             self.wait_for_read(bus, paddr, 4);
-            bus.read32(paddr)
+            Decoded::new(bus.read32(paddr))
         };
-        self.fetched = instruction;
+        self.fetched = decoded.word();
         if cached {
             self.charge_icache(bus);
         }
         if self.pending_load != 0 {
             let pending = std::mem::take(&mut self.pending_load);
-            if exec::interlocks(instruction, pending) {
+            if decoded.waits_for(pending) {
                 self.stall(1);
             }
         }
-        if exec::reads_count(instruction) {
+        if decoded.reads_count() {
             self.fill_ahead(bus);
         }
         let (pc, next_pc, in_delay_slot) = (self.pc, self.next_pc, self.in_delay_slot);
@@ -397,7 +399,7 @@ impl Vr4300 {
             log: &mut log,
             now: self.instr_count,
         };
-        let result = self.execute(instruction, pc, &mut logged);
+        let result = self.execute(decoded, pc, &mut logged);
         self.recent_writes = Some(log);
         self.instr_count += 1;
         if result.is_err() {

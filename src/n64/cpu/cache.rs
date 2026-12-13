@@ -15,6 +15,7 @@
 //! last 2 (`RecentWrites`), and a CACHE invalidate does not stop the next fetch from the line
 //! (nemu64-test, "icache: Self-modifying code within basic block").
 
+use super::decode::Decoded;
 use super::{Exception, Vr4300};
 use crate::n64::bus::Bus;
 
@@ -155,11 +156,52 @@ impl<B: Bus> Bus for LoggedBus<'_, B> {
     }
 }
 
+/// An instruction line, each of its words held decoded (nr-99pa.14). It saves as the words
+/// alone, and is decoded again when a state is loaded.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-struct ILine {
+#[serde(into = "SavedILine", from = "SavedILine")]
+pub(super) struct ILine {
+    valid: bool,
+    tag: u32,
+    words: [Decoded; 8],
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedILine {
     valid: bool,
     tag: u32,
     data: [u32; 8],
+}
+
+impl From<ILine> for SavedILine {
+    fn from(line: ILine) -> Self {
+        Self {
+            valid: line.valid,
+            tag: line.tag,
+            data: line.words.map(Decoded::word),
+        }
+    }
+}
+
+impl From<SavedILine> for ILine {
+    fn from(saved: SavedILine) -> Self {
+        Self {
+            valid: saved.valid,
+            tag: saved.tag,
+            words: saved.data.map(Decoded::new),
+        }
+    }
+}
+
+#[cfg(test)]
+impl ILine {
+    pub(super) fn holding(valid: bool, tag: u32, data: [u32; 8]) -> Self {
+        SavedILine { valid, tag, data }.into()
+    }
+
+    pub(super) fn entry(&self, n: usize) -> Decoded {
+        self.words[n]
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -234,38 +276,53 @@ impl ICache {
     ) {
         let base = paddr & !0x1F;
         let line = &mut self.lines[index];
-        for (n, word) in line.data.iter_mut().enumerate() {
+        for (n, entry) in line.words.iter_mut().enumerate() {
             let addr = base + 4 * n as u32;
-            *word = bus.read32(addr);
+            let mut word = bus.read32(addr);
             if let Some(old) = log.and_then(|l| l.as_fetched(addr, now)) {
-                *word = old;
+                word = old;
             }
+            *entry = Decoded::new(word);
         }
         line.tag = paddr >> 12;
         line.valid = true;
     }
 
-    /// The instruction word at `paddr`, filling the line on a miss.
-    pub fn fetch(
+    /// The instruction at `paddr`, filling the line on a miss.
+    #[inline]
+    pub(super) fn fetch(
         &mut self,
         bus: &mut impl Bus,
         vaddr: u64,
         paddr: u32,
         log: Option<&RecentWrites>,
         now: u64,
-    ) -> u32 {
+    ) -> Decoded {
         let index = iindex(vaddr, paddr);
         let line = &self.lines[index];
         if !(line.valid && line.tag == paddr >> 12) {
-            // A line a CACHE invalidate has only just reached is still fetched from.
-            let stale = matches!(self.invalidated, Some((i, tag, at))
-                if i == index && tag == paddr >> 12 && now.wrapping_sub(at) < INVALIDATE_DELAY);
-            if !stale {
-                self.penalty += I_LINE_CYCLES;
-                self.fill(bus, index, paddr, log, now);
-            }
+            self.miss(bus, index, paddr, log, now);
         }
-        self.lines[index].data[((paddr >> 2) & 7) as usize]
+        self.lines[index].words[((paddr >> 2) & 7) as usize]
+    }
+
+    /// Fills the line the fetch missed, unless it is one to be fetched from all the same.
+    #[cold]
+    fn miss(
+        &mut self,
+        bus: &mut impl Bus,
+        index: usize,
+        paddr: u32,
+        log: Option<&RecentWrites>,
+        now: u64,
+    ) {
+        // A line a CACHE invalidate has only just reached is still fetched from.
+        let stale = matches!(self.invalidated, Some((i, tag, at))
+            if i == index && tag == paddr >> 12 && now.wrapping_sub(at) < INVALIDATE_DELAY);
+        if !stale {
+            self.penalty += I_LINE_CYCLES;
+            self.fill(bus, index, paddr, log, now);
+        }
     }
 }
 
@@ -485,8 +542,8 @@ impl Vr4300 {
                         line.valid = false;
                     } else {
                         let base = line_address(line.tag, ii, 5);
-                        for (n, word) in line.data.iter().enumerate() {
-                            bus.write32(base + 4 * n as u32, *word);
+                        for (n, entry) in line.words.iter().enumerate() {
+                            bus.write32(base + 4 * n as u32, entry.word());
                         }
                     }
                 }
