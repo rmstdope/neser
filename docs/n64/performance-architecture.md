@@ -387,8 +387,8 @@ gains less from pre-decoding than from SIMD (4.3).
   lockstep harness (5.1) and a debug assertion cover this. (Built without a second copy: see
   *Built in nr-99pa.14* below.)
 
-**Built in nr-99pa.14** for the VR4300 (`src/n64/cpu/decode.rs` and `run.rs`); the RSP's half is
-nr-99pa.15.
+**Built in nr-99pa.14** for the VR4300 (`src/n64/cpu/decode.rs` and `run.rs`) and in nr-99pa.15
+for the RSP (below).
 
 - **A decoded entry per I-cache word** (`Decoded`), made when the line is filled and when a state
   is loaded. It holds the word and what follows from the word alone: the registers each kind of
@@ -442,6 +442,53 @@ Mario, castle grounds, after    39%   10%   27%   20%   4%
   4.1 is gone while the CPU runs alone; what is left is mostly the whole step taken while the RSP
   runs (nr-99pa.18). `n64_bench` keeps `run_steps` out of line in the browser build, as it does
   `run_rsp`, or Binaryen would inline it and the CPU's time would be counted as glue.
+
+**The RSP, built in nr-99pa.15** (`src/n64/rsp/decode.rs`).
+
+- **An eight-byte entry per IMEM word:** which arm of the interpreter runs it, its register fields,
+  and its immediate as the instruction reads it (branch targets resolved). The table is not part
+  of a save state.
+- **Stale until run.** Whoever writes IMEM (the CPU through the bus, SP DMA, the replay) marks the
+  words it wrote stale, and a stale entry is decoded when the program counter reaches it, through
+  the interpreter's own jump table. Debug builds hold every entry to the word in IMEM.
+- **Exact.** A hash of the whole machine at every lockstep checkpoint on nemu64-test, Krom's 124
+  ROMs, 64Beats and Mario, castle grounds is the same as main's build's, and the RSP tasks main's
+  build recorded replay to exactly the same ends. `n64_lockstep` alone cannot show this, as both
+  its sides run the same RSP.
+
+What did not pay, measured on one recording of both scenes' tasks: a cached entry checked against
+the IMEM word on every fetch (10% slower natively, 8 to 15% in Chrome; MIPS fields cost next to
+nothing to extract); handler function pointers (about 75% slower in Chrome); and giving the hot
+vector ops and LWC2/SWC2 kinds their own jump-table arms (slower natively: `step` grew). The estimate
+in 8.1.1 that pre-decoding would be at least as large a win as SIMD was wrong.
+
+Measured with `n64_bench --rsp --mario`, 2026-12-13, Apple M5 Pro, Chrome 158; before is main at
+70908092, after this bead, in the order before, after, after, before (load average 3–4.5):
+
+```text
+RSP alone (replayed tasks)     native                    browser (Chrome)
+                               before        after       before          after
+64Beats                        2,046–2,083   2,045–2,082 2,858–2,884 ms  2,511–2,528 ms
+Mario, castle grounds          7,064–7,117   7,063–7,170 10,152–10,160   9,336–9,499
+
+Scene                          native                    browser (Chrome)
+                               before        after       before          after
+64Beats                        142–143%      145%        121–123%        123–126%
+  slowest second               63–67%        67–68%      57–60%          60–61%
+Mario, castle grounds          100%          102–103%    84–85%          86–88%
+  slowest second               71–72%        68–73%      60–61%          62–64%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats, before                 55%   10%   12%   20%   2%
+64Beats, after                  56%   10%   12%   20%   2%
+Mario, castle grounds, before   39%   9%    28%   20%   4%
+Mario, castle grounds, after    40%   10%   26%   20%   4%
+```
+
+- **In the browser the RSP takes 12% less time on 64Beats' tasks and 7% less on Mario's.** In the
+  whole game that is about 2% on Mario, and within noise on 64Beats.
+- **Natively `n64_bench` shows no change.** A separate tool replaying one recording gave 3 to 6%
+  less, so the native figure depends on how the binary happens to be compiled.
 
 ### 4.3 RSP vector unit in SIMD and a better data layout
 
