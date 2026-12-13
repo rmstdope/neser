@@ -5,6 +5,8 @@
 //! ([`Code::invalidate`], through `Rsp::imem_written`), and a stale entry is decoded from IMEM
 //! when the program counter next reaches it.
 
+use std::sync::{Arc, LazyLock};
+
 /// What an instruction does: one value per arm of `Rsp::execute`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -186,13 +188,18 @@ impl Decoded {
 
 const WORDS: usize = 1024;
 
-/// The decoded entries of IMEM, by address.
+/// The all-stale table every [`Code`] starts as.
+static UNDECODED: LazyLock<Arc<[Decoded; WORDS]>> =
+    LazyLock::new(|| Arc::new([Decoded::default(); WORDS]));
+
+/// The decoded entries of IMEM, by address. Shared until written, so an RSP that never runs
+/// (a recorded task's start) carries no table of its own.
 #[derive(Clone)]
-pub(super) struct Code(Box<[Decoded; WORDS]>);
+pub(super) struct Code(Arc<[Decoded; WORDS]>);
 
 impl Default for Code {
     fn default() -> Self {
-        Self(Box::new([Decoded::default(); WORDS]))
+        Self(Arc::clone(&UNDECODED))
     }
 }
 
@@ -208,6 +215,12 @@ impl Code {
         (at >> 2) as usize % WORDS
     }
 
+    /// Whether nothing was ever decoded into this table.
+    #[cfg(test)]
+    pub fn is_untouched(&self) -> bool {
+        Arc::ptr_eq(&self.0, &UNDECODED)
+    }
+
     #[inline]
     pub fn get(&self, at: u32) -> Decoded {
         self.0[Self::slot(at)]
@@ -215,18 +228,19 @@ impl Code {
 
     #[inline]
     pub fn set(&mut self, at: u32, decoded: Decoded) {
-        self.0[Self::slot(at)] = decoded;
+        Arc::make_mut(&mut self.0)[Self::slot(at)] = decoded;
     }
 
     /// Marks stale every word that `len` bytes written from IMEM address `first` touch, wrapping
     /// at the end of IMEM.
     pub fn invalidate(&mut self, first: u32, len: usize) {
-        if len == 0 {
+        if len == 0 || Arc::ptr_eq(&self.0, &UNDECODED) {
             return;
         }
         let words = ((first as usize & 3) + len).div_ceil(4).min(WORDS);
+        let table = Arc::make_mut(&mut self.0);
         for i in 0..words {
-            self.0[(Self::slot(first) + i) % WORDS] = Decoded::default();
+            table[(Self::slot(first) + i) % WORDS] = Decoded::default();
         }
     }
 }
@@ -361,6 +375,20 @@ mod tests {
             .step_by(4)
             .filter(|&at| code.get(at).op == Op::Stale)
             .collect()
+    }
+
+    #[test]
+    fn a_table_nothing_was_decoded_into_has_no_memory_of_its_own() {
+        let mut code = Code::default();
+        code.invalidate(0, 0x1000);
+        assert!(code.is_untouched(), "it is already all stale");
+        code.set(0, Decoded::new(0, 0));
+        assert!(!code.is_untouched());
+        assert_eq!(
+            Code::default().get(0).op,
+            Op::Stale,
+            "the shared one is as it was"
+        );
     }
 
     #[test]
