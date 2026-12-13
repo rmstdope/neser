@@ -598,6 +598,7 @@ impl Bus for SystemBus {
             0x0400_0000..=0x0403_FFFF => {
                 let a = a & 0x1FFF;
                 self.sp_mem[a..a + 4].copy_from_slice(&value.to_be_bytes());
+                self.rsp.imem_written(a as u32, 4);
             }
             0x0404_0000..=0x0407_FFFF => {
                 let mut env = Env {
@@ -961,6 +962,24 @@ mod tests {
         b.write32(0x0400_1FFC, 2);
         assert_eq!(b.sp_mem[3], 1);
         assert_eq!(b.read32(0x0400_1FFC), 2);
+    }
+
+    #[test]
+    fn code_the_cpu_writes_over_rsp_code_that_has_run_is_what_runs_next() {
+        const IMEM: u32 = 0x0400_1000;
+        const SP_STATUS: u32 = 0x0404_0010;
+        const SP_PC: u32 = 0x0408_0000;
+        let mut b = bus();
+        b.write32(IMEM, 0x2401_0001); // addiu r1,r0,1
+        b.write32(IMEM + 4, 0x0000_000D); // break
+        b.write32(SP_STATUS, 1); // CLR_HALT
+        b.tick(100);
+        assert_eq!(b.rsp.gpr[1], 1);
+        b.write32(IMEM, 0x2401_0002); // addiu r1,r0,2
+        b.write32(SP_PC, 0);
+        b.write32(SP_STATUS, 1 | 1 << 2); // CLR_HALT | CLR_BROKE
+        b.tick(100);
+        assert_eq!(b.rsp.gpr[1], 2);
     }
 
     #[test]

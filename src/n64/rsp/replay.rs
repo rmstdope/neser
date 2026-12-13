@@ -192,10 +192,18 @@ impl Replay {
         let reads = std::mem::take(&mut recording.tasks[index].reads);
         let task = &recording.tasks[index];
         let blob = |index: u32| recording.blobs[index as usize].as_slice();
+        // The decoded IMEM stays from task to task, as it does in the console: what differs
+        // from what the last task left is announced, as a write in the console is.
+        let code = std::mem::take(&mut rsp.code);
         rsp.clone_from(&task.start);
+        rsp.code = code;
         rsp.probe = Some(Box::new(Probe::Replaying(Cursor::new(reads))));
-        for (page, &index) in sp.chunks_mut(PAGE).zip(&task.sp) {
-            page.copy_from_slice(blob(index));
+        for (at, (page, &index)) in sp.chunks_mut(PAGE).zip(&task.sp).enumerate() {
+            let held = blob(index);
+            if *page != *held {
+                page.copy_from_slice(held);
+                rsp.imem_written((at * PAGE) as u32, PAGE);
+            }
         }
         let mut env = Env {
             sp,
@@ -215,7 +223,11 @@ impl Replay {
             );
             ran = copy.before_step;
             match copy.data {
-                Data::In(index) => lay_down(copy.spaddr, blob(index), env.sp),
+                Data::In(index) => {
+                    let bytes = blob(index);
+                    lay_down(copy.spaddr, bytes, env.sp);
+                    rsp.imem_written(copy.spaddr, bytes.len());
+                }
                 Data::Out { len, hash } if check => {
                     ok &= still_holds(copy.spaddr, len, hash, env.sp);
                 }
@@ -249,7 +261,7 @@ fn run(rsp: &mut Rsp, env: &mut Env, steps: u64, mut counter: Option<&mut Counte
 
 #[cfg(test)]
 mod tests {
-    use super::super::tape::tests::{BREAK, Rig, addiu, dma_program, mfc0};
+    use super::super::tape::tests::{BREAK, Rig, addiu, dma_program, mfc0, mtc0};
     use super::*;
 
     fn vop(op: u32, vt: u32, vs: u32, vd: u32) -> u32 {
@@ -295,6 +307,55 @@ mod tests {
         let mut replay = Replay::from_bytes(&bytes).unwrap();
         assert_eq!(replay.time_tasks(0, 1, &mut ticking()), Ok(TICK));
         assert!(Replay::from_bytes(b"\xFF\xFF\xFF").is_err());
+    }
+
+    const JR_RA: u32 = 0x03E0_0008;
+
+    #[test]
+    fn a_task_that_loads_new_code_over_code_it_has_run_replays_as_it_ran() {
+        // Calls the routine at 0x40, DMAs another over it from RDRAM 0x100, calls it again.
+        let jal_0x40 = 0x0C00_0010;
+        let mut program = vec![
+            jal_0x40,
+            0,
+            addiu(3, 0, 0x1040),
+            mtc0(3, 0),
+            addiu(4, 0, 0x100),
+            mtc0(4, 1),
+            addiu(5, 0, 7),
+            mtc0(5, 2),
+            jal_0x40,
+            0,
+            BREAK,
+        ];
+        program.resize(16, 0);
+        program.extend([addiu(1, 0, 1), JR_RA]);
+        let mut rig = Rig::new(&program);
+        rig.rdram[0x100..0x104].copy_from_slice(&addiu(1, 0, 2).to_be_bytes());
+        rig.rdram[0x104..0x108].copy_from_slice(&JR_RA.to_be_bytes());
+        rig.rsp.record_tasks();
+        rig.run_task();
+        let recording = rig.rsp.take_recording();
+        assert_eq!(recording.tasks[0].end.gpr[1], 2);
+        assert_eq!(
+            Replay::new(recording).time_tasks(0, 1, &mut ticking()),
+            Ok(TICK)
+        );
+    }
+
+    #[test]
+    fn a_task_whose_imem_differs_from_the_one_before_replays_as_it_ran() {
+        let mut rig = Rig::new(&[addiu(1, 0, 1), BREAK]);
+        rig.rsp.record_tasks();
+        rig.run_task();
+        rig.sp[0x1000..0x1004].copy_from_slice(&addiu(1, 0, 2).to_be_bytes());
+        rig.rsp.imem_written(0x1000, 4);
+        rig.cpu_write(4, 1 << 2); // CLR_BROKE
+        rig.run_task();
+        let mut replay = Replay::new(rig.rsp.take_recording());
+        assert_eq!(replay.time_tasks(0, 2, &mut ticking()), Ok(TICK));
+        // And again from the start: the first task's code over the second's.
+        assert_eq!(replay.time_tasks(0, 2, &mut ticking()), Ok(TICK));
     }
 
     #[test]

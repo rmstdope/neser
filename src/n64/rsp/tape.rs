@@ -210,6 +210,7 @@ impl Rsp {
     fn bare(&mut self) -> Rsp {
         let probe = self.probe.take();
         let mut copy = self.clone();
+        copy.code = Default::default();
         copy.recording = false;
         self.probe = probe;
         copy
@@ -574,6 +575,20 @@ pub(super) mod tests {
                 hash: hash([1, 2, 3, 4, 5, 6, 7, 8])
             }
         );
+    }
+
+    #[test]
+    fn a_tasks_start_carries_no_decoded_imem() {
+        let mut rig = Rig::new(&[BREAK]);
+        rig.rsp.record_tasks();
+        rig.run_task();
+        rig.cpu_write(4, 1 << 2); // CLR_BROKE
+        rig.run_task();
+        let recording = rig.rsp.take_recording();
+        assert!(recording.tasks[1].start.code.is_untouched());
+        let bytes = crate::n64::rsp::replay::Replay::to_bytes(&recording);
+        let read: Recording = postcard::from_bytes(&bytes).unwrap();
+        assert!(read.tasks[1].start.code.is_untouched());
     }
 
     #[test]
