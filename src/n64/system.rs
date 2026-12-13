@@ -780,12 +780,12 @@ impl N64 {
         let mut ran = 0;
         while ran < steps && self.cpu.cycles() < until_cycle {
             let line_shown = self.cpu.cp0().cause() & CAUSE_IP2 != 0;
-            if self.bus.rsp.needs_tick() || line_shown != self.bus.mi.line() {
+            if line_shown != self.bus.mi.line() {
                 self.step();
                 ran += 1;
             } else {
                 let most = (steps - ran).min(until_cycle - self.cpu.cycles());
-                ran += self.run_cpu(most, until_cycle);
+                ran += self.run_cpu(line_shown, most, until_cycle);
             }
             if self.bus.vi.frames() != frames || (!had_audio && self.has_audio()) {
                 break;
@@ -794,28 +794,32 @@ impl N64 {
         ran
     }
 
-    /// Up to `most` steps (at least one), none starting at or past CPU cycle `until`, while only the CPU has anything to do: the RSP is idle,
-    /// the CPU's interrupt line already shows MI's, and no device is due. Each such step is
-    /// [`Self::step`] less what cannot change: the RSP stays idle and MI's line stays put until a
-    /// step touches an RSP, RDP or device register, and that makes the devices due
-    /// ([`SystemBus::touch_registers`]). The step that makes them due, by time or by a register,
-    /// is finished as `step` finishes it, and ends the run.
+    /// Up to `most` steps (at least one), none starting at or past CPU cycle `until`, while the
+    /// CPU's interrupt line shows MI's, which is `shown`. Each is [`Self::step`] less what cannot
+    /// change: MI's line is folded into CP0 only when it moves, and the devices are only counted
+    /// the cycles they are owed until one is due. A register access that could move the line makes
+    /// them due ([`SystemBus::touch_registers`]); the RSP, while it runs, is ticked after every
+    /// step and can move the line itself. The run ends after the step in which a device was due,
+    /// which is where a frame or a first sound appears, or in which the line moved.
     #[inline(always)]
-    fn run_cpu(&mut self, most: u64, until: u64) -> u64 {
-        let mut due = false;
+    fn run_cpu(&mut self, shown: bool, most: u64, until: u64) -> u64 {
+        let mut ended = false;
         let ran = self
             .cpu
             .run_steps(&mut self.bus, most, until, |bus, cycles| {
                 if bus.owed + cycles - bus.credited >= bus.due {
                     bus.tick(cycles);
-                    due = true;
+                    ended = true;
+                } else if bus.rsp.needs_tick() {
+                    bus.tick(cycles);
+                    ended = bus.mi.line() != shown;
                 } else {
                     bus.owed += cycles - std::mem::take(&mut bus.credited);
                 }
-                due
+                ended
             });
-        if due {
-            self.cpu.set_interrupt_line(0, self.bus.mi.line());
+        if ended && self.bus.mi.line() != shown {
+            self.cpu.set_interrupt_line(0, !shown);
         }
         ran
     }
@@ -1629,6 +1633,39 @@ mod tests {
         assert_eq!(batched.run(1, u64::MAX), 1);
         assert_eq!(batched.cpu.cp0().cause(), stepped.cpu.cp0().cause());
         assert_ne!(batched.cpu.cp0().cause() & CAUSE_IP2, 0);
+    }
+
+    #[test]
+    fn run_with_the_rsp_running_is_a_step_at_a_time() {
+        // The CPU counts in a loop while the RSP runs 200 instructions and BREAKs with INTBREAK:
+        // MI's line rises in the middle of a batch, and the CPU takes it on the same step.
+        let mut stepped = N64::new(cart(|_| {}));
+        let program = [0x2442_0001u32, 0x0800_0400, 0]; // addiu r2,r2,1 ; j . - 4 ; nop
+        for (k, word) in program.iter().enumerate() {
+            stepped.bus.write32(0x1000 + 4 * k as u32, *word);
+        }
+        stepped.bus.write32(0x180, 0x0800_0060); // the interrupt vector spins: j .
+        stepped.bus.write32(0x0400_1000 + 4 * 200, 0x0000_000D); // nops, then BREAK
+        stepped.bus.write32(0x0430_000C, 1 << 1); // MI_MASK: SP on
+        stepped.bus.write32(0x0404_0010, 1 | 1 << 8); // SP_STATUS: run, interrupt on break
+        stepped
+            .cpu
+            .cp0_mut()
+            .write(crate::n64::cpu::cp0::STATUS, 0x401); // IE, IM2
+        stepped.cpu.reset_to(0xFFFF_FFFF_8000_1000);
+        let mut batched = stepped.clone();
+        for _ in 0..1000 {
+            stepped.step();
+        }
+        assert_eq!(batched.run(1000, u64::MAX), 1000);
+        assert!(stepped.bus.rsp.is_halted(), "the RSP broke");
+        assert_ne!(
+            stepped.cpu.cp0().epc(),
+            u64::MAX,
+            "the CPU took the interrupt"
+        );
+        let whole = |n: &N64| postcard::to_allocvec(n).expect("serialises");
+        assert!(whole(&batched) == whole(&stepped), "the machines differ");
     }
 
     #[test]
