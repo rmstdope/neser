@@ -1,4 +1,5 @@
 use super::*;
+use crate::n64::rdram::with_be;
 
 const LIST: u32 = 0x1000;
 const FB: u32 = 0x4000;
@@ -34,8 +35,10 @@ fn run(rdp: &mut Rdp, rdram: &mut [u8], commands: &[u64]) -> bool {
         let at = LIST as usize + i * 8;
         rdram[at..at + 8].copy_from_slice(&c.to_be_bytes());
     }
-    rdp.write(0x0410_0000, LIST, rdram, &[]);
-    rdp.write(0x0410_0004, LIST + commands.len() as u32 * 8, rdram, &[])
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0000, LIST, m, &[]));
+    with_be(&mut rdram[..], |m| {
+        rdp.write(0x0410_0004, LIST + commands.len() as u32 * 8, m, &[])
+    })
 }
 
 fn pixel16(rdram: &[u8], x: usize, y: usize, width: usize) -> u16 {
@@ -62,7 +65,7 @@ fn dpc_registers_read_back_what_was_written_and_current_follows_the_commands() {
 #[test]
 fn writing_start_alone_leaves_a_transfer_pending() {
     let (mut rdp, mut rdram) = setup();
-    rdp.write(0x0410_0000, LIST, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0000, LIST, m, &[]));
     assert_ne!(rdp.read(0x0410_000C) & STATUS_START_PENDING, 0);
 }
 
@@ -70,12 +73,14 @@ fn writing_start_alone_leaves_a_transfer_pending() {
 fn a_second_start_write_is_ignored_until_end_is_written() {
     // nemu64-test "RSP STATUS: start-valid", on the console.
     let (mut rdp, mut rdram) = setup();
-    rdp.write(0x0410_000C, 8, &mut rdram, &[]);
-    rdp.write(0x0410_0000, 0x1238, &mut rdram, &[]);
-    rdp.write(0x0410_0000, 0x12_3450, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_000C, 8, m, &[]));
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0000, 0x1238, m, &[]));
+    with_be(&mut rdram[..], |m| {
+        rdp.write(0x0410_0000, 0x12_3450, m, &[])
+    });
     assert_eq!(rdp.read(0x0410_0000), 0x1238);
     assert_eq!(rdp.read(0x0410_0008), 0);
-    rdp.write(0x0410_0004, 0x1238, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0004, 0x1238, m, &[]));
     assert_eq!(rdp.read(0x0410_0008), 0x1238);
     assert_eq!(rdp.read(0x0410_000C) & STATUS_START_PENDING, 0);
 }
@@ -88,14 +93,24 @@ fn status_flags_follow_a_run_the_way_the_console_shows_them() {
     for (i, c) in [0x27u64 << 56, 0x29 << 56, 0x29 << 56].iter().enumerate() {
         rdram[LIST as usize + i * 8..][..8].copy_from_slice(&c.to_be_bytes());
     }
-    rdp.write(0x0410_0000, LIST, &mut rdram, &[]);
-    rdp.write(0x0410_0004, LIST, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0000, LIST, m, &[]));
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0004, LIST, m, &[]));
     assert_eq!(rdp.read(0x0410_000C), 0xA8);
-    rdp.write(0x0410_0004, LIST + 8, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0004, LIST + 8, m, &[]));
     assert_eq!(rdp.read(0x0410_000C), 0xA8);
-    assert!(rdp.write(0x0410_0004, LIST + 16, &mut rdram, &[]));
+    assert!(with_be(&mut rdram[..], |m| rdp.write(
+        0x0410_0004,
+        LIST + 16,
+        m,
+        &[]
+    )));
     assert_eq!(rdp.read(0x0410_000C), 0x80);
-    assert!(rdp.write(0x0410_0004, LIST + 24, &mut rdram, &[]));
+    assert!(with_be(&mut rdram[..], |m| rdp.write(
+        0x0410_0004,
+        LIST + 24,
+        m,
+        &[]
+    )));
     assert_eq!(rdp.read(0x0410_000C), 0x80);
     assert_eq!(rdp.read(0x0410_0000), LIST);
 }
@@ -103,12 +118,18 @@ fn status_flags_follow_a_run_the_way_the_console_shows_them() {
 #[test]
 fn status_bits_set_and_clear_in_pairs() {
     let (mut rdp, mut rdram) = setup();
-    rdp.write(0x0410_000C, 0b10_10_10, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| {
+        rdp.write(0x0410_000C, 0b10_10_10, m, &[])
+    });
     assert_eq!(rdp.read(0x0410_000C) & 7, 7);
     // Both a set and a clear for one bit change nothing.
-    rdp.write(0x0410_000C, 0b11_00_00, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| {
+        rdp.write(0x0410_000C, 0b11_00_00, m, &[])
+    });
     assert_eq!(rdp.read(0x0410_000C) & 7, 7);
-    rdp.write(0x0410_000C, 0b01_01_01, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| {
+        rdp.write(0x0410_000C, 0b01_01_01, m, &[])
+    });
     assert_eq!(rdp.read(0x0410_000C) & 7, 0);
 }
 
@@ -149,10 +170,12 @@ fn a_command_cut_off_by_dpc_end_waits_for_the_rest() {
     for (i, c) in list.iter().enumerate() {
         rdram[LIST as usize + i * 8..][..8].copy_from_slice(&c.to_be_bytes());
     }
-    rdp.write(0x0410_0000, LIST, &mut rdram, &[]);
-    rdp.write(0x0410_0004, LIST + 8, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0000, LIST, m, &[]));
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0004, LIST + 8, m, &[]));
     assert_eq!(rdp.read(8), LIST);
-    rdp.write(0x0410_0004, LIST + 16, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| {
+        rdp.write(0x0410_0004, LIST + 16, m, &[])
+    });
     assert_eq!(rdp.read(8), LIST + 16);
 }
 
@@ -161,17 +184,27 @@ fn commands_come_from_dmem_with_xbus() {
     let (mut rdp, mut rdram) = setup();
     let mut dmem = vec![0u8; 0x1000];
     dmem[..8].copy_from_slice(&(0x29u64 << 56).to_be_bytes());
-    rdp.write(0x0410_000C, 2, &mut rdram, &dmem);
-    rdp.write(0x0410_0000, 0, &mut rdram, &dmem);
-    assert!(rdp.write(0x0410_0004, 8, &mut rdram, &dmem));
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_000C, 2, m, &dmem));
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_0000, 0, m, &dmem));
+    assert!(with_be(&mut rdram[..], |m| rdp.write(
+        0x0410_0004,
+        8,
+        m,
+        &dmem
+    )));
 }
 
 #[test]
 fn freeze_holds_the_commands_until_it_is_cleared() {
     let (mut rdp, mut rdram) = setup();
-    rdp.write(0x0410_000C, 8, &mut rdram, &[]);
+    with_be(&mut rdram[..], |m| rdp.write(0x0410_000C, 8, m, &[]));
     assert!(!run(&mut rdp, &mut rdram, &[0x29 << 56]));
-    assert!(rdp.write(0x0410_000C, 4, &mut rdram, &[]));
+    assert!(with_be(&mut rdram[..], |m| rdp.write(
+        0x0410_000C,
+        4,
+        m,
+        &[]
+    )));
 }
 
 #[test]
@@ -824,7 +857,7 @@ fn an_rgba32_load_block_reads_back_with_the_odd_row_swap() {
         ..Tile::default()
     };
     // Rows of 4 texels (2 source words); dxt 0x400 swaps from the second row on.
-    tmem.load_block(&image, &rdram, tile, (0, 0, 7), 0x400);
+    tmem.load_block(&image, &rdram.clone().into(), tile, (0, 0, 7), 0x400);
     assert_eq!(tmem.texel(&tile, false, false, 0, 0), [0, 1, 2, 3]);
     assert_eq!(tmem.texel(&tile, false, false, 3, 0), [12, 13, 14, 15]);
     // Row 1 holds source texels 4..7, read back unscrambled.

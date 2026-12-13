@@ -24,6 +24,7 @@ pub mod lockstep;
 pub mod mi;
 pub mod pi;
 pub mod rdp;
+pub mod rdram;
 pub mod rsp;
 mod save_state;
 pub mod si;

@@ -100,7 +100,7 @@ pub(super) fn run_path(path: &std::path::Path) -> (usize, usize) {
         for y in row * 8..row * 8 + 8 {
             for x in RESULT_X..RESULT_X + 64 {
                 let a = FRAMEBUFFER + (y * WIDTH + x) * 4;
-                match u32::from_be_bytes(n64.bus.rdram[a..a + 4].try_into().unwrap()) {
+                match n64.bus.rdram.get32(a).unwrap() {
                     GREEN => green = true,
                     RED => red = true,
                     _ => {}

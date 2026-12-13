@@ -79,7 +79,7 @@ fn krom_cop1_full_mode_matches_the_console_screenshot() {
         n64.step();
     }
     let (origin, width) = n64.bus.frame_buffer();
-    let frame = &n64.bus.rdram[origin..origin + width * 480 * 4];
+    let frame = &n64.bus.rdram.be(origin..origin + width * 480 * 4)[..];
     assert_eq!(
         fnv(frame),
         FULL_MODE_FRAME_HASH,

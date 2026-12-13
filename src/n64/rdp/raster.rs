@@ -1,6 +1,7 @@
 //! Rectangles in FILL and COPY mode: whole pixels, no blending, no combiner.
 
 use super::{Image, Tile, pipeline::set_hidden, tmem::Tmem};
+use crate::n64::rdram::Rdram;
 use std::cell::RefCell;
 
 /// The pixel span `[lo, hi]` of a rectangle edge pair in u10.2 coordinates, inclusive on both ends
@@ -28,7 +29,7 @@ pub fn fill_rectangle(
     fill: u32,
     scissor: [u32; 4],
     rect: [u32; 4],
-    rdram: &mut [u8],
+    rdram: &mut Rdram,
     hidden: &RefCell<Vec<u8>>,
 ) {
     // A 4-bit colour image crashes the RDP (n64brew `Set Color Image`): nothing is drawn.
@@ -48,7 +49,7 @@ pub fn fill_rectangle(
 
 /// `pixels` pixels of `bytes` bytes from `at`, filled with the fill colour, as far as RDRAM goes.
 fn fill_row(
-    rdram: &mut [u8],
+    rdram: &mut Rdram,
     hidden: &RefCell<Vec<u8>>,
     at: usize,
     pixels: usize,
@@ -56,11 +57,18 @@ fn fill_row(
     fill: u32,
 ) {
     // The fill colour is laid over memory by address: byte `a` takes byte `a & 3` of the
-    // big-endian word.
-    let word = fill.to_be_bytes();
+    // big-endian word, so a whole aligned word is the fill colour itself.
+    let byte = fill.to_be_bytes();
     let end = (at + pixels * bytes).min(rdram.len());
-    for (a, b) in rdram.iter_mut().enumerate().take(end).skip(at) {
-        *b = word[a & 3];
+    let mut a = at;
+    while a < end {
+        if a & 3 == 0 && a + 4 <= end {
+            rdram.write32(a, fill);
+            a += 4;
+        } else {
+            rdram.set8(a, byte[a & 3]);
+            a += 1;
+        }
     }
     if bytes == 2 {
         for pixel in 0..pixels {
@@ -87,7 +95,7 @@ pub struct CopyArgs<'a> {
 
 /// COPY mode: texels are copied to a 16-bit colour image, four to a cycle, so the horizontal step
 /// is dsdx / 4 per pixel. A texel whose lowest bit is 0 is left out when alpha compare is on.
-pub fn copy_rectangle(a: &CopyArgs, rdram: &mut [u8]) {
+pub fn copy_rectangle(a: &CopyArgs, rdram: &mut Rdram) {
     if a.color_image.size != 2 {
         return;
     }
@@ -105,9 +113,7 @@ pub fn copy_rectangle(a: &CopyArgs, rdram: &mut [u8]) {
                 continue;
             }
             let at = a.color_image.addr as usize + (y * a.color_image.width + x) as usize * 2;
-            if let Some(px) = rdram.get_mut(at..at + 2) {
-                px.copy_from_slice(&texel.to_be_bytes());
-            }
+            rdram.set16(at, texel);
             set_hidden(a.hidden, rdram, at);
         }
     }
@@ -120,7 +126,7 @@ pub fn fill_triangle(
     image: &Image,
     fill: u32,
     scissor: [u32; 4],
-    rdram: &mut [u8],
+    rdram: &mut Rdram,
     hidden: &RefCell<Vec<u8>>,
 ) {
     if image.size == 0 {

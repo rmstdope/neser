@@ -278,10 +278,7 @@ fn stores(n64: &N64) -> bool {
         return false;
     };
     let at = paddr as usize;
-    n64.bus
-        .rdram
-        .get(at..at + 4)
-        .is_some_and(|word| is_store(u32::from_be_bytes(word.try_into().unwrap())))
+    n64.bus.rdram.get32(at).is_some_and(is_store)
 }
 
 /// What the controller is doing at `step`.

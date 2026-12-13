@@ -9,6 +9,7 @@ use super::tape::{Cursor, Data, PAGE, Probe, Recording, lay_down, still_holds};
 use super::vector::Vu;
 use super::{Env, Rsp};
 use crate::n64::rdp::Rdp;
+use crate::n64::rdram::Rdram;
 
 /// The vector unit's instructions (COP2 computational ops), by their function field.
 pub const VECTOR_NAMES: [&str; 64] = [
@@ -207,7 +208,7 @@ impl Replay {
         }
         let mut env = Env {
             sp,
-            rdram: &mut [],
+            rdram: &mut Rdram::default(),
             dp,
             dp_synced: false,
         };
@@ -331,8 +332,8 @@ mod tests {
         program.resize(16, 0);
         program.extend([addiu(1, 0, 1), JR_RA]);
         let mut rig = Rig::new(&program);
-        rig.rdram[0x100..0x104].copy_from_slice(&addiu(1, 0, 2).to_be_bytes());
-        rig.rdram[0x104..0x108].copy_from_slice(&JR_RA.to_be_bytes());
+        rig.rdram.write32(0x100, addiu(1, 0, 2));
+        rig.rdram.write32(0x104, JR_RA);
         rig.rsp.record_tasks();
         rig.run_task();
         let recording = rig.rsp.take_recording();

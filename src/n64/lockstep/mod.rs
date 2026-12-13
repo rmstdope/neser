@@ -278,7 +278,8 @@ pub fn machine_hash(n64: &mut N64) -> [u8; 32] {
     let rest = encoded(n64);
     let mut hash = Sha256::new();
     hash.update((n64.bus.rdram.len() as u64).to_le_bytes());
-    hash.update(&n64.bus.rdram);
+    // The console's bytes: another build, or another host, may hold them in another order.
+    hash.update(n64.bus.rdram.to_be_vec());
     hash.update(&rest);
     hash.finalize().into()
 }
@@ -306,7 +307,11 @@ pub fn compare(reference: &mut N64, candidate: &mut N64) -> Vec<Difference> {
         &as_json(candidate),
         &mut differences,
     );
-    let (a, b) = (&reference.bus.rdram, &candidate.bus.rdram);
+    // By the console's addresses, not by where the host holds the bytes.
+    let (a, b) = (
+        reference.bus.rdram.to_be_vec(),
+        candidate.bus.rdram.to_be_vec(),
+    );
     for (address, (x, y)) in a.iter().zip(b.iter()).enumerate() {
         if differences.len() >= MAX_DIFFERENCES {
             break;

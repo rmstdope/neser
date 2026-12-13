@@ -17,6 +17,7 @@ mod raster;
 mod tmem;
 mod triangle;
 
+use crate::n64::rdram::Rdram;
 use tmem::Tmem;
 
 /// The cycle types of Set Other Modes (bits 53:52).
@@ -172,7 +173,7 @@ impl Rdp {
 
     /// A DPC register write. Writing DPC_END (or clearing FREEZE) runs what the RDP can fetch;
     /// the result is true when a Sync Full ran, which raises the DP interrupt.
-    pub fn write(&mut self, addr: u32, value: u32, rdram: &mut [u8], dmem: &[u8]) -> bool {
+    pub fn write(&mut self, addr: u32, value: u32, rdram: &mut Rdram, dmem: &[u8]) -> bool {
         match (addr >> 2) & 7 {
             // A second START write is ignored until END has been written (nemu64-test).
             0 => {
@@ -218,20 +219,19 @@ impl Rdp {
 
     /// Fetches and runs the commands from DPC_CURRENT up to DPC_END. A command that is not yet
     /// complete up to DPC_END waits for a later write of DPC_END.
-    fn process(&mut self, rdram: &mut [u8], dmem: &[u8]) -> bool {
+    fn process(&mut self, rdram: &mut Rdram, dmem: &[u8]) -> bool {
         let mut synced = false;
         if self.status & (STATUS_FREEZE | STATUS_FLUSH) != 0 {
             return false;
         }
         let xbus = self.status & STATUS_XBUS != 0;
-        let fetch = |rdram: &[u8], addr: u32| -> Option<u64> {
-            let mem = if xbus { dmem } else { rdram };
-            let a = if xbus {
-                addr as usize & 0xFFF
-            } else {
-                addr as usize
-            };
-            Some(u64::from_be_bytes(mem.get(a..a + 8)?.try_into().ok()?))
+        let fetch = |rdram: &Rdram, addr: u32| -> Option<u64> {
+            if xbus {
+                let a = addr as usize & 0xFFF;
+                return Some(u64::from_be_bytes(dmem.get(a..a + 8)?.try_into().ok()?));
+            }
+            let a = addr as usize;
+            Some(u64::from(rdram.get32(a)?) << 32 | u64::from(rdram.get32(a + 4)?))
         };
         while self.current < self.end {
             let Some(first) = fetch(rdram, self.current) else {
@@ -254,7 +254,7 @@ impl Rdp {
     }
 
     /// Runs one command; true for Sync Full.
-    fn execute(&mut self, cmd: &[u64], rdram: &mut [u8]) -> bool {
+    fn execute(&mut self, cmd: &[u64], rdram: &mut Rdram) -> bool {
         let (w0, w1) = (cmd[0], cmd.get(1).copied().unwrap_or(0));
         let field = |hi: u32, lo: u32| ((w0 >> lo) & ((1u64 << (hi - lo + 1)) - 1)) as u32;
         match field(61, 56) {
@@ -395,7 +395,7 @@ impl Rdp {
         (t.sl, t.tl, t.sh, t.th) = (sl, tl, sh, th);
     }
 
-    fn fill_rectangle(&mut self, xl: u32, yl: u32, xh: u32, yh: u32, rdram: &mut [u8]) {
+    fn fill_rectangle(&mut self, xl: u32, yl: u32, xh: u32, yh: u32, rdram: &mut Rdram) {
         raster::fill_rectangle(
             &self.color_image,
             self.fill_color,
@@ -406,7 +406,7 @@ impl Rdp {
         );
     }
 
-    fn triangle(&mut self, cmd: &[u64], rdram: &mut [u8]) {
+    fn triangle(&mut self, cmd: &[u64], rdram: &mut Rdram) {
         let tri = triangle::Triangle::decode(cmd);
         if self.cycle_type == CYCLE_COPY {
             pipeline::draw_copy(&tri, &self.target(), rdram);
@@ -426,7 +426,7 @@ impl Rdp {
         pipeline::draw(&tri, &self.target(), rdram);
     }
 
-    fn texture_rectangle(&mut self, w0: u64, w1: u64, rdram: &mut [u8]) {
+    fn texture_rectangle(&mut self, w0: u64, w1: u64, rdram: &mut Rdram) {
         let f = |hi: u32, lo: u32| ((w0 >> lo) & ((1u64 << (hi - lo + 1)) - 1)) as u32;
         let rect = [f(23, 12), f(11, 0), f(55, 44), f(43, 32)];
         match self.cycle_type {

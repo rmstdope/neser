@@ -14,6 +14,7 @@ use crate::n64::flash::{CIR_OFFSET, Flash};
 use crate::n64::mi::{Mi, Source};
 use crate::n64::pi::{Pi, in_domain_2, plan_dma};
 use crate::n64::rdp::Rdp;
+use crate::n64::rdram::Rdram;
 use crate::n64::rsp::{Env, Rsp};
 use crate::n64::si::{Completed, ControllerState, Si};
 use crate::n64::vi::{Frame, Region, Vi};
@@ -46,7 +47,7 @@ const CART_LATCH_CYCLES: u64 = 70 * 3;
 #[serde_with::serde_as]
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SystemBus {
-    pub rdram: Vec<u8>,
+    pub rdram: Rdram,
     /// DMEM then IMEM (0x04000000..0x04002000).
     pub sp_mem: Vec<u8>,
     /// Not part of a save state: loading one keeps the cartridge that is in.
@@ -110,7 +111,7 @@ impl SystemBus {
         let sram_size = cartridge.sram_size();
         let flash = Flash::new(cartridge.flash_size());
         Self {
-            rdram: vec![0; RDRAM_SIZE],
+            rdram: Rdram::new(RDRAM_SIZE),
             sp_mem: vec![0; DMEM_SIZE],
             cartridge,
             mi: Mi::new(),
@@ -257,7 +258,7 @@ impl SystemBus {
                 // mode says, the ROM ignores them.
                 for i in 0..t.length {
                     let at = (t.dram_addr.wrapping_add(i) & 0x00FF_FFFF) as usize;
-                    let byte = self.rdram.get(at).copied().unwrap_or(0);
+                    let byte = self.rdram.get8(at).unwrap_or(0);
                     let pi_addr = t.cart_addr.wrapping_add(i);
                     if let Some(slot) = self.sram_slot(pi_addr) {
                         *slot = byte;
@@ -270,9 +271,7 @@ impl SystemBus {
                     for i in 0..chunk.len {
                         let byte = self.cart_byte(chunk.cart.wrapping_add(i));
                         let at = ((chunk.dram + i) & 0x00FF_FFFF) as usize;
-                        if let Some(slot) = self.rdram.get_mut(at) {
-                            *slot = byte;
-                        }
+                        self.rdram.set8(at, byte);
                     }
                 }
             }
@@ -281,16 +280,15 @@ impl SystemBus {
         match self.si.tick(cycles) {
             Some(Completed::ToRdram { dram_addr }) => {
                 let at = dram_addr as usize;
-                if let Some(dest) = self.rdram.get_mut(at..at + 64) {
-                    dest.copy_from_slice(&self.pif_ram);
+                if at + 64 <= self.rdram.len() {
+                    self.rdram.copy_from_be(at, &self.pif_ram);
                 }
                 self.mi.raise(Source::Si);
             }
             Some(Completed::ToPif { dram_addr }) => {
                 let at = dram_addr as usize;
-                if let Some(src) = self.rdram.get(at..at + 64) {
-                    self.pif_ram.copy_from_slice(src);
-                }
+                // All 64 or, past the end of RDRAM, none.
+                self.rdram.copy_to_be(at, &mut self.pif_ram);
                 self.si.pif.parse(&mut self.pif_ram);
                 self.mi.raise(Source::Si);
             }
@@ -406,7 +404,8 @@ impl SystemBus {
         let end = (addr & !7) + self.mi.repeat_count() + 1;
         for a in addr..end {
             let at = (addr & !0x7FF) | (a & 0x7FF);
-            self.rdram[at as usize] = bytes[(at & 7) as usize];
+            let held = self.rdram.set8(at as usize, bytes[(at & 7) as usize]);
+            assert!(held, "repeat mode writes inside RDRAM");
         }
         self.mi.end_repeat();
     }
@@ -545,7 +544,7 @@ impl Bus for SystemBus {
             self.touch_registers(addr);
         }
         match addr {
-            0..=0x007F_FFFF => u32::from_be_bytes(self.rdram[a..a + 4].try_into().unwrap()),
+            0..=0x007F_FFFF => self.rdram.read32(a),
             // DMEM and IMEM repeat through the 256 KiB window.
             0x0400_0000..=0x0403_FFFF => {
                 let a = a & 0x1FFF;
@@ -594,7 +593,7 @@ impl Bus for SystemBus {
                 let word = value as u64;
                 self.repeat_write(addr, (word << 32) | word);
             }
-            0..=0x007F_FFFF => self.rdram[a..a + 4].copy_from_slice(&value.to_be_bytes()),
+            0..=0x007F_FFFF => self.rdram.write32(a, value),
             0x0400_0000..=0x0403_FFFF => {
                 let a = a & 0x1FFF;
                 self.sp_mem[a..a + 4].copy_from_slice(&value.to_be_bytes());
@@ -780,12 +779,12 @@ impl N64 {
         let mut ran = 0;
         while ran < steps && self.cpu.cycles() < until_cycle {
             let line_shown = self.cpu.cp0().cause() & CAUSE_IP2 != 0;
-            if self.bus.rsp.needs_tick() || line_shown != self.bus.mi.line() {
+            if line_shown != self.bus.mi.line() {
                 self.step();
                 ran += 1;
             } else {
                 let most = (steps - ran).min(until_cycle - self.cpu.cycles());
-                ran += self.run_cpu(most, until_cycle);
+                ran += self.run_cpu(line_shown, most, until_cycle);
             }
             if self.bus.vi.frames() != frames || (!had_audio && self.has_audio()) {
                 break;
@@ -794,28 +793,32 @@ impl N64 {
         ran
     }
 
-    /// Up to `most` steps (at least one), none starting at or past CPU cycle `until`, while only the CPU has anything to do: the RSP is idle,
-    /// the CPU's interrupt line already shows MI's, and no device is due. Each such step is
-    /// [`Self::step`] less what cannot change: the RSP stays idle and MI's line stays put until a
-    /// step touches an RSP, RDP or device register, and that makes the devices due
-    /// ([`SystemBus::touch_registers`]). The step that makes them due, by time or by a register,
-    /// is finished as `step` finishes it, and ends the run.
+    /// Up to `most` steps (at least one), none starting at or past CPU cycle `until`, while the
+    /// CPU's interrupt line shows MI's, which is `shown`. Each is [`Self::step`] less what cannot
+    /// change: MI's line is folded into CP0 only when it moves, and the devices are only counted
+    /// the cycles they are owed until one is due. A register access that could move the line makes
+    /// them due ([`SystemBus::touch_registers`]); the RSP, while it runs, is ticked after every
+    /// step and can move the line itself. The run ends after the step in which a device was due,
+    /// which is where a frame or a first sound appears, or in which the line moved.
     #[inline(always)]
-    fn run_cpu(&mut self, most: u64, until: u64) -> u64 {
-        let mut due = false;
+    fn run_cpu(&mut self, shown: bool, most: u64, until: u64) -> u64 {
+        let mut ended = false;
         let ran = self
             .cpu
             .run_steps(&mut self.bus, most, until, |bus, cycles| {
                 if bus.owed + cycles - bus.credited >= bus.due {
                     bus.tick(cycles);
-                    due = true;
+                    ended = true;
+                } else if bus.rsp.needs_tick() {
+                    bus.tick(cycles);
+                    ended = bus.mi.line() != shown;
                 } else {
                     bus.owed += cycles - std::mem::take(&mut bus.credited);
                 }
-                due
+                ended
             });
-        if due {
-            self.cpu.set_interrupt_line(0, self.bus.mi.line());
+        if ended && self.bus.mi.line() != shown {
+            self.cpu.set_interrupt_line(0, !shown);
         }
         ran
     }
@@ -1587,7 +1590,7 @@ mod tests {
     /// A console whose CPU loops for ever (`j .` at 0x80001000, cached), with nothing else on.
     fn spinning() -> N64 {
         let mut n = N64::new(cart(|_| {}));
-        n.bus.rdram[0x1000..0x1004].copy_from_slice(&0x0800_0400u32.to_be_bytes());
+        n.bus.rdram.write32(0x1000, 0x0800_0400);
         n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
         // The loop has its line: the tests count one cycle a step.
         n.cpu.warm_icache(&mut n.bus);
@@ -1629,6 +1632,39 @@ mod tests {
         assert_eq!(batched.run(1, u64::MAX), 1);
         assert_eq!(batched.cpu.cp0().cause(), stepped.cpu.cp0().cause());
         assert_ne!(batched.cpu.cp0().cause() & CAUSE_IP2, 0);
+    }
+
+    #[test]
+    fn run_with_the_rsp_running_is_a_step_at_a_time() {
+        // The CPU counts in a loop while the RSP runs 200 instructions and BREAKs with INTBREAK:
+        // MI's line rises in the middle of a batch, and the CPU takes it on the same step.
+        let mut stepped = N64::new(cart(|_| {}));
+        let program = [0x2442_0001u32, 0x0800_0400, 0]; // addiu r2,r2,1 ; j . - 4 ; nop
+        for (k, word) in program.iter().enumerate() {
+            stepped.bus.write32(0x1000 + 4 * k as u32, *word);
+        }
+        stepped.bus.write32(0x180, 0x0800_0060); // the interrupt vector spins: j .
+        stepped.bus.write32(0x0400_1000 + 4 * 200, 0x0000_000D); // nops, then BREAK
+        stepped.bus.write32(0x0430_000C, 1 << 1); // MI_MASK: SP on
+        stepped.bus.write32(0x0404_0010, 1 | 1 << 8); // SP_STATUS: run, interrupt on break
+        stepped
+            .cpu
+            .cp0_mut()
+            .write(crate::n64::cpu::cp0::STATUS, 0x401); // IE, IM2
+        stepped.cpu.reset_to(0xFFFF_FFFF_8000_1000);
+        let mut batched = stepped.clone();
+        for _ in 0..1000 {
+            stepped.step();
+        }
+        assert_eq!(batched.run(1000, u64::MAX), 1000);
+        assert!(stepped.bus.rsp.is_halted(), "the RSP broke");
+        assert_ne!(
+            stepped.cpu.cp0().epc(),
+            u64::MAX,
+            "the CPU took the interrupt"
+        );
+        let whole = |n: &N64| postcard::to_allocvec(n).expect("serialises");
+        assert!(whole(&batched) == whole(&stepped), "the machines differ");
     }
 
     #[test]
@@ -1689,7 +1725,7 @@ mod tests {
         let mut n = N64::new(cart(|_| {}));
         let program = [0x4080_0000u32, 0x0800_0400, 0x4080_0000]; // mtc0 $0, Index ; j . ; mtc0
         for (k, word) in program.iter().enumerate() {
-            n.bus.rdram[0x1000 + 4 * k..0x1004 + 4 * k].copy_from_slice(&word.to_be_bytes());
+            n.bus.rdram.write32(0x1000 + 4 * k, *word);
         }
         n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
         let until = n.cpu.cycles() + 777;

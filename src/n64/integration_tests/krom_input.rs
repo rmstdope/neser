@@ -48,7 +48,7 @@ fn whites(n64: &N64) -> Vec<(usize, usize)> {
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
             let a = FRAMEBUFFER + (y * WIDTH + x) * 4;
-            if u32::from_be_bytes(n64.bus.rdram[a..a + 4].try_into().unwrap()) == WHITE {
+            if n64.bus.rdram.get32(a).unwrap() == WHITE {
                 out.push((x, y));
             }
         }

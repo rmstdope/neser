@@ -56,7 +56,7 @@ fn run(name: &str, expected_pass: usize) {
         let (mut green, mut red) = (0, 0);
         for x in width * 4 / 5..width {
             let a = origin + (y * width + x) * 4;
-            match u32::from_be_bytes(n64.bus.rdram[a..a + 4].try_into().unwrap()) {
+            match n64.bus.rdram.get32(a).unwrap() {
                 GREEN => green += 1,
                 RED => red += 1,
                 _ => {}
