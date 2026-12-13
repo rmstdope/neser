@@ -288,14 +288,9 @@ impl Rsp {
     /// One instruction.
     pub fn step(&mut self, env: &mut Env) {
         let at = self.pc;
-        let mut d = self.code.get(at);
-        if d.op == Op::Stale {
-            d = Decoded::new(Self::imem_word(env.sp, at), at);
-            self.code.set(at, d);
-        }
-        debug_assert_eq!(
-            d,
-            Decoded::new(Self::imem_word(env.sp, at), at),
+        let d = self.code.get(at);
+        debug_assert!(
+            d.op == Op::Stale || d == Decoded::new(Self::imem_word(env.sp, at), at),
             "IMEM was written without Rsp::imem_written, at {at:#05x}"
         );
         self.pc = self.next_pc;
@@ -315,6 +310,18 @@ impl Rsp {
         u32::from_be_bytes(sp[a..a + 4].try_into().unwrap())
     }
 
+    /// Decodes the stale entry at `at` from IMEM and runs it. Kept out of line, and reached
+    /// through `execute`'s own jump table: a test for it before the table made `step` slower
+    /// (nr-99pa.15).
+    #[cold]
+    #[inline(never)]
+    fn execute_stale(&mut self, at: u32, env: &mut Env) {
+        let d = Decoded::new(Self::imem_word(env.sp, at), at);
+        self.code.set(at, d);
+        self.execute(d, at, env);
+    }
+
+    #[inline(always)]
     fn execute(&mut self, d: Decoded, at: u32, env: &mut Env) {
         // The masks drop the bounds checks.
         let rs = (d.rs & 31) as usize;
@@ -324,7 +331,7 @@ impl Rsp {
         let (a, b) = (self.gpr[rs], self.gpr[rt]);
         let link = (at + 8) & 0xFFF;
         match d.op {
-            Op::Stale => unreachable!("step decodes a stale entry before running it"),
+            Op::Stale => self.execute_stale(at, env),
             Op::Nop => {}
             Op::Sll => self.gpr[rd] = b << imm,
             Op::Srl => self.gpr[rd] = b >> imm,
