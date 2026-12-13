@@ -320,7 +320,11 @@ mod tests {
 
     #[test]
     fn a_speed_measurement_covers_the_console_time_asked_for_and_compares_it_with_the_clock() {
-        let speed = measure_speed(&printing_rom(), 2, &[]).unwrap();
+        // Its last loop counts in the delay slot, so every step is run (nr-99pa.16) and a second
+        // of console time takes long enough to be timed.
+        let mut rom = printing_rom();
+        rom[0x101C..0x1020].copy_from_slice(&0x256B_0001u32.to_be_bytes()); // addiu t3,t3,1
+        let speed = measure_speed(&rom, 2, &[]).unwrap();
         assert!(speed.console_seconds >= 2.0 && speed.console_seconds < 2.1);
         assert!(speed.wall_seconds > 0.0);
         assert_eq!(

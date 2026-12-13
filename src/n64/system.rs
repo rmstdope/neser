@@ -215,16 +215,15 @@ impl SystemBus {
     #[inline]
     fn pass_waiting(&mut self, most: u64, shown: bool) -> (u64, bool) {
         let most = most.min(self.due.saturating_sub(self.owed + 1));
-        if !self.rsp.needs_tick() {
-            self.owed += most;
-            return (most, false);
-        }
-        for passed in 1..=most {
+        let mut passed = 0;
+        while passed < most && self.rsp.needs_tick() {
             self.tick(1);
+            passed += 1;
             if self.mi.line() != shown {
                 return (passed, true);
             }
         }
+        self.owed += most - passed;
         (most, false)
     }
 
@@ -938,6 +937,49 @@ mod tests {
         }
     }
 
+    /// An RSP program that counts down from `spins`, raises its interrupt, and starts over.
+    fn start_interrupting_rsp(b: &mut SystemBus, spins: u32) {
+        let program = [
+            0x2401_0000 | spins, // addiu r1,r0,spins
+            0x1420_FFFF,         // bne r1,r0,.
+            0x2421_FFFF,         // addiu r1,r1,-1
+            0x2402_0010,         // addiu r2,r0,SET_INTR
+            0x4082_2000,         // mtc0 r2,SP_STATUS
+            0x0800_0000,         // j 0
+            0,
+        ];
+        for (i, w) in program.iter().enumerate() {
+            b.write32(0x0400_1000 + 4 * i as u32, *w);
+        }
+        b.write32(0x0404_0010, 1); // CLR_HALT
+    }
+
+    #[test]
+    fn a_waiting_machine_takes_the_video_interrupt_while_the_rsp_runs_as_stepping_does() {
+        // The handler acknowledges VI and the RSP, and counts in r8.
+        let mut handler = store(0xA440, 0x10, 0).to_vec();
+        handler.extend(store(0xA404, 0x10, 1 << 3)); // SP_STATUS: CLR_INTR
+        handler.push(0x2508_0001); // addiu r8,r8,1
+        let n = waiting(&handler, |b| {
+            start_interrupting_rsp(b, 0x4000); // long enough for the video to interrupt first
+            b.write32(0x0430_000C, 0b10 | 0b10 << 6); // MI_MASK: SP and VI on
+            b.write32(0x0440_0000, 3);
+            b.write32(0x0440_0018, 10);
+            b.write32(0x0440_001C, 3093);
+            b.write32(0x0440_000C, 6); // V_INTR: not where the frame ends
+        });
+        assert!(taken(&n, 200_000) > 3, "both interrupts are taken");
+        // A run still ends on the step in which a frame did.
+        let mut stepped = n.clone();
+        let mut steps = 0;
+        while stepped.bus.vi.frames() == 0 {
+            stepped.step();
+            steps += 1;
+        }
+        assert_eq!(n.clone().run(u64::MAX, u64::MAX), steps);
+        runs_as_stepped(n, 200_001);
+    }
+
     #[test]
     fn a_waiting_machine_runs_the_rsp_and_takes_its_interrupt_as_stepping_does() {
         // The handler drops the RSP's interrupt and counts in r8.
@@ -946,20 +988,8 @@ mod tests {
         // However long the RSP's own loop is, its interrupt lands on either step of the CPU's.
         for spins in 20..32 {
             let n = waiting(&handler, |b| {
-                let program = [
-                    0x2401_0000 | spins, // addiu r1,r0,spins
-                    0x1420_FFFF,         // bne r1,r0,.
-                    0x2421_FFFF,         // addiu r1,r1,-1
-                    0x2402_0010,         // addiu r2,r0,SET_INTR
-                    0x4082_2000,         // mtc0 r2,SP_STATUS
-                    0x0800_0000,         // j 0
-                    0,
-                ];
-                for (i, w) in program.iter().enumerate() {
-                    b.write32(0x0400_1000 + 4 * i as u32, *w);
-                }
+                start_interrupting_rsp(b, spins);
                 b.write32(0x0430_000C, 0b10); // MI_MASK: SP on
-                b.write32(0x0404_0010, 1); // CLR_HALT
             });
             assert!(
                 taken(&n, 20_000) > 3,
