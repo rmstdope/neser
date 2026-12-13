@@ -12,6 +12,8 @@ pub mod dma;
 pub(crate) mod fuzz;
 #[cfg(test)]
 mod pinned_tests;
+#[cfg(test)]
+mod reference;
 pub mod replay;
 mod simd;
 pub mod tape;
@@ -382,19 +384,16 @@ impl Rsp {
                     let e = (i >> 7 & 15) as usize;
                     match rs {
                         0 => {
-                            let r = self.vu.bytes(rd);
-                            let hi = r[e];
-                            let lo = r[(e + 1) & 15];
+                            let hi = self.vu.byte(rd, e);
+                            let lo = self.vu.byte(rd, (e + 1) & 15);
                             self.gpr[rt] = i16::from_be_bytes([hi, lo]) as i32 as u32;
                         }
                         2 => self.gpr[rt] = self.vu.control(rd) as i16 as i32 as u32,
                         4 => {
-                            let mut r = self.vu.bytes(rd);
-                            r[e] = (b >> 8) as u8;
+                            self.vu.set_byte(rd, e, (b >> 8) as u8);
                             if e < 15 {
-                                r[e + 1] = b as u8;
+                                self.vu.set_byte(rd, e + 1, b as u8);
                             }
-                            self.vu.set_bytes(rd, r);
                         }
                         6 => self.vu.set_control(rd, b as u16),
                         _ => {}
