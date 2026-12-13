@@ -14,6 +14,7 @@ clones of the committed branch instead of the worktree, and the worktree stayed 
 person allowed the revert.
 
 **Prevent by.** Writing a measuring probe in a throwaway clone under the session's scratchpad, never
-in the bead's worktree (`produce-bead`, *Building*).
+in the bead's worktree. A line in `produce-bead`, *Building*, would say so; it is not made here, since a
+skill change is the navigator's (`produce-bead`, *The retrospective*).
 
 **Seen before.** No.
