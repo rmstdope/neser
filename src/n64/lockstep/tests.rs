@@ -100,7 +100,7 @@ fn no_more_than_twenty_differences_are_listed() {
 fn the_interpreter_is_identical_to_itself_over_many_intervals() {
     let mut lockstep = Lockstep::new(looping(), interpreter(), Vec::new(), 1000);
     assert_eq!(
-        lockstep.run(10_500, |_| false),
+        lockstep.run(10_500, |_, _| false),
         Outcome::Identical { steps: 10_500 }
     );
     assert_eq!(lockstep.steps(), 10_500);
@@ -110,7 +110,7 @@ fn the_interpreter_is_identical_to_itself_over_many_intervals() {
 
 fn diverged_at(at: u64, interval: u64) -> Divergence {
     let mut lockstep = Lockstep::new(looping(), wrong_at(at), Vec::new(), interval);
-    match lockstep.run(10_000, |_| false) {
+    match lockstep.run(10_000, |_, _| false) {
         Outcome::Diverged(divergence) => divergence,
         other => panic!("expected a divergence at step {at}, got {other:?}"),
     }
@@ -152,10 +152,10 @@ fn the_divergence_names_the_instruction_that_ran_and_what_differs() {
 fn a_run_continues_where_the_last_one_stopped() {
     let mut lockstep = Lockstep::new(looping(), wrong_at(2_500), Vec::new(), 1000);
     assert_eq!(
-        lockstep.run(2_000, |_| false),
+        lockstep.run(2_000, |_, _| false),
         Outcome::Identical { steps: 2_000 }
     );
-    match lockstep.run(2_000, |_| false) {
+    match lockstep.run(2_000, |_, _| false) {
         Outcome::Diverged(divergence) => assert_eq!(divergence.step, 2_500),
         other => panic!("{other:?}"),
     }
@@ -164,7 +164,7 @@ fn a_run_continues_where_the_last_one_stopped() {
 #[test]
 fn run_stops_at_the_first_checkpoint_the_stop_accepts() {
     let mut lockstep = Lockstep::new(looping(), interpreter(), Vec::new(), 1000);
-    let outcome = lockstep.run(1_000_000, |reference| reference.cpu.gpr(8) >= 1500);
+    let outcome = lockstep.run(1_000_000, |_, reference| reference.cpu.gpr(8) >= 1500);
     assert_eq!(outcome, Outcome::Identical { steps: 6_000 });
 }
 
@@ -192,7 +192,7 @@ fn presses_split_the_runs_at_their_edges() {
     let presses = vec![press(button::A, 150, 400), press(button::START, 900, 1200)];
     let mut lockstep = Lockstep::new(looping(), runner, presses, 1000);
     assert_eq!(
-        lockstep.run(2000, |_| false),
+        lockstep.run(2000, |_, _| false),
         Outcome::Identical { steps: 2000 }
     );
     assert_eq!(
@@ -214,10 +214,10 @@ fn both_machines_hold_the_controller_the_presses_give() {
     // held: read what each side holds instead.
     let a = press(button::A, 0, 500);
     let mut lockstep = Lockstep::new(looping(), interpreter(), vec![a.clone()], 100);
-    lockstep.run(300, |_| false);
+    lockstep.run(300, |_, _| false);
     assert_eq!(lockstep.reference().bus.si.pif.controller(0), Some(a.state));
     assert_eq!(lockstep.candidate().bus.si.pif.controller(0), Some(a.state));
-    lockstep.run(300, |_| false);
+    lockstep.run(300, |_, _| false);
     let released = Some(ControllerState::default());
     assert_eq!(lockstep.reference().bus.si.pif.controller(0), released);
     assert_eq!(lockstep.candidate().bus.si.pif.controller(0), released);
@@ -231,7 +231,7 @@ fn each_checkpoint_drains_the_sound_both_sides_played() {
     booted.bus.ai.push_sample((1, -1));
     let mut lockstep = Lockstep::new(booted, interpreter(), Vec::new(), 1000);
     assert_eq!(
-        lockstep.run(1000, |_| false),
+        lockstep.run(1000, |_, _| false),
         Outcome::Identical { steps: 1000 }
     );
     assert!(!lockstep.reference().has_audio());
@@ -271,7 +271,7 @@ fn the_batched_candidate_runs_frames_and_sound_exactly_as_the_interpreter() {
     booted.bus.write32(0x0450_0004, 0x2_0000);
     let mut lockstep = Lockstep::new(booted, Candidate::Batched.runner(), Vec::new(), 100_000);
     assert_eq!(
-        lockstep.run(5_000_000, |_| false),
+        lockstep.run(5_000_000, |_, _| false),
         Outcome::Identical { steps: 5_000_000 }
     );
     assert!(
@@ -307,8 +307,47 @@ fn the_batched_candidate_follows_an_interrupt_the_cpu_raises_through_the_rsp_reg
     // with the line up as well as down.
     let mut lockstep = Lockstep::new(booted, Candidate::Batched.runner(), Vec::new(), 997);
     assert_eq!(
-        lockstep.run(20_000, |_| false),
+        lockstep.run(20_000, |_, _| false),
         Outcome::Identical { steps: 20_000 }
     );
     assert!(lockstep.candidate().cpu.gpr(8) > 1000, "the loop ran");
+}
+
+#[test]
+fn every_checkpoint_shows_the_reference() {
+    let mut lockstep = Lockstep::new(looping(), interpreter(), Vec::new(), 1000);
+    let mut seen = Vec::new();
+    lockstep.run(2500, |steps, reference| {
+        seen.push((steps, reference.cpu.cycles()));
+        false
+    });
+    assert_eq!(
+        seen.iter().map(|s| s.0).collect::<Vec<_>>(),
+        [1000, 2000, 2500]
+    );
+    assert!(
+        seen.is_sorted_by(|a, b| a.1 < b.1),
+        "the machine has run on"
+    );
+}
+
+#[test]
+fn the_hash_is_the_same_for_the_same_machine() {
+    let mut a = looping();
+    let mut b = a.clone();
+    assert_eq!(machine_hash(&mut a), machine_hash(&mut b));
+    // Hashing leaves the machine whole.
+    assert!(compare(&mut a, &mut b).is_empty());
+}
+
+#[test]
+fn the_hash_follows_every_register_and_rdram_byte() {
+    let mut a = looping();
+    let hash = machine_hash(&mut a);
+    let mut b = a.clone();
+    b.cpu.set_gpr(8, 0x2A);
+    assert_ne!(machine_hash(&mut b), hash);
+    let mut c = a.clone();
+    c.bus.rdram[0x12_3456] = 7;
+    assert_ne!(machine_hash(&mut c), hash);
 }

@@ -210,6 +210,21 @@ first step after which they differ, the instruction that ran in it and what diff
 `--press` work as for `n64_run`, and `--interval` sets how many steps run between comparisons. CI
 runs it on nemu64-test, Krom's tests and 64Beats whenever the N64 core changes.
 
+Both sides of that check run one build's code, so a change to what they share (the CPU's
+instructions, say) is compared with itself. To compare two builds, record the hash of the whole
+machine at every checkpoint on one, and compare the other with it, given the same ROMs and
+options:
+
+```sh
+cargo run --release --bin n64_lockstep -- --record /tmp/main.txt <ROM>...     # the old build
+cargo run --release --bin n64_lockstep -- --against /tmp/main.txt <ROM>...    # the new build
+```
+
+Each ROM is reported as the same at every checkpoint, or with the first checkpoint that differs;
+record both again with a smaller `--interval` to narrow it down. A build that saves the machine
+differently (a new field in the save state, say) differs before the first step, as its hashes
+cannot be compared.
+
 ### Timing traces against Mesen2
 
 When an NES or SNES game drifts from Mesen2, `timing_trace` (`cargo build --release

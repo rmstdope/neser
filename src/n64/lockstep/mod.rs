@@ -12,11 +12,13 @@
 //! is split where a press starts or ends, and the controller in port 1 is set at every piece's
 //! first step. Nothing here reads a clock; `n64_lockstep` times the runs.
 
+pub mod record;
 pub mod report;
 
 use crate::n64::bench::held_at;
 use crate::n64::headless::Press;
 use crate::n64::system::N64;
+use sha2::{Digest, Sha256};
 
 /// How a candidate runs `steps` more steps, the first of which is step `first` (counted from 0
 /// since the check started). It must run exactly that many, and what it does may depend only on
@@ -124,10 +126,16 @@ impl Lockstep {
         }
     }
 
-    /// Runs up to `steps` more steps, comparing the machines at every checkpoint, and stops
-    /// early at the first checkpoint where `stop`, shown the reference, says so (so a stop may come
-    /// up to one interval after the condition first held).
-    pub fn run(&mut self, steps: u64, mut stop: impl FnMut(&N64) -> bool) -> Outcome {
+    /// Runs up to `steps` more steps, comparing the machines at every checkpoint. `checkpoint` is
+    /// shown the steps run and the reference at each one where they agree, before its sound is
+    /// taken, and the run stops early where it answers `true` (so a stop may come up to one
+    /// interval after the condition first held). The machine is handed over to be read, as
+    /// [`machine_hash`] reads it, and must be left as it was.
+    pub fn run(
+        &mut self,
+        steps: u64,
+        mut checkpoint: impl FnMut(u64, &mut N64) -> bool,
+    ) -> Outcome {
         let end = self.step.saturating_add(steps);
         while self.step < end {
             let start = self.step;
@@ -138,11 +146,12 @@ impl Lockstep {
             if !same(&mut self.reference, &mut self.candidate) {
                 return Outcome::Diverged(self.first_divergence(before, start, len));
             }
+            let stop = checkpoint(self.step, &mut self.reference);
             // The same sound on both sides: hand it over, as a frontend would, so neither buffer
             // grows for the whole run.
             self.reference.take_audio();
             self.candidate.take_audio();
-            if stop(&self.reference) {
+            if stop {
                 break;
             }
         }
@@ -261,6 +270,17 @@ fn encoded(n64: &mut N64) -> Vec<u8> {
     without_rdram(n64, |n64| {
         postcard::to_allocvec(n64).expect("the console serialises, as its save state does")
     })
+}
+
+/// SHA-256 of everything a save state holds, to compare a machine with one another build ran: the
+/// same while the two serialise it the same way.
+pub fn machine_hash(n64: &mut N64) -> [u8; 32] {
+    let rest = encoded(n64);
+    let mut hash = Sha256::new();
+    hash.update((n64.bus.rdram.len() as u64).to_le_bytes());
+    hash.update(&n64.bus.rdram);
+    hash.update(&rest);
+    hash.finalize().into()
 }
 
 /// Whether the two machines are the same: everything a save state holds.
