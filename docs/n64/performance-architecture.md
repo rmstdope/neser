@@ -1304,6 +1304,12 @@ cargo run --release --bin n64_lockstep -- --scene 64Beats --mario <Super Mario 6
   the difference is found; the tool prints that step, the instruction that ran in it, and up to 20
   differing places with both values (`cpu.gpr[8]  reference 0x1  candidate 0x2`). Presses are
   applied at absolute steps, identically on both sides, so the replay is exact.
+- **Between two builds (nr-ojhi).** Both sides run one build's code, so a change to what they
+  share is compared with itself. `--record FILE` writes a SHA-256 of what is compared, of the
+  booted machine and at every checkpoint of each identical run; `--against FILE` on another build,
+  given the same ROMs, `--interval` and presses, reports each run as the same or names the first
+  checkpoint that differs. The hash is of the reference's machine as it serialises, so a build
+  that lays out its save state differently differs at the booted machine and cannot be compared.
 - **Candidates.** `Candidate` lists the fast paths; until the first optimisation it holds only the
   interpreter, so today the check shows its own replay exact. Each optimisation bead adds its
   candidate and runs the check with it.
