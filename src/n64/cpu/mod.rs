@@ -19,8 +19,10 @@
 
 mod cache;
 pub mod cp0;
+mod decode;
 mod exec;
 pub mod fpu;
+mod run;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -29,6 +31,8 @@ mod tests_cache;
 mod tests_cp0;
 #[cfg(test)]
 mod tests_fpu;
+#[cfg(test)]
+mod tests_run;
 #[cfg(test)]
 mod tests_timing;
 #[cfg(test)]
@@ -39,6 +43,7 @@ mod write_buffer;
 use crate::n64::bus::Bus;
 use cache::{DCache, ICache, LoggedBus, RecentWrites};
 use cp0::{Cp0, code};
+use decode::Decoded;
 use write_buffer::WriteBuffer;
 
 /// What the integer core reports instead of executing an instruction.
@@ -98,9 +103,9 @@ pub struct Vr4300 {
     in_delay_slot: bool,
     cycles: u64,
     /// What the last instruction has on its way to a register, 0 for nothing: the GPR of MFC0 or
-    /// DMFC0 (nr-99pa.10.6), or the register of a memory load, marked `exec::LOADED_GPR` or
-    /// `exec::LOADED_FPR` (nr-99pa.10.5). The next instruction stalls a cycle if it needs it
-    /// (`exec::interlocks`).
+    /// DMFC0 (nr-99pa.10.6), or the register of a memory load, marked `decode::LOADED_GPR` or
+    /// `decode::LOADED_FPR` (nr-99pa.10.5). The next instruction stalls a cycle if it needs it
+    /// (`Decoded::waits_for`).
     #[serde(default)]
     pending_load: u8,
     /// The register the last COP1 operation wrote, and the cycle count the next instruction sees
@@ -251,18 +256,29 @@ impl Vr4300 {
         if self.cp0.interrupt_pending() {
             self.deliver(code::INT, None, None, 1);
         } else if let Err(e) = self.step_raw(bus) {
-            if e == Exception::FloatingPoint && self.fetched >> 21 == COP1_CTC1 {
-                // CTC1 raises its exception while the next instruction is already in the pipeline,
-                // which decides Cause.CE (nemu64-test "Fire exception through CTC1").
-                let ce = self.coprocessor_of_next(bus);
-                self.deliver(code::FPE, ce, None, 5);
-            } else {
-                self.deliver_exception(e);
-            }
+            self.fault(bus, e);
         }
-        // CP0 has already run the cycles spent before the instruction (a stall) alongside it. A
-        // step counts as one instruction for Random whatever it did: an instruction, a fault or an
-        // interrupt taken in its place (no test measures the last two).
+        self.tick_step(cycles, ticked);
+    }
+
+    /// Delivers the exception the instruction at `pc` raised.
+    fn fault(&mut self, bus: &mut impl Bus, e: Exception) {
+        if e == Exception::FloatingPoint && self.fetched >> 21 == COP1_CTC1 {
+            // CTC1 raises its exception while the next instruction is already in the pipeline,
+            // which decides Cause.CE (nemu64-test "Fire exception through CTC1").
+            let ce = self.coprocessor_of_next(bus);
+            self.deliver(code::FPE, ce, None, 5);
+        } else {
+            self.deliver_exception(e);
+        }
+    }
+
+    /// Ends a step that began at `cycles`, when CP0 had run `ticked`. CP0 has already run the
+    /// cycles spent before the instruction (a stall) alongside it. A step counts as one
+    /// instruction for Random whatever it did: an instruction, a fault or an interrupt taken in
+    /// its place (no test measures the last two).
+    #[inline]
+    fn tick_step(&mut self, cycles: u64, ticked: u64) {
         let ran = self.cycles - cycles - (self.cp0.cycles() - ticked);
         self.cp0.tick(ran);
     }
@@ -361,7 +377,7 @@ impl Vr4300 {
         } else {
             paddr
         };
-        let instruction = if cached {
+        let decoded = if cached {
             self.icache.fetch(
                 bus,
                 self.pc,
@@ -371,19 +387,25 @@ impl Vr4300 {
             )
         } else {
             self.wait_for_read(bus, paddr, 4);
-            bus.read32(paddr)
+            Decoded::new(bus.read32(paddr))
         };
-        self.fetched = instruction;
+        self.fetched = decoded.word();
         if cached {
             self.charge_icache(bus);
         }
+        self.retire(bus, decoded)
+    }
+
+    /// Runs the fetched instruction `decoded`, which sits at `pc`.
+    #[inline(always)]
+    fn retire(&mut self, bus: &mut impl Bus, decoded: Decoded) -> Result<(), Exception> {
         if self.pending_load != 0 {
             let pending = std::mem::take(&mut self.pending_load);
-            if exec::interlocks(instruction, pending) {
+            if decoded.waits_for(pending) {
                 self.stall(1);
             }
         }
-        if exec::reads_count(instruction) {
+        if decoded.reads_count() {
             self.fill_ahead(bus);
         }
         let (pc, next_pc, in_delay_slot) = (self.pc, self.next_pc, self.in_delay_slot);
@@ -397,7 +419,7 @@ impl Vr4300 {
             log: &mut log,
             now: self.instr_count,
         };
-        let result = self.execute(instruction, pc, &mut logged);
+        let result = self.execute(decoded, pc, &mut logged);
         self.recent_writes = Some(log);
         self.instr_count += 1;
         if result.is_err() {

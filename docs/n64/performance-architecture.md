@@ -384,7 +384,64 @@ gains less from pre-decoding than from SIMD (4.3).
 **Cons.**
 - Memory: 512 lines × 8 entries.
 - The I-cache model gets a second representation that must never drift from the words. The
-  lockstep harness (5.1) and a debug assertion cover this.
+  lockstep harness (5.1) and a debug assertion cover this. (Built without a second copy: see
+  *Built in nr-99pa.14* below.)
+
+**Built in nr-99pa.14** for the VR4300 (`src/n64/cpu/decode.rs` and `run.rs`); the RSP's half is
+nr-99pa.15.
+
+- **A decoded entry per I-cache word** (`Decoded`), made when the line is filled and when a state
+  is loaded. It holds the word and what follows from the word alone: the registers each kind of
+  interlock would make it wait for, whether it reads Count, is 64-bit only, or ends a line's run.
+  The line keeps only the entries, so there is no second copy to drift from the words, and no mode
+  is baked in, so no mode change invalidates anything. A save state still holds the eight words.
+- **A run through a line** (`Vr4300::run_steps`, which `N64::run` calls for the stretches the CPU
+  runs alone). The interrupt check, the address translation and the line lookup are made once, and
+  the entries are then taken one after the other, each still a whole step: interlock, execution,
+  exception, Count and Random, and the check whether a device is due. A run ends at the line's end,
+  a jump, an exception, a pending interrupt, or before any COP0 instruction or CACHE, which are the
+  ones that can change what the next fetch sees.
+- **Exact.** `n64_lockstep --candidate batched` (whose reference never takes a line's run) finds no
+  difference on nemu64-test, Krom's 124 ROMs, 64Beats and Mario, castle grounds. A hash of the
+  whole machine every million steps over the same runs was the same as main's build's.
+
+What paid and what did not, measured on 64Beats:
+
+- **The decoded entry alone gained nothing**, in host cycles natively or in seconds in Chrome. The
+  classification it saves was already cheap, and so were `step`'s other checks: a build with the
+  alignment, reverse-endian, Count and late-store-log work removed was no faster either.
+- **The line run gained about 7% in all**, and inlining `execute` into it about as much again.
+  Inlining `memory` as well added nothing.
+- **Executing runs of simple instructions as blocks was not built.** Runs of them average about
+  1.4 instructions in both scenes, so the entry cost would be paid nearly every other instruction.
+
+Measured with `n64_bench --mario`, 2026-12-13, Apple M5 Pro, Chrome 158, main at nr-99pa.13 and then
+this bead, one after the other (load average 4–10):
+
+```text
+Before                  native              browser (Chrome)
+64Beats                 139%  slowest 69%   111%  slowest 56%
+Mario, castle grounds   96%  slowest 69%    76%  slowest 58%
+
+After                   native              browser (Chrome)
+64Beats                 152%  slowest 66%   124%  slowest 59%
+Mario, castle grounds   106%  slowest 76%   84%  slowest 58%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats, before                 55%   14%   11%   17%   2%
+64Beats, after                  55%   10%   13%   20%   2%
+Mario, castle grounds, before   39%   12%   27%   18%   4%
+Mario, castle grounds, after    39%   10%   27%   20%   4%
+```
+
+- **About 1.1× on both scenes, in both places**, below this section's estimate of 1.2–1.45×.
+- **The CPU's time fell by about 10% in the browser** although its share is unchanged, because the
+  whole run got shorter: 39.6 s to 35.5 s on 64Beats and 41.0 s to 37.1 s on Mario (80 s of
+  console time divided by the speed, times the share).
+- **The glue fell from 10.1 s to 6.5 s and from 12.6 s to 9.5 s.** The call per instruction from
+  4.1 is gone while the CPU runs alone; what is left is mostly the whole step taken while the RSP
+  runs (nr-99pa.18). `n64_bench` keeps `run_steps` out of line in the browser build, as it does
+  `run_rsp`, or Binaryen would inline it and the CPU's time would be counted as glue.
 
 ### 4.3 RSP vector unit in SIMD and a better data layout
 

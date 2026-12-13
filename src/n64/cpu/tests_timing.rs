@@ -5,9 +5,14 @@
 
 use super::Vr4300;
 use super::cp0::*;
-use super::exec::reads_gpr;
+use super::decode::Decoded;
 use super::tests_cp0::{BASE, ERET, NOP, Ram, mfc0, mtc0, setup};
 use crate::n64::bus::Bus;
+
+/// Whether `word` waits for a CP0 move into GPR `r`, which it does for a register it reads.
+fn reads_gpr(word: u32, r: usize) -> bool {
+    Decoded::new(word).waits_for(r as u8)
+}
 
 const fn dmtc0(rt: u32, rd: u32) -> u32 {
     (0x10 << 26) | (5 << 21) | (rt << 16) | (rd << 11)

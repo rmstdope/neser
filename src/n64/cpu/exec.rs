@@ -1,6 +1,7 @@
 //! Instruction decode and execution.
 
 use super::cache::{CachedData, DCache};
+use super::decode::{Decoded, LOADED_FPR, LOADED_GPR};
 use super::{Exception, Vr4300, cp0};
 use crate::n64::bus::Bus;
 
@@ -53,93 +54,6 @@ fn trap(condition: bool) -> Result<(), Exception> {
     }
 }
 
-/// Whether instruction `i` is MFC0 or DMFC0 of Count.
-#[inline]
-pub(super) fn reads_count(i: u32) -> bool {
-    i >> 26 == 0x10 && rs_of(i) <= 1 && rd_of(i) == 9
-}
-
-/// Whether instruction `i` reads GPR `r` (not 0) as a source: what the interlock after a CP0 move
-/// looks at. Immediate ALU operations, loads and the register moves out of a coprocessor write
-/// their `rt`; a store, a branch or a register ALU operation reads it.
-pub(super) fn reads_gpr(i: u32, r: usize) -> bool {
-    let (rs, rt) = (rs_of(i) == r, rt_of(i) == r);
-    match i >> 26 {
-        0x00 => match i & 0x3F {
-            // Shifts by an immediate read rt alone, JR/JALR/MTHI/MTLO rs alone; MFHI, MFLO,
-            // SYNC, SYSCALL and BREAK read no register (BREAK's code overlaps the fields).
-            0x00 | 0x02 | 0x03 | 0x38 | 0x3A | 0x3B | 0x3C | 0x3E | 0x3F => rt,
-            0x08 | 0x09 | 0x11 | 0x13 => rs,
-            0x0C | 0x0D | 0x0F | 0x10 | 0x12 => false,
-            _ => rs || rt,
-        },
-        // REGIMM compares or traps on rs; J and JAL read nothing.
-        0x01 | 0x06 | 0x07 | 0x16 | 0x17 => rs,
-        0x02 | 0x03 => false,
-        0x04 | 0x05 | 0x14 | 0x15 => rs || rt,
-        0x08..=0x0F | 0x18 | 0x19 => rs,
-        // Only the moves *to* a coprocessor read a GPR (MTC, DMTC, CTC).
-        0x10..=0x12 => matches!(rs_of(i), 4..=6) && rt,
-        // The partial loads merge into rt; every other load only takes its base.
-        0x1A | 0x1B | 0x22 | 0x26 => rs || rt,
-        0x20 | 0x21 | 0x23 | 0x24 | 0x25 | 0x27 | 0x30 | 0x34 | 0x37 => rs,
-        0x28..=0x2E | 0x38 | 0x3C | 0x3F => rs || rt,
-        // CACHE's rt is the operation; the coprocessor loads and stores take a base.
-        0x2F | 0x31 | 0x32 | 0x35 | 0x36 | 0x39 | 0x3A | 0x3D | 0x3E => rs,
-        _ => rs || rt,
-    }
-}
-
-/// Whether instruction `i` waits for a load that has just written GPR `r` (not 0): the VR4300
-/// compares the register with the `rs` and `rt` fields, whether or not they are sources (n64brew,
-/// *Load Delay Interlock*). J and JAL have no register fields, the COP1 moves compare `rt` alone,
-/// FPU operations and BC1 nothing, and a coprocessor's loads and stores their base alone, their
-/// `rt` being a coprocessor register (nemu64-test, `Timing: CPU register dependency`; the COP2
-/// forms are unmeasured and taken as COP1's memory transfers and COP0's moves). So is what the
-/// field rule makes of ERET and the TLB instructions, whose CO bit sits in `rs`: they wait after
-/// a load into r16.
-fn waits_for_gpr_load(i: u32, r: usize) -> bool {
-    let (rs, rt) = (rs_of(i) == r, rt_of(i) == r);
-    match i >> 26 {
-        0x02 | 0x03 => false,
-        0x11 => matches!(rs_of(i), 0..=2 | 4..=6) && rt,
-        0x31 | 0x32 | 0x35 | 0x36 | 0x39 | 0x3A | 0x3D | 0x3E => rs,
-        _ => rs || rt,
-    }
-}
-
-/// Whether instruction `i` waits for a load that has just written FPR `f`: only an instruction of
-/// the FPU does (n64brew), through the fields naming FPRs: `fs` and `ft` of an operation, used or
-/// not as with the result of an operation (nr-99pa.10.2), `fs` of MFC1 and DMFC1, `ft` of a load
-/// or a store. No test measures this side.
-fn waits_for_fpr_load(i: u32, f: usize) -> bool {
-    let (fs, ft) = (rd_of(i) == f, rt_of(i) == f);
-    match i >> 26 {
-        0x11 => match rs_of(i) {
-            0 | 1 => fs,
-            16..=31 => fs || ft,
-            _ => false,
-        },
-        0x31 | 0x35 | 0x39 | 0x3D => ft,
-        _ => false,
-    }
-}
-
-/// `pending_load`'s mark for the GPR of a memory load; the plain register number is a CP0 move's.
-pub(super) const LOADED_GPR: u8 = 32;
-/// `pending_load`'s mark for the FPR of LWC1 or LDC1, F0 included.
-pub(super) const LOADED_FPR: u8 = 64;
-
-/// Whether instruction `i` waits for `pending`, what the instruction before it left on its way.
-pub(super) fn interlocks(i: u32, pending: u8) -> bool {
-    let r = usize::from(pending & 31);
-    match pending & !31 {
-        LOADED_GPR => waits_for_gpr_load(i, r),
-        LOADED_FPR => waits_for_fpr_load(i, r),
-        _ => reads_gpr(i, r),
-    }
-}
-
 impl Vr4300 {
     /// Whether `i` is a real FPU operation on a fixed-point (W or L) format, which the VR4300 has
     /// none of: it raises the unimplemented-operation exception, a cycle later than the others.
@@ -189,10 +103,17 @@ impl Vr4300 {
         }
     }
 
-    /// Runs the instruction `i`, which sits at `pc`. `pc`/`next_pc` already point past it.
-    pub(super) fn execute(&mut self, i: u32, pc: u64, bus: &mut impl Bus) -> Result<(), Exception> {
-        // The mode first: it is nearly always kernel, and cheaper to see than the opcode.
-        if !self.cp0.kernel_mode() && !self.cp0.addressing_64() && self.is_wide_instruction(i) {
+    /// Runs the decoded instruction, which sits at `pc`. `pc`/`next_pc` already point past it.
+    #[inline(always)]
+    pub(super) fn execute(
+        &mut self,
+        decoded: Decoded,
+        pc: u64,
+        bus: &mut impl Bus,
+    ) -> Result<(), Exception> {
+        let i = decoded.word();
+        // The mode first: it is nearly always kernel.
+        if !self.cp0.kernel_mode() && !self.cp0.addressing_64() && decoded.wide() {
             // The 64-bit instructions are reserved outside kernel mode until 64-bit addressing is
             // switched on for that mode.
             return Err(Exception::ReservedInstruction);
@@ -248,18 +169,6 @@ impl Vr4300 {
             _ => return Err(Exception::ReservedInstruction),
         }
         Ok(())
-    }
-
-    /// The MIPS III additions: doubleword arithmetic, shifts, loads and linked stores.
-    fn is_wide_instruction(&self, i: u32) -> bool {
-        match i >> 26 {
-            0x00 => matches!(
-                i & 0x3F,
-                0x14 | 0x16 | 0x17 | 0x1C..=0x1F | 0x2C..=0x2F | 0x38 | 0x3A..=0x3C | 0x3E | 0x3F
-            ),
-            0x18 | 0x19 | 0x1A | 0x1B | 0x2C | 0x2D | 0x34 | 0x37 | 0x3C | 0x3F => true,
-            _ => false,
-        }
     }
 
     /// COP1: register moves, the FP branches and the FPU's own operations.
@@ -442,6 +351,7 @@ impl Vr4300 {
         Ok(())
     }
 
+    #[inline(always)]
     fn special(&mut self, i: u32) -> Result<(), Exception> {
         let (rs, rt, rd) = (rs_of(i), rt_of(i), rd_of(i));
         let (a, b) = (self.gpr[rs], self.gpr[rt]);
@@ -601,6 +511,7 @@ impl Vr4300 {
         Ok(())
     }
 
+    #[inline(always)]
     fn regimm(&mut self, i: u32) -> Result<(), Exception> {
         let a = self.gpr[rs_of(i)];
         let s = a as i64;

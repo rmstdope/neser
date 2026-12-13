@@ -4,7 +4,8 @@
 //   node scripts/n64_bench_browser.mjs build
 //       Builds the web build into target/n64-bench/pkg as `pnpm run build:wasm` does, except that
 //       wasm-opt keeps the function names (-g), so the profile can say which part of the console
-//       each sample was in, and keeps the bus's run_rsp out of line, as the native build does.
+//       each sample was in, and keeps the bus's run_rsp and the CPU's run_steps out of line, as
+//       the native build does.
 //
 //   node scripts/n64_bench_browser.mjs run --chrome <path> --rom <file> --scene <name>
 //       Opens a hidden Chrome, boots the cartridge in the page, then plays the scene a console
@@ -105,8 +106,11 @@ function build() {
     const wasm = join(PKG, "neser_bg.wasm");
     // -g keeps the names. Binaryen does not honour Rust's #[inline(never)], and inlined the bus's
     // run_rsp into the run tick, hiding the RSP's time in the glue; kept out of line, as the
-    // native build keeps it, the RSP has its own frame (one call per RSP slice).
-    run(wasmOpt, ["--no-inline=*run_rsp*", "-O3", "-g", wasm, "-o", wasm]);
+    // native build keeps it, the RSP has its own frame (one call per RSP slice). The CPU's
+    // run_steps is kept out the same way (one call per stretch the CPU runs alone), or its time
+    // would be counted as glue.
+    const keep = ["--no-inline=*run_rsp*", "--no-inline=*run_steps*"];
+    run(wasmOpt, [...keep, "-O3", "-g", wasm, "-o", wasm]);
 }
 
 function option(args, name) {

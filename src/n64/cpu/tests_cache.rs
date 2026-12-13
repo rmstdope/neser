@@ -239,6 +239,30 @@ fn icache_fill_loads_the_line_and_index_invalidate_drops_it() {
 }
 
 #[test]
+fn a_loaded_state_runs_what_its_instruction_lines_hold() {
+    let mut t = Rig::new();
+    t.cpu.set_gpr(1, KSEG0 + PROGRAM as u64);
+    t.ram.write32(PROGRAM, ORI_R5 | 0x3333);
+    t.cache(I_FILL);
+    t.ram.write32(PROGRAM, ORI_R5 | 0x4444);
+    let state = postcard::to_allocvec(&t.cpu).unwrap();
+    t.cpu = postcard::from_bytes(&state).unwrap();
+    assert_eq!(fetch_at(&mut t), 0x3333);
+}
+
+#[test]
+fn a_line_keeps_each_word_decoded_and_saves_the_words_alone() {
+    let line = super::cache::ILine::holding(true, 7, [ORI_R5 | 1; 8]);
+    let saved = postcard::to_allocvec(&line).unwrap();
+    assert_eq!(
+        saved,
+        postcard::to_allocvec(&(true, 7u32, [ORI_R5 | 1; 8])).unwrap()
+    );
+    let loaded: super::cache::ILine = postcard::from_bytes(&saved).unwrap();
+    assert_eq!(loaded.entry(3), super::decode::Decoded::new(ORI_R5 | 1));
+}
+
+#[test]
 fn icache_hit_writeback_pushes_the_line_to_ram() {
     let mut t = Rig::new();
     t.cpu.set_gpr(1, KSEG0 + PROGRAM as u64);

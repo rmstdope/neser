@@ -801,18 +801,20 @@ impl N64 {
     /// is finished as `step` finishes it, and ends the run.
     #[inline(always)]
     fn run_cpu(&mut self, most: u64, until: u64) -> u64 {
-        let mut ran = 0;
-        while ran < most && self.cpu.cycles() < until {
-            let before = self.cpu.cycles();
-            self.cpu.step(&mut self.bus);
-            let cycles = self.cpu.cycles() - before;
-            ran += 1;
-            if self.bus.owed + cycles - self.bus.credited >= self.bus.due {
-                self.bus.tick(cycles);
-                self.cpu.set_interrupt_line(0, self.bus.mi.line());
-                break;
-            }
-            self.bus.owed += cycles - std::mem::take(&mut self.bus.credited);
+        let mut due = false;
+        let ran = self
+            .cpu
+            .run_steps(&mut self.bus, most, until, |bus, cycles| {
+                if bus.owed + cycles - bus.credited >= bus.due {
+                    bus.tick(cycles);
+                    due = true;
+                } else {
+                    bus.owed += cycles - std::mem::take(&mut bus.credited);
+                }
+                due
+            });
+        if due {
+            self.cpu.set_interrupt_line(0, self.bus.mi.line());
         }
         ran
     }
