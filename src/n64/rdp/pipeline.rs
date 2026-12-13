@@ -730,6 +730,7 @@ pub fn draw_rect(
 
 /// The colour and stored coverage (0..=7) of the colour image pixel at `at`. 16-bit: the coverage
 /// is the pixel's lowest bit over the two hidden bits; 32-bit: the top three bits of alpha.
+#[inline(always)]
 fn read_pixel(rdram: &Rdram, hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) -> ([u8; 3], u32) {
     if bytes == 2 {
         let Some(v) = rdram.get16(at) else {
@@ -765,6 +766,7 @@ pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &Rdram, at: usize) {
     h[at >> 1] = if px & 1 == 1 { 3 } else { 0 };
 }
 
+#[inline(always)]
 fn write_pixel(
     rdram: &mut Rdram,
     hidden: &RefCell<Vec<u8>>,

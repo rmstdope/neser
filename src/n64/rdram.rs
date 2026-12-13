@@ -10,8 +10,8 @@ use std::ops::Range;
 
 /// What to XOR a byte's address with to find it in its word.
 const BYTE: usize = if cfg!(target_endian = "little") { 3 } else { 0 };
-/// The same for a halfword.
-const HALF: usize = BYTE & 2;
+/// What to XOR a halfword's number (its address halved) with.
+const HALF: usize = BYTE >> 1;
 
 /// RDRAM, a multiple of 4 bytes long. A save state holds it as the console's big-endian bytes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,13 +39,13 @@ impl Rdram {
     /// The word at `at`, a multiple of 4 inside RDRAM.
     #[inline]
     pub fn read32(&self, at: usize) -> u32 {
-        u32::from_ne_bytes(self.bytes[at..at + 4].try_into().unwrap())
+        u32::from_ne_bytes(self.bytes.as_chunks::<4>().0[at >> 2])
     }
 
     /// Writes the word at `at`, a multiple of 4 inside RDRAM.
     #[inline]
     pub fn write32(&mut self, at: usize, value: u32) {
-        self.bytes[at..at + 4].copy_from_slice(&value.to_ne_bytes());
+        self.bytes.as_chunks_mut::<4>().0[at >> 2] = value.to_ne_bytes();
     }
 
     #[inline]
@@ -57,14 +57,13 @@ impl Rdram {
     #[inline]
     pub fn get16(&self, at: usize) -> Option<u16> {
         if at & 1 == 0 {
-            let from = at ^ HALF;
-            let bytes = self.bytes.get(from..from.checked_add(2)?)?;
-            Some(u16::from_ne_bytes(bytes.try_into().unwrap()))
+            let halves = self.bytes.as_chunks::<2>().0;
+            let half = halves.get((at >> 1) ^ HALF);
+            half.map(|&half| u16::from_ne_bytes(half))
         } else {
-            Some(u16::from_be_bytes([
-                self.get8(at)?,
-                self.get8(at.checked_add(1)?)?,
-            ]))
+            let mut bytes = [0; 2];
+            self.copy_to_be(at, &mut bytes)
+                .then(|| u16::from_be_bytes(bytes))
         }
     }
 
@@ -72,8 +71,9 @@ impl Rdram {
     #[inline]
     pub fn get32(&self, at: usize) -> Option<u32> {
         if at & 3 == 0 {
-            let bytes = self.bytes.get(at..at.checked_add(4)?)?;
-            Some(u32::from_ne_bytes(bytes.try_into().unwrap()))
+            let words = self.bytes.as_chunks::<4>().0;
+            let word = words.get(at >> 2);
+            word.map(|&word| u32::from_ne_bytes(word))
         } else {
             let mut bytes = [0; 4];
             self.copy_to_be(at, &mut bytes)
@@ -84,40 +84,39 @@ impl Rdram {
     /// Writes a byte; false, and nothing written, past the end. So for the wider ones below.
     #[inline]
     pub fn set8(&mut self, at: usize, value: u8) -> bool {
-        match self.bytes.get_mut(at ^ BYTE) {
-            Some(byte) => {
-                *byte = value;
-                true
-            }
-            None => false,
-        }
+        let byte = self.bytes.get_mut(at ^ BYTE);
+        byte.map(|byte| *byte = value).is_some()
     }
 
     #[inline]
     pub fn set16(&mut self, at: usize, value: u16) -> bool {
-        if !self.holds(at, 2) {
-            return false;
-        }
         if at & 1 == 0 {
-            let to = at ^ HALF;
-            self.bytes[to..to + 2].copy_from_slice(&value.to_ne_bytes());
+            let halves = self.bytes.as_chunks_mut::<2>().0;
+            let half = halves.get_mut((at >> 1) ^ HALF);
+            half.map(|half| *half = value.to_ne_bytes()).is_some()
         } else {
-            self.copy_from_be(at, &value.to_be_bytes());
+            self.set_bytes(at, &value.to_be_bytes())
         }
-        true
     }
 
     #[inline]
     pub fn set32(&mut self, at: usize, value: u32) -> bool {
-        if !self.holds(at, 4) {
-            return false;
-        }
         if at & 3 == 0 {
-            self.write32(at, value);
+            let words = self.bytes.as_chunks_mut::<4>().0;
+            let word = words.get_mut(at >> 2);
+            word.map(|word| *word = value.to_ne_bytes()).is_some()
         } else {
-            self.copy_from_be(at, &value.to_be_bytes());
+            self.set_bytes(at, &value.to_be_bytes())
         }
-        true
+    }
+
+    /// A write off its alignment: the console's bytes `source` to `at`, all or nothing.
+    fn set_bytes(&mut self, at: usize, source: &[u8]) -> bool {
+        let inside = self.holds(at, source.len());
+        if inside {
+            self.copy_from_be(at, source);
+        }
+        inside
     }
 
     /// Whether `len` bytes from `at` are all inside.
