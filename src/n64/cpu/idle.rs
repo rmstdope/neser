@@ -43,9 +43,8 @@ impl Vr4300 {
         self.instr_count += steps;
         self.cp0.pass(steps);
         if steps & 1 != 0 {
-            let branch = self.pc;
-            self.pc = self.next_pc;
-            self.next_pc = branch;
+            // On to the delay slot, the branch back to be taken after it.
+            std::mem::swap(&mut self.pc, &mut self.next_pc);
             self.in_delay_slot = true;
         }
     }
