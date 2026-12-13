@@ -104,6 +104,7 @@ impl Vr4300 {
     }
 
     /// Runs the decoded instruction, which sits at `pc`. `pc`/`next_pc` already point past it.
+    #[inline(always)]
     pub(super) fn execute(
         &mut self,
         decoded: Decoded,
