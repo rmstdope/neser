@@ -1306,7 +1306,20 @@ Mario, castle grounds, before   39–40%  10%     26–27%  20%     4%
 Mario, castle grounds, after    45%     5%      25%     21%     4%
 ```
 
-The speeds overlap; only the shift from glue to CPU repeats in every run.
+Those runs were taken on a busy machine and their spread hides the difference, Mario's in Chrome
+looking as if it could be a loss. Measured again the same day, three runs each, alternating, every
+run started at a 1-minute load below 5:
+
+```text
+Scene                   before                          after
+                        native        browser (Chrome)  native        browser (Chrome)
+64Beats                 153–158%      124–128%          154–155%      126–128%
+  slowest second        69–71%        58–60%            77–79%        63–64%
+Mario, castle grounds   108–109%      85%               110–112%      86–89%
+  slowest second        77–79%        60%               82–84%        61–65%
+```
+
+No scene is slower. The gain is small: a few points, mostly in the slowest second.
 
 ## 5. What every approach needs first
 
