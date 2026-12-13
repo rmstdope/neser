@@ -208,6 +208,26 @@ impl SystemBus {
         self.sync_sp_interrupt();
     }
 
+    /// Lets up to `most` cycles pass while the CPU only waits, its interrupt line showing
+    /// `shown`: how many passed, and whether the line moved in the last of them. They stop short
+    /// of the next device event, which a step of the CPU's then reaches. The RSP, while it runs,
+    /// is ticked a cycle at a time, as that many one-cycle steps tick it.
+    #[inline]
+    fn pass_waiting(&mut self, most: u64, shown: bool) -> (u64, bool) {
+        let most = most.min(self.due.saturating_sub(self.owed + 1));
+        if !self.rsp.needs_tick() {
+            self.owed += most;
+            return (most, false);
+        }
+        for passed in 1..=most {
+            self.tick(1);
+            if self.mi.line() != shown {
+                return (passed, true);
+            }
+        }
+        (most, false)
+    }
+
     /// Before a register access: a timed device's are caught up ([`Self::catch_up`]); the RSP's and
     /// RDP's leave the devices be but make them due at once all the same, so the step that made it
     /// ends with the whole of [`Self::tick`] (see [`N64::run`]). Advancing the devices at any
@@ -772,7 +792,8 @@ impl N64 {
     /// or past CPU cycle `until_cycle`: the moments a frontend has something to look at.
     ///
     /// A frontend runs this once per batch instead of a step per call (nr-99pa.6); what the
-    /// machine does is the same either way.
+    /// machine does is the same either way. The steps of a loop that only waits are counted
+    /// without being run (nr-99pa.16).
     pub fn run(&mut self, steps: u64, until_cycle: u64) -> u64 {
         let frames = self.bus.vi.frames();
         let had_audio = self.has_audio();
@@ -802,22 +823,25 @@ impl N64 {
     /// which is where a frame or a first sound appears, or in which the line moved.
     #[inline(always)]
     fn run_cpu(&mut self, shown: bool, most: u64, until: u64) -> u64 {
-        let mut ended = false;
-        let ran = self
-            .cpu
-            .run_steps(&mut self.bus, most, until, |bus, cycles| {
+        let ran = self.cpu.run_steps(
+            &mut self.bus,
+            most,
+            until,
+            |bus, cycles| {
                 if bus.owed + cycles - bus.credited >= bus.due {
                     bus.tick(cycles);
-                    ended = true;
+                    true
                 } else if bus.rsp.needs_tick() {
                     bus.tick(cycles);
-                    ended = bus.mi.line() != shown;
+                    bus.mi.line() != shown
                 } else {
                     bus.owed += cycles - std::mem::take(&mut bus.credited);
+                    false
                 }
-                ended
-            });
-        if ended && self.bus.mi.line() != shown {
+            },
+            |bus, most| bus.pass_waiting(most, shown),
+        );
+        if self.bus.mi.line() != shown {
             self.cpu.set_interrupt_line(0, !shown);
         }
         ran
@@ -837,6 +861,112 @@ mod tests {
 
     fn bus() -> SystemBus {
         SystemBus::new(cart(|_| {}))
+    }
+
+    // ---- A CPU that only waits (nr-99pa.16). ----
+
+    /// A console whose CPU sits in `b .` with its interrupt line enabled, and `handler` at the
+    /// interrupt vector, ended by ERET.
+    fn waiting(handler: &[u32], setup: impl Fn(&mut SystemBus)) -> N64 {
+        const ERET: u32 = 0x4200_0018;
+        let mut n = N64::new(cart(|_| {}));
+        n.bus.write32(0x1000, 0x1000_FFFF); // b .
+        n.bus.write32(0x1004, 0);
+        for (i, word) in handler.iter().chain(&[ERET]).enumerate() {
+            n.bus.write32(0x180 + 4 * i as u32, *word);
+        }
+        setup(&mut n.bus);
+        n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
+        // Status: IE and IM2, the line MI drives.
+        n.cpu.cp0_mut().write(12, 0x401);
+        n
+    }
+
+    /// Runs `steps` steps of `n` both ways, in batches, and compares what is left.
+    fn runs_as_stepped(n: N64, steps: u64) {
+        let (mut stepped, mut run) = (n.clone(), n);
+        for _ in 0..steps {
+            stepped.step();
+        }
+        let mut left = steps;
+        while left > 0 {
+            left -= run.run(left.min(1009), u64::MAX);
+        }
+        assert_eq!(
+            crate::n64::lockstep::compare(&mut stepped, &mut run),
+            vec![],
+            "after {steps} steps"
+        );
+    }
+
+    /// How often the handler has counted an interrupt after `steps` steps.
+    fn taken(n: &N64, steps: u64) -> u64 {
+        let mut n = n.clone();
+        for _ in 0..steps {
+            n.step();
+        }
+        n.cpu.gpr(8)
+    }
+
+    /// LUI k0, `upper`; SW `value` (in k1, which this sets), `offset`(k0).
+    fn store(upper: u32, offset: u32, value: u32) -> [u32; 3] {
+        [
+            0x3C1A_0000 | upper,
+            0x241B_0000 | value,
+            0xAF5B_0000 | offset,
+        ]
+    }
+
+    #[test]
+    fn a_waiting_machine_takes_the_video_interrupt_as_stepping_does() {
+        // The handler acknowledges VI and counts in r8.
+        let mut handler = store(0xA440, 0x10, 0).to_vec();
+        handler.push(0x2508_0001); // addiu r8,r8,1
+        let n = waiting(&handler, |b| {
+            b.write32(0x0430_000C, 0b10 << 6); // MI_MASK: VI on
+            b.write32(0x0440_0000, 3);
+            b.write32(0x0440_0018, 10); // V_TOTAL: a frame every few thousand cycles
+            b.write32(0x0440_001C, 3093);
+            b.write32(0x0440_000C, 2);
+        });
+        assert!(
+            taken(&n, 200_001) > 3,
+            "the interrupt is taken again and again"
+        );
+        for steps in [1, 100_000, 200_001] {
+            runs_as_stepped(n.clone(), steps);
+        }
+    }
+
+    #[test]
+    fn a_waiting_machine_runs_the_rsp_and_takes_its_interrupt_as_stepping_does() {
+        // The handler drops the RSP's interrupt and counts in r8.
+        let mut handler = store(0xA404, 0x10, 1 << 3).to_vec(); // SP_STATUS: CLR_INTR
+        handler.push(0x2508_0001); // addiu r8,r8,1
+        // However long the RSP's own loop is, its interrupt lands on either step of the CPU's.
+        for spins in 20..32 {
+            let n = waiting(&handler, |b| {
+                let program = [
+                    0x2401_0000 | spins, // addiu r1,r0,spins
+                    0x1420_FFFF,         // bne r1,r0,.
+                    0x2421_FFFF,         // addiu r1,r1,-1
+                    0x2402_0010,         // addiu r2,r0,SET_INTR
+                    0x4082_2000,         // mtc0 r2,SP_STATUS
+                    0x0800_0000,         // j 0
+                    0,
+                ];
+                for (i, w) in program.iter().enumerate() {
+                    b.write32(0x0400_1000 + 4 * i as u32, *w);
+                }
+                b.write32(0x0430_000C, 0b10); // MI_MASK: SP on
+                b.write32(0x0404_0010, 1); // CLR_HALT
+            });
+            assert!(
+                taken(&n, 20_000) > 3,
+                "the interrupt is taken again and again"
+            );
+            runs_as_stepped(n, 20_000 + u64::from(spins));
+        }
     }
 
     #[test]

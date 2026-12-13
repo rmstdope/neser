@@ -263,6 +263,19 @@ impl Cp0 {
         }
     }
 
+    /// How many one-cycle instructions can run before the one in which the timer interrupt
+    /// rises.
+    #[inline]
+    pub(super) fn cycles_before_timer(&self) -> u64 {
+        (self.timer_at - self.cycles).saturating_sub(1)
+    }
+
+    /// `steps` instructions of one cycle each, as [`Self::tick`] would take them one at a time.
+    pub(super) fn pass(&mut self, steps: u64) {
+        self.instructions += steps;
+        self.stall(steps);
+    }
+
     /// Random counts down within 6 bits from 31, once per instruction, and reloads 31 on reaching
     /// Wired, so a Wired of 32 or more makes it run through 0..=63. A Wired write puts it back at
     /// 31 two instructions later (an MFC0 three instructions after the MTC0 reads 30).

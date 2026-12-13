@@ -22,6 +22,7 @@ pub mod cp0;
 mod decode;
 mod exec;
 pub mod fpu;
+mod idle;
 mod run;
 #[cfg(test)]
 mod tests;
