@@ -7,6 +7,7 @@
 //! The memories are not owned here: the CPU's bus window and the RSP share `SystemBus::sp_mem`
 //! (DMEM at 0, IMEM at 0x1000), so every call that touches them receives [`Env`].
 
+mod decode;
 pub mod dma;
 #[cfg(test)]
 pub(crate) mod fuzz;
@@ -21,7 +22,8 @@ mod vector;
 mod vmem;
 
 use crate::n64::rdp::Rdp;
-use dma::Dma;
+use decode::{Code, Decoded, Op};
+use dma::{Dma, Transfer};
 use vector::Vu;
 
 /// The memories and DP registers the RSP reaches.
@@ -49,6 +51,9 @@ pub struct Rsp {
     semaphore: bool,
     dma: Dma,
     pub vu: Vu,
+    /// IMEM, pre-decoded: not part of a save state, which holds IMEM itself.
+    #[serde(skip)]
+    code: Code,
     /// RSP clock fraction left over: the RSP runs 2 cycles per 3 CPU cycles.
     budget: u64,
     /// Recording tasks, or replaying one ([`tape`]); never part of a save state.
@@ -81,6 +86,7 @@ impl Rsp {
             semaphore: false,
             dma: Dma::default(),
             vu: Vu::new(),
+            code: Code::default(),
             budget: 0,
             probe: None,
             recording: false,
@@ -162,10 +168,26 @@ impl Rsp {
             }
             _ => None,
         };
-        if let Some(t) = started
-            && self.probe.is_some()
-        {
-            self.probe_copied(&t, env.sp);
+        if let Some(t) = started {
+            self.copied(&t, env.sp);
+        }
+    }
+
+    /// What follows a DMA transfer that has moved its data.
+    fn copied(&mut self, t: &Transfer, sp: &[u8]) {
+        if t.to_sp {
+            self.imem_written(t.spaddr, t.total_bytes() as usize);
+        }
+        if self.probe.is_some() {
+            self.probe_copied(t, sp);
+        }
+    }
+
+    /// `len` bytes of SP memory from `spaddr` (bit 12 selects IMEM) have been written: what was
+    /// decoded from IMEM there is no longer what it holds. Whoever writes IMEM calls this.
+    pub fn imem_written(&mut self, spaddr: u32, len: usize) {
+        if spaddr & 0x1000 != 0 {
+            self.code.invalidate(spaddr & 0xFFF, len);
         }
     }
 
@@ -230,10 +252,8 @@ impl Rsp {
 
     /// Runs the RSP for `cpu_cycles` of the VR4300's clock, and the DMA engine alongside.
     pub fn tick(&mut self, cpu_cycles: u64, env: &mut Env) {
-        if let Some(t) = self.dma.tick(cpu_cycles, env.sp, env.rdram)
-            && self.probe.is_some()
-        {
-            self.probe_copied(&t, env.sp);
+        if let Some(t) = self.dma.tick(cpu_cycles, env.sp, env.rdram) {
+            self.copied(&t, env.sp);
         }
         if self.halted {
             self.budget = 0;
@@ -268,10 +288,19 @@ impl Rsp {
     /// One instruction.
     pub fn step(&mut self, env: &mut Env) {
         let at = self.pc;
-        let instr = Self::imem_word(env.sp, at);
+        let mut d = self.code.get(at);
+        if d.op == Op::Stale {
+            d = Decoded::new(Self::imem_word(env.sp, at), at);
+            self.code.set(at, d);
+        }
+        debug_assert_eq!(
+            d,
+            Decoded::new(Self::imem_word(env.sp, at), at),
+            "IMEM was written without Rsp::imem_written, at {at:#05x}"
+        );
         self.pc = self.next_pc;
         self.next_pc = (self.next_pc + 4) & 0xFFF;
-        self.execute(instr, at, env);
+        self.execute(d, at, env);
         self.gpr[0] = 0;
         if self.sstep {
             self.halted = true;
@@ -286,143 +315,154 @@ impl Rsp {
         u32::from_be_bytes(sp[a..a + 4].try_into().unwrap())
     }
 
-    fn execute(&mut self, i: u32, at: u32, env: &mut Env) {
-        let rs = (i >> 21 & 31) as usize;
-        let rt = (i >> 16 & 31) as usize;
-        let rd = (i >> 11 & 31) as usize;
-        let sa = i >> 6 & 31;
-        let imm = i as u16 as i16 as i32 as u32;
+    fn execute(&mut self, d: Decoded, at: u32, env: &mut Env) {
+        // The masks drop the bounds checks.
+        let rs = (d.rs & 31) as usize;
+        let rt = (d.rt & 31) as usize;
+        let rd = (d.rd & 31) as usize;
+        let imm = d.imm;
         let (a, b) = (self.gpr[rs], self.gpr[rt]);
-        let branch_target = at.wrapping_add(4).wrapping_add(imm << 2) & 0xFFF;
-        match i >> 26 {
-            0 => match i & 0x3F {
-                0x00 => self.gpr[rd] = b << sa,
-                0x02 => self.gpr[rd] = b >> sa,
-                0x03 => self.gpr[rd] = ((b as i32) >> sa) as u32,
-                0x04 => self.gpr[rd] = b << (a & 31),
-                0x06 => self.gpr[rd] = b >> (a & 31),
-                0x07 => self.gpr[rd] = ((b as i32) >> (a & 31)) as u32,
-                0x08 => self.next_pc = a & 0xFFC,
-                0x09 => {
-                    self.next_pc = a & 0xFFC;
-                    self.gpr[rd] = (at + 8) & 0xFFF;
-                }
-                0x0D => {
-                    self.halted = true;
-                    self.broke = true;
-                    if self.intbreak {
-                        self.interrupt = true;
-                    }
-                }
-                0x20 | 0x21 => self.gpr[rd] = a.wrapping_add(b),
-                0x22 | 0x23 => self.gpr[rd] = a.wrapping_sub(b),
-                0x24 => self.gpr[rd] = a & b,
-                0x25 => self.gpr[rd] = a | b,
-                0x26 => self.gpr[rd] = a ^ b,
-                0x27 => self.gpr[rd] = !(a | b),
-                0x2A => self.gpr[rd] = ((a as i32) < (b as i32)) as u32,
-                0x2B => self.gpr[rd] = (a < b) as u32,
-                _ => {}
-            },
-            1 => {
-                let link = matches!(rt, 0x10 | 0x11);
-                let taken = match rt & 1 {
-                    0 => (a as i32) < 0,
-                    _ => (a as i32) >= 0,
-                };
-                if link {
-                    self.gpr[31] = (at + 8) & 0xFFF;
-                }
-                if matches!(rt, 0 | 1 | 0x10 | 0x11) && taken {
-                    self.next_pc = branch_target;
+        let link = (at + 8) & 0xFFF;
+        match d.op {
+            Op::Stale => unreachable!("step decodes a stale entry before running it"),
+            Op::Nop => {}
+            Op::Sll => self.gpr[rd] = b << imm,
+            Op::Srl => self.gpr[rd] = b >> imm,
+            Op::Sra => self.gpr[rd] = ((b as i32) >> imm) as u32,
+            Op::Sllv => self.gpr[rd] = b << (a & 31),
+            Op::Srlv => self.gpr[rd] = b >> (a & 31),
+            Op::Srav => self.gpr[rd] = ((b as i32) >> (a & 31)) as u32,
+            Op::Jr => self.next_pc = a & 0xFFC,
+            Op::Jalr => {
+                self.next_pc = a & 0xFFC;
+                self.gpr[rd] = link;
+            }
+            Op::Break => {
+                self.halted = true;
+                self.broke = true;
+                if self.intbreak {
+                    self.interrupt = true;
                 }
             }
-            2 | 3 => {
-                if i >> 26 == 3 {
-                    self.gpr[31] = (at + 8) & 0xFFF;
+            Op::Add => self.gpr[rd] = a.wrapping_add(b),
+            Op::Sub => self.gpr[rd] = a.wrapping_sub(b),
+            Op::And => self.gpr[rd] = a & b,
+            Op::Or => self.gpr[rd] = a | b,
+            Op::Xor => self.gpr[rd] = a ^ b,
+            Op::Nor => self.gpr[rd] = !(a | b),
+            Op::Slt => self.gpr[rd] = ((a as i32) < (b as i32)) as u32,
+            Op::Sltu => self.gpr[rd] = (a < b) as u32,
+            Op::Bltz => {
+                if (a as i32) < 0 {
+                    self.next_pc = imm;
                 }
-                self.next_pc = (i << 2) & 0xFFC;
             }
-            4 if a == b => self.next_pc = branch_target,
-            5 if a != b => self.next_pc = branch_target,
-            6 if (a as i32) <= 0 => self.next_pc = branch_target,
-            7 if (a as i32) > 0 => self.next_pc = branch_target,
-            8 | 9 => self.gpr[rt] = a.wrapping_add(imm),
-            0xA => self.gpr[rt] = ((a as i32) < (imm as i32)) as u32,
-            0xB => self.gpr[rt] = (a < imm) as u32,
-            0xC => self.gpr[rt] = a & (i & 0xFFFF),
-            0xD => self.gpr[rt] = a | (i & 0xFFFF),
-            0xE => self.gpr[rt] = a ^ (i & 0xFFFF),
-            0xF => self.gpr[rt] = i << 16,
-            0x10 => {
+            Op::Bgez => {
+                if (a as i32) >= 0 {
+                    self.next_pc = imm;
+                }
+            }
+            // The linking forms link whether or not they branch.
+            Op::Bltzal => {
+                self.gpr[31] = link;
+                if (a as i32) < 0 {
+                    self.next_pc = imm;
+                }
+            }
+            Op::Bgezal => {
+                self.gpr[31] = link;
+                if (a as i32) >= 0 {
+                    self.next_pc = imm;
+                }
+            }
+            Op::J => self.next_pc = imm,
+            Op::Jal => {
+                self.gpr[31] = link;
+                self.next_pc = imm;
+            }
+            Op::Beq => {
+                if a == b {
+                    self.next_pc = imm;
+                }
+            }
+            Op::Bne => {
+                if a != b {
+                    self.next_pc = imm;
+                }
+            }
+            Op::Blez => {
+                if (a as i32) <= 0 {
+                    self.next_pc = imm;
+                }
+            }
+            Op::Bgtz => {
+                if (a as i32) > 0 {
+                    self.next_pc = imm;
+                }
+            }
+            Op::Addi => self.gpr[rt] = a.wrapping_add(imm),
+            Op::Slti => self.gpr[rt] = ((a as i32) < (imm as i32)) as u32,
+            Op::Sltiu => self.gpr[rt] = (a < imm) as u32,
+            Op::Andi => self.gpr[rt] = a & imm,
+            Op::Ori => self.gpr[rt] = a | imm,
+            Op::Xori => self.gpr[rt] = a ^ imm,
+            Op::Lui => self.gpr[rt] = imm,
+            Op::Mfc0 => {
                 let reg = rd as u32;
-                match rs {
-                    0 => {
-                        self.gpr[rt] = if self.probe.is_some() {
-                            self.probe_mfc0(reg, env)
-                        } else {
-                            self.mfc0(reg, env)
-                        }
-                    }
-                    4 => {
-                        if self.probe.is_some() && self.probe_mtc0(reg, b) {
-                            // Replaying: compared with the recording, and nothing else is made.
-                        } else if reg < 8 {
-                            self.write_own_reg(reg, b, env);
-                        } else if reg < 16 {
-                            let addr = 0x0410_0000 + (reg & 7) * 4;
-                            env.dp_synced |= env.dp.write(addr, b, env.rdram, env.sp);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            0x12 => {
-                if i & (1 << 25) != 0 {
-                    self.vu.execute(i);
+                self.gpr[rt] = if self.probe.is_some() {
+                    self.probe_mfc0(reg, env)
                 } else {
-                    let e = (i >> 7 & 15) as usize;
-                    match rs {
-                        0 => {
-                            let hi = self.vu.byte(rd, e);
-                            let lo = self.vu.byte(rd, (e + 1) & 15);
-                            self.gpr[rt] = i16::from_be_bytes([hi, lo]) as i32 as u32;
-                        }
-                        2 => self.gpr[rt] = self.vu.control(rd) as i16 as i32 as u32,
-                        4 => {
-                            self.vu.set_byte(rd, e, (b >> 8) as u8);
-                            if e < 15 {
-                                self.vu.set_byte(rd, e + 1, b as u8);
-                            }
-                        }
-                        6 => self.vu.set_control(rd, b as u16),
-                        _ => {}
-                    }
+                    self.mfc0(reg, env)
+                };
+            }
+            Op::Mtc0 => {
+                let reg = rd as u32;
+                if self.probe.is_some() && self.probe_mtc0(reg, b) {
+                    // Replaying: compared with the recording, and nothing else is made.
+                } else if reg < 8 {
+                    self.write_own_reg(reg, b, env);
+                } else if reg < 16 {
+                    let addr = 0x0410_0000 + (reg & 7) * 4;
+                    env.dp_synced |= env.dp.write(addr, b, env.rdram, env.sp);
                 }
             }
-            0x20 => {
+            Op::Vector => self.vu.execute(imm),
+            Op::Mfc2 => {
+                let e = d.element();
+                let hi = self.vu.byte(rd, e);
+                let lo = self.vu.byte(rd, (e + 1) & 15);
+                self.gpr[rt] = i16::from_be_bytes([hi, lo]) as i32 as u32;
+            }
+            Op::Cfc2 => self.gpr[rt] = self.vu.control(rd) as i16 as i32 as u32,
+            Op::Mtc2 => {
+                let e = d.element();
+                self.vu.set_byte(rd, e, (b >> 8) as u8);
+                if e < 15 {
+                    self.vu.set_byte(rd, e + 1, b as u8);
+                }
+            }
+            Op::Ctc2 => self.vu.set_control(rd, b as u16),
+            Op::Lb => {
                 self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 1) as i8 as i32 as u32
             }
-            0x21 => {
+            Op::Lh => {
                 self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 2) as i16 as i32 as u32
             }
-            0x23 | 0x27 => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 4),
-            0x24 => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 1),
-            0x25 => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 2),
-            0x28 => Self::dmem_write(env.sp, a.wrapping_add(imm), 1, b),
-            0x29 => Self::dmem_write(env.sp, a.wrapping_add(imm), 2, b),
-            0x2B => Self::dmem_write(env.sp, a.wrapping_add(imm), 4, b),
-            0x32 | 0x3A => {
-                let op = i >> 11 & 31;
-                let e = (i >> 7 & 15) as usize;
-                let off = ((i & 0x7F) as i32) << 25 >> 25;
-                if i >> 26 == 0x32 {
-                    vmem::load(&mut self.vu, env.sp, op, rt, e, off, a);
-                } else {
-                    vmem::store(&self.vu, env.sp, op, rt, e, off, a);
-                }
+            Op::Lw => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 4),
+            Op::Lbu => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 1),
+            Op::Lhu => self.gpr[rt] = Self::dmem_read(env.sp, a.wrapping_add(imm), 2),
+            Op::Sb => Self::dmem_write(env.sp, a.wrapping_add(imm), 1, b),
+            Op::Sh => Self::dmem_write(env.sp, a.wrapping_add(imm), 2, b),
+            Op::Sw => Self::dmem_write(env.sp, a.wrapping_add(imm), 4, b),
+            // `rd` is the load's or store's kind and `rt` the vector register.
+            Op::Lwc2 => {
+                let (op, e, off) = (rd as u32, d.element(), d.offset());
+                vmem::load(&mut self.vu, env.sp, op, rt, e, off, a);
             }
-            _ => {}
+            Op::Swc2 => {
+                let (op, e, off) = (rd as u32, d.element(), d.offset());
+                vmem::store(&self.vu, env.sp, op, rt, e, off, a);
+            }
         }
     }
 }

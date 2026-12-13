@@ -598,6 +598,7 @@ impl Bus for SystemBus {
             0x0400_0000..=0x0403_FFFF => {
                 let a = a & 0x1FFF;
                 self.sp_mem[a..a + 4].copy_from_slice(&value.to_be_bytes());
+                self.rsp.imem_written(a as u32, 4);
             }
             0x0404_0000..=0x0407_FFFF => {
                 let mut env = Env {
