@@ -1264,6 +1264,50 @@ These are worth taking along the way. Each is small, and none needs a design dec
 
 Together these are worth perhaps 1.1–1.3× on CPU time. They are partly subsumed by 4.2 and 4.4.
 
+**Built in nr-99pa.18.** The estimate was far too high: most of it had already been taken by the
+time these were built, and the whole is within the benchmark's spread.
+
+- **RDRAM host-endian** (`src/n64/rdram.rs`). Its premise did not hold here: cached loads come from
+  the data cache, which already held host-order words, so RDRAM itself was read only 0.018 times per
+  CPU instruction in 64Beats and 0.054 in Mario, and written 0.003 and 0.010 (counted with a
+  temporary probe). The navigator chose to have it built all the same. `Rdram` owns the bytes, so
+  every DMA, the RDP and the VI go through it; a save state still holds big-endian bytes. The first
+  version, with more checks per access than the slices it replaced, stopped `read_pixel` and
+  `write_pixel` being inlined and raised the RDP's share of 64Beats in Chrome from 20% to 24%. One
+  bounds check per aligned access, with the two forced inline, put it back at 20–21%.
+- **The D-cache swap** is gone (`cpu::cache::DataPort` borrows the cache and the bus apart). No
+  change could be measured.
+- **MI's line into CP0.** nr-99pa.6 had already done this where the CPU runs alone. The stretches
+  where the RSP runs now use the CPU's line runs too (nr-99pa.14), the RSP ticked after each step
+  and CP0 written only when the line moves. That was the full step per instruction nr-99pa.6 left:
+  the glue in Chrome fell from 10–11% to 8–9% in 64Beats and from 10% to 5% in Mario.
+- **Lazy Count** was already built (`Cp0::count`, and `timer_at` as the scheduled match, since
+  nr-k6k0 and nr-99pa.10.6). Skipping the interrupt check within a line was not built.
+- **Exact.** A hash of the whole machine every million steps over nemu64-test, Krom's 124 ROMs,
+  64Beats and Mario, castle grounds is the same as main's build's, and `n64_lockstep --candidate
+  batched` finds no difference on them.
+
+Measured with `n64_bench --mario`, 2026-12-13, Apple M5 Pro, Chrome 158. Before is main at
+nr-99pa.15, three runs; after is this bead, two runs, taken between them (load average 4–9; a run at
+13 is left out). Ranges are over the runs:
+
+```text
+Scene                   before                          after
+                        native        browser (Chrome)  native        browser (Chrome)
+64Beats                 154–159%      122–128%          155–157%      126–128%
+  slowest second        71–72%        59–60%            78%           63%
+Mario, castle grounds   98–108%       84–87%            104–112%      81–89%
+  slowest second        57–79%        59–63%            67–83%        47–66%
+
+Where the browser's time goes   CPU   glue    RSP     RDP     VI
+64Beats, before                 56%   10–11%  12%     20%     2%
+64Beats, after                  57%   8–9%    11–12%  21%     2%
+Mario, castle grounds, before   39–40%  10%   26–27%  20%     4%
+Mario, castle grounds, after    45%     5%    25%     21%     4%
+```
+
+The speeds overlap; only the shift from glue to CPU repeats in every run.
+
 ## 5. What every approach needs first
 
 ### 5.1 A lockstep differential harness
