@@ -1288,22 +1288,22 @@ time these were built, and the whole is within the benchmark's spread.
   batched` finds no difference on them.
 
 Measured with `n64_bench --mario`, 2026-12-13, Apple M5 Pro, Chrome 158. Before is main at
-nr-99pa.15, three runs; after is this bead, two runs, taken between them (load average 4–9; a run at
-13 is left out). Ranges are over the runs:
+nr-99pa.15, four runs; after is this bead, three runs, taken between them (load average 4–12; one
+run of main at 13 is left out). Ranges are over the runs:
 
 ```text
 Scene                   before                          after
                         native        browser (Chrome)  native        browser (Chrome)
-64Beats                 154–159%      122–128%          155–157%      126–128%
-  slowest second        71–72%        59–60%            78%           63%
-Mario, castle grounds   98–108%       84–87%            104–112%      81–89%
-  slowest second        57–79%        59–63%            67–83%        47–66%
+64Beats                 150–159%      122–128%          150–157%      119–128%
+  slowest second        67–72%        57–60%            78–79%        57–63%
+Mario, castle grounds   98–108%       84–87%            101–112%      75–89%
+  slowest second        57–79%        59–63%            56–83%        47–66%
 
-Where the browser's time goes   CPU   glue    RSP     RDP     VI
-64Beats, before                 56%   10–11%  12%     20%     2%
-64Beats, after                  57%   8–9%    11–12%  21%     2%
-Mario, castle grounds, before   39–40%  10%   26–27%  20%     4%
-Mario, castle grounds, after    45%     5%    25%     21%     4%
+Where the browser's time goes   CPU     glue    RSP     RDP     VI
+64Beats, before                 56%     10–11%  12%     20%     2%
+64Beats, after                  57–58%  8–9%    11–12%  20–21%  2%
+Mario, castle grounds, before   39–40%  10%     26–27%  20%     4%
+Mario, castle grounds, after    45%     5%      25%     21%     4%
 ```
 
 The speeds overlap; only the shift from glue to CPU repeats in every run.
