@@ -2022,7 +2022,7 @@ low ones.
   118-128% and Mario at 110-126%. Against the baseline of 2.4 (57% and 35%) that is about 2.1x and
   3.5x. The two are not the same work: the timing model (4.6) has changed what a console second
   executes since then.
-- **The slowest second does not.** 64Beats' is 59-64% and Mario's 72-82% in the browser, so the goal
+- **The slowest second does not reach full speed.** 64Beats' is 59-64% and Mario's 72-82% in the browser, so the goal
   of 100% with the slowest second included is not met.
 - **The browser runs at 81% of the native speed in 64Beats and 73% in Mario**, on the means of the
   four runs (about 70% at the baseline).
@@ -2037,7 +2037,8 @@ the profiler started and stopped around every console second (load about 5):
 
 **What threads or a GPU could give.** For each second, its RDP share was taken out in part (RDP
 threads) or entirely (a GPU RDP). These are upper bounds: they assume the split costs nothing to
-keep in step.
+keep in step. Each row's slowest second is the slowest after the change, which need not be the same
+console second as before.
 
 | RDP time | 64Beats slowest second / seconds under | Mario slowest second / seconds under |
 |---|---|---|
@@ -2046,7 +2047,8 @@ keep in step.
 | 4x faster | 79% / 4 | 100% / 1 |
 | Gone | 86% / 4 | 105% / 0 |
 
-So four RDP threads would at best just reach full speed in Mario's slowest second, and nothing done
+So four RDP threads would at best bring Mario's slowest second to about full speed, with one second
+still under, and nothing done
 to the RDP alone reaches it in 64Beats' boot. Threads would cost a second, pinned nightly toolchain
 for the web build (8.1.2), and a GPU RDP months of work (8.1.3).
 
