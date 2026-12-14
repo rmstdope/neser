@@ -24,6 +24,7 @@ pub(super) const LOADED_FPR: u8 = 64;
 const READS_COUNT: u8 = 1;
 const WIDE: u8 = 2;
 const ENDS_LINE_RUN: u8 = 4;
+const MAY_WAIT: u8 = 8;
 
 /// One instruction word and what is known from it alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,9 @@ impl Decoded {
         // COP0 and CACHE.
         if matches!(word >> 26, 0x10 | 0x2F) {
             flags |= ENDS_LINE_RUN;
+        }
+        if may_wait(word) {
+            flags |= MAY_WAIT;
         }
         Self {
             word,
@@ -91,6 +95,13 @@ impl Decoded {
         self.flags & ENDS_LINE_RUN != 0
     }
 
+    /// Whether this may be the branch of a loop that only waits: BEQ of a register with itself
+    /// to its own address, or a J, whose address says whether it is its own (`idle`).
+    #[inline]
+    pub(super) fn may_wait(self) -> bool {
+        self.flags & MAY_WAIT != 0
+    }
+
     /// Whether this instruction waits for `pending`, what the instruction before it left on its
     /// way.
     #[inline]
@@ -106,6 +117,14 @@ impl Decoded {
 
 fn reads_count(i: u32) -> bool {
     i >> 26 == 0x10 && rs_of(i) <= 1 && rd_of(i) == 9
+}
+
+fn may_wait(i: u32) -> bool {
+    match i >> 26 {
+        0x02 => true,
+        0x04 => rs_of(i) == rt_of(i) && i & 0xFFFF == 0xFFFF,
+        _ => false,
+    }
 }
 
 fn is_wide(i: u32) -> bool {

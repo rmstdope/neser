@@ -988,6 +988,50 @@ Measure first: count instructions executed inside tight backward loops per frame
 - It is a pattern match, so a game's own idle code may not match.
 - The speed-up is largest exactly where speed already matters least.
 
+**Built in nr-99pa.16**, for one loop only: `b .` or `j .` with a `nop` in its delay slot
+(`src/n64/cpu/idle.rs`).
+
+- **What the measurement showed.** `--idle-loops` (nr-99pa.4) put Super Mario 64's idle share at 89%
+  and 64Beats' at 9%. Broken down by loop (a probe made for this bead), 82.6% of all of Mario's
+  instructions are that one two-instruction loop, libultra's idle thread, and the RSP is running
+  during 49% of those steps. 64Beats has no such loop: its largest are a bit search whose counter
+  advances (6.5%) and a wait on Count (3%), which were left to run.
+- **What is skipped.** The loop touches no register, no memory and no bus, and each step is one
+  cycle, so the CPU counts its steps without running them (`Vr4300::pass`), up to the step the
+  Count/Compare interrupt rises in. The bus bounds them short of the next device event; while the
+  RSP runs it is still ticked a cycle at a time, stopping at the cycle MI's line moves
+  (`SystemBus::pass_waiting`). `N64::step` skips nothing and stays the reference.
+- **Exact.** `n64_lockstep --candidate batched` finds no difference on nemu64-test, Krom's 124
+  ROMs and both scenes, and both scenes' checkpoints are the same as the build before at every one
+  of them.
+
+Measured with `n64_bench --mario`, 2026-12-13, Apple M5 Pro, before (36f8a8af) and after, run
+alternately, four times each. The machine was busy with other work (load average 5 to 30), so each
+run is listed; % of real time and, after the slash, the slowest second:
+
+```text
+Before     64Beats native   browser       Mario native    browser
+run 1       81% / 23%       86% / 42%      77% / 34%       69% / 35%
+run 2      112% / 54%       86% / 33%      94% / 60%       86% / 56%
+run 3      144% / 77%      119% / 55%      96% / 68%       76% / 32%
+run 4      103% / 28%      101% / 52%      89% / 40%       78% / 53%
+After
+run 1       99% / 44%      103% / 47%     140% / 64%       87% / 49%
+run 2      145% / 68%      122% / 60%     163% / 104%     124% / 80%
+run 3      151% / 76%      124% / 62%     165% / 101%     123% / 79%
+run 4      135% / 66%      121% / 60%     166% / 107%     126% / 81%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+Mario, before                   44%   5%    26%   21%   4%
+Mario, after                    27%   7%    31%   30%   6%
+64Beats, before and after       57-58% 8-9% 11-12% 20-21% 2%
+```
+
+- **Mario:** the best run goes from 96% to 166% natively and from 86% to 126% in the browser. The
+  CPU's share of the browser's time, which the load does not move, falls from 44% to 27%.
+- **64Beats:** no change to speak of. It has no loop this skips, its browser shares are the same,
+  and the spread between its runs is the machine's load.
+
 ### 4.8 RDP: per-primitive specialisation, then threads
 
 **Specialise.** Decode Other Modes, Combine and the tile state once per primitive (per Set Other
