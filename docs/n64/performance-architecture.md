@@ -2,7 +2,10 @@
 
 Status: research, 2026-12-09. The navigator's decisions of 2026-12-10 are in section 8: web first,
 no recompilers, a real timing model early, SIMD chosen by benchmark, wasm threads and a GPU RDP
-decided later.
+decided later. Decided on 2026-12-14, after the single-threaded work was measured (section 8.2): no
+wasm threads and no GPU RDP for now.
+
+Sections 1, 2 and 6 describe the core as it was before that work; section 8.2 has its speed now.
 
 ## 1. Summary
 
@@ -1502,7 +1505,7 @@ Not in the table, because unmeasured:
 
 The web build starts lower: wasm typically runs 1.3–2× slower than native, without threads today
 (with SIMD128 since nr-99pa.8). It can use A, B, C and the idle skipping, plus SIMD128. It cannot use a native JIT. The web
-speed is now measured: section 2.4, about 70% of native in both scenes.
+speed is now measured: section 2.4 for the baseline, section 8.2 after the work.
 
 ## 7. Optimisations that benefit every console
 
@@ -1709,7 +1712,7 @@ The navigator answered the open questions on 2026-12-10.
 | 1 | Is a real VR4300 timing model (4.6) part of the accuracy roadmap? | **Yes.** It also speeds things up, so do it sooner rather than later. | 4.6 moves up the order of work (section 9). |
 | 2 | Is a recompiler acceptable? | **No.** Consider only improvements that benefit the web. | Both recompilers (4.4, 4.5) are ruled out. A run-time wasm code generator is ruled out with them, and so are native-only routes (parallel-rdp over FFI). Packages E and F in section 6 are dropped. |
 | 3 | Native or web first? | **Web first.** | Every step is judged by its effect in the browser. The benchmark (5.2) must measure the web build, which this document has not done yet. |
-| 4 | Crate decisions | **Discussed; see 8.1.** | SIMD: the benchmark chooses between the candidates (8.1.1). Wasm threads: decided after the web benchmark (8.1.2). GPU RDP: deferred (8.1.3). |
+| 4 | Crate decisions | **Discussed; see 8.1.** | SIMD: the benchmark chooses between the candidates (8.1.1). Wasm threads: decided after the web benchmark, and not for now (8.1.2, 8.2). GPU RDP: not for now (8.1.3, 8.2). |
 | 5 | Can the server send COOP/COEP headers? | **Yes.** The navigator controls the VPS that serves the web frontend. | Wasm threads are possible (7.4), subject to 8.1.2. |
 
 ### 8.1 Crate and toolchain options, web first
@@ -1963,6 +1966,10 @@ must run in a Web Worker.
 **Decided (navigator, 2026-12-10): decide after the web benchmark.** Do the single-threaded work
 first and decide on threads once the browser measurement shows whether they are needed.
 
+**Decided (navigator, 2026-12-14, nr-99pa.17): no threads now.** The browser stays
+single-threaded, on the one stable toolchain. Revisit if play in the browser shows that the slow
+stretches matter (section 8.2).
+
 - Section 6 predicts both games reach full speed natively without threads. The web build is
   probably 1.3–2× slower than native, so threads may be needed there. The web measurement from step
   1 will say whether they are.
@@ -1986,6 +1993,74 @@ That runs on WebGPU in the browser and on Metal or Vulkan natively.
 
 **Decided (navigator, 2026-12-10): deferred.** Neither measured game needs it to reach full speed
 (section 6). Revisit only if a game turns out RDP-bound after 4.8 and the threads decision.
+
+**Decided (navigator, 2026-12-14, nr-99pa.17): not needed now.** It stays deferred; reconsider only
+if another game turns out to be limited by the drawing (section 8.2).
+
+### 8.2 After the single-threaded work (nr-99pa.17)
+
+`n64_bench --mario` on main at 9d7b6aa3 (nr-99pa.16, the last single-threaded part), 2026-12-14,
+Apple M5 Pro, Chrome 158, four runs, each started with a 1-minute load below 5. % of real time and,
+after the slash, the slowest second:
+
+```text
+          64Beats native   browser       Mario native    browser
+run 1      151% / 77%     124% / 62%      164% / 106%    126% / 81%
+run 2      148% / 73%     118% / 61%      168% / 110%    122% / 82%
+run 3      153% / 71%     121% / 59%      163% /  99%    110% / 72%
+run 4      155% / 78%     128% / 64%      168% / 111%    126% / 80%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats                         57%   8%    11%   21%   2%
+Mario, castle grounds           26%   7%    31%   30%   6%
+```
+
+Run 3 ended with a load of 12.6, from other work on the machine; its Mario browser figures are the
+low ones.
+
+- **Both scenes average above full speed, natively and in the browser.** The browser runs 64Beats at
+  118-128% and Mario at 110-126%. Against the baseline of 2.4 (57% and 35%) that is about 2.1x and
+  3.5x. The two are not the same work: the timing model (4.6) has changed what a console second
+  executes since then.
+- **The slowest second does not reach full speed.** 64Beats' is 59-64% and Mario's 72-82% in the browser, so the goal
+  of 100% with the slowest second included is not met.
+- **The browser runs at 81% of the native speed in 64Beats and 73% in Mario**, on the means of the
+  four runs (about 70% at the baseline).
+
+**Which seconds are slow.** A temporary probe, not committed, ran the browser half once more with
+the profiler started and stopped around every console second (load about 5):
+
+| Scene | Console seconds under real time (of 80) | CPU / RSP / RDP in them |
+|---|---|---|
+| 64Beats | 4: seconds 1-4, the boot (63-75%) | 41-53% / 22-26% / 13-30% |
+| Mario, castle grounds | 21: seconds 7-11, 47 and 66-80 (the slowest, about 80%) | in the 12 slowest, all in 68-80: 22-26% / 32-37% / 30-33% |
+
+**What threads or a GPU could give.** For each second, its RDP share was taken out in part (RDP
+threads) or entirely (a GPU RDP). These are upper bounds: they assume the split costs nothing to
+keep in step. Each row's slowest second is the slowest after the change, which need not be the same
+console second as before.
+
+| RDP time | 64Beats slowest second / seconds under | Mario slowest second / seconds under |
+|---|---|---|
+| As measured | 63% / 4 | 79% / 21 |
+| 2x faster | 73% / 4 | 95% / 14 |
+| 4x faster | 79% / 4 | 100% / 1 |
+| Gone | 86% / 4 | 105% / 0 |
+
+So four RDP threads would at best bring Mario's slowest second to about full speed, with one second
+still under, and nothing done
+to the RDP alone reaches it in 64Beats' boot. Threads would cost a second, pinned nightly toolchain
+for the web build (8.1.2), and a GPU RDP months of work (8.1.3).
+
+**Decided (navigator, 2026-12-14):**
+
+- **No wasm threads now.** Revisit if play in the browser shows that the slow stretches matter.
+- **No GPU RDP now.** Reconsider only if another game is limited by the drawing.
+- **The gap goes to a follow-up, nr-sria:** Mario's slowest second at full speed on one thread.
+  It does not cover 64Beats' boot.
+
+**What this does not measure.** `n64_bench` times the core in the page. The shipped page also draws
+the picture and plays the sound, from a worker (nr-99pa.9).
 
 ## 9. Proposed order of work
 
@@ -2019,7 +2094,8 @@ CLAUDE.md has no `n64` label yet; the 7.x steps are `platform`.)
 8. **Pre-decoded VR4300 interpreter** on I-cache lines (4.2), and pre-decoded RSP IMEM.
 9. **Exact idle-loop skipping (4.7),** if step 1 shows idle time worth taking.
 10. **Re-profile both games on the web.** Then decide on wasm threads for the RDP (8.1.2). A GPU RDP
-    (8.1.3) is considered only if a game is still RDP-bound after that.
+    (8.1.3) is considered only if a game is still RDP-bound after that. Done in nr-99pa.17 (8.2):
+    neither, for now.
 
 ## 10. Sources
 
