@@ -2055,7 +2055,7 @@ for the web build (8.1.2), and a GPU RDP months of work (8.1.3).
 - **No wasm threads now.** Revisit if play in the browser shows that the slow stretches matter.
 - **No GPU RDP now.** Reconsider only if another game is limited by the drawing.
 - **The gap goes to a follow-up, nr-sria:** Mario's slowest second at full speed on one thread.
-  64Beats' boot is left as it is.
+  It does not cover 64Beats' boot.
 
 **What this does not measure.** `n64_bench` times the core in the page. The shipped page also draws
 the picture and plays the sound, from a worker (nr-99pa.9).
