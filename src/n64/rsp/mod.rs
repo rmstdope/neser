@@ -17,6 +17,8 @@ mod pinned_tests;
 mod reference;
 pub mod replay;
 mod simd;
+#[cfg(test)]
+mod stretch_tests;
 pub mod tape;
 mod vector;
 mod vmem;
@@ -270,6 +272,64 @@ impl Rsp {
             self.step(env);
         }
         env.dp.clock3 = end;
+    }
+
+    /// Up to `cpu_cycles` cycles in one call, leaving exactly what that many one-cycle
+    /// [`Self::tick`]s would (cycles [`Self::bank`] takes included): how many ran. It stops after
+    /// the cycle in which the RSP does something the rest of the console sees: it halts, moves its
+    /// interrupt, runs a Sync Full (`env.dp_synced`) or starts a DMA. A DMA already running is
+    /// left short of its end, which only `tick` reaches. So 0 means: tick one cycle.
+    ///
+    /// `time` is the RCP's time as the stretch starts, in thirds of an RDP cycle.
+    ///
+    /// One call for many instructions is what a CPU that only waits lets the bus do (nr-99pa.19).
+    pub fn run_stretch(&mut self, cpu_cycles: u64, time: u64, env: &mut Env) -> u64 {
+        if self.halted {
+            return 0;
+        }
+        let dma_left = self.dma.cycles_left();
+        let in_flight = dma_left > 0;
+        let most = if in_flight {
+            cpu_cycles.min(dma_left - 1)
+        } else {
+            cpu_cycles
+        };
+        let interrupt = self.interrupt;
+        // The last cycle a tick would have run the RSP in, rather than banked.
+        let (mut ran, mut last) = (0, 0);
+        while ran < most {
+            ran += 1;
+            self.budget += 2;
+            if self.budget < 3 {
+                continue;
+            }
+            last = ran;
+            // As in `tick`, each instruction runs `budget` thirds before the cycle's end.
+            let end = time + 2 * ran;
+            while self.budget >= 3 && !self.halted {
+                env.dp.clock3 = end.wrapping_sub(self.budget);
+                self.budget -= 3;
+                self.step(env);
+            }
+            if self.halted
+                || self.interrupt != interrupt
+                || env.dp_synced
+                || (!in_flight && self.dma.is_busy())
+            {
+                break;
+            }
+        }
+        // With the interrupt up or a DMA in flight, nothing is banked.
+        if interrupt || in_flight {
+            last = ran;
+            if in_flight {
+                self.dma.pass(ran);
+            }
+        }
+        if last > 0 {
+            env.dp.clock3 = time + 2 * last;
+        }
+        ran
     }
 
     fn dmem_read(sp: &[u8], addr: u32, n: u32) -> u32 {
