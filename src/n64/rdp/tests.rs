@@ -600,17 +600,22 @@ fn a_pixel_behind_the_z_buffer_costs_no_combiner_run() {
 
 #[test]
 fn a_pixel_without_coverage_costs_no_combiner_run() {
-    // How many pixels of the slanted triangle the RDP writes: what AA_EN off lets through, and
-    // with it on every pixel with a covered sample.
-    for aa in [0, 1 << 3] {
-        let (mut rdp, mut rdram) = setup();
-        let mut list = colors(RED, combine1(15, 15, 0, 3), aa);
-        list.extend(triangle(0x08, 0, 24, 24, 8, 2, 0, 6, 1, 2, 0));
-        let runs = combiner_runs(&mut rdp, &mut rdram, &list);
-        let written = (0..16 * 16)
-            .filter(|i| pixel32(&rdram, i % 16, i / 16) != [0; 4])
-            .count();
-        assert_eq!(runs as usize, written, "AA_EN {aa}");
+    // A slanted triangle, whose partly covered pixels AA_EN off and on treat differently, and one
+    // whose span ends on a pixel no sample covers.
+    for tri in [
+        triangle(0x08, 0, 24, 24, 8, 2, 0, 6, 1, 2, 0),
+        triangle(0x08, 1, 16, 16, 12, 6, 0, 2, 0, 6, 0),
+    ] {
+        for aa in [0, 1 << 3] {
+            let (mut rdp, mut rdram) = setup();
+            let mut list = colors(RED, combine1(15, 15, 0, 3), aa);
+            list.extend_from_slice(&tri);
+            let runs = combiner_runs(&mut rdp, &mut rdram, &list);
+            let written = (0..16 * 16)
+                .filter(|i| pixel32(&rdram, i % 16, i / 16) != [0; 4])
+                .count();
+            assert_eq!(runs as usize, written, "AA_EN {aa}, {:#x}", tri[0]);
+        }
     }
 }
 
