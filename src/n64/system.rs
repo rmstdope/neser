@@ -29,6 +29,10 @@ const DEVICE_BASE: u32 = 0x0430_0000;
 /// Where the RSP's and RDP's registers start, below the timed devices': a write from here up can
 /// start the RSP or change MI's interrupt line, so it makes the devices due (see [`N64::run`]).
 const RCP_REGISTERS: u32 = 0x0404_0000;
+/// SP memory, the RSP's registers and the RDP's: what the CPU sees or changes of the RSP's work
+/// lies from [`SP_MEMORY`] up to here, so an access there runs the RSP up to date first.
+const SP_MEMORY: u32 = 0x0400_0000;
+const RSP_REACH: u32 = 0x0420_0000;
 const ISVIEWER_BASE: u32 = 0x13FF_0000;
 
 /// ISViewer: the debug window homebrew prints through (libdragon's `isviewer`): a 512-byte text
@@ -98,6 +102,15 @@ pub struct SystemBus {
     /// Cycles of the instruction running that were already given to `owed` by [`Bus::elapse`].
     #[serde(skip)]
     credited: u64,
+    /// CPU cycles the RSP has been left behind the CPU by ([`Self::sync_rsp`]), how many it may
+    /// be ([`Rsp::quiet_cycles`], 0 when not asked since it last ran or was looked at), and
+    /// whether the last step left behind was one cycle. Both counts are 0 outside [`N64::run`].
+    #[serde(skip)]
+    lag: u64,
+    #[serde(skip)]
+    slack: u64,
+    #[serde(skip)]
+    lag_single: bool,
 }
 
 impl SystemBus {
@@ -156,6 +169,9 @@ impl SystemBus {
             due: 0,
             advanced: 0,
             credited: 0,
+            lag: 0,
+            slack: 0,
+            lag_single: false,
         }
     }
 
@@ -183,8 +199,11 @@ impl SystemBus {
     /// couple of tests inlined in the caller.
     #[inline]
     pub fn tick(&mut self, cycles: u64) {
-        if self.rsp.needs_tick() && !self.rsp.bank(cycles) {
-            self.run_rsp(cycles);
+        if self.rsp.needs_tick() {
+            self.sync_rsp();
+            if !self.rsp.bank(cycles) {
+                self.run_rsp(cycles);
+            }
         }
         self.owed += cycles - std::mem::take(&mut self.credited);
         if self.owed >= self.due {
@@ -207,6 +226,31 @@ impl SystemBus {
             self.mi.raise(Source::Dp);
         }
         self.sync_sp_interrupt();
+    }
+
+    /// Runs the RSP for the steps of the CPU it was left behind by, and forgets how far it may
+    /// be: whatever follows may look at it, its registers or SP memory, or change them. Until
+    /// then all it had to do was its own ([`Rsp::quiet_cycles`]).
+    #[inline]
+    fn sync_rsp(&mut self) {
+        self.slack = 0;
+        if self.lag != 0 {
+            self.run_lag();
+        }
+    }
+
+    #[inline(never)]
+    fn run_lag(&mut self) {
+        let lag = std::mem::take(&mut self.lag);
+        // The time the last step left behind ended: the step running now is not among them.
+        let end = (self.advanced + self.owed - self.credited) * 2;
+        let mut env = Env {
+            sp: &mut self.sp_mem,
+            rdram: &mut self.rdram,
+            dp: &mut self.rdp,
+            dp_synced: false,
+        };
+        self.rsp.run_lagged(lag, self.lag_single, end, &mut env);
     }
 
     /// Up to `most` cycles of [`Self::tick`]`(1)` with no device due among them and nothing for
@@ -239,6 +283,7 @@ impl SystemBus {
     #[inline]
     fn pass_waiting(&mut self, most: u64, shown: bool) -> (u64, bool) {
         let most = most.min(self.due.saturating_sub(self.owed + 1));
+        self.sync_rsp();
         let mut passed = 0;
         while passed < most && self.rsp.needs_tick() {
             match self.run_rsp_stretch(most - passed) {
@@ -596,7 +641,10 @@ impl Bus for SystemBus {
     fn read32(&mut self, addr: u32) -> u32 {
         let a = (addr & !3) as usize;
         // A read of the RSP's or RDP's registers can neither start the RSP nor move MI's line, and
-        // the timed devices change nothing it returns.
+        // the timed devices change nothing it returns; what it may see is the RSP's own work.
+        if (SP_MEMORY..RSP_REACH).contains(&addr) {
+            self.sync_rsp();
+        }
         if addr >= DEVICE_BASE {
             self.catch_up();
         }
@@ -642,6 +690,9 @@ impl Bus for SystemBus {
     #[allow(clippy::match_overlapping_arm)]
     fn write32(&mut self, addr: u32, value: u32) {
         let a = (addr & !3) as usize;
+        if (SP_MEMORY..RSP_REACH).contains(&addr) {
+            self.sync_rsp();
+        }
         if addr >= RCP_REGISTERS {
             self.touch_registers_to_write(addr);
         }
@@ -848,6 +899,7 @@ impl N64 {
                 break;
             }
         }
+        self.bus.sync_rsp();
         ran
     }
 
@@ -855,8 +907,9 @@ impl N64 {
     /// CPU's interrupt line shows MI's, which is `shown`. Each is [`Self::step`] less what cannot
     /// change: MI's line is folded into CP0 only when it moves, and the devices are only counted
     /// the cycles they are owed until one is due. A register write that could move the line makes
-    /// them due ([`SystemBus::touch_registers_to_write`]); the RSP, while it runs, is ticked after every
-    /// step and can move the line itself. The run ends after the step in which a device was due,
+    /// them due ([`SystemBus::touch_registers_to_write`]); the RSP, while it runs, is ticked after
+    /// every step that might show what it does, and can move the line itself; over work of its own
+    /// it is left behind and run at once (nr-99pa.23). The run ends after the step in which a device was due,
     /// which is where a frame or a first sound appears, or in which the line moved.
     #[inline(always)]
     fn run_cpu(&mut self, shown: bool, most: u64, until: u64) -> u64 {
@@ -868,8 +921,16 @@ impl N64 {
                 if bus.owed + cycles - bus.credited >= bus.due {
                     bus.tick(cycles);
                     true
+                } else if bus.lag + cycles < bus.slack {
+                    // All the RSP would do is its own, and the step touched nothing of its:
+                    // an access zeroes the slack. So MI's line cannot have moved either.
+                    bus.lag += cycles;
+                    bus.lag_single = cycles == 1;
+                    bus.owed += cycles - std::mem::take(&mut bus.credited);
+                    false
                 } else if bus.rsp.needs_tick() {
                     bus.tick(cycles);
+                    bus.slack = bus.rsp.quiet_cycles(&bus.sp_mem);
                     bus.mi.line() != shown
                 } else {
                     bus.owed += cycles - std::mem::take(&mut bus.credited);
@@ -952,6 +1013,137 @@ mod tests {
             0x241B_0000 | value,
             0xAF5B_0000 | offset,
         ]
+    }
+
+    // ---- A CPU that works beside the RSP (nr-99pa.23). ----
+
+    const fn lw(rt: u32, rs: u32, offset: u32) -> u32 {
+        0x8C00_0000 | rs << 21 | rt << 16 | offset
+    }
+    const fn sw(rt: u32, rs: u32, offset: u32) -> u32 {
+        0xAC00_0000 | rs << 21 | rt << 16 | offset
+    }
+    const fn lui(rt: u32, upper: u32) -> u32 {
+        0x3C00_0000 | rt << 16 | upper
+    }
+    const fn addiu(rt: u32, rs: u32, imm: u32) -> u32 {
+        0x2400_0000 | rs << 21 | rt << 16 | (imm & 0xFFFF)
+    }
+    const fn addu(rd: u32, rs: u32, rt: u32) -> u32 {
+        rs << 21 | rt << 16 | rd << 11 | 0x21
+    }
+    const fn bne(rs: u32, rt: u32, words: i32) -> u32 {
+        0x1400_0000 | rs << 21 | rt << 16 | (words as u32 & 0xFFFF)
+    }
+
+    /// An RSP program that over and over counts into DMEM, adds what the CPU left there, spins
+    /// `spins` times on its own, and fetches by DMA what the CPU wrote to RDRAM.
+    fn working_rsp(spins: u32) -> Vec<u32> {
+        vec![
+            addiu(1, 1, 1),
+            sw(1, 0, 0x100),
+            lw(2, 0, 0x104),
+            addu(3, 3, 2),
+            addiu(9, 0, spins),
+            bne(9, 0, -1),
+            addiu(9, 9, 0xFFFF),
+            sw(3, 0, 0x108),
+            addiu(4, 0, 0x200),
+            0x4084_0000, // mtc0 r4,DMA_SPADDR
+            addiu(5, 0, 0x2000),
+            0x4085_0800, // mtc0 r5,DMA_RAMADDR
+            addiu(6, 0, 7),
+            0x4086_1000, // mtc0 r6,DMA_RDLEN
+            0x4007_3000, // mfc0 r7,DMA_BUSY
+            bne(7, 0, -2),
+            0,
+            lw(8, 0, 0x200),
+            sw(8, 0, 0x10C),
+            0x400A_6000, // mfc0 r10,DPC_CLOCK
+            sw(10, 0, 0x110),
+            0x0800_0000, // j 0
+            0,
+        ]
+    }
+
+    /// A console whose CPU runs `body` over and over (r8 the SP memory, r9 the SP registers,
+    /// r10 SP_PC, r11 the DPC registers, r12 cached and r13 uncached RDRAM; r14 counts the
+    /// loops) while the RSP runs `rsp`.
+    fn beside(body: &[u32], rsp: &[u32]) -> N64 {
+        let mut n = N64::new(cart(|_| {}));
+        let mut program = vec![
+            lui(8, 0xA400),
+            lui(9, 0xA404),
+            lui(10, 0xA408),
+            lui(11, 0xA410),
+            lui(12, 0x8000),
+            lui(13, 0xA000),
+        ];
+        let top = 0x8000_1000 + 4 * program.len() as u32;
+        program.extend_from_slice(body);
+        program.extend([addiu(14, 14, 1), 0x0800_0000 | (top >> 2 & 0x03FF_FFFF), 0]);
+        for (i, word) in program.iter().enumerate() {
+            n.bus.write32(0x1000 + 4 * i as u32, *word);
+        }
+        for (i, word) in rsp.iter().enumerate() {
+            n.bus.write32(0x0400_1000 + 4 * i as u32, *word);
+        }
+        n.bus.write32(0x0404_0010, 1); // CLR_HALT
+        n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
+        n
+    }
+
+    /// Work of the CPU's own, `loops` times round.
+    fn busy(loops: u32) -> [u32; 4] {
+        [
+            addiu(15, 0, loops),
+            addu(16, 16, 15),
+            bne(15, 0, -2),
+            addiu(15, 15, 0xFFFF),
+        ]
+    }
+
+    /// Runs `body` beside [`working_rsp`] both ways, for RSP loops of several lengths.
+    fn works_as_stepped(body: &[u32]) {
+        for spins in [0, 7, 40] {
+            let n = beside(body, &working_rsp(spins));
+            runs_as_stepped(n, 20_000 + u64::from(spins));
+        }
+    }
+
+    #[test]
+    fn a_cpu_reading_what_a_working_rsp_writes_sees_what_stepping_sees() {
+        // DMEM, SP_PC, SP_STATUS and the DP clock, each kept in RDRAM.
+        for (base, offset) in [(8, 0x100), (8, 0x108), (10, 0), (9, 0x10), (11, 0x10)] {
+            for loops in [1, 30] {
+                let mut body = busy(loops).to_vec();
+                body.extend([lw(17, base, offset), addu(18, 18, 17), sw(18, 12, 0x3000)]);
+                works_as_stepped(&body);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cpu_writing_what_a_working_rsp_reads_leaves_what_stepping_leaves() {
+        // DMEM, and RDRAM the RSP fetches by DMA.
+        for (base, offset) in [(8, 0x104), (13, 0x2000)] {
+            for loops in [1, 30] {
+                let mut body = busy(loops).to_vec();
+                body.push(sw(14, base, offset));
+                works_as_stepped(&body);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cpu_patching_a_working_rsps_code_leaves_what_stepping_leaves() {
+        // The first instruction becomes addiu r1,r1,k for a k that changes, then SP_PC is written.
+        let mut body = busy(30).to_vec();
+        body.extend([lui(17, 0x2421), addu(17, 17, 14), sw(17, 8, 0x1000)]);
+        works_as_stepped(&body);
+        let mut body = busy(200).to_vec();
+        body.push(sw(0, 10, 0));
+        works_as_stepped(&body);
     }
 
     #[test]
