@@ -91,6 +91,9 @@ pub struct Rdp {
     /// The blender's memory colour register (see `pipeline::Target::last_memory`); a primitive's
     /// first pixel sees what the one before it left.
     last_memory: std::cell::Cell<([u8; 3], u32)>,
+    /// Scratch for drawing triangles; no part of the console's state.
+    #[serde(skip)]
+    masks: std::cell::RefCell<pipeline::CoverageBuffer>,
 }
 
 impl Default for Rdp {
@@ -136,6 +139,7 @@ impl Rdp {
             tmem: Tmem::new(),
             hidden: Default::default(),
             last_memory: Default::default(),
+            masks: Default::default(),
         }
     }
 
@@ -470,6 +474,7 @@ impl Rdp {
             scissor: self.scissor,
             hidden: &self.hidden,
             last_memory: &self.last_memory,
+            masks: &self.masks,
         }
     }
 }

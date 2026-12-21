@@ -173,8 +173,6 @@ pub(super) struct Plan {
     pub two_cycle: bool,
     /// The combiner's two cycles; 1-cycle mode uses only the second.
     pub combine: [CombineStage; 2],
-    /// The inputs that are the same for every pixel; the rest are zero.
-    pub inputs: Inputs,
     pub samples: Samples,
     /// The combiner reads the LOD fraction.
     pub reads_lod_frac: bool,
@@ -212,6 +210,30 @@ pub(super) struct Plan {
     pub fog_alpha: i32,
 }
 
+/// The combiner's inputs that are the same for every pixel of a primitive; the rest are zero.
+pub(super) fn constant_inputs(regs: &Regs) -> Inputs {
+    let wide = |c: [u8; 4]| c.map(i32::from);
+    let splat = |v: i32| [v; 4];
+    let with_zero = |c: [i32; 3]| [c[0], c[1], c[2], 0];
+    let mut inputs: Inputs = [[0; 4]; INPUTS];
+    for (input, value) in [
+        (PRIM, wide(regs.prim)),
+        (ENV, wide(regs.env)),
+        (ONE, splat(0x100)),
+        (KEY_CENTER, with_zero(regs.key_center)),
+        (KEY_SCALE, with_zero(regs.key_scale)),
+        (K4, splat(regs.k4)),
+        (K5, splat(regs.k5)),
+        (PRIM_ALPHA, splat(i32::from(regs.prim[3]))),
+        (ENV_ALPHA, splat(i32::from(regs.env[3]))),
+        (PRIM_LOD_FRAC, splat(i32::from(regs.prim_lod_frac))),
+        (NOISE, splat(0x20)),
+    ] {
+        inputs[usize::from(input)] = value;
+    }
+    inputs
+}
+
 impl Plan {
     pub fn new(regs: &Regs) -> Self {
         let m = regs.modes;
@@ -239,31 +261,11 @@ impl Plan {
         };
         let reads_lod_frac = second.reads(LOD_FRAC) || two_cycle && first.reads(LOD_FRAC);
 
-        let wide = |c: [u8; 4]| c.map(i32::from);
         let rgb = |c: [u8; 4]| [c[0], c[1], c[2]].map(i32::from);
-        let splat = |v: i32| [v; 4];
-        let with_zero = |c: [i32; 3]| [c[0], c[1], c[2], 0];
-        let mut inputs: Inputs = [[0; 4]; INPUTS];
-        for (input, value) in [
-            (PRIM, wide(regs.prim)),
-            (ENV, wide(regs.env)),
-            (ONE, splat(0x100)),
-            (KEY_CENTER, with_zero(regs.key_center)),
-            (KEY_SCALE, with_zero(regs.key_scale)),
-            (K4, splat(regs.k4)),
-            (K5, splat(regs.k5)),
-            (PRIM_ALPHA, splat(i32::from(regs.prim[3]))),
-            (ENV_ALPHA, splat(i32::from(regs.env[3]))),
-            (PRIM_LOD_FRAC, splat(i32::from(regs.prim_lod_frac))),
-            (NOISE, splat(0x20)),
-        ] {
-            inputs[usize::from(input)] = value;
-        }
 
         Self {
             two_cycle,
             combine,
-            inputs,
             samples,
             reads_lod_frac,
             tex_lod: bit(48),

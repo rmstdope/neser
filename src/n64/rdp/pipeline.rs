@@ -63,6 +63,19 @@ pub struct Target<'a> {
     /// The memory colour and coverage the blender read last, which the first cycle of the next
     /// 2-cycle pixel still sees.
     pub last_memory: &'a Cell<([u8; 3], u32)>,
+    /// Scratch for the coverage masks of one scanline, kept between triangles.
+    pub masks: &'a RefCell<CoverageBuffer>,
+}
+
+/// One scanline's coverage masks: as wide as the scissor's 10 bits of whole pixels. What it holds
+/// between scanlines means nothing, as `coverage::masks_into` fills what it returns.
+#[derive(Debug, Clone)]
+pub struct CoverageBuffer([u8; 0x400]);
+
+impl Default for CoverageBuffer {
+    fn default() -> Self {
+        Self([0; 0x400])
+    }
 }
 
 /// The exponent bands of the 14-bit depth code: right shift and the 18-bit value each band starts at.
@@ -361,7 +374,7 @@ struct Primitive<'a, 'b> {
     max_level: u32,
     /// The depth step of its pixels, in 15.3 units.
     dz: i32,
-    /// The s and t axes of the eight tiles, filled for a textured primitive.
+    /// The s and t axes of the eight tiles, filled for those a textured primitive can sample.
     axes: [[Axis; 2]; 8],
     /// The combiner's inputs; each pixel writes its own rows.
     inputs: plan::Inputs,
@@ -382,14 +395,17 @@ fn set_input(inputs: &mut plan::Inputs, colour: u8, alpha: u8, value: [i32; 4]) 
 impl<'a, 'b> Primitive<'a, 'b> {
     fn new(tg: &'a Target<'b>, tile: usize, max_level: u32, dz: i32, textured: bool) -> Self {
         let plan = Plan::new(tg.regs);
-        let axes = if textured {
-            std::array::from_fn(|i| [0, 1].map(|axis| Axis::new(&tg.tiles[i], axis, true)))
-        } else {
-            Default::default()
-        };
         let sampled = plan.samples != plan::Samples::default();
         let need_lod = textured && (plan.reads_lod_frac || plan.tex_lod && sampled);
-        let mut inputs = plan.inputs;
+        let mut axes: [[Axis; 2]; 8] = Default::default();
+        if textured {
+            // Without a LOD per pixel only the primitive's tile and the next are sampled.
+            let count = if need_lod { 8 } else { 2 };
+            for i in (0..count).map(|n| (tile + n) & 7) {
+                axes[i] = [0, 1].map(|axis| Axis::new(&tg.tiles[i], axis, true));
+            }
+        }
+        let mut inputs = plan::constant_inputs(tg.regs);
         inputs[usize::from(plan::LOD_FRAC)] = [LOD_FRACTION; 4];
         Self {
             tg,
@@ -616,8 +632,8 @@ impl<'a, 'b> Primitive<'a, 'b> {
     fn triangle<const TWO: bool, const TEX: bool>(&mut self, tri: &Triangle, rdram: &mut Rdram) {
         let (row0, row1) = tri.rows();
         let (x0c, y0c, x1c, y1c) = scissor(self.tg);
-        // A scissored scanline is at most as wide as the scissor's 10 bits of whole pixels.
-        let mut masks = [0u8; 0x400];
+        let tg = self.tg;
+        let mut masks = tg.masks.borrow_mut();
         let coords = |origin: &SpanOrigin, perspective| {
             tri.texture
                 .as_ref()
@@ -627,7 +643,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
                 })
         };
         for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
-            let Some((first, len)) = tri.coverage(y, (x0c, x1c), &mut masks) else {
+            let Some((first, len)) = tri.coverage(y, (x0c, x1c), &mut masks.0) else {
                 continue;
             };
             let origin = tri.origin(y);
@@ -642,7 +658,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             // A span runs away from its major edge, which the order of memory reads depends on.
             for n in 0..len {
                 let i = if tri.flip { n } else { len - 1 - n };
-                let mask = masks[i];
+                let mask = masks.0[i];
                 let x = first + i as i32;
                 let frag = Fragment {
                     shade: shade.as_ref().map_or([0; 4], |l| {
