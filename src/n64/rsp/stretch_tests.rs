@@ -1,4 +1,5 @@
-//! [`Rsp::run_stretch`] against the one-cycle ticks it stands in for (nr-99pa.19).
+//! [`Rsp::run_stretch`] against the one-cycle ticks it stands in for (nr-99pa.19), and
+//! [`Rsp::run_lagged`] against the ticks of the CPU's steps (nr-99pa.23).
 
 use super::*;
 
@@ -284,4 +285,136 @@ fn stretches_of_random_programs_leave_what_ticks_leave() {
         }
         assert!(cycles > 0, "case {case}");
     }
+}
+
+// ---- A CPU that works beside the RSP (nr-99pa.23). ----
+
+impl Rig {
+    /// The RSP's part of `SystemBus::tick` for a CPU step of `cycles`.
+    fn step_of_cpu(&mut self, cycles: u64) {
+        self.time += cycles;
+        if !self.rsp.needs_tick() || self.rsp.bank(cycles) {
+            return;
+        }
+        self.dp.clock3 = self.time * 2;
+        let mut env = Self::env(&mut self.sp, &mut self.rdram, &mut self.dp);
+        self.rsp.tick(cycles, &mut env);
+    }
+}
+
+/// An RSP let lag as the bus lets it: the cycles it owes, how many it may, and whether the last
+/// of them was a step of one cycle.
+#[derive(Default)]
+struct Lag {
+    lag: u64,
+    slack: u64,
+    single: bool,
+    /// The longest lag seen.
+    longest: u64,
+}
+
+impl Lag {
+    fn step(&mut self, rig: &mut Rig, cycles: u64) {
+        if self.lag + cycles < self.slack {
+            self.lag += cycles;
+            self.single = cycles == 1;
+            self.longest = self.longest.max(self.lag);
+            rig.time += cycles;
+        } else {
+            self.sync(rig);
+            rig.step_of_cpu(cycles);
+            self.slack = rig.rsp.quiet_cycles(&rig.sp);
+        }
+    }
+
+    fn sync(&mut self, rig: &mut Rig) {
+        let lag = std::mem::take(&mut self.lag);
+        self.slack = 0;
+        if lag > 0 {
+            let end = rig.time * 2;
+            let mut env = Rig::env(&mut rig.sp, &mut rig.rdram, &mut rig.dp);
+            rig.rsp.run_lagged(lag, self.single, end, &mut env);
+        }
+    }
+}
+
+#[test]
+fn lagging_over_the_rsps_own_work_leaves_what_the_cpus_steps_leave() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = move |below: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 32) as u32 % below
+    };
+    let mut longest = 0;
+    for case in 0..2000 {
+        // Every other case has little to reach outside with, so its lags are long ones.
+        let outside = if case % 2 == 0 { 12 } else { 60 };
+        let program: Vec<u32> = (0..64)
+            .map(|_| {
+                let (rt, rs) = (1 + random(7), random(8));
+                match random(outside) {
+                    0 => mtc0(rt, random(16)),
+                    1 => mfc0(rt, random(16)),
+                    2 => addiu(rt, rs, random(0x1000) as u16),
+                    3 => addiu(rt, 0, [2, 8, 0x10, 0x20, 0x100, 0x808][random(6) as usize]),
+                    4 => 0x8C00_0000 | rs << 21 | rt << 16, // lw
+                    5 => 0xAC00_0000 | rs << 21 | rt << 16, // sw
+                    6 if random(4) == 0 => BREAK,
+                    7 => 0x0800_0000 | random(64), // j
+                    8 => 0x1400_0000 | rs << 21 | rt << 16 | (random(16).wrapping_sub(8) & 0xFFFF),
+                    9 if random(4) == 0 => 0x0000_0008 | rs << 21, // jr
+                    _ => addiu(rt, rt, 1),
+                }
+            })
+            .collect();
+        let mut ticked = Rig::new(&program);
+        let mut lagged = ticked.clone();
+        let mut lag = Lag::default();
+        for step in 0..600 {
+            if ticked.rsp.is_halted() && !ticked.rsp.dma.is_busy() {
+                lag.sync(&mut lagged);
+                ticked.write(4, 1);
+                lagged.write(4, 1);
+            }
+            // Mostly the one cycle a step of the CPU's takes.
+            let cycles = 1 + u64::from(random(2) * random(6));
+            ticked.step_of_cpu(cycles);
+            lag.step(&mut lagged, cycles);
+            // The CPU looks at the RSP now and then.
+            if random(16) == 0 || step == 599 {
+                lag.sync(&mut lagged);
+                assert!(
+                    lagged.state() == ticked.state(),
+                    "case {case}, after step {step}"
+                );
+            }
+        }
+        longest = longest.max(lag.longest);
+    }
+    assert!(longest > 16, "it lags: {longest}");
+}
+
+#[test]
+fn the_rsp_may_lag_until_the_cycle_that_would_reach_outside() {
+    // Six of its own instructions, then MFC0: the seventh is due at the eleventh cycle.
+    let mut program = vec![addiu(1, 0, 1); 6];
+    program.push(mfc0(2, 4));
+    let mut rig = Rig::new(&program);
+    assert_eq!(rig.rsp.quiet_cycles(&rig.sp), 11);
+}
+
+#[test]
+fn an_rsp_halted_interrupting_transferring_or_single_stepping_may_not_lag() {
+    let quiet = |change: &dyn Fn(&mut Rig)| {
+        let mut rig = Rig::new(&[0; 16]);
+        change(&mut rig);
+        rig.rsp.quiet_cycles(&rig.sp)
+    };
+    assert!(quiet(&|_| {}) > 0);
+    assert_eq!(quiet(&|r| r.write(4, 2)), 0, "halted");
+    assert_eq!(quiet(&|r| r.write(4, 1 << 4)), 0, "interrupt up");
+    assert_eq!(quiet(&|r| r.write(2, 7)), 0, "DMA busy");
+    assert_eq!(quiet(&|r| r.write(4, 1 << 6)), 0, "single step");
 }

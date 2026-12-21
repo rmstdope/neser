@@ -195,11 +195,19 @@ static UNDECODED: LazyLock<Arc<[Decoded; WORDS]>> =
 /// The decoded entries of IMEM, by address. Shared until written, so an RSP that never runs
 /// (a recorded task's start) carries no table of its own.
 #[derive(Clone)]
-pub(super) struct Code(Arc<[Decoded; WORDS]>);
+pub(super) struct Code {
+    table: Arc<[Decoded; WORDS]>,
+    /// [`Code::quiet_from`]'s answers by address, plus one; 0 where not asked yet. Empty until
+    /// the first question, and again after any write.
+    quiet: Vec<u8>,
+}
 
 impl Default for Code {
     fn default() -> Self {
-        Self(Arc::clone(&UNDECODED))
+        Self {
+            table: Arc::clone(&UNDECODED),
+            quiet: Vec::new(),
+        }
     }
 }
 
@@ -218,36 +226,238 @@ impl Code {
     /// Whether nothing was ever decoded into this table.
     #[cfg(test)]
     pub fn is_untouched(&self) -> bool {
-        Arc::ptr_eq(&self.0, &UNDECODED)
+        Arc::ptr_eq(&self.table, &UNDECODED)
     }
 
     #[inline]
     pub fn get(&self, at: u32) -> Decoded {
-        self.0[Self::slot(at)]
+        self.table[Self::slot(at)]
     }
 
     #[inline]
     pub fn set(&mut self, at: u32, decoded: Decoded) {
-        Arc::make_mut(&mut self.0)[Self::slot(at)] = decoded;
+        Arc::make_mut(&mut self.table)[Self::slot(at)] = decoded;
     }
 
     /// Marks stale every word that `len` bytes written from IMEM address `first` touch, wrapping
     /// at the end of IMEM.
     pub fn invalidate(&mut self, first: u32, len: usize) {
-        if len == 0 || Arc::ptr_eq(&self.0, &UNDECODED) {
+        if len == 0 || Arc::ptr_eq(&self.table, &UNDECODED) {
             return;
         }
+        self.quiet.clear();
         let words = ((first as usize & 3) + len).div_ceil(4).min(WORDS);
-        let table = Arc::make_mut(&mut self.0);
+        let table = Arc::make_mut(&mut self.table);
         for i in 0..words {
             table[(Self::slot(first) + i) % WORDS] = Decoded::default();
         }
     }
+
+    /// How many instructions, from the one at `pc` with `next_pc` after it, are certain to run
+    /// without reaching outside the RSP's registers and SP memory: none of them is an MFC0, an
+    /// MTC0 or a BREAK, whatever the registers hold. A lower bound, counted a bounded way
+    /// (nr-99pa.23).
+    pub fn quiet(&mut self, pc: u32, next_pc: u32, sp: &[u8]) -> u32 {
+        if next_pc == (pc + 4) & 0xFFF {
+            return self.quiet_from(pc, sp);
+        }
+        // A delay slot: the run goes on at the branch's target.
+        let op = self.decoded(pc, sp).op;
+        if reaches_outside(op) {
+            0
+        } else if transfers(op) {
+            // And, from a branch in the slot, on from there for one instruction only.
+            1 + u32::from(!reaches_outside(self.decoded(next_pc, sp).op))
+        } else {
+            1 + self.quiet_from(next_pc, sp)
+        }
+    }
+
+    fn quiet_from(&mut self, at: u32, sp: &[u8]) -> u32 {
+        let slot = Self::slot(at);
+        if let Some(&known) = self.quiet.get(slot)
+            && known != 0
+        {
+            return u32::from(known - 1);
+        }
+        let n = self.walk(at, QUIET_MOST, QUIET_FORKS, sp).min(254);
+        self.quiet.resize(WORDS, 0);
+        self.quiet[slot] = n as u8 + 1;
+        n
+    }
+
+    /// The count from `at`, to about `most` instructions, looking down both sides of `forks`
+    /// more conditional branches.
+    fn walk(&mut self, mut at: u32, most: u32, forks: u32, sp: &[u8]) -> u32 {
+        let mut n = 0;
+        while n < most {
+            let d = self.decoded(at, sp);
+            if reaches_outside(d.op) {
+                break;
+            }
+            n += 1;
+            if !transfers(d.op) {
+                at = (at + 4) & 0xFFF;
+                continue;
+            }
+            let delayed = self.decoded((at + 4) & 0xFFF, sp).op;
+            if reaches_outside(delayed) {
+                break;
+            }
+            n += 1;
+            // A branch in a delay slot: where that goes is not followed.
+            if transfers(delayed) {
+                break;
+            }
+            match d.op {
+                Op::J | Op::Jal => at = d.imm,
+                Op::Jr | Op::Jalr => break,
+                _ => {
+                    if forks > 0 {
+                        let left = most.saturating_sub(n);
+                        let taken = self.walk(d.imm, left, forks - 1, sp);
+                        let not_taken = self.walk((at + 8) & 0xFFF, taken, forks - 1, sp);
+                        n += taken.min(not_taken);
+                    }
+                    break;
+                }
+            }
+        }
+        n
+    }
+
+    /// The entry at `at`, decoded from IMEM first where it is stale.
+    fn decoded(&mut self, at: u32, sp: &[u8]) -> Decoded {
+        let d = self.get(at);
+        if d.op != Op::Stale {
+            return d;
+        }
+        let a = 0x1000 + (at & 0xFFC) as usize;
+        let d = Decoded::new(u32::from_be_bytes(sp[a..a + 4].try_into().unwrap()), at);
+        self.set(at, d);
+        d
+    }
+}
+
+/// How far [`Code::quiet`] counts, and how many conditional branches it looks down both sides of.
+const QUIET_MOST: u32 = 64;
+const QUIET_FORKS: u32 = 2;
+
+/// Whether the instruction reads or writes anything beyond the RSP's registers and SP memory, or
+/// halts it.
+fn reaches_outside(op: Op) -> bool {
+    matches!(op, Op::Mfc0 | Op::Mtc0 | Op::Break)
+}
+
+/// Whether the instruction may set where the RSP goes after its delay slot.
+fn transfers(op: Op) -> bool {
+    matches!(
+        op,
+        Op::Jr
+            | Op::Jalr
+            | Op::J
+            | Op::Jal
+            | Op::Beq
+            | Op::Bne
+            | Op::Blez
+            | Op::Bgtz
+            | Op::Bltz
+            | Op::Bgez
+            | Op::Bltzal
+            | Op::Bgezal
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BREAK: u32 = 0x0D;
+    const MFC0: u32 = 0x10 << 26;
+    const MTC0: u32 = 0x10 << 26 | 4 << 21;
+    const NOP: u32 = 0;
+    const ADD: u32 = r(1, 2, 3, 0, 0x21);
+    const JR: u32 = r(31, 0, 0, 0, 0x08);
+
+    fn j(target: u32) -> u32 {
+        2 << 26 | target >> 2
+    }
+
+    /// `beq` at `at` to `target`.
+    fn beq(at: u32, target: u32) -> u32 {
+        i(0x04, 1, 2, target.wrapping_sub(at + 4) >> 2)
+    }
+
+    /// How many instructions from `pc` on are certainly internal, IMEM holding `program` and
+    /// BREAK everywhere after it.
+    fn quiet(program: &[u32], pc: u32, next_pc: u32) -> u32 {
+        let mut sp = vec![0; 0x2000];
+        for at in (0..0x1000).step_by(4) {
+            let word = program.get(at / 4).copied().unwrap_or(BREAK);
+            sp[0x1000 + at..0x1004 + at].copy_from_slice(&word.to_be_bytes());
+        }
+        Code::default().quiet(pc, next_pc, &sp)
+    }
+
+    #[test]
+    fn a_straight_run_is_quiet_up_to_the_instruction_that_reaches_outside() {
+        for outside in [MFC0, MTC0, BREAK] {
+            assert_eq!(quiet(&[ADD, ADD, ADD, outside], 0, 4), 3, "{outside:#x}");
+            assert_eq!(quiet(&[ADD, ADD, ADD, outside], 8, 12), 1);
+            assert_eq!(quiet(&[ADD, ADD, ADD, outside], 12, 16), 0);
+        }
+    }
+
+    #[test]
+    fn a_jump_is_followed_after_its_delay_slot() {
+        let program = [ADD, j(0x10), ADD, BREAK, ADD, ADD, MTC0];
+        assert_eq!(quiet(&program, 0, 4), 5);
+    }
+
+    #[test]
+    fn a_branch_is_as_quiet_as_its_noisier_side() {
+        // Taken: 0x18, two quiet instructions. Not taken: 0x0C, three.
+        let program = [ADD, beq(4, 0x1C), ADD, ADD, ADD, ADD, MFC0, ADD, ADD, MFC0];
+        assert_eq!(quiet(&program, 0, 4), 3 + 2);
+    }
+
+    #[test]
+    fn a_register_jump_is_quiet_to_its_delay_slot() {
+        assert_eq!(quiet(&[ADD, JR, ADD, ADD], 0, 4), 3);
+        assert_eq!(quiet(&[ADD, JR, MFC0], 0, 4), 2);
+    }
+
+    #[test]
+    fn in_a_delay_slot_the_run_goes_on_at_the_branchs_target() {
+        let program = [ADD, ADD, MFC0, BREAK, ADD, ADD, ADD, MTC0];
+        assert_eq!(quiet(&program, 4, 0x10), 1 + 3);
+        assert_eq!(quiet(&program, 8, 0x10), 0);
+    }
+
+    #[test]
+    fn a_branch_in_a_delay_slot_is_quiet_for_one_instruction_at_the_first_target() {
+        // In the slot of a jump to 0x10 sits a jump to 0x20: 0x14 is never reached from here.
+        let program = [j(0x10), j(0x20), BREAK, BREAK, ADD, ADD, ADD, ADD];
+        assert_eq!(quiet(&program, 4, 0x10), 2);
+    }
+
+    #[test]
+    fn a_loop_that_never_reaches_outside_is_quiet_a_bounded_way() {
+        let program = [ADD, j(0), NOP];
+        let n = quiet(&program, 0, 4);
+        assert!((16..=1024).contains(&n), "{n}");
+    }
+
+    #[test]
+    fn a_write_to_imem_forgets_how_quiet_the_code_was() {
+        let mut sp = vec![0; 0x2000];
+        sp[0x100C..0x1010].copy_from_slice(&BREAK.to_be_bytes());
+        let mut code = Code::default();
+        assert_eq!(code.quiet(0, 4, &sp), 3);
+        sp[0x1004..0x1008].copy_from_slice(&MTC0.to_be_bytes());
+        code.invalidate(4, 4);
+        assert_eq!(code.quiet(0, 4, &sp), 1);
+    }
 
     fn decoded(word: u32, at: u32) -> (Op, u8, u8, u8, u32) {
         let d = Decoded::new(word, at);
