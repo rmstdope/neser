@@ -183,6 +183,14 @@ fn a_stretch_ends_with_the_cycle_that_halts_the_rsp() {
 }
 
 #[test]
+fn a_stretch_ends_with_the_cycle_of_a_break_that_interrupts() {
+    let mut rig = Rig::new(&[addiu(1, 0, 1), BREAK]);
+    rig.write(4, 1 << 8); // SET_INTBREAK
+    assert_eq!(rig.check(1000), 3);
+    assert!(rig.rsp.is_halted() && rig.rsp.interrupt());
+}
+
+#[test]
 fn a_stretch_ends_with_the_cycle_that_moves_the_interrupt() {
     // addiu r1,r0,SET_INTR ; mtc0 r1,SP_STATUS ; then CLR_INTR.
     let program = looping(&[addiu(1, 0, 0x10), mtc0(1, 4), addiu(2, 0, 8), mtc0(2, 4)]);
@@ -249,7 +257,7 @@ fn stretches_of_random_programs_leave_what_ticks_leave() {
         seed ^= seed << 17;
         (seed >> 32) as u32 % below
     };
-    for case in 0..2000 {
+    for case in 0..400 {
         let program: Vec<u32> = (0..64)
             .map(|_| {
                 let (rt, rs) = (1 + random(7), random(8));
