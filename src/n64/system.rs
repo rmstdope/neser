@@ -86,8 +86,9 @@ pub struct SystemBus {
     pub vi: Vi,
     isviewer: IsViewer,
     /// CPU cycles the timed devices (VI, AI, PI, SI and the cartridge bus) have not been
-    /// advanced by yet, and how many they may owe before one of them has something to do. Any
-    /// access outside RDRAM and SP memory catches them up first, so none of this shows.
+    /// advanced by yet, and how many they may owe before one of them has something to do. An
+    /// access to anything they change catches them up first, so none of this shows; the RSP's and
+    /// RDP's registers hold nothing of theirs (DPC_CLOCK counts `owed` itself).
     owed: u64,
     due: u64,
     /// CPU cycles the timed devices have been advanced by, in all: with `owed`, the time the RDP's
@@ -1799,15 +1800,16 @@ mod tests {
             0x3C08_A404u32, // lui t0, 0xA404       (SP registers, uncached)
             0x3C09_A410,    // lui t1, 0xA410       (DP registers, uncached)
             0x3C0A_A408,    // lui t2, 0xA408       (SP_PC, uncached)
+            0x3C0B_A000,    // lui t3, 0xA000       (RDRAM, uncached)
             0x8D02_0010,    // lw v0, 0x10(t0)      (SP_STATUS)
             0x8D03_001C,    // lw v1, 0x1C(t0)      (SP_SEMAPHORE)
             0x8D44_0000,    // lw a0, 0(t2)         (SP_PC)
             0x8D25_0010,    // lw a1, 0x10(t1)      (DPC_CLOCK)
-            0xAC02_2000,    // sw v0, 0x2000(zero)
-            0xAC03_2004,    // sw v1, 0x2004(zero)
-            0xAC04_2008,    // sw a0, 0x2008(zero)
-            0x0800_0403,    // j 0x8000100C
-            0xAC05_200C,    // sw a1, 0x200C(zero)  (delay slot)
+            0xAD62_2000,    // sw v0, 0x2000(t3)
+            0xAD63_2004,    // sw v1, 0x2004(t3)
+            0xAD64_2008,    // sw a0, 0x2008(t3)
+            0x0800_0404,    // j 0x80001010
+            0xAD65_200C,    // sw a1, 0x200C(t3)    (delay slot)
         ];
         for (k, word) in program.iter().enumerate() {
             n.bus.write32(0x1000 + 4 * k as u32, *word);
@@ -1815,9 +1817,28 @@ mod tests {
         n.bus.write32(0x0400_1000 + 4 * 200, 0x0000_000D); // nops, then BREAK
         n.bus.write32(0x0404_0010, 1); // SP_STATUS: run
         n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
-        // Short of the BREAK, then well past it.
-        runs_as_stepped(n.clone(), 100);
-        runs_as_stepped(n, 20_000);
+        // Short of the BREAK, then well past it; the CPU is in its loop all along.
+        let (short, long) = (12, 20_000);
+        let mut probe = n.clone();
+        for step in 1..=long {
+            probe.step();
+            if step == short {
+                assert!(!probe.bus.rsp.is_halted(), "the RSP is still running");
+            }
+        }
+        assert!(probe.bus.rsp.is_halted(), "the RSP broke");
+        assert_eq!(
+            probe.bus.rdram.read32(0x2000),
+            3,
+            "SP_STATUS: halted, broke"
+        );
+        assert_ne!(probe.bus.rdram.read32(0x200C), 0, "DPC_CLOCK");
+        assert!(
+            (0x8000_1010..0x8000_1034).contains(&(probe.cpu.pc() as u32)),
+            "the CPU left its loop"
+        );
+        runs_as_stepped(n.clone(), short);
+        runs_as_stepped(n, long);
     }
 
     #[test]

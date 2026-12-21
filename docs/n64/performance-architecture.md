@@ -301,9 +301,10 @@ and `run_frame` in `src/n64/console.rs`):
 - **The CPU alone between events.** While the RSP is idle and the CPU's interrupt line already
   shows MI's, the batch steps the CPU and only counts the cycles the devices are owed, until one is
   due. A write to an RSP, RDP or stub register makes the devices due at once, as a device
-  register's access already did (reads of the former did too until nr-99pa.22), so the step that could start the RSP or move MI's line ends the stretch
-  and is finished as `N64::step` finishes it. Advancing the devices at any cycle is exact, so the
-  earlier catch-up changes nothing.
+  register's access already did, so the step that could start the RSP or move MI's line ends the
+  stretch and is finished as `N64::step` finishes it. Advancing the devices at any cycle is exact,
+  so the earlier catch-up changes nothing. Since nr-99pa.22 a read of an RSP, RDP or stub register
+  no longer does this: it can do neither.
 - **Exact.** `n64_lockstep --candidate batched` finds no difference from the interpreter on
   nemu64-test, Krom's 124 ROMs, 64Beats and Mario, castle grounds; CI now runs its lockstep job on
   this candidate. Both sides of that check run on the changed bus, so it proves the batch equals
