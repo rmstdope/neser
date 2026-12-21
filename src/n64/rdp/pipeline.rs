@@ -887,6 +887,16 @@ mod tests {
 
     #[test]
     fn the_blenders_table_holds_the_bit_serial_division() {
+        // Answers of the division as it ran per pixel, before the table (nr-99pa.21).
+        for (i, quotient) in [
+            (0x0840, 64),
+            (0x1234, 26),
+            (0x4321, 100),
+            (0x5555, 170),
+            (0x7FFF, 170),
+        ] {
+            assert_eq!(BLDIV[i], quotient, "{i:#x}");
+        }
         for i in 0..0x8000 {
             assert_eq!(
                 i32::from(BLDIV[i as usize]),
