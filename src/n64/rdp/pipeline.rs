@@ -125,6 +125,7 @@ fn clamp9(v: i32) -> i32 {
 }
 
 /// One texture lookup of a tile at (s, t) in s10.5 with the filter the other modes pick.
+#[inline(always)]
 fn sample(tg: &Target, p: &Plan, axes: &[[Axis; 2]; 8], tile: usize, s: i32, t: i32) -> [i32; 4] {
     let [across, down] = &axes[tile & 7];
     let tile = &tg.tiles[tile & 7];
