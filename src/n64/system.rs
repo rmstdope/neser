@@ -236,6 +236,16 @@ impl SystemBus {
         self.sync_sp_interrupt();
     }
 
+    /// [`Self::tick`] for a step of [`N64::run`]'s in which the RSP is run, then how far it may
+    /// be left behind from here. Out of line, so the closure that calls it for every step stays
+    /// small enough to be inlined in the CPU's loop (and named for the speed benchmark's
+    /// profile, which counts `run_rsp*` as the RSP).
+    #[inline(never)]
+    fn run_rsp_step(&mut self, cycles: u64) {
+        self.tick(cycles);
+        self.slack = self.rsp.quiet_cycles(&self.sp_mem);
+    }
+
     /// Runs the RSP for the steps of the CPU it was left behind by, and forgets how far it may
     /// be: whatever follows may look at it, its registers or SP memory, or change them. Until
     /// then all it had to do was its own ([`Rsp::quiet_cycles`]).
@@ -938,8 +948,7 @@ impl N64 {
                     bus.owed += cycles - std::mem::take(&mut bus.credited);
                     false
                 } else if bus.rsp.needs_tick() {
-                    bus.tick(cycles);
-                    bus.slack = bus.rsp.quiet_cycles(&bus.sp_mem);
+                    bus.run_rsp_step(cycles);
                     bus.mi.line() != shown
                 } else {
                     bus.owed += cycles - std::mem::take(&mut bus.credited);
