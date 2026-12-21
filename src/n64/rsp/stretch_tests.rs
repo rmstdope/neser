@@ -320,11 +320,19 @@ impl Lag {
             self.single = cycles == 1;
             self.longest = self.longest.max(self.lag);
             rig.time += cycles;
-        } else {
-            self.sync(rig);
-            rig.step_of_cpu(cycles);
-            self.slack = rig.rsp.quiet_cycles(&rig.sp);
+            return;
         }
+        let lag = std::mem::take(&mut self.lag);
+        if lag == 0 {
+            rig.step_of_cpu(cycles);
+        } else {
+            // The steps left behind and this one, at once.
+            rig.time += cycles;
+            let end = rig.time * 2;
+            let mut env = Rig::env(&mut rig.sp, &mut rig.rdram, &mut rig.dp);
+            rig.rsp.run_lagged(lag + cycles, cycles == 1, end, &mut env);
+        }
+        self.slack = rig.rsp.quiet_cycles(&rig.sp);
     }
 
     fn sync(&mut self, rig: &mut Rig) {

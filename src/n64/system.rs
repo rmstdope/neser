@@ -200,8 +200,8 @@ impl SystemBus {
     #[inline]
     pub fn tick(&mut self, cycles: u64) {
         if self.rsp.needs_tick() {
-            self.sync_rsp();
-            if !self.rsp.bank(cycles) {
+            self.slack = 0;
+            if self.lag != 0 || !self.rsp.bank(cycles) {
                 self.run_rsp(cycles);
             }
         }
@@ -214,14 +214,22 @@ impl SystemBus {
     #[inline(never)]
     fn run_rsp(&mut self, cycles: u64) {
         // The time at the end of these cycles, which `owed` does not hold yet.
-        self.rdp.clock3 = (self.advanced + self.owed + cycles - self.credited) * 2;
+        let end = (self.advanced + self.owed + cycles - self.credited) * 2;
+        let lag = std::mem::take(&mut self.lag);
         let mut env = Env {
             sp: &mut self.sp_mem,
             rdram: &mut self.rdram,
             dp: &mut self.rdp,
             dp_synced: false,
         };
-        self.rsp.tick(cycles, &mut env);
+        if lag == 0 {
+            env.dp.clock3 = end;
+            self.rsp.tick(cycles, &mut env);
+        } else {
+            // The steps left behind and this one, at once.
+            self.rsp
+                .run_lagged(lag + cycles, cycles == 1, end, &mut env);
+        }
         if env.dp_synced {
             self.mi.raise(Source::Dp);
         }
@@ -235,12 +243,13 @@ impl SystemBus {
     fn sync_rsp(&mut self) {
         self.slack = 0;
         if self.lag != 0 {
-            self.run_lag();
+            self.run_rsp_lag();
         }
     }
 
+    /// Named for the speed benchmark's profile, which counts `run_rsp*` as the RSP.
     #[inline(never)]
-    fn run_lag(&mut self) {
+    fn run_rsp_lag(&mut self) {
         let lag = std::mem::take(&mut self.lag);
         // The time the last step left behind ended: the step running now is not among them.
         let end = (self.advanced + self.owed - self.credited) * 2;
