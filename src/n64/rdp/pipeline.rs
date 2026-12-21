@@ -198,12 +198,13 @@ fn pick(sel: u8, cycle: usize, prev: [i32; 3], b: &Blend, p: &Plan) -> [i32; 3] 
 
 /// The blender's divider for a blend without force blend: the hardware's bit-serial division of the
 /// weighted sum by the sum of the weights (index = weights << 9 | sum >> 2).
-fn bldiv(i: u32) -> i32 {
+const fn bit_serial_division(i: u32) -> i32 {
     let (d, n) = ((i >> 11) & 0xF, i & 0x7FF);
     let invd = !d & 0xF;
     let mut res = 0u32;
     let mut ps = (invd + (n >> 8) + 1) & 7;
-    for k in 0..8 {
+    let mut k = 0;
+    while k < 8 {
         let nbit = (n >> (7 - k)) & 1;
         let temp = if res & (0x100 >> k) != 0 {
             invd + (ps << 1) + nbit + 1
@@ -214,9 +215,22 @@ fn bldiv(i: u32) -> i32 {
         if temp & 0x10 != 0 {
             res |= 1 << (7 - k);
         }
+        k += 1;
     }
     res as i32
 }
+
+/// The divider's answers for every index, built once at compile time (angrylion-rdp-plus reads a
+/// table too).
+static BLDIV: [u8; 0x8000] = {
+    let mut table = [0; 0x8000];
+    let mut i = 0;
+    while i < 0x8000 {
+        table[i] = bit_serial_division(i as u32) as u8;
+        i += 1;
+    }
+    table
+};
 
 fn blend_cycle(cycle: usize, prev: [i32; 3], b: &Blend, p: &Plan, divide: bool) -> [i32; 3] {
     let stage: BlendStage = p.blend[cycle];
@@ -249,7 +263,7 @@ fn blend_cycle(cycle: usize, prev: [i32; 3], b: &Blend, p: &Plan, divide: bool) 
         let sum = first[k] * a1 + second[k] * mulb;
         out[k] = if divide {
             let weights = ((a1 & !3) + (a2 & !3) + 4) << 9;
-            bldiv((weights as u32) | ((sum >> 2) & 0x7FF) as u32)
+            i32::from(BLDIV[((weights | ((sum >> 2) & 0x7FF)) & 0x7FFF) as usize])
         } else {
             (sum >> 5) & 0xFF
         };
@@ -843,6 +857,17 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_blenders_table_holds_the_bit_serial_division() {
+        for i in 0..0x8000 {
+            assert_eq!(
+                i32::from(BLDIV[i as usize]),
+                bit_serial_division(i),
+                "{i:#x}"
+            );
+        }
+    }
 
     #[test]
     fn a_16_bit_pixel_round_trips_every_stored_coverage() {
