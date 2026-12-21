@@ -565,6 +565,85 @@ fn a_nearer_triangle_wins_the_z_buffer_whatever_order_they_are_drawn_in() {
     );
 }
 
+/// The combiner runs `list` costs.
+fn combiner_runs(rdp: &mut Rdp, rdram: &mut [u8], list: &[u64]) -> u32 {
+    let before = super::pipeline::COMBINER_RUNS.get();
+    run(rdp, rdram, list);
+    super::pipeline::COMBINER_RUNS.get() - before
+}
+
+#[test]
+fn a_pixel_behind_the_z_buffer_costs_no_combiner_run() {
+    let (mut rdp, mut rdram) = setup();
+    for b in &mut rdram[0x6000..0x6000 + 16 * 16 * 2] {
+        *b = 0xFF;
+    }
+    let mut list = colors(RED, combine1(15, 15, 0, 3), 1 << 4 | 1 << 5);
+    list.push(0x3E << 56 | 0x6000);
+    let mut at_depth = |z: u64| {
+        list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+        list.extend([z << 48, 0]);
+        let runs = combiner_runs(&mut rdp, &mut rdram, &list);
+        list.clear();
+        runs
+    };
+    // Depths the Z buffer's format stores exactly.
+    let nearer = at_depth(64);
+    assert!(nearer > 0);
+    assert_eq!(at_depth(128), 0, "every pixel is behind the one drawn");
+    assert_eq!(
+        at_depth(64),
+        nearer,
+        "as near still passes an opaque surface"
+    );
+}
+
+#[test]
+fn a_pixel_without_coverage_costs_no_combiner_run() {
+    // How many pixels of the slanted triangle the RDP writes: what AA_EN off lets through, and
+    // with it on every pixel with a covered sample.
+    for aa in [0, 1 << 3] {
+        let (mut rdp, mut rdram) = setup();
+        let mut list = colors(RED, combine1(15, 15, 0, 3), aa);
+        list.extend(triangle(0x08, 0, 24, 24, 8, 2, 0, 6, 1, 2, 0));
+        let runs = combiner_runs(&mut rdp, &mut rdram, &list);
+        let written = (0..16 * 16)
+            .filter(|i| pixel32(&rdram, i % 16, i / 16) != [0; 4])
+            .count();
+        assert_eq!(runs as usize, written, "AA_EN {aa}");
+    }
+}
+
+#[test]
+fn a_pixel_the_depth_test_rejects_still_hands_its_memory_colour_on() {
+    // As for alpha compare: the Z buffer holds depth 0 under columns 2 and 4, so those pixels at
+    // depth 1 are hidden and x 3 and 5 show the memory colour read for them.
+    let modes = FIRST_CYCLE_IS_MEMORY | 1 << 6 | 1 << 4 | 1 << 2;
+    let (mut rdp, mut rdram) = setup();
+    for (i, px) in rdram[FB as usize..FB as usize + 16 * 16 * 4]
+        .chunks_mut(4)
+        .enumerate()
+    {
+        px.copy_from_slice(&[(i % 8) as u8 * 32, 0, 0, 0xE0]);
+    }
+    for (i, z) in rdram[0x6000..0x6000 + 16 * 16 * 2]
+        .chunks_mut(2)
+        .enumerate()
+    {
+        let far = if i % 2 == 0 { 0 } else { 0xFF };
+        z.fill(far);
+    }
+    let mut list = colors(0xFF, combine1(15, 15, 0, 3) | 3, modes);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | 1 << 16); // primitive depth 1
+    list.extend(triangle(0x08, 1, 12, 12, 8, 6, 0, 2, 0, 6, 0));
+    run(&mut rdp, &mut rdram, &list);
+    assert_eq!(
+        [2, 3, 4, 5].map(|x| pixel32(&rdram, x, 2)[0]),
+        [64, 64, 128, 128]
+    );
+}
+
 #[test]
 fn force_blend_mixes_the_pixel_with_memory_by_alpha() {
     let (mut rdp, mut rdram) = setup();

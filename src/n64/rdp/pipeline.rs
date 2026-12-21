@@ -10,7 +10,8 @@
 //! for the Z buffer).
 //!
 //! The registers are decoded once per primitive (`plan.rs`, nr-99pa.11); the span loops are built
-//! once for each of 1-cycle and 2-cycle mode, with and without a texture.
+//! once for each of 1-cycle and 2-cycle mode, with and without a texture. A pixel the coverage or
+//! the depth test hides is thrown away before its texture and combiner work (nr-99pa.20).
 
 use super::coverage;
 use super::lod;
@@ -26,6 +27,11 @@ use std::cell::{Cell, RefCell};
 const LOD_FRACTION: i32 = 0xFF;
 const MAGIC: [u8; 16] = [0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0];
 const BAYER: [u8; 16] = [0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2];
+
+/// How often this thread's pixels ran the combiner: work that leaves no trace in memory when the
+/// pixel is thrown away.
+#[cfg(test)]
+thread_local!(pub(super) static COMBINER_RUNS: Cell<u32> = const { Cell::new(0) });
 
 /// The registers the pixel pipeline reads.
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
@@ -416,6 +422,8 @@ impl<'a, 'b> Primitive<'a, 'b> {
         here: &C,
         next: &C,
     ) -> [i32; 4] {
+        #[cfg(test)]
+        COMBINER_RUNS.set(COMBINER_RUNS.get() + 1);
         set_input(&mut self.inputs, plan::SHADE, plan::SHADE_ALPHA, shade);
         let mut tiles = (self.tile & 7, (self.tile + 1) & 7);
         if TEX && self.need_lod {
@@ -471,10 +479,49 @@ impl<'a, 'b> Primitive<'a, 'b> {
         next: &C,
         rdram: &mut Rdram,
     ) {
+        // Whatever can throw the pixel away without reading the combiner is tested before it, so
+        // a hidden pixel costs no texture or colour work. A rejected pixel leaves nothing behind
+        // but the memory colour register, set here, so the order of the tests draws nothing
+        // differently.
+        let (tg, p) = (self.tg, &self.plan);
+        // The stored coverage of the pixel being drawn over, and its colour for the blender. The
+        // console reads them for every pixel of a span, the rejected ones included.
+        let bytes = 1usize << (tg.color_image.size - 1);
+        let at =
+            tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
+        let (memory, memcvg) = if p.image_read {
+            read_pixel(rdram, tg.hidden, at, bytes)
+        } else {
+            ([0; 3], 7)
+        };
+        // Without image read the register keeps its colour; only the coverage is set to full.
+        let (previous, previous_cvg) = self.last_memory;
+        self.last_memory = (if p.image_read { memory } else { previous }, memcvg);
+
+        // Without anti-aliasing only one sample of the mask decides; with it any covered sample
+        // (CVG_TIMES_ALPHA cannot raise a coverage of none).
+        if if p.aa { frag.cvg == 0 } else { !frag.cvbit } {
+            return;
+        }
+
+        // Z buffer: 18-bit (15.3) depth, stored compressed.
+        let (z, dz) = p.prim_depth.unwrap_or((frag.z, self.dz));
+        let z_at = tg.regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
+        let mut farther = true;
+        if p.z_compare {
+            let Some(old) = rdram.get16(z_at) else {
+                return;
+            };
+            let old = z_decompress(old >> 2) as i32;
+            if !z_passes(p.z_mode, z, old, dz) {
+                return;
+            }
+            farther = z >= old;
+        }
         let mut cc = self
             .combine::<TWO, TEX, C>(x, frag.shade, here, next)
             .map(clamp9);
-        let (tg, p) = (self.tg, &self.plan);
+        let p = &self.plan;
         let mut cvg = frag.cvg;
         if p.cvg_times_alpha {
             // CVG_TIMES_ALPHA: the coverage is scaled by the combiner alpha.
@@ -498,46 +545,18 @@ impl<'a, 'b> Primitive<'a, 'b> {
         }
         let shade_alpha = (frag.shade[3] + alpha_d).min(255);
 
-        // The stored coverage of the pixel being drawn over, and its colour for the blender. The
-        // console reads them for every pixel of a span, those rejected below included.
-        let bytes = 1usize << (tg.color_image.size - 1);
-        let at =
-            tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
-        let (memory, memcvg) = if p.image_read {
-            read_pixel(rdram, tg.hidden, at, bytes)
-        } else {
-            ([0; 3], 7)
-        };
-        // Without image read the register keeps its colour; only the coverage is set to full.
-        let (previous, previous_cvg) = self.last_memory;
-        self.last_memory = (if p.image_read { memory } else { previous }, memcvg);
-
         // Alpha compare: an alpha just under the threshold survives in the pixels the dither
         // lifts (Krom's AlphaCompare).
         if p.alpha_compare && cc[3] < p.alpha_threshold {
             return;
         }
-        // Without anti-aliasing only one sample of the mask decides; with it any covered sample.
-        if if p.aa { cvg == 0 } else { !frag.cvbit } {
+        // CVG_TIMES_ALPHA can scale a covered pixel down to no coverage.
+        if p.aa && cvg == 0 {
             return;
         }
 
         let overflow = (memcvg + cvg) & 8 != 0;
 
-        // Z buffer: 18-bit (15.3) depth, stored compressed.
-        let (z, dz) = p.prim_depth.unwrap_or((frag.z, self.dz));
-        let z_at = tg.regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
-        let mut farther = true;
-        if p.z_compare {
-            let Some(old) = rdram.get16(z_at) else {
-                return;
-            };
-            let old = z_decompress(old >> 2) as i32;
-            if !z_passes(p.z_mode, z, old, dz) {
-                return;
-            }
-            farther = z >= old;
-        }
         if p.z_update {
             // The stored bits are the low two of log2 of the integer dz; `dz` is that in 15.3
             // units.
