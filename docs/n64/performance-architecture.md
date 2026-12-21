@@ -1036,6 +1036,28 @@ Mario, after                    27%   7%    31%   30%   6%
 - **64Beats:** no change to speak of. It has no loop this skips, its browser shares are the same,
   and the spread between its runs is the machine's load.
 
+**Built on in nr-99pa.19: the RSP runs a stretch at a time while the loop is passed.**
+`pass_waiting` no longer ticks the bus a cycle at a time: `Rsp::run_stretch` runs the RSP until the
+cycle the rest of the console would see it (it halts, moves its interrupt, runs a Sync Full or
+starts a DMA) or one short of a DMA's end. `n64_lockstep --candidate batched` finds no difference on
+nemu64-test, Krom's ROMs and both scenes, and every checkpoint is the same as the build before
+(76585ab8).
+
+Measured 2026-12-21/22, Apple M5 Pro, runs alternated, on a machine loaded by other work (load
+average 6 to 25), so the wall-clock figures are weak. Mario, castle grounds, median of the runs
+(range in brackets):
+
+```text
+                                    before          after
+browser slowest second (4 runs)     58% (56-75)     67% (65-73)
+browser whole scene                 105%            111%
+native slowest second (12 runs)     70% (28-100)    73% (47-106)
+```
+
+Natively the build retires 4.3% fewer instructions over both scenes (2453 G to 2347 G) in the same
+number of cycles (within 2%, two runs each): the hand-over was cheap, predictable work there. The
+estimate of 15 to 30% on Mario's slow seconds did not come true natively.
+
 ### 4.8 RDP: per-primitive specialisation, then threads
 
 **Specialise.** Decode Other Modes, Combine and the tile state once per primitive (per Set Other
