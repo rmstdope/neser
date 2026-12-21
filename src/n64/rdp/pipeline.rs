@@ -339,14 +339,21 @@ impl Coords for TriangleCoords {
         let chan = |c: usize| self.line.at(c, x) >> 16;
         let (mut s, mut t) = (chan(0), chan(1));
         if self.perspective {
-            let w = chan(2) as i16 as i64;
+            let w = i32::from(chan(2) as i16);
             if w > 0 {
-                s = ((s as i64 * 0x8000) / w).clamp(-0x8000, 0x7FFF) as i32;
-                t = ((t as i64 * 0x8000) / w).clamp(-0x8000, 0x7FFF) as i32;
+                s = perspective_divide(s, w);
+                t = perspective_divide(t, w);
             }
         }
         (s, t)
     }
+}
+
+/// `v` over `w` in the perspective divide's units (w = 0x8000 is one), saturated to s10.5.
+/// `v` has 16 bits (the high half of a 32-bit word) and `w` is positive, so 32 bits hold it all.
+#[inline(always)]
+fn perspective_divide(v: i32, w: i32) -> i32 {
+    ((v * 0x8000) / w).clamp(-0x8000, 0x7FFF)
 }
 
 /// A rectangle's: s steps along the scanline, t is the same all along it.
@@ -886,6 +893,19 @@ mod tests {
                 bit_serial_division(i),
                 "{i:#x}"
             );
+        }
+    }
+
+    /// Every value s or t can take (the high half of a 32-bit word) against the w at the ends of
+    /// its range and around the powers of two: the quotient the 64-bit divide gave.
+    #[test]
+    fn perspective_divides_the_extremes_as_64_bits_do() {
+        let ws = (0..15).flat_map(|n| [(1 << n) - 1, 1 << n, (1 << n) + 1]);
+        for w in ws.chain([0x7FFF]).filter(|&w| w > 0 && w <= 0x7FFF) {
+            for s in -0x8000..0x8000 {
+                let wide = ((i64::from(s) * 0x8000) / i64::from(w)).clamp(-0x8000, 0x7FFF);
+                assert_eq!(i64::from(perspective_divide(s, w)), wide, "{s} / {w}");
+            }
         }
     }
 
