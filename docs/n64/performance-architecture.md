@@ -1290,7 +1290,7 @@ Mario, castle grounds                 32%     3%
   load average was about 12, gave 64Beats 50% natively; the run above gave 76%. Its VI was 4% of
   the time, so this bead cannot move it by more than that.
 
-### 4.11 Threads for the CPU and RSP: not recommended
+### 4.11 The CPU and RSP together: no threads, the RSP trails the CPU
 
 Running the VR4300 and the RSP on separate host threads looks tempting: they are two processors.
 But they share:
@@ -1309,11 +1309,13 @@ ares and Gopher64 do not do it. Gopher64 instead runs the RSP in bursts on the s
 RSP runs a whole burst while COUNT stands still"), which is an *approximation*: the CPU and RSP no
 longer interleave at cycle level. NESER should not copy that.
 
-The exact middle ground is bounded catch-up on one thread: let the RSP lag the CPU by up to a
-window, and catch it up whenever the CPU touches SP state. The window must be shorter than the
-shortest RSP-to-RDRAM DMA latency, so the CPU can never read RDRAM that the lagging RSP should
-already have written. It saves dispatch overhead, not work, and is only worth it if profiling shows
-CPU/RSP switching as a cost.
+The exact middle ground is bounded catch-up on one thread, which nr-99pa.23 built. Only MFC0,
+MTC0 and BREAK reach beyond the RSP's registers, DMEM and IMEM, so the RSP may be left behind the
+CPU until the next of them could be due (`Rsp::quiet_cycles`: the decoder counts ahead through
+jumps and down both sides of a branch), and is run up to date before any CPU access to SP memory,
+the SP registers or the DP's. A DMA running, the RSP's interrupt up or single-stepping leave it
+ticked every step. The window needs no DMA latency argument: nothing that touches RDRAM is ever
+run late. It saves dispatch overhead, not work. `N64::step`, the reference, never lags.
 
 ### 4.12 Smaller exact gains in the current code
 
