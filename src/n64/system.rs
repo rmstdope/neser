@@ -26,7 +26,7 @@ const DMEM_SIZE: usize = 0x2000;
 const CAUSE_IP2: u32 = 1 << 10;
 /// Where the registers start: below are RDRAM and nothing a timed device owns.
 const DEVICE_BASE: u32 = 0x0430_0000;
-/// Where the RSP's and RDP's registers start, below the timed devices': an access from here up can
+/// Where the RSP's and RDP's registers start, below the timed devices': a write from here up can
 /// start the RSP or change MI's interrupt line, so it makes the devices due (see [`N64::run`]).
 const RCP_REGISTERS: u32 = 0x0404_0000;
 const ISVIEWER_BASE: u32 = 0x13FF_0000;
@@ -227,12 +227,12 @@ impl SystemBus {
         (most, false)
     }
 
-    /// Before a register access: a timed device's are caught up ([`Self::catch_up`]); the RSP's and
+    /// Before a register write: a timed device's are caught up ([`Self::catch_up`]); the RSP's and
     /// RDP's leave the devices be but make them due at once all the same, so the step that made it
     /// ends with the whole of [`Self::tick`] (see [`N64::run`]). Advancing the devices at any
     /// cycle is exact, so an early due changes nothing.
     #[inline]
-    fn touch_registers(&mut self, addr: u32) {
+    fn touch_registers_to_write(&mut self, addr: u32) {
         if addr >= DEVICE_BASE {
             self.catch_up();
         } else {
@@ -559,8 +559,10 @@ impl Bus for SystemBus {
     #[allow(clippy::match_overlapping_arm)]
     fn read32(&mut self, addr: u32) -> u32 {
         let a = (addr & !3) as usize;
-        if addr >= RCP_REGISTERS {
-            self.touch_registers(addr);
+        // A read of the RSP's or RDP's registers can neither start the RSP nor move MI's line, and
+        // the timed devices change nothing it returns.
+        if addr >= DEVICE_BASE {
+            self.catch_up();
         }
         match addr {
             0..=0x007F_FFFF => self.rdram.read32(a),
@@ -605,7 +607,7 @@ impl Bus for SystemBus {
     fn write32(&mut self, addr: u32, value: u32) {
         let a = (addr & !3) as usize;
         if addr >= RCP_REGISTERS {
-            self.touch_registers(addr);
+            self.touch_registers_to_write(addr);
         }
         match addr {
             0..=0x007F_FFFF if self.mi.repeat() => {
@@ -816,8 +818,8 @@ impl N64 {
     /// Up to `most` steps (at least one), none starting at or past CPU cycle `until`, while the
     /// CPU's interrupt line shows MI's, which is `shown`. Each is [`Self::step`] less what cannot
     /// change: MI's line is folded into CP0 only when it moves, and the devices are only counted
-    /// the cycles they are owed until one is due. A register access that could move the line makes
-    /// them due ([`SystemBus::touch_registers`]); the RSP, while it runs, is ticked after every
+    /// the cycles they are owed until one is due. A register write that could move the line makes
+    /// them due ([`SystemBus::touch_registers_to_write`]); the RSP, while it runs, is ticked after every
     /// step and can move the line itself. The run ends after the step in which a device was due,
     /// which is where a frame or a first sound appears, or in which the line moved.
     #[inline(always)]
@@ -1766,7 +1768,7 @@ mod tests {
     }
 
     #[test]
-    fn an_rsp_or_rdp_register_access_makes_the_devices_due_and_memory_does_not() {
+    fn an_rsp_or_rdp_register_write_makes_the_devices_due_and_a_read_does_not() {
         let mut b = bus();
         b.tick(0);
         assert_eq!(b.due, u64::MAX, "nothing is on");
@@ -1774,10 +1776,48 @@ mod tests {
         b.write32(0x0400_0000, 1);
         assert_eq!(b.due, u64::MAX, "RDRAM and SP memory");
         b.read32(0x0404_0010);
-        assert_eq!(b.due, 0, "SP_STATUS");
+        b.read32(0x0408_0000);
+        b.read32(0x0410_000C);
+        assert_eq!(b.due, u64::MAX, "SP_STATUS, SP_PC and DPC_STATUS reads");
+        b.write32(0x0404_001C, 0);
+        assert_eq!(b.due, 0, "SP_SEMAPHORE write");
         b.tick(0);
         b.write32(0x0410_000C, 0);
-        assert_eq!(b.due, 0, "DPC_STATUS");
+        assert_eq!(b.due, 0, "DPC_STATUS write");
+        b.tick(0);
+        b.read32(0x0430_0008);
+        assert_eq!(b.due, 0, "a timed device's read: MI_INTERRUPT");
+    }
+
+    #[test]
+    fn run_reading_rsp_and_rdp_registers_is_a_step_at_a_time() {
+        // The CPU reads SP_STATUS, SP_SEMAPHORE, SP_PC and DPC_CLOCK and stores each, over and
+        // over, with VI on and the RSP running to a BREAK and then halted.
+        let mut n = N64::new(cart(|_| {}));
+        video_on(&mut n.bus);
+        let program = [
+            0x3C08_A404u32, // lui t0, 0xA404       (SP registers, uncached)
+            0x3C09_A410,    // lui t1, 0xA410       (DP registers, uncached)
+            0x3C0A_A408,    // lui t2, 0xA408       (SP_PC, uncached)
+            0x8D02_0010,    // lw v0, 0x10(t0)      (SP_STATUS)
+            0x8D03_001C,    // lw v1, 0x1C(t0)      (SP_SEMAPHORE)
+            0x8D44_0000,    // lw a0, 0(t2)         (SP_PC)
+            0x8D25_0010,    // lw a1, 0x10(t1)      (DPC_CLOCK)
+            0xAC02_2000,    // sw v0, 0x2000(zero)
+            0xAC03_2004,    // sw v1, 0x2004(zero)
+            0xAC04_2008,    // sw a0, 0x2008(zero)
+            0x0800_0403,    // j 0x8000100C
+            0xAC05_200C,    // sw a1, 0x200C(zero)  (delay slot)
+        ];
+        for (k, word) in program.iter().enumerate() {
+            n.bus.write32(0x1000 + 4 * k as u32, *word);
+        }
+        n.bus.write32(0x0400_1000 + 4 * 200, 0x0000_000D); // nops, then BREAK
+        n.bus.write32(0x0404_0010, 1); // SP_STATUS: run
+        n.cpu.reset_to(0xFFFF_FFFF_8000_1000);
+        // Short of the BREAK, then well past it.
+        runs_as_stepped(n.clone(), 100);
+        runs_as_stepped(n, 20_000);
     }
 
     #[test]
