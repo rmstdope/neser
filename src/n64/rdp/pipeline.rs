@@ -19,7 +19,7 @@ use super::tmem::{Axis, Tmem};
 use super::triangle::{Line, SpanOrigin, Triangle};
 use super::{Image, Tile};
 use crate::n64::rdram::Rdram;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, RefMut};
 
 /// The LOD fraction of a pixel with no texture, or whose LOD nothing reads: fully on, so a combiner
 /// that multiplies by it passes the other input (Krom's texture demos rely on it for their alpha).
@@ -368,6 +368,8 @@ struct Primitive<'a, 'b> {
     /// The LOD is computed per pixel: something reads the tiles or the fraction it picks.
     need_lod: bool,
     last_memory: ([u8; 3], u32),
+    /// The target's hidden bits, borrowed once for the whole primitive.
+    hidden: RefMut<'b, Vec<u8>>,
 }
 
 /// Writes `value` as an input and its alpha as that input's alpha row.
@@ -399,6 +401,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             inputs,
             need_lod,
             last_memory: tg.last_memory.get(),
+            hidden: tg.hidden.borrow_mut(),
         }
     }
 
@@ -519,7 +522,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
         let at =
             tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
         let (memory, memcvg) = if p.image_read {
-            read_pixel(rdram, tg.hidden, at, bytes)
+            read_pixel(rdram, &self.hidden, at, bytes)
         } else {
             ([0; 3], 7)
         };
@@ -606,7 +609,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             _ => c,
         };
         let stored = coverage::finalize(p.cvg_dest, blend_en, cvg, memcvg);
-        write_pixel(rdram, tg.hidden, at, bytes, c, stored as u8);
+        write_pixel(rdram, &mut self.hidden, at, bytes, c, stored as u8);
     }
 
     /// The scanlines of `tri`, clipped to the scissor.
@@ -746,7 +749,7 @@ pub fn draw_rect(
 /// The colour and stored coverage (0..=7) of the colour image pixel at `at`. 16-bit: the coverage
 /// is the pixel's lowest bit over the two hidden bits; 32-bit: the top three bits of alpha.
 #[inline(always)]
-fn read_pixel(rdram: &Rdram, hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) -> ([u8; 3], u32) {
+fn read_pixel(rdram: &Rdram, hidden: &[u8], at: usize, bytes: usize) -> ([u8; 3], u32) {
     if bytes == 2 {
         let Some(v) = rdram.get16(at) else {
             return ([0; 3], 7);
@@ -754,7 +757,7 @@ fn read_pixel(rdram: &Rdram, hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize)
         // The 5-bit channels sit in the top bits with the low three clear, not bit-replicated:
         // the dither then cannot carry an unchanged colour up a step (nr-qwhh.17).
         let e = |c: u16| (c << 3) as u8;
-        let low = hidden.borrow().get(at >> 1).copied().unwrap_or(3) as u32 & 3;
+        let low = hidden.get(at >> 1).copied().unwrap_or(3) as u32 & 3;
         (
             [e(v >> 11 & 31), e(v >> 6 & 31), e(v >> 1 & 31)],
             ((v as u32 & 1) << 2) | low,
@@ -770,21 +773,26 @@ fn read_pixel(rdram: &Rdram, hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize)
 
 /// After a fill or copy wrote the 16-bit pixel at `at`: its hidden coverage bits are 3 when its
 /// lowest bit (the high coverage bit) is set and 0 otherwise, as the console writes them.
-pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &Rdram, at: usize) {
+pub(super) fn set_hidden(hidden: &mut Vec<u8>, rdram: &Rdram, at: usize) {
     let Some(px) = rdram.get16(at) else {
         return;
     };
-    let mut h = hidden.borrow_mut();
-    if h.len() <= at >> 1 {
-        h.resize((at >> 1) + 1, 3);
+    store_hidden(hidden, at, if px & 1 == 1 { 3 } else { 0 });
+}
+
+/// Stores the hidden bits of the 16-bit pixel at `at`; the halfwords never written before it hold 3.
+#[inline(always)]
+fn store_hidden(hidden: &mut Vec<u8>, at: usize, bits: u8) {
+    if hidden.len() <= at >> 1 {
+        hidden.resize((at >> 1) + 1, 3);
     }
-    h[at >> 1] = if px & 1 == 1 { 3 } else { 0 };
+    hidden[at >> 1] = bits;
 }
 
 #[inline(always)]
 fn write_pixel(
     rdram: &mut Rdram,
-    hidden: &RefCell<Vec<u8>>,
+    hidden: &mut Vec<u8>,
     at: usize,
     bytes: usize,
     c: [i32; 3],
@@ -798,12 +806,7 @@ fn write_pixel(
         if !rdram.set16(at, v) {
             return;
         }
-        let mut h = hidden.borrow_mut();
-        // A pixel never read back has the hidden bits of a full pixel.
-        if h.len() <= at >> 1 {
-            h.resize((at >> 1) + 1, 3);
-        }
-        h[at >> 1] = cvg & 3;
+        store_hidden(hidden, at, cvg & 3);
     } else {
         let pixel = [c[0] as u8, c[1] as u8, c[2] as u8, cvg << 5];
         rdram.set32(at, u32::from_be_bytes(pixel));
@@ -823,6 +826,7 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
     let (row0, row1) = tri.rows();
     let (x0c, y0c, x1c, y1c) = scissor(tg);
     let tile = &tg.tiles[tri.tile & 7];
+    let mut hidden = tg.hidden.borrow_mut();
     for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
         let Some((first, last)) = tri.span(y) else {
             continue;
@@ -849,7 +853,7 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
             let at =
                 tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
             rdram.set16(at, texel);
-            set_hidden(tg.hidden, rdram, at);
+            set_hidden(&mut hidden, rdram, at);
         }
     }
 }
@@ -873,8 +877,8 @@ mod tests {
     fn a_16_bit_pixel_round_trips_every_stored_coverage() {
         for cvg in 0..8u8 {
             let mut rdram = Rdram::new(16);
-            let hidden = RefCell::new(Vec::new());
-            write_pixel(&mut rdram, &hidden, 4, 2, [255, 0, 0], cvg);
+            let mut hidden = Vec::new();
+            write_pixel(&mut rdram, &mut hidden, 4, 2, [255, 0, 0], cvg);
             let (rgb, back) = read_pixel(&rdram, &hidden, 4, 2);
             assert_eq!(back, cvg as u32);
             assert_eq!(rgb[0], 248);
@@ -885,8 +889,8 @@ mod tests {
     fn a_32_bit_pixel_round_trips_every_stored_coverage() {
         for cvg in 0..8u8 {
             let mut rdram = Rdram::new(16);
-            let hidden = RefCell::new(Vec::new());
-            write_pixel(&mut rdram, &hidden, 4, 4, [1, 2, 3], cvg);
+            let mut hidden = Vec::new();
+            write_pixel(&mut rdram, &mut hidden, 4, 4, [1, 2, 3], cvg);
             assert_eq!(read_pixel(&rdram, &hidden, 4, 4), ([1, 2, 3], cvg as u32));
         }
     }
