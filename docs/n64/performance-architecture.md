@@ -1317,29 +1317,21 @@ the SP registers or the DP's. A DMA running, the RSP's interrupt up or single-st
 ticked every step. The window needs no DMA latency argument: nothing that touches RDRAM is ever
 run late. It saves dispatch overhead, not work. `N64::step`, the reference, never lags.
 
-Measured with `n64_bench --mario`, 2026-12-22, Apple M5 Pro, main at nr-99pa.19 (ef634a3a) and
-this, run alternately, three times each, at load average 5 to 19. % of real time and the slowest
-second:
+Measured 2026-12-23, Apple M5 Pro, Chrome, main at nr-99pa.19 (ef634a3a) and this, run
+alternately at load average 2.4 to 4.9. Native is `n64_bench --native-only --mario`, three pairs;
+the browser is the benchmark's own page driver (`scripts/n64_bench_browser.mjs run`): Mario six
+pairs, 64Beats three pairs of whole `n64_bench` runs from 2026-12-22 at load 5 to 19. Medians, %
+of real time and, after the slash, the slowest second:
 
 ```text
-Before     64Beats native    browser       Mario native     browser
-run 1       117% / 65%        99% / 47%     125% / 63%      132% / 70%
-run 2       156% / 80%       135% / 69%     185% / 113%     147% / 92%
-run 3       154% / 78%       129% / 68%     171% / 100%     145% / 88%
-After
-run 1       157% / 98%       136% / 81%     186% / 78%      152% / 98%
-run 2       159% / 96%       136% / 78%     152% / 86%      128% / 63%
-run 3       161% / 88%       141% / 79%     194% / 107%     154% / 101%
-
-Where the browser's time goes   CPU   glue  RSP   RDP   VI
-64Beats, before                 60%   8%    12%   18%   2%
-64Beats, after                  60%   8%    10%   19%   2%
-Mario, before                   26%   8%    29%   29%   7%
-Mario, after                    25%   8%    28%   31%   7%
+         64Beats native   browser       Mario native    browser
+Before    158% / 83%      129% / 68%     187% / 114%    150% / 92%
+After     167% / 99%      136% / 79%     198% / 132%    158% / 105%
 ```
 
-64Beats gains the most, in its slowest second above all; Mario is faster in two runs of three, its
-second pair being the one the machine spoiled.
+Mario's six browser pairs spread 149 to 151% before and 157 to 158% after, its RSP 15.2 to 15.5 s
+of the scene before and 14.1 to 14.5 s after. 64Beats in the browser is the noisiest figure: its
+pairs went 99 to 136%, 135 to 136% and 129 to 141%.
 
 ### 4.12 Smaller exact gains in the current code
 
