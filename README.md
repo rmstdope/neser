@@ -214,8 +214,8 @@ Both sides of that check run one build's code, so a change to what they share (t
 instructions, say) is compared with itself. To compare two builds, record the hash of the whole
 machine at every checkpoint on one, and compare the other with it, given the same ROMs and
 options. The hash is taken with the video, audio and transfer devices brought up to date, so a
-change to when they are advanced does not by itself show as a difference. A file recorded by a
-build from before this is refused.
+change to when they are advanced does not by itself show as a difference. A record file whose first
+line is not `n64_lockstep checkpoints 2` is refused; record it again.
 
 ```sh
 cargo run --release --bin n64_lockstep -- --record /tmp/main.txt <ROM>...     # the old build

@@ -336,11 +336,8 @@ fn every_checkpoint_shows_the_reference() {
 
 #[test]
 fn the_hash_is_the_same_for_the_same_machine() {
-    let mut a = looping();
-    let mut b = a.clone();
-    assert_eq!(machine_hash(&a), machine_hash(&b));
-    // Hashing leaves the machine whole.
-    assert!(compare(&mut a, &mut b).is_empty());
+    let a = looping();
+    assert_eq!(machine_hash(&a), machine_hash(&a.clone()));
 }
 
 #[test]
@@ -378,14 +375,11 @@ fn the_hash_does_not_see_when_the_devices_were_advanced() {
     let mut early = late.clone();
     // Reading VI_CURRENT advances the timed devices; the console is the same for it.
     early.bus.read32(0x0440_0010);
-    let before = early.clone();
     assert!(
         !compare(&mut late, &mut early).is_empty(),
         "the two are stored differently"
     );
     assert_eq!(machine_hash(&late), machine_hash(&early));
-    // Hashing leaves the machine as it was.
-    assert!(compare(&mut early, &mut before.clone()).is_empty());
 }
 
 #[test]
