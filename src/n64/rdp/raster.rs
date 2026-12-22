@@ -41,17 +41,16 @@ pub fn fill_rectangle(
     if x1 < x0 {
         return;
     }
-    let mut hidden = hidden.borrow_mut();
     for y in y0..=y1 {
         let at = image.addr as usize + (y * image.width + x0) as usize * bytes;
-        fill_row(rdram, &mut hidden, at, (x1 - x0 + 1) as usize, bytes, fill);
+        fill_row(rdram, hidden, at, (x1 - x0 + 1) as usize, bytes, fill);
     }
 }
 
 /// `pixels` pixels of `bytes` bytes from `at`, filled with the fill colour, as far as RDRAM goes.
 fn fill_row(
     rdram: &mut Rdram,
-    hidden: &mut Vec<u8>,
+    hidden: &RefCell<Vec<u8>>,
     at: usize,
     pixels: usize,
     bytes: usize,
@@ -102,7 +101,6 @@ pub fn copy_rectangle(a: &CopyArgs, rdram: &mut Rdram) {
     }
     let (x0, x1, y0, y1) = clipped(a.scissor, a.rect);
     let (xh, yh) = (a.rect[0] >> 2, a.rect[1] >> 2);
-    let mut hidden = a.hidden.borrow_mut();
     for y in y0..=y1 {
         let down = ((y - yh) as i32 * a.delta[1] as i32) >> 5;
         for x in x0..=x1 {
@@ -116,7 +114,7 @@ pub fn copy_rectangle(a: &CopyArgs, rdram: &mut Rdram) {
             }
             let at = a.color_image.addr as usize + (y * a.color_image.width + x) as usize * 2;
             rdram.set16(at, texel);
-            set_hidden(&mut hidden, rdram, at);
+            set_hidden(a.hidden, rdram, at);
         }
     }
 }
@@ -136,7 +134,6 @@ pub fn fill_triangle(
     }
     let bytes = 1 << (image.size - 1);
     let (row0, row1) = tri.rows();
-    let mut hidden = hidden.borrow_mut();
     for y in row0.max((scissor[1] >> 2) as i32)..row1.min(((scissor[3] + 3) >> 2) as i32) {
         let Some((x0, x1)) = tri.span(y) else {
             continue;
@@ -149,7 +146,7 @@ pub fn fill_triangle(
         let (x0, x1) = (x0.max(left), x1.min(right));
         if x1 >= x0 {
             let at = image.addr as usize + (y * image.width as i32 + x0) as usize * bytes;
-            fill_row(rdram, &mut hidden, at, (x1 - x0 + 1) as usize, bytes, fill);
+            fill_row(rdram, hidden, at, (x1 - x0 + 1) as usize, bytes, fill);
         }
     }
 }

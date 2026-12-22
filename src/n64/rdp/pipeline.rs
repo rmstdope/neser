@@ -19,7 +19,7 @@ use super::tmem::{Axis, Tmem};
 use super::triangle::{Line, SpanOrigin, Triangle};
 use super::{Image, Tile};
 use crate::n64::rdram::Rdram;
-use std::cell::{Cell, RefCell, RefMut};
+use std::cell::{Cell, RefCell};
 
 /// The LOD fraction of a pixel with no texture, or whose LOD nothing reads: fully on, so a combiner
 /// that multiplies by it passes the other input (Krom's texture demos rely on it for their alpha).
@@ -63,19 +63,6 @@ pub struct Target<'a> {
     /// The memory colour and coverage the blender read last, which the first cycle of the next
     /// 2-cycle pixel still sees.
     pub last_memory: &'a Cell<([u8; 3], u32)>,
-    /// Scratch for the coverage masks of one scanline, kept between triangles.
-    pub masks: &'a RefCell<CoverageBuffer>,
-}
-
-/// One scanline's coverage masks: as wide as the scissor's 10 bits of whole pixels. What it holds
-/// between scanlines means nothing, as `coverage::masks_into` fills what it returns.
-#[derive(Debug, Clone)]
-pub struct CoverageBuffer([u8; 0x400]);
-
-impl Default for CoverageBuffer {
-    fn default() -> Self {
-        Self([0; 0x400])
-    }
 }
 
 /// The exponent bands of the 14-bit depth code: right shift and the 18-bit value each band starts at.
@@ -381,15 +368,13 @@ struct Primitive<'a, 'b> {
     max_level: u32,
     /// The depth step of its pixels, in 15.3 units.
     dz: i32,
-    /// The s and t axes of the eight tiles, filled for those a textured primitive can sample.
+    /// The s and t axes of the eight tiles, filled for a textured primitive.
     axes: [[Axis; 2]; 8],
     /// The combiner's inputs; each pixel writes its own rows.
     inputs: plan::Inputs,
     /// The LOD is computed per pixel: something reads the tiles or the fraction it picks.
     need_lod: bool,
     last_memory: ([u8; 3], u32),
-    /// The target's hidden bits, borrowed once for the whole primitive.
-    hidden: RefMut<'b, Vec<u8>>,
 }
 
 /// Writes `value` as an input and its alpha as that input's alpha row.
@@ -402,17 +387,14 @@ fn set_input(inputs: &mut plan::Inputs, colour: u8, alpha: u8, value: [i32; 4]) 
 impl<'a, 'b> Primitive<'a, 'b> {
     fn new(tg: &'a Target<'b>, tile: usize, max_level: u32, dz: i32, textured: bool) -> Self {
         let plan = Plan::new(tg.regs);
+        let axes = if textured {
+            std::array::from_fn(|i| [0, 1].map(|axis| Axis::new(&tg.tiles[i], axis, true)))
+        } else {
+            Default::default()
+        };
         let sampled = plan.samples != plan::Samples::default();
         let need_lod = textured && (plan.reads_lod_frac || plan.tex_lod && sampled);
-        let mut axes: [[Axis; 2]; 8] = Default::default();
-        if textured {
-            // Without a LOD per pixel only the primitive's tile and the next are sampled.
-            let count = if need_lod { 8 } else { 2 };
-            for i in (0..count).map(|n| (tile + n) & 7) {
-                axes[i] = [0, 1].map(|axis| Axis::new(&tg.tiles[i], axis, true));
-            }
-        }
-        let mut inputs = plan::constant_inputs(tg.regs);
+        let mut inputs = plan.inputs;
         inputs[usize::from(plan::LOD_FRAC)] = [LOD_FRACTION; 4];
         Self {
             tg,
@@ -424,7 +406,6 @@ impl<'a, 'b> Primitive<'a, 'b> {
             inputs,
             need_lod,
             last_memory: tg.last_memory.get(),
-            hidden: tg.hidden.borrow_mut(),
         }
     }
 
@@ -545,7 +526,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
         let at =
             tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * bytes;
         let (memory, memcvg) = if p.image_read {
-            read_pixel(rdram, &self.hidden, at, bytes)
+            read_pixel(rdram, tg.hidden, at, bytes)
         } else {
             ([0; 3], 7)
         };
@@ -632,15 +613,15 @@ impl<'a, 'b> Primitive<'a, 'b> {
             _ => c,
         };
         let stored = coverage::finalize(p.cvg_dest, blend_en, cvg, memcvg);
-        write_pixel(rdram, &mut self.hidden, at, bytes, c, stored as u8);
+        write_pixel(rdram, tg.hidden, at, bytes, c, stored as u8);
     }
 
     /// The scanlines of `tri`, clipped to the scissor.
     fn triangle<const TWO: bool, const TEX: bool>(&mut self, tri: &Triangle, rdram: &mut Rdram) {
         let (row0, row1) = tri.rows();
         let (x0c, y0c, x1c, y1c) = scissor(self.tg);
-        let tg = self.tg;
-        let mut masks = tg.masks.borrow_mut();
+        // A scissored scanline is at most as wide as the scissor's 10 bits of whole pixels.
+        let mut masks = [0u8; 0x400];
         let coords = |origin: &SpanOrigin, perspective| {
             tri.texture
                 .as_ref()
@@ -650,7 +631,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
                 })
         };
         for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
-            let Some((first, len)) = tri.coverage(y, (x0c, x1c), &mut masks.0) else {
+            let Some((first, len)) = tri.coverage(y, (x0c, x1c), &mut masks) else {
                 continue;
             };
             let origin = tri.origin(y);
@@ -665,7 +646,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             // A span runs away from its major edge, which the order of memory reads depends on.
             for n in 0..len {
                 let i = if tri.flip { n } else { len - 1 - n };
-                let mask = masks.0[i];
+                let mask = masks[i];
                 let x = first + i as i32;
                 let frag = Fragment {
                     shade: shade.as_ref().map_or([0; 4], |l| {
@@ -772,7 +753,7 @@ pub fn draw_rect(
 /// The colour and stored coverage (0..=7) of the colour image pixel at `at`. 16-bit: the coverage
 /// is the pixel's lowest bit over the two hidden bits; 32-bit: the top three bits of alpha.
 #[inline(always)]
-fn read_pixel(rdram: &Rdram, hidden: &[u8], at: usize, bytes: usize) -> ([u8; 3], u32) {
+fn read_pixel(rdram: &Rdram, hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) -> ([u8; 3], u32) {
     if bytes == 2 {
         let Some(v) = rdram.get16(at) else {
             return ([0; 3], 7);
@@ -780,7 +761,7 @@ fn read_pixel(rdram: &Rdram, hidden: &[u8], at: usize, bytes: usize) -> ([u8; 3]
         // The 5-bit channels sit in the top bits with the low three clear, not bit-replicated:
         // the dither then cannot carry an unchanged colour up a step (nr-qwhh.17).
         let e = |c: u16| (c << 3) as u8;
-        let low = hidden.get(at >> 1).copied().unwrap_or(3) as u32 & 3;
+        let low = hidden.borrow().get(at >> 1).copied().unwrap_or(3) as u32 & 3;
         (
             [e(v >> 11 & 31), e(v >> 6 & 31), e(v >> 1 & 31)],
             ((v as u32 & 1) << 2) | low,
@@ -796,26 +777,21 @@ fn read_pixel(rdram: &Rdram, hidden: &[u8], at: usize, bytes: usize) -> ([u8; 3]
 
 /// After a fill or copy wrote the 16-bit pixel at `at`: its hidden coverage bits are 3 when its
 /// lowest bit (the high coverage bit) is set and 0 otherwise, as the console writes them.
-pub(super) fn set_hidden(hidden: &mut Vec<u8>, rdram: &Rdram, at: usize) {
+pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &Rdram, at: usize) {
     let Some(px) = rdram.get16(at) else {
         return;
     };
-    store_hidden(hidden, at, if px & 1 == 1 { 3 } else { 0 });
-}
-
-/// Stores the hidden bits of the 16-bit pixel at `at`; the halfwords never written before it hold 3.
-#[inline(always)]
-fn store_hidden(hidden: &mut Vec<u8>, at: usize, bits: u8) {
-    if hidden.len() <= at >> 1 {
-        hidden.resize((at >> 1) + 1, 3);
+    let mut h = hidden.borrow_mut();
+    if h.len() <= at >> 1 {
+        h.resize((at >> 1) + 1, 3);
     }
-    hidden[at >> 1] = bits;
+    h[at >> 1] = if px & 1 == 1 { 3 } else { 0 };
 }
 
 #[inline(always)]
 fn write_pixel(
     rdram: &mut Rdram,
-    hidden: &mut Vec<u8>,
+    hidden: &RefCell<Vec<u8>>,
     at: usize,
     bytes: usize,
     c: [i32; 3],
@@ -829,7 +805,12 @@ fn write_pixel(
         if !rdram.set16(at, v) {
             return;
         }
-        store_hidden(hidden, at, cvg & 3);
+        let mut h = hidden.borrow_mut();
+        // A pixel never read back has the hidden bits of a full pixel.
+        if h.len() <= at >> 1 {
+            h.resize((at >> 1) + 1, 3);
+        }
+        h[at >> 1] = cvg & 3;
     } else {
         let pixel = [c[0] as u8, c[1] as u8, c[2] as u8, cvg << 5];
         rdram.set32(at, u32::from_be_bytes(pixel));
@@ -849,7 +830,6 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
     let (row0, row1) = tri.rows();
     let (x0c, y0c, x1c, y1c) = scissor(tg);
     let tile = &tg.tiles[tri.tile & 7];
-    let mut hidden = tg.hidden.borrow_mut();
     for y in row0.max(y0c)..=(row1 - 1).min(y1c) {
         let Some((first, last)) = tri.span(y) else {
             continue;
@@ -876,7 +856,7 @@ pub fn draw_copy(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
             let at =
                 tg.color_image.addr as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
             rdram.set16(at, texel);
-            set_hidden(&mut hidden, rdram, at);
+            set_hidden(tg.hidden, rdram, at);
         }
     }
 }
@@ -923,8 +903,8 @@ mod tests {
     fn a_16_bit_pixel_round_trips_every_stored_coverage() {
         for cvg in 0..8u8 {
             let mut rdram = Rdram::new(16);
-            let mut hidden = Vec::new();
-            write_pixel(&mut rdram, &mut hidden, 4, 2, [255, 0, 0], cvg);
+            let hidden = RefCell::new(Vec::new());
+            write_pixel(&mut rdram, &hidden, 4, 2, [255, 0, 0], cvg);
             let (rgb, back) = read_pixel(&rdram, &hidden, 4, 2);
             assert_eq!(back, cvg as u32);
             assert_eq!(rgb[0], 248);
@@ -935,8 +915,8 @@ mod tests {
     fn a_32_bit_pixel_round_trips_every_stored_coverage() {
         for cvg in 0..8u8 {
             let mut rdram = Rdram::new(16);
-            let mut hidden = Vec::new();
-            write_pixel(&mut rdram, &mut hidden, 4, 4, [1, 2, 3], cvg);
+            let hidden = RefCell::new(Vec::new());
+            write_pixel(&mut rdram, &hidden, 4, 4, [1, 2, 3], cvg);
             assert_eq!(read_pixel(&rdram, &hidden, 4, 4), ([1, 2, 3], cvg as u32));
         }
     }
