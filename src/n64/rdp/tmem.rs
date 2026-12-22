@@ -240,6 +240,7 @@ impl Tmem {
     /// The RGBA texel (s, t) of a tile, both already wrapped. `tlut` turns colour indexes into
     /// palette entries (`tlut_ia` says they hold IA16 rather than RGBA16); a texel the formats
     /// leave undefined reads as zero.
+    #[inline(always)]
     pub fn texel(&self, tile: &Tile, tlut: bool, tlut_ia: bool, s: usize, t: usize) -> [u8; 4] {
         let byte = |offset: usize| self.bytes[offset & (SIZE - 1)];
         let word = |offset: usize| u16::from_be_bytes([byte(offset), byte(offset + 1)]);
