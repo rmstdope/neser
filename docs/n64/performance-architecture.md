@@ -1040,23 +1040,22 @@ Mario, after                    27%   7%    31%   30%   6%
 `pass_waiting` no longer ticks the bus a cycle at a time: `Rsp::run_stretch` runs the RSP until the
 cycle the rest of the console would see it (it halts, moves its interrupt, runs a Sync Full or
 starts a DMA) or one short of a DMA's end. `n64_lockstep --candidate batched` finds no difference on
-nemu64-test, Krom's ROMs and both scenes, and every checkpoint is the same as the build before
-(76585ab8).
+nemu64-test, Krom's ROMs and both scenes, and every checkpoint is the same as the build before.
 
-Measured 2026-12-21/22, Apple M5 Pro, runs alternated, on a machine loaded by other work (load
-average 6 to 25), so the wall-clock figures are weak. Mario, castle grounds, median of the runs
-(range in brackets):
+Measured with `n64_bench --mario`, 2026-12-22, Apple M5 Pro, before (main at 8cf6a5f1) and after,
+run alternately, four times each, load average 2 to 6. Median of the runs, % of real time:
 
 ```text
-                                    before          after
-browser slowest second (4 runs)     58% (56-75)     67% (65-73)
-browser whole scene                 105%            111%
-native slowest second (12 runs)     70% (28-100)    73% (47-106)
+                                        before    after
+Mario, native, whole scene              170%      188%
+Mario, native, slowest second           113%      116%
+Mario, browser (Chrome), whole scene    134%      150%
+Mario, browser (Chrome), slowest second  88%       92%
 ```
 
-Natively the build retires 4.3% fewer instructions over both scenes (2453 G to 2347 G) in the same
-number of cycles (within 2%, two runs each): the hand-over was cheap, predictable work there. The
-estimate of 15 to 30% on Mario's slow seconds did not come true natively.
+The whole scene gains 10 to 12%, the slowest second 3 to 5%: the estimate of 15 to 30% on Mario's
+slow seconds did not come true. 64Beats, which has no idle loop, is unchanged. Runs on a loaded
+machine (load 6 to 60) could not show the difference at all.
 
 ### 4.8 RDP: per-primitive specialisation, then threads
 
