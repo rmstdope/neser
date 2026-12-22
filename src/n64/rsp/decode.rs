@@ -416,9 +416,29 @@ mod tests {
 
     #[test]
     fn a_branch_is_as_quiet_as_its_noisier_side() {
-        // Taken: 0x18, two quiet instructions. Not taken: 0x0C, three.
+        // Taken: 0x1C, two quiet instructions. Not taken: 0x0C, three.
         let program = [ADD, beq(4, 0x1C), ADD, ADD, ADD, ADD, MFC0, ADD, ADD, MFC0];
         assert_eq!(quiet(&program, 0, 4), 3 + 2);
+    }
+
+    #[test]
+    fn a_branch_whose_fallthrough_is_the_noisier_side_is_as_quiet_as_that() {
+        // Not taken: 0x0C, one quiet instruction. Taken: 0x1C, four.
+        let program = [
+            ADD,
+            beq(4, 0x1C),
+            ADD,
+            ADD,
+            MFC0,
+            BREAK,
+            BREAK,
+            ADD,
+            ADD,
+            ADD,
+            ADD,
+            MFC0,
+        ];
+        assert_eq!(quiet(&program, 0, 4), 3 + 1);
     }
 
     #[test]
