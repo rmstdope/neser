@@ -209,17 +209,45 @@ impl SystemBus {
         self.sync_sp_interrupt();
     }
 
+    /// Up to `most` cycles of [`Self::tick`]`(1)` with no device due among them and nothing for
+    /// the CPU to tell: the RSP runs them in one stretch ([`Rsp::run_stretch`]). Returns how many
+    /// passed, 0 when the next cycle has to be ticked on its own.
+    #[inline(never)]
+    fn run_rsp_stretch(&mut self, most: u64) -> u64 {
+        let mut env = Env {
+            sp: &mut self.sp_mem,
+            rdram: &mut self.rdram,
+            dp: &mut self.rdp,
+            dp_synced: false,
+        };
+        let time = (self.advanced + self.owed) * 2;
+        let ran = self.rsp.run_stretch(most, time, &mut env);
+        if env.dp_synced {
+            self.mi.raise(Source::Dp);
+        }
+        if ran > 0 {
+            self.sync_sp_interrupt();
+            self.owed += ran;
+        }
+        ran
+    }
+
     /// Lets up to `most` cycles pass while the CPU only waits, its interrupt line showing
     /// `shown`: how many passed, and whether the line moved in the last of them. They stop short
     /// of the next device event, which a step of the CPU's then reaches. The RSP, while it runs,
-    /// is ticked a cycle at a time, as that many one-cycle steps tick it.
+    /// does what that many one-cycle steps tick it to do, a stretch at a time.
     #[inline]
     fn pass_waiting(&mut self, most: u64, shown: bool) -> (u64, bool) {
         let most = most.min(self.due.saturating_sub(self.owed + 1));
         let mut passed = 0;
         while passed < most && self.rsp.needs_tick() {
-            self.tick(1);
-            passed += 1;
+            match self.run_rsp_stretch(most - passed) {
+                0 => {
+                    self.tick(1);
+                    passed += 1;
+                }
+                ran => passed += ran,
+            }
             if self.mi.line() != shown {
                 return (passed, true);
             }
@@ -1006,6 +1034,50 @@ mod tests {
                 "the interrupt is taken again and again"
             );
             runs_as_stepped(n, 20_000 + u64::from(spins));
+        }
+    }
+
+    #[test]
+    fn a_waiting_machine_runs_the_rsps_dmas_and_rdp_commands_as_stepping_does() {
+        // The handler drops the RDP's and the RSP's interrupts and counts in r8.
+        let mut handler = store(0xA430, 0, 1 << 11).to_vec(); // MI_MODE: clear DP
+        handler.extend(store(0xA404, 0x10, 1 << 3)); // SP_STATUS: CLR_INTR
+        handler.push(0x2508_0001); // addiu r8,r8,1
+        // Over and over: a DMA into DMEM, a Sync Full, the RDP's clock stored, the interrupt.
+        let program = [
+            0x4080_0000, // mtc0 r0,DMA_SPADDR
+            0x2401_2000, // addiu r1,r0,0x2000
+            0x4081_0800, // mtc0 r1,DMA_RAMADDR
+            0x2402_00FF, // addiu r2,r0,0xFF
+            0x4082_1000, // mtc0 r2,DMA_RDLEN
+            0x4003_3000, // mfc0 r3,DMA_BUSY
+            0x1460_FFFE, // bne r3,r0,.-4
+            0,
+            0x2404_3000, // addiu r4,r0,0x3000
+            0x4084_4000, // mtc0 r4,DPC_START
+            0x2484_0008, // addiu r4,r4,8
+            0x4084_4800, // mtc0 r4,DPC_END
+            0x4005_6000, // mfc0 r5,DPC_CLOCK
+            0xAC05_0100, // sw r5,0x100(r0)
+            0x2406_0010, // addiu r6,r0,SET_INTR
+            0x4086_2000, // mtc0 r6,SP_STATUS
+            0x0800_0000, // j 0
+            0,
+        ];
+        let n = waiting(&handler, |b| {
+            b.write32(0x3000, 0x2900_0000); // Sync Full
+            for (i, w) in program.iter().enumerate() {
+                b.write32(0x0400_1000 + 4 * i as u32, *w);
+            }
+            b.write32(0x0430_000C, 0b10 | 0b10 << 10); // MI_MASK: SP and DP on
+            b.write32(0x0404_0010, 1); // CLR_HALT
+        });
+        assert!(
+            taken(&n, 20_000) > 3,
+            "the interrupts are taken again and again"
+        );
+        for steps in [1, 77, 20_000, 20_001] {
+            runs_as_stepped(n.clone(), steps);
         }
     }
 

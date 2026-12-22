@@ -56,6 +56,17 @@ impl Dma {
         self.queued.is_some()
     }
 
+    /// CPU cycles until the running transfer ends; 0 when idle.
+    pub fn cycles_left(&self) -> u64 {
+        self.busy_cycles
+    }
+
+    /// `cycles` pass, fewer than the running transfer has left, so nothing ends in them.
+    pub fn pass(&mut self, cycles: u64) {
+        debug_assert!(cycles < self.busy_cycles, "a transfer ends in these cycles");
+        self.busy_cycles -= cycles;
+    }
+
     /// SP_DMA_SPADDR / SP_DMA_RAMADDR reads: the running transfer's pointers.
     pub fn spaddr(&self) -> u32 {
         self.current.spaddr
