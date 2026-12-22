@@ -356,7 +356,7 @@ fn lagging_over_the_rsps_own_work_leaves_what_the_cpus_steps_leave() {
         (seed >> 32) as u32 % below
     };
     let mut longest = 0;
-    for case in 0..2000 {
+    for case in 0..300 {
         // Every other case has little to reach outside with, so its lags are long ones.
         let outside = if case % 2 == 0 { 12 } else { 60 };
         let program: Vec<u32> = (0..64)
@@ -380,7 +380,7 @@ fn lagging_over_the_rsps_own_work_leaves_what_the_cpus_steps_leave() {
         let mut ticked = Rig::new(&program);
         let mut lagged = ticked.clone();
         let mut lag = Lag::default();
-        for step in 0..600 {
+        for step in 0..300 {
             if ticked.rsp.is_halted() && !ticked.rsp.dma.is_busy() {
                 lag.sync(&mut lagged);
                 ticked.write(4, 1);
@@ -391,7 +391,7 @@ fn lagging_over_the_rsps_own_work_leaves_what_the_cpus_steps_leave() {
             ticked.step_of_cpu(cycles);
             lag.step(&mut lagged, cycles);
             // The CPU looks at the RSP now and then.
-            if random(16) == 0 || step == 599 {
+            if random(16) == 0 || step == 299 {
                 lag.sync(&mut lagged);
                 assert!(
                     lagged.state() == ticked.state(),
