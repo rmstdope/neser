@@ -258,7 +258,7 @@ fn run(target: Target, args: &Args, checkpoints: &mut Checkpoints) -> Verdict {
     if hashed {
         hashes.push(Checkpoint {
             step: 0,
-            hash: machine_hash(&mut booted),
+            hash: machine_hash(&booted),
         });
     }
     if let Some(recorded) = &recorded

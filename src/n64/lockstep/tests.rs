@@ -338,19 +338,60 @@ fn every_checkpoint_shows_the_reference() {
 fn the_hash_is_the_same_for_the_same_machine() {
     let mut a = looping();
     let mut b = a.clone();
-    assert_eq!(machine_hash(&mut a), machine_hash(&mut b));
+    assert_eq!(machine_hash(&a), machine_hash(&b));
     // Hashing leaves the machine whole.
     assert!(compare(&mut a, &mut b).is_empty());
 }
 
 #[test]
 fn the_hash_follows_every_register_and_rdram_byte() {
-    let mut a = looping();
-    let hash = machine_hash(&mut a);
+    let a = looping();
+    let hash = machine_hash(&a);
     let mut b = a.clone();
     b.cpu.set_gpr(8, 0x2A);
-    assert_ne!(machine_hash(&mut b), hash);
+    assert_ne!(machine_hash(&b), hash);
     let mut c = a.clone();
     c.bus.rdram.set8(0x12_3456, 7);
-    assert_ne!(machine_hash(&mut c), hash);
+    assert_ne!(machine_hash(&c), hash);
+}
+
+/// The looping console with the video and audio interfaces on, some steps in, so its timed
+/// devices are owed cycles.
+fn owing() -> N64 {
+    let mut n64 = looping();
+    n64.bus.write32(0x0440_0000, 3);
+    n64.bus.write32(0x0440_0018, 525);
+    n64.bus.write32(0x0440_001C, 3093);
+    n64.bus.write32(0x0450_0010, 1103);
+    n64.bus.write32(0x0450_0008, 1);
+    n64.bus.write32(0x0450_0000, 0x4000);
+    n64.bus.write32(0x0450_0004, 0x2_0000);
+    for _ in 0..100 {
+        n64.step();
+    }
+    n64
+}
+
+#[test]
+fn the_hash_does_not_see_when_the_devices_were_advanced() {
+    let mut late = owing();
+    let mut early = late.clone();
+    // Reading VI_CURRENT advances the timed devices; the console is the same for it.
+    early.bus.read32(0x0440_0010);
+    let before = early.clone();
+    assert!(
+        !compare(&mut late, &mut early).is_empty(),
+        "the two are stored differently"
+    );
+    assert_eq!(machine_hash(&late), machine_hash(&early));
+    // Hashing leaves the machine as it was.
+    assert!(compare(&mut early, &mut before.clone()).is_empty());
+}
+
+#[test]
+fn the_hash_sees_a_machine_whose_devices_ran_a_cycle_longer() {
+    let a = owing();
+    let mut b = a.clone();
+    b.bus.tick(1);
+    assert_ne!(machine_hash(&a), machine_hash(&b));
 }

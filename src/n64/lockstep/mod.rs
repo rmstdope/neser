@@ -129,13 +129,8 @@ impl Lockstep {
     /// Runs up to `steps` more steps, comparing the machines at every checkpoint. `checkpoint` is
     /// shown the steps run and the reference at each one where they agree, before its sound is
     /// taken, and the run stops early where it answers `true` (so a stop may come up to one
-    /// interval after the condition first held). The machine is handed over to be read, as
-    /// [`machine_hash`] reads it, and must be left as it was.
-    pub fn run(
-        &mut self,
-        steps: u64,
-        mut checkpoint: impl FnMut(u64, &mut N64) -> bool,
-    ) -> Outcome {
+    /// interval after the condition first held).
+    pub fn run(&mut self, steps: u64, mut checkpoint: impl FnMut(u64, &N64) -> bool) -> Outcome {
         let end = self.step.saturating_add(steps);
         while self.step < end {
             let start = self.step;
@@ -146,7 +141,7 @@ impl Lockstep {
             if !same(&mut self.reference, &mut self.candidate) {
                 return Outcome::Diverged(self.first_divergence(before, start, len));
             }
-            let stop = checkpoint(self.step, &mut self.reference);
+            let stop = checkpoint(self.step, &self.reference);
             // The same sound on both sides: hand it over, as a frontend would, so neither buffer
             // grows for the whole run.
             self.reference.take_audio();
@@ -273,9 +268,13 @@ fn encoded(n64: &mut N64) -> Vec<u8> {
 }
 
 /// SHA-256 of everything a save state holds, to compare a machine with one another build ran: the
-/// same while the two serialise it the same way.
-pub fn machine_hash(n64: &mut N64) -> [u8; 32] {
-    let rest = encoded(n64);
+/// same while the two serialise it the same way. The timed devices are brought up to date first,
+/// so when a build advances them does not show. That is done to a copy: the machine is the one a
+/// check is running, and the two sides must stay alike.
+pub fn machine_hash(n64: &N64) -> [u8; 32] {
+    let mut n64 = n64.clone();
+    n64.bus.settle();
+    let rest = encoded(&mut n64);
     let mut hash = Sha256::new();
     hash.update((n64.bus.rdram.len() as u64).to_le_bytes());
     // The console's bytes: another build, or another host, may hold them in another order.

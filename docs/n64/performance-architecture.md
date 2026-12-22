@@ -1413,7 +1413,9 @@ cargo run --release --bin n64_lockstep -- --scene 64Beats --mario <Super Mario 6
   share is compared with itself. `--record FILE` writes a SHA-256 of what is compared, of the
   booted machine and at every checkpoint of each identical run; `--against FILE` on another build,
   given the same ROMs, `--interval` and presses, reports each run as the same or names the first
-  checkpoint that differs. The hash is of the reference's machine as it serialises, so a build
+  checkpoint that differs. The hash is of the reference's machine as it serialises, taken on a
+  copy whose timed devices are first brought up to date (nr-8x69), so builds that advance them at
+  other moments hash alike; the two sides of one run are still compared as they are. A build
   that lays out its save state differently differs at the booted machine and cannot be compared.
 - **Candidates.** `Candidate` lists the fast paths; until the first optimisation it holds only the
   interpreter, so today the check shows its own replay exact. Each optimisation bead adds its
