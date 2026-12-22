@@ -563,8 +563,9 @@ impl Fetch<'_> {
     /// filter; `near(dx, dy)` is the buffer pixel that far from it.
     ///
     /// A black border filled with coverage 0 is filtered too, so the row of it beside the picture
-    /// is lit from the pixels diagonally inside, and stays black in dashes where those are only
-    /// partly covered. That is the reference's picture (Super Mario 64, nr-w9lc), not a fault.
+    /// is lit from the pixels diagonally inside, and stays black in dashes where either of those
+    /// is only partly covered. Not a fault: ares shows Super Mario 64 with the same dash (title
+    /// screen, bottom border row, nr-w9lc; no real console checked).
     #[inline]
     fn filter(&self, (mid, coverage): Px, near: impl Fn(i32, i32) -> Px) -> Px {
         if coverage != 7 {
@@ -950,8 +951,8 @@ mod tests {
     #[test]
     fn an_uncovered_border_row_is_lit_from_the_picture_beside_it_with_black_dashes() {
         // nr-w9lc, Super Mario 64's border: black pixels of coverage 0 next to a picture row.
-        // The border pixel takes the picture's colour when both pixels diagonally inside have
-        // full coverage, and stays black where they do not. ares shows the same.
+        // The border pixel takes 7/8 of the picture's colour when both pixels diagonally inside
+        // have full coverage, and stays black where either of them has not.
         let mut vi = Vi::new(Region::Ntsc);
         picture_setup(&mut vi, 2 | 1 << 4);
         vi.write(REG_WIDTH, 640);
@@ -969,6 +970,12 @@ mod tests {
         // (248 * 7 + 4) >> 3, raster row 1 showing buffer line 0.
         assert_eq!(px(&frame, 20, 1), [217, 217, 217, 255], "lit");
         assert_eq!(px(&frame, 105, 1), [0, 0, 0, 255], "the dash");
+        assert_eq!(px(&frame, 98, 1)[0], 217, "diagonals 97 and 99 covered");
+        assert_eq!(
+            px(&frame, 99, 1)[0],
+            0,
+            "one covered diagonal is not enough"
+        );
     }
 
     #[test]
