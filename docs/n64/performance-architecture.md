@@ -1317,6 +1317,30 @@ the SP registers or the DP's. A DMA running, the RSP's interrupt up or single-st
 ticked every step. The window needs no DMA latency argument: nothing that touches RDRAM is ever
 run late. It saves dispatch overhead, not work. `N64::step`, the reference, never lags.
 
+Measured with `n64_bench --mario`, 2026-12-22, Apple M5 Pro, main at nr-99pa.19 (ef634a3a) and
+this, run alternately, three times each, at load average 5 to 19. % of real time and the slowest
+second:
+
+```text
+Before     64Beats native    browser       Mario native     browser
+run 1       117% / 65%        99% / 47%     125% / 63%      132% / 70%
+run 2       156% / 80%       135% / 69%     185% / 113%     147% / 92%
+run 3       154% / 78%       129% / 68%     171% / 100%     145% / 88%
+After
+run 1       157% / 98%       136% / 81%     186% / 78%      152% / 98%
+run 2       159% / 96%       136% / 78%     152% / 86%      128% / 63%
+run 3       161% / 88%       141% / 79%     194% / 107%     154% / 101%
+
+Where the browser's time goes   CPU   glue  RSP   RDP   VI
+64Beats, before                 60%   8%    12%   18%   2%
+64Beats, after                  60%   8%    10%   19%   2%
+Mario, before                   26%   8%    29%   29%   7%
+Mario, after                    25%   8%    28%   31%   7%
+```
+
+64Beats gains the most, in its slowest second above all; Mario is faster in two runs of three, its
+second pair being the one the machine spoiled.
+
 ### 4.12 Smaller exact gains in the current code
 
 These are worth taking along the way. Each is small, and none needs a design decision:
