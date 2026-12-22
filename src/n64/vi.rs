@@ -561,6 +561,11 @@ impl Fetch<'_> {
 
     /// The pixel `(mid, coverage)` after the anti-alias blend (coverage under 7) or the dither
     /// filter; `near(dx, dy)` is the buffer pixel that far from it.
+    ///
+    /// A black border filled with coverage 0 is filtered too, so the row of it beside the picture
+    /// is lit from the pixels diagonally inside, and stays black in dashes where either of those
+    /// is only partly covered. Not a fault: ares shows Super Mario 64 with the same dash (title
+    /// screen, bottom border row, nr-w9lc; no real console checked).
     #[inline]
     fn filter(&self, (mid, coverage): Px, near: impl Fn(i32, i32) -> Px) -> Px {
         if coverage != 7 {
@@ -941,6 +946,36 @@ mod tests {
         assert_eq!(px(&frame, 8, 1), [0xF8, 0, 0, 255]);
         assert_eq!(px(&frame, 9, 1), [0, 0xF8, 0, 255]);
         assert_eq!(px(&frame, 10, 1), [0, 0, 0xF8, 255]);
+    }
+
+    #[test]
+    fn an_uncovered_border_row_is_lit_from_the_picture_beside_it_with_black_dashes() {
+        // nr-w9lc, Super Mario 64's border: black pixels of coverage 0 next to a picture row.
+        // The border pixel takes 7/8 of the picture's colour when both pixels diagonally inside
+        // have full coverage, and stays black where either of them has not.
+        let mut vi = Vi::new(Region::Ntsc);
+        picture_setup(&mut vi, 2 | 1 << 4);
+        vi.write(REG_WIDTH, 640);
+        vi.write(REG_X_SCALE, 0x400);
+        vi.write(REG_Y_SCALE, 0x400);
+        let mut ram = vec![0u8; 1 << 22];
+        let mut hidden = vec![0u8; 1 << 21];
+        // Buffer line 0 is the border; line 1 is white, fully covered except columns 100 to 110.
+        for x in 0..640 {
+            let at = FB + 640 * 2 + x * 2;
+            ram[at..][..2].copy_from_slice(&0xFFFFu16.to_be_bytes());
+            hidden[at / 2] = if (100..=110).contains(&x) { 0 } else { 3 };
+        }
+        let frame = vi.scan_out(&ram.into(), &hidden).unwrap();
+        // (248 * 7 + 4) >> 3, raster row 1 showing buffer line 0.
+        assert_eq!(px(&frame, 20, 1), [217, 217, 217, 255], "lit");
+        assert_eq!(px(&frame, 105, 1), [0, 0, 0, 255], "the dash");
+        assert_eq!(px(&frame, 98, 1)[0], 217, "diagonals 97 and 99 covered");
+        assert_eq!(
+            px(&frame, 99, 1)[0],
+            0,
+            "one covered diagonal is not enough"
+        );
     }
 
     #[test]
