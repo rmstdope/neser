@@ -9,7 +9,7 @@ use crate::n64::headless::Press;
 use sha2::{Digest, Sha256};
 
 /// The first line of the file.
-pub const HEADER: &str = "n64_lockstep checkpoints 1\n";
+pub const HEADER: &str = "n64_lockstep checkpoints 2\n";
 
 /// The machine's hash after `step` steps, as [`super::machine_hash`] gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,7 +237,7 @@ mod tests {
     fn a_file_that_is_not_a_record_is_refused() {
         assert_eq!(
             parse("hello\n").unwrap_err(),
-            "not a file --record wrote (its first line is not \"n64_lockstep checkpoints 1\")"
+            "not a file --record wrote (its first line is not \"n64_lockstep checkpoints 2\")"
         );
         for bad in ["5 00", "run x\n", "nonsense\n"] {
             let text = format!("{HEADER}{bad}");

@@ -245,7 +245,7 @@ fn run(target: Target, args: &Args, checkpoints: &mut Checkpoints) -> Verdict {
             return Verdict::NotRun;
         }
     };
-    let mut booted = match boot(&target.image) {
+    let booted = match boot(&target.image) {
         Ok(n64) => n64,
         Err(why) => {
             println!("{}", report::not_run(&target.name, &why));
@@ -258,7 +258,7 @@ fn run(target: Target, args: &Args, checkpoints: &mut Checkpoints) -> Verdict {
     if hashed {
         hashes.push(Checkpoint {
             step: 0,
-            hash: machine_hash(&mut booted),
+            hash: machine_hash(&booted),
         });
     }
     if let Some(recorded) = &recorded

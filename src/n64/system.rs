@@ -250,6 +250,13 @@ impl SystemBus {
         self.due = 0;
     }
 
+    /// Brings the timed devices up to now, so that machines which behave the same are also
+    /// stored the same, however late each advanced its devices (see
+    /// [`crate::n64::lockstep::machine_hash`]).
+    pub(crate) fn settle(&mut self) {
+        self.advance_devices();
+    }
+
     /// Gives the timed devices the cycles they are owed, and works out when one is next due.
     #[inline(never)]
     fn advance_devices(&mut self) {
