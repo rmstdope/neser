@@ -34,6 +34,28 @@ async function chooseGbFile(page: Page) {
     await page.locator("#rom").setInputFiles({ name: "dmg-acid2.gb", mimeType: "application/octet-stream", buffer: gbRom() });
 }
 
+/**
+ * Starts noting every toast as it appears. A toast is up for a few seconds and the game's opening can
+ * block the page for longer than that on a loaded machine (nr-kj0x), so looking later can miss it.
+ */
+async function noteToasts(page: Page) {
+    await page.evaluate(() => {
+        const seen: string[] = ((window as unknown as { __toasts: string[] }).__toasts = []);
+        new MutationObserver((records) => {
+            for (const record of records) {
+                for (const node of record.addedNodes) {
+                    if (node instanceof HTMLElement && node.matches(".neser-toast")) seen.push(node.textContent ?? "");
+                }
+            }
+        }).observe(document.body, { childList: true, subtree: true });
+    });
+}
+
+/** The toasts noted since [noteToasts]. */
+function toasts(page: Page) {
+    return page.evaluate(() => (window as unknown as { __toasts: string[] }).__toasts.join("|"));
+}
+
 async function expectAsking(page: Page, newGame: string) {
     const window = page.locator(WINDOW);
     await expect(window).toBeVisible();
@@ -85,18 +107,7 @@ test.describe("Opening another game while a run records", () => {
         await chooseGbFile(page);
         await expectAsking(page, "dmg-acid2");
 
-        // The toast is up for a few seconds and the game's opening can block the page for longer than
-        // that on a loaded machine (nr-kj0x), so note every toast as it appears instead of looking later.
-        await page.evaluate(() => {
-            const seen: string[] = ((window as unknown as { __toasts: string[] }).__toasts = []);
-            new MutationObserver((records) => {
-                for (const record of records) {
-                    for (const node of record.addedNodes) {
-                        if (node instanceof HTMLElement && node.matches(".neser-toast")) seen.push(node.textContent ?? "");
-                    }
-                }
-            }).observe(document.body, { childList: true, subtree: true });
-        });
+        await noteToasts(page);
         const download = page.waitForEvent("download");
         await page.getByRole("button", { name: SAVE }).click();
         expect((await download).suggestedFilename()).toBe("cpu.autorun");
@@ -104,9 +115,7 @@ test.describe("Opening another game while a run records", () => {
         // Opening the game keeps the main thread busy for ~10 s when several browsers share the machine
         // (nr-kj0x), and the window's close only finishes painting once it is free again.
         await expect(page.locator(WINDOW)).toBeHidden({ timeout: LOADED_MACHINE });
-        await expect
-            .poll(() => page.evaluate(() => (window as unknown as { __toasts: string[] }).__toasts.join("|")))
-            .toContain("Run saved: cpu.autorun");
+        await expect.poll(() => toasts(page)).toContain("Run saved: cpu.autorun");
         await expect(page.locator("#game-name")).toHaveText("dmg-acid2", { timeout: LOADED_MACHINE });
         await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
         await waitForRunningState(page);
@@ -116,14 +125,15 @@ test.describe("Opening another game while a run records", () => {
         await recordGame(page);
         await chooseGbFile(page);
         await expectAsking(page, "dmg-acid2");
+        await noteToasts(page);
 
         let downloaded = false;
         page.on("download", () => (downloaded = true));
         await page.getByRole("button", { name: DISCARD }).click();
 
-        await expect(page.locator(WINDOW)).toBeHidden();
-        await expect(page.locator(".neser-toast-container")).toContainText("Recording cancelled");
-        await expect(page.locator("#game-name")).toHaveText("dmg-acid2");
+        await expect(page.locator(WINDOW)).toBeHidden({ timeout: LOADED_MACHINE });
+        await expect.poll(() => toasts(page)).toContain("Recording cancelled");
+        await expect(page.locator("#game-name")).toHaveText("dmg-acid2", { timeout: LOADED_MACHINE });
         await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
         await waitForRunningState(page);
         expect(downloaded).toBe(false);

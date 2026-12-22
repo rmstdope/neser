@@ -332,6 +332,40 @@ impl Rsp {
         ran
     }
 
+    /// How many CPU cycles the RSP may be left behind the CPU: while it owes fewer, all it would
+    /// have done in them is its own, to its registers and SP memory, so nothing tells them from
+    /// cycles run at once ([`Self::run_lagged`]), as long as they are run before anything looks
+    /// at the RSP or SP memory. 0 where every step has to be ticked: halted, its interrupt up, a
+    /// DMA running, or single-stepping.
+    pub fn quiet_cycles(&mut self, sp: &[u8]) -> u64 {
+        if self.halted || self.interrupt || self.sstep || self.dma.is_busy() {
+            return 0;
+        }
+        // The first instruction that may reach outside runs when the budget, two thirds a CPU
+        // cycle, pays for the quiet ones before it and for itself.
+        let instructions = u64::from(self.code.quiet(self.pc, self.next_pc, sp)) + 1;
+        (3 * instructions).saturating_sub(self.budget).div_ceil(2)
+    }
+
+    /// The `cycles` (fewer than [`Self::quiet_cycles`] told) of the CPU steps the RSP was left
+    /// behind by, ending at `end`, the RCP's time in thirds of an RDP cycle; `last_single` says
+    /// that the last of those steps was one cycle. Leaves what [`Self::bank`] and [`Self::tick`]
+    /// would have, step by step, the RDP's clock included.
+    pub fn run_lagged(&mut self, cycles: u64, last_single: bool, end: u64, env: &mut Env) {
+        // Not an instruction among them: every one of those steps only banked.
+        if self.budget + cycles * 2 < 3 {
+            self.budget += cycles * 2;
+            return;
+        }
+        env.dp.clock3 = end;
+        self.tick(cycles, env);
+        // A last step of one cycle only banked when it left two thirds: the one before it was
+        // then the last to run the RSP, and set the clock.
+        if last_single && self.budget == 2 {
+            env.dp.clock3 = end - 2;
+        }
+    }
+
     fn dmem_read(sp: &[u8], addr: u32, n: u32) -> u32 {
         let mut v = 0;
         for i in 0..n {
