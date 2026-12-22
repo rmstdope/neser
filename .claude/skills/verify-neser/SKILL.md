@@ -28,7 +28,8 @@ criterion; add a second only for a criterion the first cannot reach.
 |---|---|---|
 | `web/` UI, layout, dialogs, settings, library, recording, netplay | the web frontend in Chrome | — |
 | An emulation core (`src/nes`, `src/gb`, `src/gba`, `src/snes`, mappers, `src/platform`) | the web frontend running the ROM the bead names | a desktop headless capture of the same ROM |
-| An N64 core (`src/n64`), until N64 has a frontend | the headless runners: `cargo test --all-features --lib n64::integration_tests` (`nemu64.rs`, `krom_cpu`, `krom_cp0`, `krom_cp1`), judged on their results; there is no frontend, so the sibling-ROM screenshots and desktop capture of the regression sweep do not apply (run the same command at the parent instead) | nemu64-test's own ISViewer output: `NEMU64_DUMP=<file>` keeps the whole text the ROM printed, for reading which tests it ran and failed (only the `nemu64.rs` runner writes it; the krom runners have no dump) |
+| An N64 core (`src/n64`) | the web frontend running the ROM the bead names (N64 there is experimental and below full speed, so give a ROM longer to settle, and its sound has quiet gaps while it runs behind, which is not a finding) | a desktop headless capture of the same ROM |
+| An N64 core, where the bead's acceptance is exactness or speed | the headless runners: `cargo test --all-features --lib n64::integration_tests` (`nemu64.rs`, `krom_cpu`, `krom_cp0`, `krom_cp1`), judged on their results (run the same command at the parent for a sibling that fails); `n64_lockstep` for behaviour that must not change (`--record` on the parent's build, `--against` on the bead's); for speed, `n64_bench` or `n64_run --speed`, never how the browser feels. Compare with the parent using the same ROMs and options, built `--release`; then look in the browser as in the row above, for a visible regression | nemu64-test's own ISViewer output: `NEMU64_DUMP=<file>` keeps the whole text the ROM printed, for reading which tests it ran and failed (only the `nemu64.rs` runner writes it; the krom runners have no dump) |
 | `shaders/`, filters, palettes, colour correction | the web frontend (it ships the same filters where it has them) | headless capture for a desktop-only filter, the navigator for the window |
 | The desktop frontend only (window, overlays, debugger windows, TUI, gamepad mapping, `neser.conf`) | headless capture for anything it renders | **the navigator** with the window prepared |
 | `scripts/` developer tooling (mappertool, reference capture, diff tools) | run the tool from the verification tree as a developer would; its output is the evidence | — |
@@ -123,8 +124,8 @@ origin of your own instead:
    http://localhost:8090, a private origin".
 
 **A file server for everything else.** The bundled library serves only the NES test ROMs
-(`web/roms` links `roms/nes/automated_tests` and `manual_tests`). For Game Boy, GBA and SNES test
-ROMs, a mockup under `docs/ui/`, a headless capture, or a file the navigator pointed you to,
+(`web/roms` links `roms/nes/automated_tests` and `manual_tests`). For Game Boy, GBA, SNES and N64
+test ROMs, a mockup under `docs/ui/`, a headless capture, or a file the navigator pointed you to,
 start the read-only CORS server `scripts/serve_cors.py` on the first free port from **8095 to 8099**, from the
 verification tree (the main checkout may be on another branch):
 
@@ -264,7 +265,7 @@ On top of verify-bead's *Look*, check what the acceptance touches:
 - **The mockup.** An agreed bead names its drawing under `docs/ui/`. Serve that folder, open the
   mockup in a second tab of your window, and screenshot both side by side.
 - **Every console the change reaches.** A platform, control-bar or save-state change looks on each
-  console it affects (NES, GB, CGB, GBA, SNES), with one small test ROM each.
+  console it affects (NES, GB, CGB, GBA, SNES, N64), with one small test ROM each.
 - **Lifecycle.** Where the bead touches running a game: pause and resume, reset, eject and load
   another, save and load state, then reload the page and confirm what should persist came back.
 - **Desktop and phone.** Layout, dialogs and touch controls get a desktop-width look and a phone
