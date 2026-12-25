@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ConsoleKind } from "../console/consoles";
-import { filterLibrary, groupLibrary, renderLibrary, renderNews } from "./library";
+import { filterLibrary, groupLibrary, NEWS_TEXT, renderLibrary, renderNews } from "./library";
 
 const kindFor = (name: string): ConsoleKind | null =>
     ({ nes: "nes", gb: "gb", gbc: "gb", gba: "gba", sfc: "snes", z64: "n64" } as Record<string, ConsoleKind>)[name.split(".").pop()!] ?? null;
@@ -125,6 +125,14 @@ describe("renderLibrary", () => {
 });
 
 describe("renderNews", () => {
+    it("Given the page's news, When drawn, Then it says Nintendo 64 games may slow down in places (nr-lqpd)", () => {
+        const el = document.createElement("div");
+        renderNews(el, NEWS_TEXT, "glide");
+        expect(el.getAttribute("aria-label")).toBe(
+            "This is NESER - Nintendo Emulation System Engine in Rust - an NES, SNES, GB, CGB, and GBA emulator designed for both desktop and web play. The aim is set for hardware accuracy, and it shoots pretty close to the target. Nintendo 64 support is experimental, and games may slow down in places. The web frontend supports network play for two players using WebRTC, either via a direct connection (if possible) or using a TURN server in Sweden. Happy gaming!"
+        );
+    });
+
     it("Given the release news, When drawn, Then each letter is its own span numbered for the wave, spaces kept", () => {
         const el = document.createElement("div");
         renderNews(el, "Hi you", "wave");

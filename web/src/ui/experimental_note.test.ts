@@ -20,7 +20,7 @@ describe("the Nintendo 64 experimental note (nr-yjxh.1)", () => {
         note.draw({ experimental: true, playing: true });
         expect(EXPERIMENTAL_NOTE_MS).toBe(5000);
         expect(shown).toEqual([
-            { message: "Nintendo 64 support is experimental: this game runs below full frame rate.", ms: 5000, dismissed: false },
+            { message: "Nintendo 64 support is experimental: games may slow down in places.", ms: 5000, dismissed: false },
         ]);
         expect(EXPERIMENTAL_NOTE).toBe(shown[0].message);
     });

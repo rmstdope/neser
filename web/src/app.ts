@@ -76,7 +76,7 @@ import { closeOpenChoiceMenus, createChoiceMenu } from "./ui/choice_menu";
 import { phoneFpsChip, sheetDragCloses } from "./ui/handheld";
 import { drawFpsCounter, fpsCounterTexts, watchFpsCounterFit } from "./ui/fps_counter";
 import { DEFAULT_VOLUME, parseStoredVolume, readStoredVolume, volumeIconState, volumeToGain, writeStoredVolume } from "./ui/volume";
-import { filterLibrary, groupLibrary, renderLibrary, renderNews, type LibraryGroup, type LibrarySystem } from "./ui/library";
+import { filterLibrary, groupLibrary, NEWS_TEXT, renderLibrary, renderNews, type LibraryGroup, type LibrarySystem } from "./ui/library";
 import { drawsWithGraphicsCard } from "./ui/graphics_card";
 import { applyPendingThumbnail, createRecentGamesStore, keepThumbnail, renderRecentGames, type RecentGame } from "./rom/recent_games";
 import { frameThumbnail } from "./display/thumbnail";
@@ -239,7 +239,6 @@ if (!gl) {
 // NES display dimensions after overscan removal (updated after NES instance is created).
 let width = 256 - 2 * 8; // default: horizontal_overscan=8 → 240
 let height = 240 - 2 * 8; // default: vertical_overscan=8  → 224
-const SCROLLER_TEXT = "This is NESER - Nintendo Emulation System Engine in Rust - an NES, SNES, GB, CGB, and GBA emulator designed for both desktop and web play. The aim is set for hardware accuracy, and it shoots pretty close to the target. Nintendo 64 support is experimental and does not run at full frame rate yet. The web frontend supports network play for two players using WebRTC, either via a direct connection (if possible) or using a TURN server in Sweden. Happy gaming!";
 
 const toastContainer = createToastContainer(screenWrap);
 
@@ -5674,7 +5673,7 @@ updateZoomButtonState();
 updateFilterToggleButtonLabel();
 updateSaveStateButtons();
 // Picked once per page: hundreds of bobbing letters stall a browser that draws in software (nr-rznu).
-renderNews(document.getElementById("library-news") as HTMLElement, SCROLLER_TEXT, drawsWithGraphicsCard() ? "wave" : "glide");
+renderNews(document.getElementById("library-news") as HTMLElement, NEWS_TEXT, drawsWithGraphicsCard() ? "wave" : "glide");
 // WebGL starts with the page, so a browser without it says so before any game is picked.
 if (!webglInitialized && !initWebGL()) {
     setStatus(BROWSER_CANNOT_DRAW);

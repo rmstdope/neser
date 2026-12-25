@@ -102,6 +102,9 @@ export function renderLibrary(
 /** The wave bobs every letter as the news scrolls by; the glide moves it as one straight line. */
 export type NewsLook = "wave" | "glide";
 
+/** What the library's scrolling text says. */
+export const NEWS_TEXT = "This is NESER - Nintendo Emulation System Engine in Rust - an NES, SNES, GB, CGB, and GBA emulator designed for both desktop and web play. The aim is set for hardware accuracy, and it shoots pretty close to the target. Nintendo 64 support is experimental, and games may slow down in places. The web frontend supports network play for two players using WebRTC, either via a direct connection (if possible) or using a TURN server in Sweden. Happy gaming!";
+
 /** The release news. For the wave, one span per letter, numbered for the CSS animation. */
 export function renderNews(el: HTMLElement, text: string, look: NewsLook): void {
     // A marquee is the role for text that scrolls by; its name is the whole sentence.
