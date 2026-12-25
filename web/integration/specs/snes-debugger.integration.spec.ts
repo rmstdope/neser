@@ -272,6 +272,9 @@ test.describe("The debugger with an SNES game", () => {
         const { consoleErrors, pageErrors } = collectBrowserErrors(page);
         await openApp(page);
         await loadSnesRom(page, makeSnesTimerRomBytes({ delay: 1, vtime: 0 }));
+        // The frame counter shows once frames have run: F5 pressed before the first one holds a
+        // game still on line 0 (nr-obnm).
+        await expect(page.locator("#fps-counter")).toBeVisible();
         await page.locator("#screen").focus();
         await page.keyboard.press("F5");
         const panel = page.locator("#debugger-panel");
