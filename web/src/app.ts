@@ -2463,9 +2463,6 @@ const frameLoop = createFrameLoop({
     limiter: frameLimiter,
     // Playing together, the animation frames tell how fast this computer is (nr-ayk5.7).
     onAnimationFrame: (timestamp) => play?.animationFrame(timestamp),
-    poll: () => {
-        if (emulator) pollGamepad();
-    },
     runFrame: (timestamp) => runStep(timestamp)
 });
 
@@ -3714,6 +3711,9 @@ async function fetchFromHost<T>(ask: () => Promise<T>, live: () => boolean = () 
 /** Runs one frame and draws and plays it; false when none ran. The frame loop says when. */
 async function runStep(timestamp: number): Promise<boolean> {
     try {
+        if (emulator) {
+            pollGamepad();
+        }
         const wasmT0 = performance.now();
         let frame: Uint8Array;
         let audio: PlaybackAudio;

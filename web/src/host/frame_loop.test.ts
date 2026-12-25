@@ -1,38 +1,54 @@
 import { describe, expect, it } from "vitest";
 
 import { createFrameLimiter } from "../audio/frame_limiter";
+import { createSpeedWatch } from "../netplay/speed";
 import { createFrameLoop } from "./frame_loop";
 
 /**
  * A display refreshing at `hz` and a computer taking `cost` ms for each frame, on a clock of the
  * test's own: the animation frames and the finished frames happen in time order.
  */
-function page(hz: number, cost: number | (() => number), target = 60) {
+function page(hz: number, cost: number | (() => number), target = 60, together = false) {
     let clock = 0;
     let events: { at: number; run: () => void }[] = [];
     const after = (at: number, run: () => void) => events.push({ at, run });
     const state = { live: true, hidden: false, ran: 0, asked: 0, pending: 0, busy: false };
     const reports: { at: number; asked: number }[] = [];
+    const limiter = createFrameLimiter(target);
+    // Playing together: the speed watch measures, and both games run at what it wants.
+    const watch = createSpeedWatch(() => target);
+    const speeds: (number | null)[] = [];
     const loop = createFrameLoop({
         requestFrame: (callback) => {
             state.pending++;
-            // A hidden page gets no animation frames.
             const next = (Math.floor((clock * hz) / 1000 + 1e-6) + 1) * (1000 / hz);
-            after(next, () => {
+            const fire = () => {
+                // A hidden page gets no animation frames.
+                if (state.hidden) return;
                 state.pending--;
                 callback(clock);
-            });
+            };
+            after(next, fire);
         },
         now: () => clock,
         hidden: () => state.hidden,
         live: () => state.live,
         busy: () => state.busy,
-        limiter: createFrameLimiter(target),
-        onAnimationFrame: (at) => reports.push({ at, asked: state.asked }),
-        poll: () => {},
+        limiter,
+        onAnimationFrame: (at) => {
+            reports.push({ at, asked: state.asked });
+            if (!together) return;
+            watch.animationFrame(at);
+            const wanted = watch.wanted();
+            if (wanted !== (speeds[speeds.length - 1] ?? null)) {
+                speeds.push(wanted);
+                limiter.setTargetFps(wanted ?? target);
+            }
+        },
         runFrame: () => {
             state.busy = true;
             state.asked++;
+            if (together) watch.ran(1);
             return new Promise<boolean>((done) => {
                 after(clock + (typeof cost === "number" ? cost : cost()), () => {
                     state.busy = false;
@@ -61,7 +77,7 @@ function page(hz: number, cost: number | (() => number), target = 60) {
         await pass(seconds * 1000);
         return (state.ran - before) / seconds;
     }
-    return { loop, state, pass, rate, reports };
+    return { loop, state, pass, rate, reports, speeds };
 }
 
 describe("the frame loop", () => {
@@ -101,11 +117,10 @@ describe("the frame loop", () => {
         const p = page(120, 25);
         p.loop.schedule();
         await p.pass(1000);
-        p.state.hidden = true;
-        // The one animation frame already asked for stands for the last a hiding page gets.
         const before = p.state.asked;
-        await p.pass(20);
-        expect(p.state.asked - before).toBeLessThanOrEqual(1);
+        p.state.hidden = true;
+        await p.pass(1000);
+        expect(p.state.asked).toBe(before);
     });
 
     it("runs nothing on after a pause", async () => {
@@ -127,6 +142,30 @@ describe("the frame loop", () => {
         await p.pass(1000);
         p.loop.schedule();
         expect(p.state.pending).toBe(1);
+    });
+
+    it.each([
+        [120, 19],
+        [120, 20],
+        [144, 19],
+        [144, 20],
+        [60, 19],
+    ])("playing together on a %iHz display at %ims a frame, settles on one slower speed", async (hz, cost) => {
+        const p = page(hz, cost, 60, true);
+        p.loop.schedule();
+        await p.pass(120_000);
+        expect(p.speeds).toHaveLength(1);
+        expect(p.speeds[0]).toBeLessThan(1000 / cost);
+    });
+
+    it("playing together, goes back to full speed once the computer keeps it again", async () => {
+        let cost = 25;
+        const p = page(120, () => cost, 60, true);
+        p.loop.schedule();
+        await p.pass(20_000);
+        cost = 3;
+        await p.pass(20_000);
+        expect(p.speeds[speeds.length - 1]).toBeNull();
     });
 
     it("still tells of animation frames, each after some frame was asked for, while catching up", async () => {

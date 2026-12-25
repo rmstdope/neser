@@ -16,18 +16,20 @@ export interface FrameLoopDeps {
     busy(): boolean;
     limiter: { shouldRender(timestamp: number): boolean };
     /**
-     * An animation frame came. Told while no frame is on its way, or once one has arrived since it
-     * was last told: a computer catching up has one on its way at every animation frame.
+     * An animation frame came. Playing together measures the computer's speed by these (nr-ayk5.7),
+     * and drops an interval no frame was asked for in: the time a frame takes must not fall into
+     * one. So, once a frame has arrived since the last one told, the next is told only when a frame
+     * has been asked for since as well; until then, one is told only while no frame is on its way.
      */
     onAnimationFrame(timestamp: number): void;
-    /** Reads the input a frame will run with. */
-    poll(): void;
     /** Runs one frame; false when none ran. */
     runFrame(timestamp: number): Promise<boolean>;
 }
 
 export function createFrameLoop(deps: FrameLoopDeps) {
     let scheduled = false;
+    // Since the last animation frame told: whether a frame was asked for, and whether one arrived.
+    let asked = false;
     let arrived = false;
 
     /**
@@ -47,7 +49,8 @@ export function createFrameLoop(deps: FrameLoopDeps) {
 
     function step(timestamp: number, animationFrame: boolean) {
         if (!deps.live()) return;
-        if (animationFrame && (arrived || !deps.busy())) {
+        if (animationFrame && (arrived ? asked : !deps.busy())) {
+            asked = false;
             arrived = false;
             deps.onAnimationFrame(timestamp);
         }
@@ -55,11 +58,12 @@ export function createFrameLoop(deps: FrameLoopDeps) {
             schedule();
             return;
         }
-        deps.poll();
         // The next animation frame is asked for now, while this one's frame is on its way from the
         // worker (nr-99pa.9.6).
         schedule();
-        if (deps.limiter.shouldRender(timestamp)) void run(timestamp);
+        if (!deps.limiter.shouldRender(timestamp)) return;
+        asked = true;
+        void run(timestamp);
     }
 
     async function run(timestamp: number) {
