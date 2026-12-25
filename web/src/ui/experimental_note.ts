@@ -5,7 +5,7 @@
  * come back for that game; it never takes focus, being a toast.
  */
 
-export const EXPERIMENTAL_NOTE = "Nintendo 64 support is experimental: this game runs below full frame rate.";
+export const EXPERIMENTAL_NOTE = "Nintendo 64 support is experimental: games may slow down in places.";
 export const EXPERIMENTAL_NOTE_MS = 5000;
 
 /** `show` puts a message up for a time and returns what takes it away at once. */
