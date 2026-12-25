@@ -381,6 +381,7 @@ impl Rsp {
     }
 
     /// One instruction.
+    #[inline(always)]
     pub fn step(&mut self, env: &mut Env) {
         let at = self.pc;
         let d = self.code.get(at);
