@@ -15,6 +15,7 @@ import init, {
 } from "../pkg/neser";
 import { createWorkerHost } from "./host/worker_host";
 import { hostCartridgeSave, hostDebugger, hostSaveState, inputCore, type HostDebugger, type InputCore, type PlaybackAudio, type RunFacts } from "./host/game_host";
+import { createFrameLoop } from "./host/frame_loop";
 import { createFramePump } from "./host/frame_pump";
 import { createFirmwareSidebar, obtainSnesFirmware, requestSnesFirmware } from "./firmware/snes_firmware_dialog";
 import { createSnesFirmwareStore } from "./firmware/snes_firmware_store";
@@ -67,7 +68,6 @@ import { createFrameLimiter } from "./audio/frame_limiter";
 import { computePlaybackRate } from "./audio/audio_resampler";
 import { AUDIO_PROFILES, resolveAudioProfileName } from "./audio/audio_profiles";
 import { monoSampleNormalizer, normalizeGbaSample } from "./audio/audio_normalizer";
-import { planFrame } from "./audio/frame_plan";
 import { createAudioFade, fadeSecondsFor, type AudioFade } from "./audio/audio_fade";
 import { gameTitle } from "./ui/game_title";
 import { BROWSER_CANNOT_DRAW, errorPlace, libraryAlert, refusalAlert, showLibraryAlert, unsupportedFileMessage } from "./ui/errors";
@@ -1815,7 +1815,6 @@ function updateNesDisplayDimensions() {
         allocateFrameTextureStorage();
     }
 }
-let lastFrameTime = 0;
 const fpsLogIntervalMs = 1000;
 let fpsLastTime = 0;
 let fpsFrames = 0;
@@ -2449,30 +2448,26 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
     updateEmulationButtons();
     updateSaveStateButtons();
     rememberRecentGame();
-    scheduleFrameLoop();
+    frameLoop.schedule();
     return true;
 }
 
-let frameLoopScheduled = false;
-/**
- * Asks for the next frame unless the loop already has one coming. A pause and a resume inside one
- * frame (Settings, Help, the pause button) found the loop's request still pending; asking again
- * started a second loop, and each extra one emulated and drew a whole frame more per frame
- * (nr-oi18).
- */
-function scheduleFrameLoop() {
-    if (frameLoopScheduled) return;
-    frameLoopScheduled = true;
-    requestAnimationFrame((timestamp) => {
-        frameLoopScheduled = false;
-        step(timestamp);
-    });
-}
+/** When the frames run: on animation frames, and at once while the game is behind. */
+const frameLoop = createFrameLoop({
+    requestFrame: (callback) => requestAnimationFrame(callback),
+    now: () => performance.now(),
+    hidden: () => document.hidden,
+    live: () => running && !paused,
+    busy: () => framePump.busy(),
+    limiter: frameLimiter,
+    // Playing together, the animation frames tell how fast this computer is (nr-ayk5.7).
+    onAnimationFrame: (timestamp) => play?.animationFrame(timestamp),
+    runFrame: (timestamp) => runStep(timestamp)
+});
 
 function resumeFrameLoop() {
-    lastFrameTime = 0;
     frameLimiter.reset();
-    scheduleFrameLoop();
+    frameLoop.schedule();
 }
 
 /**
@@ -3420,7 +3415,6 @@ function stop() {
     paused = false;
     document.body.classList.remove("touch-running");
     clearCanvas();
-    lastFrameTime = 0;
     if (fpsCounterEl) (fpsCounterEl as HTMLElement).style.display = "none";
     frameLimiter.reset();
     if (document.pointerLockElement === canvas) {
@@ -3704,15 +3698,6 @@ function renderNtscPass(frame: Uint8Array) {
  */
 const framePump = createFramePump();
 
-function step(timestamp: number) {
-    if (!running || paused) return;
-    if (framePump.busy()) {
-        scheduleFrameLoop();
-        return;
-    }
-    void runStep(timestamp);
-}
-
 /**
  * Asks the host for a frame's worth through the pump: null when one is already on its way, or
  * when `live` (by default: running and not paused) no longer holds once it came.
@@ -3722,34 +3707,19 @@ async function fetchFromHost<T>(ask: () => Promise<T>, live: () => boolean = () 
     return arriving ? (await arriving).delivered : null;
 }
 
-async function runStep(timestamp: number) {
-    lastFrameTime = timestamp;
-    // Playing together, every animation frame tells how fast this computer is (nr-ayk5.7).
-    play?.animationFrame(timestamp);
-    const { shouldStep, shouldRender } = planFrame({
-        shouldRender: frameLimiter.shouldRender(timestamp)
-    });
+/** Runs one frame and draws and plays it; false when none ran. The frame loop says when. */
+async function runStep(timestamp: number): Promise<boolean> {
     try {
         if (emulator) {
             pollGamepad();
         }
-
-        if (!shouldStep) {
-            scheduleFrameLoop();
-            return;
-        }
-        // The next animation frame is asked for now, while this one's frame is on its way from the
-        // worker (nr-99pa.9.6); one that comes before it arrives asks for nothing (the frame pump).
-        scheduleFrameLoop();
-
         const wasmT0 = performance.now();
         let frame: Uint8Array;
         let audio: PlaybackAudio;
         if (play) {
             // A frame of the shared game runs only once both pads for it are known.
             if (play.tick() === 0 || !playFrame) {
-                scheduleFrameLoop();
-                return;
+                return false;
             }
             const arriving = playFrame;
             // The shared game's frame was made by playing together; its sound, every frame the
@@ -3757,14 +3727,14 @@ async function runStep(timestamp: number) {
             // together pauses both): the frame it just ran is still drawn and heard, as before,
             // unless the game stopped.
             const played = await fetchFromHost(() => Promise.all([arriving, host.request({ type: "takeAudio" })]), () => running);
-            if (!played) return;
+            if (!played) return false;
             [frame, audio] = played;
         } else {
             // The host runs the frame and hands back its picture and sound; with a debugger
             // attached it also says whether a breakpoint, step over or run-to stopped the game.
             const delivery = await fetchFromHost(() => host.request({ type: "runFrame", watchStops: cpuDebugger !== null }));
             // Stopped or paused while the frame was on its way: nothing more is drawn or played.
-            if (!delivery) return;
+            if (!delivery) return false;
             frame = delivery.frame;
             audio = delivery.audio;
             // A breakpoint, or the end of a step over or run-to: the panel opens or shows where it stopped.
@@ -3790,21 +3760,18 @@ async function runStep(timestamp: number) {
             const note = replayFinishedNote(finished.crcMismatches, finished.checkpointsVerified);
             stop();
             toastOverlay.show(note);
-            return;
+            return false;
         }
 
-        let rendered = true;
         const renderT0 = performance.now();
-        if (shouldRender) {
-            rendered = renderFrameWithCurrentPipeline(frame, sourceFormat);
-        }
+        const rendered = renderFrameWithCurrentPipeline(frame, sourceFormat);
         const renderElapsedMs = performance.now() - renderT0;
 
         if (!rendered) {
             running = false;
             paused = false;
             setStatus("Rendering error occurred. Please restart.");
-            return;
+            return false;
         }
 
         // Increment frame counter for NTSC phase animation
@@ -3851,10 +3818,9 @@ async function runStep(timestamp: number) {
         if (console && typeof console.error === "function") {
             console.error("Emulation error during render_frame", err);
         }
+        return false;
     }
-    if (running) {
-        scheduleFrameLoop();
-    }
+    return true;
 }
 
 startBtn.addEventListener("click", () => {
@@ -5500,7 +5466,6 @@ async function restartGbaSession() {
         await refreshSaveStateController();
         running = true;
         paused = false;
-        lastFrameTime = 0;
         fpsFrames = 0;
         fpsLastTime = 0;
         fpsWasmTimeAccMs = 0;
@@ -5514,7 +5479,7 @@ async function restartGbaSession() {
         updateEmulationButtons();
         updateSaveStateButtons();
         if (shouldScheduleFrameLoop) {
-            scheduleFrameLoop();
+            frameLoop.schedule();
         }
     } catch (err) {
         running = false;

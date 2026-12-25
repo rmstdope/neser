@@ -58,3 +58,47 @@ it("frame limiter updates target fps", () => {
     expect(limiter.shouldRender(10)).toBe(false);
     expect(limiter.shouldRender(20)).toBe(true);
 });
+
+/** The frames a second the limiter lets run over `seconds` of a display refreshing at `hz`. */
+function rateOn(hz: number, target: number, seconds = 60) {
+    const limiter = createFrameLimiter(target);
+    let ran = 0;
+    const refreshes = Math.round(hz * seconds);
+    for (let i = 0; i <= refreshes; i++) if (limiter.shouldRender((i * 1000) / hz)) ran++;
+    return (ran - 1) / seconds;
+}
+
+it.each([60, 120, 144])("on a %iHz display no console runs faster than it should", (hz) => {
+    for (const target of [50, 59.73, 60.0988]) {
+        const rate = rateOn(hz, target);
+        expect(rate).toBeLessThanOrEqual(target + 0.05);
+        // A display slower than the console gets its frames from the frame loop, not from here.
+        expect(rate).toBeGreaterThanOrEqual(Math.min(hz, target) - 0.15);
+    }
+});
+
+it("frame limiter owes a frame that came late, and lets it run at the next ask", () => {
+    const limiter = createFrameLimiter(60);
+    expect(limiter.shouldRender(0)).toBe(true);
+    // Two frames' time passed: one runs now, the other is still owed.
+    expect(limiter.shouldRender(2 * FRAME_MS)).toBe(true);
+    expect(limiter.shouldRender(2 * FRAME_MS)).toBe(true);
+    expect(limiter.shouldRender(2 * FRAME_MS)).toBe(false);
+});
+
+it("frame limiter owes at most two frames after a long stall", () => {
+    const limiter = createFrameLimiter(60);
+    limiter.shouldRender(0);
+    let ran = 0;
+    while (limiter.shouldRender(5000)) ran++;
+    expect(ran).toBe(3); // the one now due, and two owed
+});
+
+it("frame limiter does not count the same time twice when asked with an earlier time", () => {
+    const limiter = createFrameLimiter(60);
+    limiter.shouldRender(0);
+    expect(limiter.shouldRender(10)).toBe(false);
+    // An animation frame's time can be before a time already asked with.
+    expect(limiter.shouldRender(5)).toBe(false);
+    expect(limiter.shouldRender(12)).toBe(false);
+});
