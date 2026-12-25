@@ -20,6 +20,7 @@ export interface FrameLoopDeps {
      * and drops an interval no frame was asked for in: the time a frame takes must not fall into
      * one. So, once a frame has arrived since the last one told, the next is told only when a frame
      * has been asked for since as well; until then, one is told only while no frame is on its way.
+     * A frame playing together holds, waiting for the other player, counts as asked for.
      */
     onAnimationFrame(timestamp: number): void;
     /** Runs one frame; false when none ran. */

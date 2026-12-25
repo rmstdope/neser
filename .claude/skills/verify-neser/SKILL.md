@@ -60,6 +60,12 @@ evidence log per bead (a shared screenshot is named in both logs), make **one** 
 explore once, write **one report per bead**, and ask the batch's verdicts in **one** call. Each bead
 passes or fails on its own evidence.
 
+## Judge speed from a browser you launched
+
+Frame rate and frame time are read from a Chrome that Playwright launched (`chromium.launch` with
+`channel: "chrome"`), never from the Claude in Chrome extension's tab: there Super Mario 64 ran at
+16-20 fps and 50-65 ms a frame while the same build ran at 60 fps in a launched Chrome (nr-obnm).
+
 ## Launch on a private origin
 
 This overrides the declared port and verify-bead's occupied-port question. The navigator's

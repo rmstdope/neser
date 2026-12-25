@@ -11,8 +11,8 @@ a window nobody is looking at at lower priority.
 
 **Cost.** About five minutes, and a first reading that looked like a regression.
 
-**Prevent by.** A line in `.claude/skills/verify-neser/SKILL.md`: judge speed from a
-Playwright-launched Chrome (`channel: "chrome"`), never from the extension's tab.
+**Prevent by.** *Judge speed from a browser you launched* in
+`.claude/skills/verify-neser/SKILL.md`, added with this bead.
 
 **Seen before.** Not in this directory.
 
@@ -22,12 +22,12 @@ Playwright-launched Chrome (`channel: "chrome"`), never from the extension's tab
 broken symlink at `web/roms/manual_tests`. The planned before/after comparison was dropped; the
 bead's own figures stand as "before".
 
-**Why.** Not established.
+**Why.** `web/roms/manual_tests` is a tracked link to `roms/nes/manual_tests`, where git tracks no
+file, so it is broken in every fresh checkout.
 
 **Cost.** The "before" measurement.
 
-**Prevent by.** A check in `scripts/prepare-worktree` that the tracked symlinks under `web/roms`
-resolve.
+**Prevent by.** Remove or repair the tracked link `web/roms/manual_tests`.
 
 **Seen before.** Not in this directory.
 
