@@ -2,7 +2,7 @@
 
 This file covers Nintendo 64-specific usage. For installation, generic build/run commands, configuration file locations, and development setup, see [README.md](README.md).
 
-The Nintendo 64 is emulated low-level on the native desktop frontend: the VR4300 processor, the RSP running each game's own microcode, the RDP, and the video, audio and serial interfaces. NESER boots a game without a PIF (boot) file. The web frontend opens Nintendo 64 games (`.z64`, `.v64`, `.n64`) and shows their picture and plays their sound, below full frame rate (the sound keeps the game's pitch, in short pieces with quiet gaps while it runs behind); it is played with the keyboard and a gamepad as on the desktop; save states work and the game's own save is kept in the browser, and the page says the support is experimental.
+The Nintendo 64 is emulated low-level on the native desktop frontend: the VR4300 processor, the RSP running each game's own microcode, the RDP, and the video, audio and serial interfaces. NESER boots a game without a PIF (boot) file. The web frontend opens Nintendo 64 games (`.z64`, `.v64`, `.n64`) and shows their picture and plays their sound (the sound keeps the game's pitch, in short pieces with quiet gaps while the game runs behind); it is played with the keyboard and a gamepad as on the desktop; save states work and the game's own save is kept in the browser, and the page says the support is experimental and games may slow down in places.
 
 ## Running Nintendo 64 games
 
