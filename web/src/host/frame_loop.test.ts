@@ -165,7 +165,7 @@ describe("the frame loop", () => {
         await p.pass(20_000);
         cost = 3;
         await p.pass(20_000);
-        expect(p.speeds[speeds.length - 1]).toBeNull();
+        expect(p.speeds[p.speeds.length - 1]).toBeNull();
     });
 
     it("still tells of animation frames, each after some frame was asked for, while catching up", async () => {
