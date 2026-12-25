@@ -380,7 +380,7 @@ impl Rsp {
         }
     }
 
-    /// One instruction.
+    /// One instruction. Inlined into its callers' loops: about 4% on 64Beats' boot in Chrome (nr-s5kz).
     #[inline(always)]
     pub fn step(&mut self, env: &mut Env) {
         let at = self.pc;
