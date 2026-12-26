@@ -2099,7 +2099,6 @@ async function loadRomFile(file: File) {
             name: file.name,
             fromFile: true,
             picked: true,
-            asksFirmwareFirst: true,
             read: async () => new Uint8Array(await file.arrayBuffer()),
             unreadable: (error) => setStatus(`Failed to load ROM: ${error}`),
         },
@@ -2110,7 +2109,7 @@ async function loadRomFile(file: File) {
 /**
  * Whether a game under way must be kept because `bytes` will not load (nr-h9m3): the file is
  * tried on a console of its own, thrown away after, so the running one is not touched. The error
- * is shown and nothing else changes. A game chosen with none under way, and a DSP game whose
+ * is shown and nothing else changes. A game opened with none under way, and a DSP game whose
  * firmware the console is given first, are left to start() as before.
  */
 async function refusesToLoad(bytes: Uint8Array, name: string): Promise<boolean> {
@@ -2147,7 +2146,6 @@ async function loadRecentGame(recent: RecentGame) {
             name: recent.name,
             fromFile: recent.fromFile,
             picked: false,
-            asksFirmwareFirst: true,
             read: async () => {
                 const bytes = await recentGames.bytesOf(recent.name).catch(() => null);
                 if (!bytes) throw new Error("this game is no longer kept in this browser");
@@ -2168,7 +2166,6 @@ async function loadBundledRom(url: string, name: string) {
         name,
         fromFile: false,
         picked: false,
-        asksFirmwareFirst: false,
         read: async () => {
             const response = await fetch(url);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -2344,9 +2341,11 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
             // A game from the host of a network game brings its firmware; it is not stored here.
             const firmware = next.received ? (next.received.firmware?.image ?? null) : (chosenFirmware ?? (await obtainFirmwareForChip(firmwareChip)));
             if (!firmware) {
-                // As drawn: a brief note, and the game goes back to the library, to start from
-                // there. Nothing is running that it could displace.
-                takeGame(next);
+                // A brief note in the library, and "Last game" stays as it was (nr-30ru). A game
+                // the other player shares is the current one even so.
+                if (next.received) takeGame(next);
+                // The same file can be chosen again.
+                romInput.value = "";
                 void refreshSaveStateController();
                 toastOverlay.show(notStartedMessage(firmwareChip, romDisplayName(romName)));
                 updateEmulationButtons();
@@ -2441,7 +2440,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
     return true;
 }
 
-/** `next` is loaded, or waits in the library for its firmware: it is the current game now. */
+/** `next` is loaded, or is another player's still waiting for its firmware: it is the current game now. */
 function takeGame(next: CurrentGame) {
     if (next === game) return;
     game = next;
