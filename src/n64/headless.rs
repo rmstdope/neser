@@ -8,6 +8,7 @@ use crate::n64::boot::simulate_boot;
 use std::time::Instant;
 
 use crate::n64::cartridge::{Cartridge, CartridgeError};
+use crate::n64::rdp::ListCapture;
 use crate::n64::si::{ControllerState, button};
 use crate::n64::system::N64;
 use crate::n64::vi::Frame;
@@ -176,6 +177,24 @@ pub fn run_image_watching(
         frame: n64.frame(),
         hit_step_budget: options.until.is_some() && !stopped_on_text,
     })
+}
+
+/// Loads and boots `image` and runs it until the RDP has run its first Sync Full, for at most
+/// `max_steps`; returns that command list with RDRAM before and after it.
+pub fn capture_rdp_list(image: &[u8], max_steps: u64) -> Result<ListCapture, String> {
+    let cartridge = Cartridge::from_bytes(image).map_err(|e| e.to_string())?;
+    let mut n64 = N64::new(cartridge);
+    simulate_boot(&mut n64);
+    n64.bus.rdp.capture_first_list();
+    for _ in 0..max_steps {
+        n64.step();
+        if let Some(list) = n64.bus.rdp.take_capture() {
+            return Ok(list);
+        }
+    }
+    Err(format!(
+        "the RDP ran no Sync Full in {max_steps} steps; raise --steps"
+    ))
 }
 
 /// How fast the host ran the console.
@@ -368,5 +387,23 @@ mod tests {
         assert!(Press::parse("JUMP@1-2").is_err());
         assert!(Press::parse("A@1").is_err());
         assert!(Press::parse("X=200@1-2").is_err());
+    }
+
+    #[test]
+    fn a_rom_that_draws_yields_its_first_list_with_rdram_before_and_after() {
+        let rom = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/roms/n64/automated_tests/krom_rdp/FillRectangle16BPP320X240.N64"
+        ))
+        .unwrap();
+        let list = capture_rdp_list(&rom, 40_000_000).unwrap();
+        assert_eq!(list.commands.last().map(|c| c >> 56 & 0x3F), Some(0x29));
+        assert_ne!(list.rdram_before, list.rdram_after);
+    }
+
+    #[test]
+    fn a_rom_that_never_syncs_the_rdp_is_an_error_naming_the_budget() {
+        let error = capture_rdp_list(&printing_rom(), 1000).unwrap_err();
+        assert!(error.contains("1000 steps"), "{error}");
     }
 }

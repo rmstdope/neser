@@ -9,6 +9,7 @@
 //! fetch, combiner, blender, Z buffer) are nr-qwhh.8's. Texture Rectangle Flip is fetched and
 //! ignored: no test pins its step axes down.
 
+mod capture;
 mod coverage;
 mod lod;
 mod pipeline;
@@ -16,6 +17,8 @@ mod plan;
 mod raster;
 mod tmem;
 mod triangle;
+
+pub use capture::ListCapture;
 
 use crate::n64::rdram::Rdram;
 use tmem::Tmem;
@@ -91,6 +94,9 @@ pub struct Rdp {
     /// The blender's memory colour register (see `pipeline::Target::last_memory`); a primitive's
     /// first pixel sees what the one before it left.
     last_memory: std::cell::Cell<([u8; 3], u32)>,
+    /// The command list being recorded, if one was asked for.
+    #[serde(skip)]
+    capture: Option<Box<ListCapture>>,
 }
 
 impl Default for Rdp {
@@ -136,7 +142,21 @@ impl Rdp {
             tmem: Tmem::new(),
             hidden: Default::default(),
             last_memory: Default::default(),
+            capture: None,
         }
+    }
+
+    /// Records the commands from the next one up to the next Sync Full.
+    pub(crate) fn capture_first_list(&mut self) {
+        self.capture = Some(Box::default());
+    }
+
+    /// The recorded list, once its Sync Full has run.
+    pub(crate) fn take_capture(&mut self) -> Option<ListCapture> {
+        if !self.capture.as_ref()?.is_complete() {
+            return None;
+        }
+        self.capture.take().map(|c| *c)
     }
 
     /// The hidden coverage bits by halfword, which the video interface scans out with the frame
@@ -248,7 +268,14 @@ impl Rdp {
             }
             self.current += 8 * words as u32;
             self.pipe_busy = true;
-            synced |= self.execute(&cmd[..words], rdram);
+            if let Some(capture) = &mut self.capture {
+                capture.before_command(&cmd[..words], rdram);
+            }
+            let sync_full = self.execute(&cmd[..words], rdram);
+            if sync_full && let Some(capture) = &mut self.capture {
+                capture.sync_full(rdram);
+            }
+            synced |= sync_full;
         }
         synced
     }
