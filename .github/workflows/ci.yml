@@ -351,6 +351,10 @@ jobs:
         # architecture.md or moves a file under src/ that a table names: exactly the drift this
         # stdlib-only test exists to catch (nr-0dbb). It takes about a second.
         run: python3 -m unittest scripts.test_architecture_paths
+      - name: Check the served ROM links resolve in a fresh clone
+        # Here for the same reason: a PR that only empties a folder under roms/ skips
+        # python-tests, and leaves web/roms a link to nothing (nr-5idt).
+        run: python3 -m unittest scripts.test_tracked_links
       - name: Install native frontend system dependencies
         run: |
           for i in 1 2 3; do

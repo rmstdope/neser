@@ -965,6 +965,7 @@ Shader presets using the Slang shading language, loaded via librashader:
 | `roms/n64/automated_tests/nemu64_test/` | nemu64-test (MIT) with `cp0_tests.txt`, `memory_map_tests.txt`, `rsp_tests.txt`, `rdp_tests.txt`, `timing_tests.txt`, `cycle_tests.txt` and `known_failures.txt` (README there, with the build command: `--features timing,cycle`), run by `nemu64.rs`. |
 | `roms/n64/automated_tests/krom_cputest/` | 44 prebuilt Krom CPUTest integer-core ROMs (Unlicense, source commit in its README), run headless by `src/n64/integration_tests/krom_cpu.rs`: pass/fail is read from the green/red PASS/FAIL text each ROM draws into the RDRAM frame buffer. |
 | `roms/nes/automated_tests/mapper_verification/` | Custom mapper verification ROMs built from assembly source with per-mapper test definitions. |
+| `roms/nes/manual_tests/` | A person's own NES ROMs to try by hand, listed by the web library through `web/roms/manual_tests`. Only its README is tracked, which keeps that link resolving in a fresh clone (checked by `scripts/test_tracked_links.py`). |
 | `roms/games/` | Game ROMs: git-ignored, local to each checkout. Subdirectories organized by mapper number for autorun regression tests. |
 
 ### `docs/` — Documentation
