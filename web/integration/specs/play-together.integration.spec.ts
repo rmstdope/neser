@@ -388,6 +388,43 @@ test.describe("Play together", () => {
         await waitForRunningState(host);
     });
 
+    test("Given a joiner still setting the host's game up, when the host leaves, then the joiner is back in the library with no game running (nr-boe8)", async ({
+        page: host,
+        browser
+    }) => {
+        test.slow();
+        await openApp(host);
+        await loadRomFromFileInput(host);
+        await waitForRunningState(host);
+        const joiner = await secondBrowser(browser);
+        // The last message of the set-up can be held back, so the host leaves while it is under way.
+        await joiner.addInitScript(() => {
+            const post = Worker.prototype.postMessage as (this: Worker, ...args: unknown[]) => void;
+            Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+                const page = window as unknown as { holdSetUp?: boolean; release?: () => void };
+                const type = (args[0] as { request?: { type?: string } } | null)?.request?.type;
+                if (page.holdSetUp && type === "setMuted") {
+                    page.holdSetUp = false;
+                    page.release = () => post.apply(this, args);
+                    return;
+                }
+                post.apply(this, args);
+            } as typeof Worker.prototype.postMessage;
+        });
+        await openApp(joiner);
+        await connect(host, joiner);
+
+        await joiner.evaluate(() => ((window as unknown as { holdSetUp: boolean }).holdSetUp = true));
+        await panel(host).getByRole("button", { name: "Start game" }).click();
+        await joiner.waitForFunction(() => "release" in window, undefined, { timeout: CONNECT_TIMEOUT_MS });
+        await host.close();
+        await expect(joiner.locator("#netplay-open")).toHaveText("Disconnected", { timeout: CONNECT_TIMEOUT_MS });
+        await joiner.evaluate(() => (window as unknown as { release: () => void }).release());
+
+        await waitForIdleState(joiner);
+        await expect(joiner.locator("#library")).toBeVisible();
+    });
+
     test("Given two players playing together, then the controls that would make the games differ are greyed with their reason, the Keys and controls panel says which player each is, and when the joiner closes their page the host's game stops and says they left", async ({
         page: host,
         browser

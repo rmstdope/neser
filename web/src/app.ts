@@ -4280,6 +4280,8 @@ async function startNetplayGame({ role, game: sent, inputDelay }: NetplayStart) 
         }
         // Playing together may have ended while the game was being set up: then it goes again.
         if (play !== begun) {
+            // Taken back while it was still starting, it has started since with no game to its name.
+            if (running && game === null) stop();
             endReceivedGame();
             updateView();
             return;

@@ -9,7 +9,10 @@ export interface GameSource {
     name: string;
     /** Whether it came from the player's own file, which a recording of a run asks for. */
     fromFile: boolean;
-    /** The player chose or dropped it just now: it is tried before anything is given up for it. */
+    /**
+     * The player chose or dropped it just now: it is tried before anything is given up for it, and
+     * the file input keeps naming it.
+     */
     picked: boolean;
     /** A game that needs firmware asks for it before the game under way is left. */
     asksFirmwareFirst: boolean;
