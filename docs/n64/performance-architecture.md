@@ -445,7 +445,8 @@ Mario, castle grounds, after    39%   10%   27%   20%   4%
 - **The glue fell from 10.1 s to 6.5 s and from 12.6 s to 9.5 s.** The call per instruction from
   4.1 is gone while the CPU runs alone; what is left is mostly the whole step taken while the RSP
   runs (nr-99pa.18). `n64_bench` keeps `run_steps` out of line in the browser build, as it does
-  `run_rsp`, or Binaryen would inline it and the CPU's time would be counted as glue.
+  the `run_rsp` functions, or Binaryen would inline it and the CPU's time would be counted as glue.
+  Both are named once, in `bench::FRAMED`, and the build fails if one has no frame (nr-8562).
 
 **The RSP, built in nr-99pa.15** (`src/n64/rsp/decode.rs`).
 

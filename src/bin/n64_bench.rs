@@ -18,7 +18,9 @@ use neser::n64::bench::report::{
     self, BEATS_NOT_FETCHED, Cell, MARIO_NOT_GIVEN, NO_CHROME, Row, not_mario,
 };
 use neser::n64::bench::rsp::{RspCell, RspRow};
-use neser::n64::bench::{Scene, SceneRun, Speed, is_super_mario_64_usa, shares};
+use neser::n64::bench::{
+    FRAMED, Scene, SceneRun, Speed, is_super_mario_64_usa, shares, without_frame,
+};
 use neser::n64::rsp::replay::{Replay, VECTOR_NAMES, VectorTime};
 use neser::n64::rsp::tape::Recording;
 use std::io::{BufRead, BufReader, IsTerminal, Write};
@@ -532,16 +534,35 @@ fn browser_runner() -> Command {
     command
 }
 
+/// The names of [`FRAMED`], as the runner's `--framed` takes them.
+fn framed_names() -> String {
+    FRAMED.map(|(name, _)| name).join(",")
+}
+
+/// Fails, naming them, when functions of [`FRAMED`] have no frame in the built wasm, whose
+/// functions `function_map` lists.
+fn check_frames(function_map: &str) -> Result<(), String> {
+    let missing = without_frame(function_map);
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the web build failed: no frame of its own in the built wasm: {}",
+            missing.join(", ")
+        ))
+    }
+}
+
 /// Builds the web build the browser half plays, once per run.
 fn build_browser_bench() -> Result<(), String> {
     let output = browser_runner()
-        .arg("build")
-        .stdout(Stdio::null())
+        .args(["build", "--framed", &framed_names()])
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| format!("node could not be started: {e}"))?;
     if output.status.success() {
-        Ok(())
+        check_frames(&String::from_utf8_lossy(&output.stdout))
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         Err(format!(
@@ -734,6 +755,21 @@ mod tests {
             browser_rsp_figures(&serde_json::json!({"error": "the page crashed"})),
             Err("the page crashed".to_string())
         );
+    }
+
+    #[test]
+    fn a_web_build_that_lost_a_frame_fails_naming_the_function() {
+        let framed_but = |without: &str| -> String {
+            FRAMED
+                .iter()
+                .filter(|(name, _)| *name != without)
+                .map(|(name, _)| format!("1:neser::{name}\n"))
+                .collect()
+        };
+        assert_eq!(check_frames(&framed_but("")), Ok(()));
+        let error = check_frames(&framed_but("run_rsp_lag")).unwrap_err();
+        assert!(error.ends_with(": run_rsp_lag"), "{error}");
+        assert!(framed_names().split(',').any(|name| name == "run_steps"));
     }
 
     #[test]

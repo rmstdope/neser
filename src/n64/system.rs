@@ -238,8 +238,8 @@ impl SystemBus {
 
     /// [`Self::tick`] for a step of [`N64::run`]'s in which the RSP is run, then how far it may
     /// be left behind from here. Out of line, so the closure that calls it for every step stays
-    /// small enough to be inlined in the CPU's loop (and named for the speed benchmark's
-    /// profile, which counts `run_rsp*` as the RSP).
+    /// small enough to be inlined in the CPU's loop. It is one of the speed benchmark's
+    /// [`crate::n64::bench::FRAMED`] functions.
     #[inline(never)]
     fn run_rsp_step(&mut self, cycles: u64) {
         self.tick(cycles);
@@ -257,7 +257,7 @@ impl SystemBus {
         }
     }
 
-    /// Named for the speed benchmark's profile, which counts `run_rsp*` as the RSP.
+    /// One of the speed benchmark's [`crate::n64::bench::FRAMED`] functions.
     #[inline(never)]
     fn run_rsp_lag(&mut self) {
         let lag = std::mem::take(&mut self.lag);

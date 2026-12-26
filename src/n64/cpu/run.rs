@@ -23,7 +23,7 @@ impl Vr4300 {
     /// called for those.
     ///
     /// Never inlined, so that a profile of the browser build counts it as the CPU's and not as the
-    /// console loop's.
+    /// console loop's: it is one of the benchmark's [`crate::n64::bench::FRAMED`] functions.
     #[inline(never)]
     pub(crate) fn run_steps<B: Bus>(
         &mut self,
