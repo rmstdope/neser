@@ -881,9 +881,8 @@ mod tests {
         assert!(!entry.genres.is_empty(), "SMB3 should have genres");
     }
 
-    /// The database in the repository is what players get, so it is read here
-    /// as it is (nr-fyq9). The image cache is filled beforehand, so nothing
-    /// is downloaded.
+    /// Reads the database the repository ships, as it is (nr-fyq9). The image
+    /// cache is filled beforehand, so nothing is downloaded.
     #[cfg(feature = "native")]
     #[test]
     fn shipped_metadata_db_gives_a_nintendo_64_game_metadata_and_artwork() {
