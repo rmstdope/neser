@@ -88,6 +88,8 @@ jobs:
               # path detects a cerebro pointer bump.
               - '.cerebro/project.conf'
               - '.cerebro/cerebro'
+              # scripts/metadata_scraper/test_platform_registry.py reads the Platform enum (nr-bei6).
+              - 'src/platform/rom_extensions.rs'
               # scripts/test_build_rs_rerun.py compiles and runs build.rs.
               - 'build.rs'
               # scripts/test_crate_package.py packages the crate from the manifest's include list.

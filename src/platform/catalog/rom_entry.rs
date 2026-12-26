@@ -103,16 +103,6 @@ mod tests {
     }
 
     #[test]
-    fn test_platform_thegamesdb_ids_match_scraper_registry() {
-        // Must match PLATFORMS in scripts/metadata_scraper/main.py.
-        assert_eq!(Platform::Nes.thegamesdb_id(), 7);
-        assert_eq!(Platform::Gb.thegamesdb_id(), 4);
-        assert_eq!(Platform::Gbc.thegamesdb_id(), 41);
-        assert_eq!(Platform::Gba.thegamesdb_id(), 5);
-        assert_eq!(Platform::Snes.thegamesdb_id(), 6);
-    }
-
-    #[test]
     fn test_hardware_label_present() {
         let entry = make_entry(None, Some("NES NTSC"), None);
         assert_eq!(entry.hardware_label(), "NES NTSC");

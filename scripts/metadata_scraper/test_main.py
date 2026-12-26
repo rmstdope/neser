@@ -46,6 +46,12 @@ class TestMainCliArgParsing(unittest.TestCase):
         call_kwargs = syncer.sync.call_args[1]
         self.assertEqual(call_kwargs["platform_id"], 6)
 
+    def test_sync_n64_calls_syncer_sync(self):
+        _, _, syncer, _ = self._run(["sync", "--platform", "n64", "--api-key", "testkey"])
+        syncer.sync.assert_called_once()
+        call_kwargs = syncer.sync.call_args[1]
+        self.assertEqual(call_kwargs["platform_id"], 3)
+
     def test_sync_force_full_passes_flag(self):
         _, _, syncer, _ = self._run(["sync", "--platform", "nes", "--force-full", "--api-key", "testkey"])
         call_kwargs = syncer.sync.call_args[1]
