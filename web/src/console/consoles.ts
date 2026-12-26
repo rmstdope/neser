@@ -17,7 +17,10 @@ export const CONSOLE_KINDS = ["nes", "gb", "gba", "snes", "n64"] as const;
 export type ConsoleKind = (typeof CONSOLE_KINDS)[number];
 
 export interface ConsoleProfile {
-    /** The short name on its badge, its library filter button and its chips. */
+    /**
+     * The short name on its badge, its library filter button and its chips. Recent games are stored
+     * with it, so a card kept before a rename keeps the old name and loses its colour.
+     */
     label: string;
     /** The badge's background colour. */
     badgeColor: string;

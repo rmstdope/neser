@@ -137,4 +137,11 @@ describe("a console added as one table row", () => {
         const { followsFrameSize } = await import("../display/frame_size");
         expect(followsFrameSize(NEXT)).toBe(true);
     });
+
+    it("lists its keys in Settings when its row says so", async () => {
+        const { installPlayerKeyTable } = await import("./player_keys");
+        const { settingsKeyTexts } = await import("../ui/settings_panel");
+        installPlayerKeyTable([["next", ["Q: Next"]]]);
+        expect(settingsKeyTexts(NEXT)).toEqual(["Q: Next"]);
+    });
 });

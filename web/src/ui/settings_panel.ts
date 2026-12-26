@@ -1,4 +1,4 @@
-import type { ConsoleKind } from "../console/consoles";
+import { CONSOLES, type ConsoleKind } from "../console/consoles";
 import { playerKeyBindings } from "../console/player_keys";
 import { selectGamepads } from "../input/gamepad";
 
@@ -126,9 +126,9 @@ export function createSettingsPanel({
 }
 
 /**
- * The key texts the Controls tab lists for `kind`, one per player. The Nintendo 64 is not among
- * its systems yet (nr-yjxh.3 agreed only the Keys and controls panel), so it lists none, as before.
+ * The key texts the Controls tab lists for `kind`, one per player: none for a console whose row in
+ * the console table leaves Settings without its keys (the Nintendo 64, nr-yjxh.3).
  */
 export function settingsKeyTexts(kind: ConsoleKind): readonly string[] {
-    return kind === "n64" ? [] : playerKeyBindings(kind);
+    return CONSOLES[kind].keyListInSettings ? playerKeyBindings(kind) : [];
 }

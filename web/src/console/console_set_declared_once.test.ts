@@ -8,14 +8,18 @@ const TABLE = "src/console/consoles.ts";
 
 /** One console's name in quotes, in any case. */
 const NAME = `["'](?:${CONSOLE_KINDS.join("|")})["']`;
+/** One console's name as an object's key, quoted or not. */
+const KEY = `["']?\\b(?:${CONSOLE_KINDS.join("|")})\\b["']?\\s*:`;
 /**
- * A second list of consoles: two names side by side in a union or an array, two rows keyed by a
- * console, or two buttons or style rules picked out by console in markup or a stylesheet.
+ * A second list of consoles: two names side by side in a union or an array, two keys of one object,
+ * two rows that each name a console, or two buttons or style rules picked out by console in markup
+ * or a stylesheet.
  */
 const CONSOLE_LIST = new RegExp(
     [
         `${NAME}\\s*[|,]\\s*${NAME}`,
-        `\\b(?:console|kind|system)\\s*:\\s*${NAME}[^\\n]*\\n?[^\\n]*?\\b(?:console|kind|system)\\s*:\\s*${NAME}`,
+        `[{,]\\s*${KEY}[^]{0,200}?,\\s*${KEY}`,
+        `\\b(?:console|kind|system)\\s*:\\s*${NAME}[^]{0,120}?\\b(?:console|kind|system)\\s*:\\s*${NAME}`,
         `data-(?:system|console)=${NAME}[^]{0,200}?data-(?:system|console)=${NAME}`,
     ].join("|"),
     "i"
@@ -24,11 +28,13 @@ const CONSOLE_LIST = new RegExp(
 /**
  * The two sets of consoles that are not the web's set, each allowed only as written here:
  * network play's (part of its wire format, and each console needs work in the host to join it),
- * and the hardware an autorun file can record, where the Game Boy Color is its own.
+ * and the hardware an autorun file can record, where the Game Boy Color is its own (its list, and
+ * the words about it, which are records keyed by `RunSystem`).
  */
-const OTHER_SETS: Record<string, string> = {
+const OTHER_SETS: Record<string, string | RegExp> = {
     "src/netplay/game_package.ts": 'export const NETPLAY_KINDS = ["nes", "snes"]',
     "src/rom/autorun_file.ts": 'const RUN_SYSTEMS = ["nes", "gb", "cgb", "gba", "snes"]',
+    "src/ui/record_run.ts": /const \w+: (?:Partial<)?Record<RunSystem,[^=]*= \{[^]*?\};/g,
 };
 
 function sourceFiles(dir: string): string[] {
@@ -57,6 +63,10 @@ describe("the set of consoles", () => {
         '[{ console: "nes", label: "NES" },\n    { console: "gb", label: "GB" }]',
         '<button data-system="NES">NES</button>\n<button data-system="GB">GB</button>',
         '.sys-badge[data-system="SNES"] {}\n.sys-badge[data-system="N64"] {}',
+        'const SYSTEM_BADGE: Record<ConsoleKind, string> = { nes: "NES", gb: "GB", gba: "GBA", snes: "SNES", n64: "N64" };',
+        "const ORDER = {\n    nes: 1,\n    gb: 2,\n};",
+        'const BADGES = { SNES: { color: "#fff" }, N64: { color: "#000" } };',
+        '[\n    {\n        console: "nes",\n        label: "NES",\n    },\n    {\n        console: "gb",\n        label: "GB",\n    },\n]',
     ])("is recognised when listed again as %s", (source) => {
         expect(CONSOLE_LIST.test(source)).toBe(true);
     });
