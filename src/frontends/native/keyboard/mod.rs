@@ -14,7 +14,6 @@ use winit::keyboard::KeyCode;
 mod console_keyboard;
 mod controller_mapping;
 mod hotkeys;
-mod n64_keys;
 
 /// The result of processing a key-press event.
 #[derive(Debug, PartialEq, Eq)]
@@ -123,7 +122,7 @@ pub fn handle_key_released(
             }
         }
         SystemType::N64 => {
-            if let Some(btn_id) = n64_keys::button_id(key_code) {
+            if let Some(btn_id) = controller_mapping::pad_button_id(SystemType::N64, key_code) {
                 console.set_button(0, btn_id, false);
             }
         }
