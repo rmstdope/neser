@@ -135,7 +135,7 @@ describe("openGame", () => {
 
         await open();
 
-        expect(calls.at(-1)).toBe("name back");
+        expect(calls.slice(-1)).toEqual(["name back"]);
     });
 
     it("leaves the focus alone when the game did not start", async () => {
