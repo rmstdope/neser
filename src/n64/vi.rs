@@ -543,7 +543,7 @@ impl Fetch<'_> {
                 .rdram
                 .get16(at)
                 .unwrap_or_else(|| u16::from_be_bytes([get(0), get(1)]));
-            // Without the anti-alias blend nothing reads the coverage: spare the hidden bits.
+            // With AA off every pixel counts as fully covered (7): the hidden bits are not looked up.
             let hidden = self.aa.then(|| self.hidden.get(at >> 1).copied());
             let (colour, coverage) = pixel::rgba16(w, hidden.flatten());
             (colour, if self.aa { coverage } else { 7 })
