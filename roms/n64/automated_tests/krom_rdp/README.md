@@ -157,7 +157,7 @@ blender's divider; the plain blend of a fully opaque pixel (partial reject) is s
 Gaps:
 
 - the blender's dz-dependent shifters read as 0 (nr-ybzm);
-- no attribute correction at partial coverage (angrylion's rgba_correct/z_correct), and no scissor
+- no shade colour correction at partial coverage (angrylion's rgba_correct; nr-74zz), and no scissor
   clamping of the edge x, so coverage at a scissor edge is that of the unclipped triangle;
 - a 32-bit colour image write leaves the hidden bits alone, and a word the RDP never wrote has
   both set, where angrylion takes them from the word's lowest bit; the depth test reads them;
