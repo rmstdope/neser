@@ -54,7 +54,7 @@ import {
 } from "./input/snes_input";
 import { createSaveStateContext } from "./save-state/save_state_context";
 import { fetchRomList } from "./rom/rom_list";
-import { handleRomSelection } from "./rom/rom_selection";
+import { openGame, type GameSource, type OpenGameSteps } from "./rom/open_game";
 import { shouldCreateFreshEmulatorForRomStart } from "./rom/emulator_lifecycle";
 import {
     applyRomExtensionTable,
@@ -1100,10 +1100,24 @@ function allocateFrameTextureStorage() {
     gl.texImage2D(gl.TEXTURE_2D, 0, textureFormat, width, height, 0, textureFormat, gl.UNSIGNED_BYTE, null);
 }
 
-let romBytes: Uint8Array | null = null;
-/** The game from a file or the library that last loaded, which a file that fails to load must not displace (nr-lz3y). */
-let loadedGame: { bytes: Uint8Array; metadata: { name: string; size: number; bytes: Uint8Array } | null } | null = null;
-let romMetadata: { name: string; size: number; bytes: Uint8Array } | null = null;
+/**
+ * The current game: the one running, or the last that loaded, which "Last game" names. It is one
+ * value, replaced only once the core has loaded the new game (`start`), so a game that fails to
+ * load displaces nothing.
+ */
+interface CurrentGame {
+    name: string;
+    size: number;
+    bytes: Uint8Array;
+    /** From the player's own file, not a bundled ROM. */
+    fromFile: boolean;
+    /**
+     * The package the host of a network game sent (nr-ayk5.4): such a game is not kept, so it gets
+     * no library entry, no picture and no save state, and it goes when playing together ends.
+     */
+    received: GamePackage | null;
+}
+let game: CurrentGame | null = null;
 let saveStateController: { save(): Promise<boolean>; load(): Promise<boolean> } | null = null;
 /** Counts the cores the host has made, so what was set up for one core is never used with the next. */
 let coreGeneration = 0;
@@ -1112,14 +1126,8 @@ let cartridgeSave: { generation: number; keeper: CartridgeSaveKeeper } | null = 
 let saveSlot: SaveSlotState = "empty";
 let running = false;
 let paused = false;
-let romFromFile = false; // true only when ROM was loaded from the file input
 /** The firmware the running SNES game was given, which the host sends along with it (nr-ayk5.4). */
 let currentFirmware: { chip: string; image: Uint8Array } | null = null;
-/**
- * The running game came from the host of a network game (nr-ayk5.4): it is not kept, so it gets no
- * library entry, no picture and no save state, and it goes when playing together ends.
- */
-let receivedGame: GamePackage | null = null;
 /** The 3-2-1 count before playing together is on; nothing may skip or interrupt it. */
 let netplayCounting = false;
 /**
@@ -1262,9 +1270,9 @@ if (paletteCycleBtn) {
     let paletteOrder: string[] | null = null;
     let paletteOrderGame: string | null = null;
     paletteCycleBtn.addEventListener("click", () => {
-        if (paletteOrderGame !== (romMetadata?.name ?? null)) {
+        if (paletteOrderGame !== (game?.name ?? null)) {
             paletteOrder = null;
-            paletteOrderGame = romMetadata?.name ?? null;
+            paletteOrderGame = game?.name ?? null;
         }
     }, { capture: true });
     createChoiceMenu({
@@ -1379,7 +1387,7 @@ async function endRun(): Promise<void> {
     if (!run) return;
     // Named now: whatever follows Eject (joining a game played together) may open another game
     // before the run's file comes back, and the file is the recorded game's.
-    const romName = romMetadata?.name;
+    const romName = game?.name;
     const saved = ejectSaves(run) ? host.request({ type: "stopRun" }) : null;
     const cleared = host.request({ type: "clearRun" });
     try {
@@ -1411,12 +1419,12 @@ let pausedByLeave = false;
  */
 async function mayLeaveRecording(name: string): Promise<boolean> {
     const run = running ? runFacts() : null;
-    if (!run || !emulator || !romMetadata || !ejectSaves(run)) return true;
+    if (!run || !emulator || !game || !ejectSaves(run)) return true;
     // The window already holds the question; another game chosen meanwhile is not opened.
     if (leaveRecording.isOpen()) return false;
     pausedByLeave = !shownPaused();
     if (pausedByLeave) pauseResume();
-    const choice = await leaveRecording.ask(gameTitle(name, emulator.kind).title, gameTitle(romMetadata.name, emulator.kind).title);
+    const choice = await leaveRecording.ask(gameTitle(name, emulator.kind).title, gameTitle(game.name, emulator.kind).title);
     const resume = pausedByLeave;
     pausedByLeave = false;
     if (choice === "keep") {
@@ -1438,7 +1446,7 @@ async function mayLeaveRecording(name: string): Promise<boolean> {
 
 /** Restarts the game from power-on with a run armed: a recording, or a replay from its start point. */
 async function restartForRun(run: RunRequest) {
-    if (!running || !host.facts() || !romBytes) return;
+    if (!running || !host.facts() || !game) return;
     if (run.mode === "replay") {
         // The core reads a run more strictly than the window does: ask it first, so a run it
         // refuses leaves the game playing rather than restarting it for nothing.
@@ -1486,9 +1494,9 @@ function updateView() {
     if (shownNow && view === "game") updateZoomButtonState();
     libraryOpenBtn.setAttribute("aria-pressed", view === "library" ? "true" : "false");
     libraryBackBtn.classList.toggle("hidden", !(running && libraryOverGame));
-    const again = !running && romMetadata !== null;
+    const again = !running && game !== null;
     libraryAgainEl.classList.toggle("hidden", !again);
-    if (again) libraryAgainNameEl.textContent = gameTitle(romMetadata!.name, "nes").title;
+    if (again) libraryAgainNameEl.textContent = gameTitle(game!.name, "nes").title;
 }
 
 function openLibraryOverGame() {
@@ -1583,25 +1591,25 @@ async function refreshRecentGames() {
 /** Remembers the game that just started, as played now. */
 function rememberRecentGame() {
     const facts = host.facts();
-    if (!romMetadata || !romBytes || !facts || receivedGame) return;
-    const game: RecentGame & { bytes: Uint8Array } = {
-        name: romMetadata.name,
-        system: gameTitle(romMetadata.name, facts.kind, facts.isColor).system,
-        bytes: romBytes,
-        fromFile: romFromFile,
+    if (!game || !facts || game.received) return;
+    const played: RecentGame & { bytes: Uint8Array } = {
+        name: game.name,
+        system: gameTitle(game.name, facts.kind, facts.isColor).system,
+        bytes: game.bytes,
+        fromFile: game.fromFile,
         playedAt: Date.now(),
         thumbnail: null,
     };
-    void recentGames.remember(game).then(refreshRecentGames, (err) => console.error("Failed to remember the game", err));
+    void recentGames.remember(played).then(refreshRecentGames, (err) => console.error("Failed to remember the game", err));
 }
 
 /** Keeps a picture of the running game's last frame for its card, before it stops or is left. */
 function captureRecentThumbnail() {
-    if (!running || !lastFrame || !romMetadata || receivedGame) return;
+    if (!running || !lastFrame || !game || game.received) return;
     const channels = lastFrame.format === gl.RGB ? 3 : 4;
     const picture = frameThumbnail(lastFrame.frame, channels, width, height);
     if (!picture) return;
-    void keepThumbnail(recentGames, browserStorage(), romMetadata.name, picture).then(refreshRecentGames, (err) =>
+    void keepThumbnail(recentGames, browserStorage(), game.name, picture).then(refreshRecentGames, (err) =>
         console.error("Failed to keep the game's picture", err)
     );
 }
@@ -1641,11 +1649,11 @@ const gameTitleEl = document.getElementById("game-title");
 /** The top bar names the running game and its system; it is empty while nothing runs. */
 function updateGameTitle() {
     if (!gameTitleEl) return;
-    const shown = running && emulator !== null && romMetadata !== null;
+    const shown = running && emulator !== null && game !== null;
     gameTitleEl.classList.toggle("hidden", !shown);
     if (!shown) return;
     const isColor = host.facts()?.isColor ?? false;
-    const { system, title, file } = gameTitle(romMetadata!.name, emulator!.kind, isColor);
+    const { system, title, file } = gameTitle(game!.name, emulator!.kind, isColor);
     const systemEl = document.getElementById("game-system")!;
     systemEl.textContent = system;
     systemEl.dataset.system = system;
@@ -1662,7 +1670,7 @@ function updateEmulationButtons() {
     // The game's state changed (paused, resumed, stopped), so a list showing it closes.
     closeOpenChoiceMenus();
     const states = computeButtonStates({
-        romLoaded: romBytes !== null,
+        romLoaded: game !== null,
         running,
         paused: shownPaused(),
     });
@@ -1894,7 +1902,7 @@ function setStatus(error: string) {
     if (place === "game") {
         showGameStopped(error);
     } else if (place === "library") {
-        showLibraryAlert(document, libraryAlert(error, lastPickedName ?? romMetadata?.name ?? null));
+        showLibraryAlert(document, libraryAlert(error, lastPickedName ?? game?.name ?? null));
     } else {
         toastOverlay.show(error);
     }
@@ -1933,31 +1941,16 @@ function hideLibraryError() {
     if (libraryError) libraryError.hidden = true;
 }
 
-/** Takes `bytes` as the game to start; `received` is the network game's package when it came from the host. */
-async function applyRomBytes(bytes: Uint8Array, name: string, received: GamePackage | null = null) {
-    receivedGame = received;
-    romBytes = bytes;
-    savePreviewKey = null;
-    romMetadata = {
-        name,
-        size: romBytes.length,
-        bytes: romBytes
-    };
-    clearStatus();
-    await refreshSaveStateController();
-    updateEmulationButtons();
-}
-
 /**
  * Puts the game's kept cartridge save back before it runs, then keeps what it writes (nr-yjxh.4):
  * only a Nintendo 64 game, from a file of this browser's. Nothing is shown about it.
  */
 async function keepN64CartridgeSave() {
     cartridgeSave = null;
-    if (host.facts()?.kind !== "n64" || !romMetadata || receivedGame) return;
+    if (host.facts()?.kind !== "n64" || !game || game.received) return;
     const generation = coreGeneration;
     try {
-        const romKey = await createRomSaveKey({ name: romMetadata.name, size: romMetadata.size, bytes: romMetadata.bytes });
+        const romKey = await createRomSaveKey(game);
         // The host holds whichever core was made last: a core made meanwhile is another game's, so
         // this game's kept save is not put back into it (it is refused as one that does not fit).
         const cartridge = hostCartridgeSave(host);
@@ -1981,7 +1974,7 @@ async function refreshSaveStateController() {
     if (kind && kind !== "gba" && supportsWebSaveState(kind)) {
         saveStateRuntime = hostSaveState(host);
     }
-    if (!saveStateRuntime || !romMetadata || receivedGame) {
+    if (!saveStateRuntime || !game || game.received) {
         saveStateController = null;
         saveSlot = "empty";
         updateSaveStateButtons();
@@ -1990,7 +1983,7 @@ async function refreshSaveStateController() {
     try {
         saveStateController = await createSaveStateContext({
             runtime: saveStateRuntime,
-            romMetadata,
+            romMetadata: game,
             openDb: openSaveStateDb,
             createRomSaveKey,
             createSaveStateController,
@@ -2005,11 +1998,7 @@ async function refreshSaveStateController() {
         });
         if (saveStateController) {
             const db = await openSaveStateDb();
-            const key = await createRomSaveKey({
-                name: romMetadata.name,
-                size: romMetadata.size,
-                bytes: romMetadata.bytes
-            });
+            const key = await createRomSaveKey(game);
             savePreviewKey = key;
             saveSlot = (await hasState(db, key)) ? "saved" : "empty";
         } else {
@@ -2057,46 +2046,56 @@ async function firmwareBeforeLeaving(bytes: Uint8Array, name: string): Promise<U
     return firmware;
 }
 
+/** The page's side of the one sequence that opens a game (`openGame`). */
+const openGameSteps: OpenGameSteps = {
+    nameForErrors: (name) => {
+        const previous = lastPickedName;
+        lastPickedName = name;
+        return () => (lastPickedName = previous);
+    },
+    takePicture: captureRecentThumbnail,
+    refusesToLoad,
+    firmwareBeforeLeaving,
+    mayLeave: async (name) => mayLeaveGameForNetplay() && (await mayLeaveRecording(name)),
+    grabPointer: requestPointerLockFromUserGesture,
+    // A table that fails to load is left for start() to report.
+    isGame: (name) =>
+        ensureRomExtensionTable().then(
+            () => webRomConsoleKindForName(name) !== null,
+            () => true
+        ),
+    refuse: refuseFile,
+    leave: (source) => {
+        // The `#rom` input keeps naming only what was last chosen through it.
+        if (!source.picked) romInput.value = "";
+        leaveLibraryForNewGame();
+        if (running) stop();
+    },
+    start: (opened, firmware) =>
+        startOpened({ ...opened, size: opened.bytes.length, received: null }, firmware),
+    focus: () => canvas.focus(),
+};
+
+/** Starts `next`, which is not yet the current game, on a page that has left the one before. */
+function startOpened(next: CurrentGame, firmware?: Uint8Array): Promise<boolean> {
+    // start() refuses a disabled Start button, which is still as the game before left it.
+    startBtn.disabled = running;
+    return start(null, firmware, next);
+}
+
 /** Loads a game file the player chose or dropped, and starts it. */
 async function loadRomFile(file: File) {
-    // Before anything is given up for the new file (a sending host, a recording): a file that
-    // will not load costs the player nothing (nr-h9m3).
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    // The picked name is set first: the error names the file that failed, not the game running.
-    const previousPick = lastPickedName;
-    lastPickedName = file.name;
-    // The running game's picture is taken now: trying the file builds a console of its own, which
-    // can grow the memory the last frame is read from and leave nothing to take (nr-42hg).
-    captureRecentThumbnail();
-    if (await refusesToLoad(bytes, file.name)) return;
-    const firmware = await firmwareBeforeLeaving(bytes, file.name);
-    if (firmware === null || !mayLeaveGameForNetplay() || !(await mayLeaveRecording(file.name))) {
-        lastPickedName = previousPick;
-        return;
-    }
-    requestPointerLockFromUserGesture();
-    // A file that is no game never becomes the current one: "Last game" keeps naming what it did
-    // (nr-j3e0). A table that fails to load is left for start() to report.
-    const isGame = await ensureRomExtensionTable().then(
-        () => webRomConsoleKindForName(file.name) !== null,
-        () => true
+    await openGame(
+        {
+            name: file.name,
+            fromFile: true,
+            picked: true,
+            asksFirmwareFirst: true,
+            read: async () => new Uint8Array(await file.arrayBuffer()),
+            unreadable: (error) => setStatus(`Failed to load ROM: ${error}`),
+        },
+        openGameSteps
     );
-    if (!isGame) {
-        refuseFile(file.name);
-        return;
-    }
-    // Only now, with the new game in hand, is the one under the library left behind.
-    romFromFile = true;
-    leaveLibraryForNewGame();
-    await handleRomSelection({
-        bytes,
-        name: file.name,
-        running,
-        stop,
-        applyRomBytes,
-        start: () => start(null, firmware),
-        focusCanvas: () => canvas.focus()
-    });
 }
 
 /**
@@ -2133,61 +2132,45 @@ function refuseFile(name: string) {
 }
 
 /** Plays a game from the library's "Continue playing" row again, from the bytes kept for it. */
-async function loadRecentGame(game: RecentGame) {
-    const bytes = await recentGames.bytesOf(game.name).catch(() => null);
-    const firmware = bytes ? await firmwareBeforeLeaving(bytes, game.name) : undefined;
-    if (firmware === null || !mayLeaveGameForNetplay()) return;
-    if (!(await mayLeaveRecording(game.name))) return;
-    lastPickedName = game.name;
-    requestPointerLockFromUserGesture();
-    if (!bytes) {
-        setStatus("Failed to load ROM: this game is no longer kept in this browser");
-        void refreshRecentGames();
-        return;
-    }
-    romInput.value = "";
-    romFromFile = game.fromFile;
-    leaveLibraryForNewGame();
-    await handleRomSelection({
-        bytes,
-        name: game.name,
-        running,
-        stop,
-        applyRomBytes,
-        start: () => start(null, firmware),
-        focusCanvas: () => canvas.focus()
-    });
+async function loadRecentGame(recent: RecentGame) {
+    await openGame(
+        {
+            name: recent.name,
+            fromFile: recent.fromFile,
+            picked: false,
+            asksFirmwareFirst: true,
+            read: async () => {
+                const bytes = await recentGames.bytesOf(recent.name).catch(() => null);
+                if (!bytes) throw new Error("this game is no longer kept in this browser");
+                return bytes;
+            },
+            unreadable: (error) => {
+                setStatus(`Failed to load ROM: ${(error as Error).message}`);
+                void refreshRecentGames();
+            },
+        },
+        openGameSteps
+    );
 }
 
 /** Loads one of the bundled test ROMs, by its URL and its path (which names it), and starts it. */
 async function loadBundledRom(url: string, name: string) {
-    if (!mayLeaveGameForNetplay()) return;
-    if (!(await mayLeaveRecording(name))) return;
-    lastPickedName = name;
-    requestPointerLockFromUserGesture();
-    try {
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        // Only now, with the new game in hand, is the one under the library left behind.
-        romInput.value = "";
-        romFromFile = false;
-        leaveLibraryForNewGame();
-        await handleRomSelection({
-            bytes,
-            name,
-            running,
-            stop,
-            applyRomBytes,
-            start,
-            focusCanvas: () => canvas.focus()
-        });
-    } catch (error) {
-        console.error("Failed to load bundled ROM", error);
-        setStatus("Failed to load bundled ROM");
-    }
+    const source: GameSource = {
+        name,
+        fromFile: false,
+        picked: false,
+        asksFirmwareFirst: false,
+        read: async () => {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return new Uint8Array(await response.arrayBuffer());
+        },
+        unreadable: (error) => {
+            console.error("Failed to load bundled ROM", error);
+            setStatus("Failed to load bundled ROM");
+        },
+    };
+    await openGame(source, openGameSteps);
 }
 
 romInput.addEventListener("change", async () => {
@@ -2291,20 +2274,20 @@ function playAudioSamples(samples: Float32Array, channels = 1) {
 /**
  * Starts the chosen game; `run` arms a recording or a replay from power-on (nr-5qo5).
  * `chosenFirmware` is what the player already gave for it: a browser that could not store it
- * must not ask twice.
+ * must not ask twice. `next` is the game to load, the current one unless another is being opened.
  */
-async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array): Promise<boolean> {
+async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array, next: CurrentGame | null = game): Promise<boolean> {
     // Prevent concurrent starts by disabling the button immediately.
     if (startBtn!.disabled) {
         return true;
     }
     startBtn!.disabled = true;
-    if (!romBytes) {
+    if (!next) {
         setStatus("Please choose a ROM first");
         updateEmulationButtons();
         return true;
     }
-    const romName = romMetadata?.name ?? "selected-rom.nes";
+    const romName = next.name;
     // A ROM chosen before the wasm module has loaded waits for its extension table.
     try {
         await ensureRomExtensionTable();
@@ -2344,17 +2327,19 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         if (hasCore) await host.request({ type: run?.mode === "record" ? "startRecording" : "clearRun" });
 
         // A DSP game needs the player's firmware for its chip before it can load.
-        const firmwareChip = consoleKind === "snes" ? chipByKey(snes_rom_dsp_chip(romBytes) ?? "") : undefined;
+        const firmwareChip = consoleKind === "snes" ? chipByKey(snes_rom_dsp_chip(next.bytes) ?? "") : undefined;
         currentFirmware = null;
         // The firmware goes to the core with the game, just before it loads.
         let loadFirmware: { chip: string; image: Uint8Array } | null = null;
         if (firmwareChip) {
             // A game from the host of a network game brings its firmware; it is not stored here.
-            const firmware = receivedGame ? (receivedGame.firmware?.image ?? null) : (chosenFirmware ?? (await obtainFirmwareForChip(firmwareChip)));
+            const firmware = next.received ? (next.received.firmware?.image ?? null) : (chosenFirmware ?? (await obtainFirmwareForChip(firmwareChip)));
             if (!firmware) {
-                const game = romDisplayName(romName);
-                // As drawn: a brief note, and the game goes back to the library.
-                toastOverlay.show(notStartedMessage(firmwareChip, game));
+                // As drawn: a brief note, and the game goes back to the library, to start from
+                // there. Nothing is running that it could displace.
+                takeGame(next);
+                void refreshSaveStateController();
+                toastOverlay.show(notStartedMessage(firmwareChip, romDisplayName(romName)));
                 updateEmulationButtons();
                 libraryChooseBtn.focus();
                 return false;
@@ -2365,14 +2350,14 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
 
         const wasCaptured = superScopeSession.captured() || snesMouseSession.captured();
         loading = true;
-        const loaded = await host.request({ type: "load", rom: romBytes, name: romName, firmware: loadFirmware });
+        const loaded = await host.request({ type: "load", rom: next.bytes, name: romName, firmware: loadFirmware });
         if (loaded.error !== null) {
             // The notes the core made while refusing are shown, as before.
             showToasts(loaded.toasts);
             throw loaded.error;
         }
         loading = false;
-        loadedGame = receivedGame ? null : { bytes: romBytes, metadata: romMetadata };
+        takeGame(next);
         attachCpuDebugger(romName);
         gbaPipeline.restartHistory();
         filterUntouched = false;
@@ -2421,13 +2406,8 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         const noWebGl = err instanceof Error && err.message.includes("WebGL");
         if (loading && typeof err === "string") sayRefused(romName, err);
         else setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
-        // The file that failed is not the last game: the library keeps naming the one that loaded.
-        // A network game's own failure is the join flow's to handle, as before.
-        if (!receivedGame) {
-            romBytes = loadedGame?.bytes ?? null;
-            romMetadata = loadedGame?.metadata ?? null;
-            void refreshSaveStateController();
-        }
+        // The core was made anew for the file that failed: the current game's controls follow it.
+        if (!next.received) void refreshSaveStateController();
         updateEmulationButtons();
         // Only reset emulator if wasm/webgl initialization failed
         // Don't reset on simple ROM load errors so we can retry
@@ -2450,6 +2430,13 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
     rememberRecentGame();
     frameLoop.schedule();
     return true;
+}
+
+/** `next` is loaded, or waits in the library for its firmware: it is the current game now. */
+function takeGame(next: CurrentGame) {
+    if (next === game) return;
+    game = next;
+    savePreviewKey = null;
 }
 
 /** When the frames run: on animation frames, and at once while the game is behind. */
@@ -4184,7 +4171,7 @@ const netplaySession = createNetplaySession({
     links: webRtcLinks,
     build: THIS_BUILD,
     checkGame: checkReceivedGame,
-    confirmStart: (game) => running && emulator?.kind === game.kind && romBytes === game.rom,
+    confirmStart: (sent) => running && emulator?.kind === sent.kind && game?.bytes === sent.rom,
     onStart: (start) => void startNetplayGame(start),
 });
 let pausedByNetplay = false;
@@ -4217,13 +4204,12 @@ function mayLeaveGameForNetplay(): boolean {
 /** What Start game sends: the running NES or SNES game, its firmware, and this moment of it. */
 async function netplayHostGame(): Promise<{ game: GamePackage; title: string } | null> {
     const kind = netplayKind();
-    if (!kind || !romBytes || !romMetadata) return null;
-    const [rom, metadata, firmware] = [romBytes, romMetadata, currentFirmware];
+    if (!kind || !game) return null;
+    const [{ bytes: rom, name }, firmware] = [game, currentFirmware];
     const state = await host.request({ type: "saveState" });
     // Another game, or none, may be running by the time its moment is taken.
-    if (netplayKind() !== kind || romBytes !== rom) return null;
-    const game: GamePackage = { kind, name: metadata.name, rom, firmware, state };
-    return { game, title: gameTitle(metadata.name, kind).title };
+    if (netplayKind() !== kind || game.bytes !== rom) return null;
+    return { game: { kind, name, rom, firmware, state }, title: gameTitle(name, kind).title };
 }
 
 /**
@@ -4260,9 +4246,10 @@ async function showFirstFrame() {
  * Both browsers, together: the windows close, the joiner's own game closes and the host's is set
  * up (the host waits about as long), the host's moment shows dimmed under the count, then it runs.
  */
-async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
+async function startNetplayGame({ role, game: sent, inputDelay }: NetplayStart) {
     // Begun before anything else, so a packet from a game that starts sooner is not lost.
     beginPlaying(role, inputDelay);
+    const begun = play;
     // The game the window paused is replaced (joiner) or held for the count (host): closing must not resume it.
     pausedByNetplay = false;
     heldForSending = false;
@@ -4272,20 +4259,16 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
     if (role === "join") {
         if (running) stop();
         romInput.value = "";
-        romFromFile = false;
         leaveLibraryForNewGame();
         joinStarting = true;
         try {
-            await applyRomBytes(game.rom, game.name, game);
-            await start();
+            await startOpened({ name: sent.name, size: sent.rom.length, bytes: sent.rom, fromFile: false, received: sent });
         } finally {
             joinStarting = false;
         }
         // Playing together may have ended while the game was being set up: then it goes again.
-        if (receivedGame !== game) {
-            // Its bytes were let go of under it (null), unless another game was chosen meanwhile.
-            if (running && (romBytes === null || romBytes === game.rom)) stop();
-            leavePlay();
+        if (play !== begun) {
+            endReceivedGame();
             updateView();
             return;
         }
@@ -4301,7 +4284,7 @@ async function startNetplayGame({ role, game, inputDelay }: NetplayStart) {
     paused = true;
     netplayCounting = true;
     try {
-        await host.request({ type: "loadState", bytes: game.state });
+        await host.request({ type: "loadState", bytes: sent.state });
         await showFirstFrame();
     } catch (error) {
         console.error("Could not start from the host's moment", error);
@@ -4553,11 +4536,9 @@ function cancelNetplayCount() {
 
 /** Playing together ended: a game received from the host goes with it. */
 function endReceivedGame() {
-    if (!receivedGame) return;
+    if (!game?.received) return;
     if (running) stop();
-    receivedGame = null;
-    romBytes = null;
-    romMetadata = null;
+    game = null;
     currentFirmware = null;
     void refreshSaveStateController();
     updateEmulationButtons();
@@ -4597,7 +4578,7 @@ const playTogether = createPlayTogether({
     build: THIS_BUILD,
     // A stopped game is not one to play together, nor one that joining would close.
     currentGame: () =>
-        running && emulator && romMetadata ? { kind: emulator.kind, title: gameTitle(romMetadata.name, emulator.kind).title } : null,
+        running && emulator && game ? { kind: emulator.kind, title: gameTitle(game.name, emulator.kind).title } : null,
     hostGame: netplayHostGame,
     playing,
     waiting: () => play?.view().waiting ?? false,
@@ -4635,23 +4616,23 @@ recordRun = createRecordRun({
         (running && host.facts()?.kind === "n64" ? "Recording runs is not available for Nintendo 64 games yet" : null) ??
         recordUnavailable({
             game: running && host.facts() !== null,
-            fromFile: romFromFile,
+            fromFile: game?.fromFile ?? false,
             together: playing() || netplaySession.view().phase === "connected",
         }),
     game: () => {
         const facts = running ? host.facts() : null;
-        if (!facts || facts.kind === "n64" || !romMetadata) return null;
-        const romName = romMetadata.name.slice(romMetadata.name.lastIndexOf("/") + 1);
+        if (!facts || facts.kind === "n64" || !game) return null;
+        const romName = game.name.slice(game.name.lastIndexOf("/") + 1);
         // A Game Boy game is a Game Boy Color one when it is shown in colour, as its GBC badge says.
         const system = facts.kind === "gb" ? (facts.isColor ? "cgb" : "gb") : facts.kind;
-        const title = gameTitle(romMetadata.name, facts.kind).title;
-        return { title, romName, fileBase: autorunFileBase(romMetadata.name), fps: facts.frameRateHz, system };
+        const title = gameTitle(game.name, facts.kind).title;
+        return { title, romName, fileBase: autorunFileBase(game.name), fps: facts.frameRateHz, system };
     },
     startRecording: () => void restartForRun({ mode: "record" }),
     replay: (bytes, checkpoint, keep) => void restartForRun({ mode: "replay", bytes, checkpoint, keep }),
     stopAndSave: () => {
         if (!running || !host.facts()) return updateAutorunControls();
-        const romName = romMetadata?.name;
+        const romName = game?.name;
         void host
             .request({ type: "stopRun" })
             .then((bytes) => {
@@ -5447,16 +5428,16 @@ function showSnesDebuggerAfterReset() {
 }
 
 async function restartGbaSession() {
-    if (!romBytes || !romMetadata) return;
+    if (!game) return;
     const shouldScheduleFrameLoop = !running || paused;
     try {
         await createEmulatorInstance("gba");
-        const loaded = await host.request({ type: "load", rom: romBytes, name: romMetadata.name, firmware: null });
+        const loaded = await host.request({ type: "load", rom: game.bytes, name: game.name, firmware: null });
         // The notes the core made while loading, or while refusing, are shown.
         showToasts(loaded.toasts);
         if (loaded.error !== null) throw loaded.error;
         // Reset makes a new core: its debugger starts closed, with the game's kept breakpoints.
-        attachCpuDebugger(romMetadata.name);
+        attachCpuDebugger(game.name);
         gbaPipeline.restartHistory();
         frameLimiter.setTargetFps(loaded.facts!.frameRateHz);
         await initAudioContext();
@@ -5831,7 +5812,7 @@ fullscreenBtn.addEventListener("click", async () => {
 // The Filter button opens the list of the running system's looks; F4 still steps through them.
 createChoiceMenu({
     anchor: filterToggleBtn,
-    title: () => `Filter · ${gameTitle(romMetadata?.name ?? "", emulator?.kind ?? "nes").system}`,
+    title: () => `Filter · ${gameTitle(game?.name ?? "", emulator?.kind ?? "nes").system}`,
     footer: "Cycle with",
     footerKeys: ["F4"],
     choices: () => {
