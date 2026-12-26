@@ -3,7 +3,7 @@
 //! Every binding lives in [`crate::platform::key_bindings`], the table the web shell reads
 //! too; this module only turns a winit [`KeyCode`] into that table's [`Key`] and hands the
 //! rows to the console. `handle_controller_key` routes NES keys to the configured ports;
-//! [`pad_button_id`] gives the button of the single-joypad consoles (GB, GBA, SNES).
+//! [`pad_button_id`] gives the input of the single-controller consoles (GB, GBA, SNES, N64).
 
 use crate::nes::input::button_from_id as nes_button;
 use crate::platform::emulator::{Console, SystemType};
@@ -83,11 +83,12 @@ pub(super) fn desktop_rows(
         .flat_map(move |key| bindings_for(Shell::Desktop, console, key))
 }
 
-/// The platform button id `key_code` presses on the single joypad of `console` (GB, GBA,
-/// SNES), if any.
+/// The button id `key_code` presses on the single controller of `console` (GB, GBA, SNES, or
+/// the N64's buttons and stick directions), if any: the id `Console::set_button` takes.
 pub(super) fn pad_button_id(console: SystemType, key_code: KeyCode) -> Option<u8> {
     desktop_rows(console, key_code).find_map(|b| match b.input {
         Input::Pad(Player::One, button) => Some(button.id()),
+        Input::N64Pad(button) => Some(button.id()),
         _ => None,
     })
 }
@@ -156,7 +157,7 @@ pub(super) fn apply_nes_rows<'a>(
                 nes.set_vs_service_button(pressed);
                 true
             }
-            // The Nintendo 64 has its own desktop keys (`n64_keys`); no NES row holds one.
+            // Neither a Super Scope nor a Nintendo 64 input hangs off an NES row.
             Input::SuperScopeTurbo | Input::SuperScopePause | Input::N64Pad(_) => false,
         };
         if accepted {
@@ -188,6 +189,68 @@ mod tests {
         assert_eq!(snes(KeyCode::KeyY), Some(10)); // X
         assert_eq!(snes(KeyCode::KeyG), Some(11)); // Y
         assert_eq!(snes(KeyCode::F1), None);
+    }
+
+    // ── Nintendo 64 ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn each_default_n64_key_presses_its_controller_input() {
+        use crate::n64::console::button_id::*;
+        let rows = [
+            (KeyCode::KeyW, STICK_UP),
+            (KeyCode::KeyA, STICK_LEFT),
+            (KeyCode::KeyS, STICK_DOWN),
+            (KeyCode::KeyD, STICK_RIGHT),
+            (KeyCode::ArrowUp, D_UP),
+            (KeyCode::ArrowDown, D_DOWN),
+            (KeyCode::ArrowLeft, D_LEFT),
+            (KeyCode::ArrowRight, D_RIGHT),
+            (KeyCode::KeyT, A),
+            (KeyCode::KeyR, B),
+            (KeyCode::KeyI, C_UP),
+            (KeyCode::KeyJ, C_LEFT),
+            (KeyCode::KeyK, C_DOWN),
+            (KeyCode::KeyL, C_RIGHT),
+            (KeyCode::KeyQ, Z),
+            (KeyCode::Digit1, L),
+            (KeyCode::KeyE, R),
+            (KeyCode::Digit5, START),
+        ];
+        let n64 = |key| super::pad_button_id(SystemType::N64, key);
+        for (key, id) in rows {
+            assert_eq!(n64(key), Some(id), "{key:?}");
+        }
+        assert_eq!(n64(KeyCode::KeyH), None);
+        assert_eq!(n64(KeyCode::Space), None);
+    }
+
+    /// Every desktop N64 row of the shared table holds its input on the controller from the
+    /// press to the release, exactly as setting that id directly does.
+    #[test]
+    fn every_desktop_n64_row_presses_and_releases_its_input() {
+        use crate::platform::emulator::Console;
+        let make = || Console::new_n64(crate::platform::app_context::AppContext::new());
+        let held = |console: &Console| {
+            let c = console.as_n64().unwrap().controller();
+            (c.buttons, c.x, c.y)
+        };
+        let mut checked = 0;
+        for b in bindings_of(Shell::Desktop).filter(|b| b.console == SystemType::N64) {
+            let Input::N64Pad(button) = b.input else {
+                panic!("{b:?}");
+            };
+            let key = super::winit_key(b.key);
+            let mut by_key = make();
+            handle_key_pressed(&mut by_key, key, &mut make_state(), None);
+            let mut by_id = make();
+            by_id.set_button(0, button.id(), true);
+            assert_ne!(held(&by_id), (0, 0, 0), "{b:?}");
+            assert_eq!(held(&by_key), held(&by_id), "{b:?}");
+            handle_key_released(&mut by_key, key, 0, false);
+            assert_eq!(held(&by_key), (0, 0, 0), "{b:?} release");
+            checked += 1;
+        }
+        assert_eq!(checked, 18);
     }
 
     // ── The shared key table (nr-tlf) ─────────────────────────────────────────
