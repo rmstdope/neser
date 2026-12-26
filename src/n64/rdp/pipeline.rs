@@ -19,6 +19,7 @@ use super::plan::{self, BlendStage, Plan};
 use super::tmem::{Axis, Tmem};
 use super::triangle::{Line, SpanOrigin, Triangle};
 use super::{Image, Tile};
+use crate::n64::pixel;
 use crate::n64::rdram::Rdram;
 use std::cell::{Cell, RefCell};
 
@@ -769,28 +770,22 @@ pub fn draw_rect(
     tg.last_memory.set(p.last_memory);
 }
 
-/// The colour and stored coverage (0..=7) of the colour image pixel at `at`. 16-bit: the coverage
-/// is the pixel's lowest bit over the two hidden bits; 32-bit: the top three bits of alpha.
+/// The colour and stored coverage (0..=7) of the colour image pixel at `at`; black with full
+/// coverage past the end of RDRAM.
 #[inline(always)]
 fn read_pixel(rdram: &Rdram, hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize) -> ([u8; 3], u32) {
     if bytes == 2 {
         let Some(v) = rdram.get16(at) else {
             return ([0; 3], 7);
         };
-        // The 5-bit channels sit in the top bits with the low three clear, not bit-replicated:
-        // the dither then cannot carry an unchanged colour up a step (nr-qwhh.17).
-        let e = |c: u16| (c << 3) as u8;
-        let low = hidden.borrow().get(at >> 1).copied().unwrap_or(3) as u32 & 3;
-        (
-            [e(v >> 11 & 31), e(v >> 6 & 31), e(v >> 1 & 31)],
-            ((v as u32 & 1) << 2) | low,
-        )
+        let (colour, coverage) = pixel::rgba16(v, hidden.borrow().get(at >> 1).copied());
+        (colour, coverage.into())
     } else {
-        let Some(pixel) = rdram.get32(at) else {
+        let Some(v) = rdram.get32(at) else {
             return ([0; 3], 7);
         };
-        let [r, g, b, a] = pixel.to_be_bytes();
-        ([r, g, b], (a as u32 >> 5) & 7)
+        let (colour, coverage) = pixel::rgba32(v);
+        (colour, coverage.into())
     }
 }
 
