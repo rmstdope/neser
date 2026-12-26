@@ -20,7 +20,8 @@ filter did not count it either, so a change to the script alone would have skipp
 `include_str!`/`include_bytes!` calls, as `test_crate_package.py` does, and require each to
 classify as `rust`, instead of the hand-kept `CARGO_INPUTS` list.
 
-**Seen before:** none found.
+**Seen before:** nr-81i7, nr-w1pc, nr-ubcv (the crate package check caught an embedded file only in
+the full gate; nr-w1pc proposed running that test in the fast gate).
 
 ## The content-exclusion guard refused deleting a throwaway clone
 
