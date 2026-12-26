@@ -46,7 +46,8 @@ impl Platform {
     }
 
     /// TheGamesDB platform ID for metadata matching.
-    /// Must stay in sync with PLATFORMS in scripts/metadata_scraper/main.py.
+    /// scripts/metadata_scraper/test_platform_registry.py parses this match and
+    /// holds it to the scraper's `PLATFORMS`.
     pub fn thegamesdb_id(self) -> i64 {
         match self {
             Platform::Nes => 7,

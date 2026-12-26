@@ -25,6 +25,7 @@ PLATFORMS = {
     "gb": {"id": 4, "name": "Nintendo Game Boy", "alias": "nintendo-gameboy"},
     "gbc": {"id": 41, "name": "Nintendo Game Boy Color", "alias": "nintendo-gameboy-color"},
     "gba": {"id": 5, "name": "Nintendo Game Boy Advance", "alias": "nintendo-gameboy-advance"},
+    "n64": {"id": 3, "name": "Nintendo 64", "alias": "nintendo-64"},
 }
 
 DEFAULT_DB = os.path.join(os.path.dirname(__file__), "metadata.db")
