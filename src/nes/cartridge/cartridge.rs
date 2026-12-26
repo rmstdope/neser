@@ -577,6 +577,7 @@ mod tests {
             (254, 0, &[], false),                              // MMC3 clone, WRAM always on
             (347, 0, &[], false),                              // KS-7030, RAM always on
             (68, 0, &[(0xF000, 0x10)], false),                 // Sunsoft-4: $F000 bit 4
+            (5, 0, &[(0x5102, 0x02), (0x5103, 0x01)], false),  // MMC5: $5102/$5103 unlock
         ];
         for &(mapper, submapper, writes, latch) in enable_ram {
             let rom = create_test_rom_with_mapper(2, 1, 0, false, 0);

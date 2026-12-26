@@ -300,9 +300,9 @@ impl MMC5Mapper {
         let prg_rom_bank_count_8k = base.prg_rom().len() / Self::PRG_ROM_BANK_SIZE;
 
         // MMC5 PRG-RAM can be up to 64KB (8 x 8KB banks), but many cartridges have less.
-        // Allocate based on cartridge metadata, clamped to the hardware maximum.
-        let prg_ram_bank_count =
-            (prg_ram_banks_8k.max(1) as usize).min(Self::PRG_RAM_BANK_COUNT_MAX);
+        // Allocate based on cartridge metadata, clamped to the hardware maximum. ELROM
+        // boards carry none at all (NESdev MMC5, "PRG-RAM configurations").
+        let prg_ram_bank_count = (prg_ram_banks_8k as usize).min(Self::PRG_RAM_BANK_COUNT_MAX);
         let prg_ram = vec![0u8; prg_ram_bank_count * Self::PRG_RAM_BANK_SIZE];
         let ciram = vec![0u8; 2 * 1024];
 
@@ -483,7 +483,7 @@ impl MMC5Mapper {
     // - $5113: PRG-RAM bank at $6000-$7FFF
     // - $5114-$5117: PRG banks (interpretation depends on mode)
     //
-    // Bank register bit 7: 0=ROM, 1=RAM
+    // Bank register bit 7: 0=RAM, 1=ROM
     //
     // See: https://www.nesdev.org/wiki/MMC5#PRG_Bankswitching
 
@@ -537,6 +537,19 @@ impl MMC5Mapper {
         // PRG-RAM is writable when both protect registers are set to the magic values
         // $5102 = %xxxx_xx10 and $5103 = %xxxx_xx01
         (self.prg_ram_protect_1 & 0x03) == 0x02 && (self.prg_ram_protect_2 & 0x03) == 0x01
+    }
+
+    /// Whether a CPU access to `addr` goes to PRG-RAM in the current PRG mode.
+    fn selects_prg_ram(&self, addr: u16) -> bool {
+        let reg = match (self.prg_mode & 0x03, addr) {
+            (_, 0x6000..=0x7FFF) => return true,
+            (1 | 2, 0x8000..=0xBFFF) => self.prg_bank_5115,
+            (3, 0x8000..=0x9FFF) => self.prg_bank_5114,
+            (3, 0xA000..=0xBFFF) => self.prg_bank_5115,
+            (2 | 3, 0xC000..=0xDFFF) => self.prg_bank_5116,
+            _ => return false,
+        };
+        (reg & 0x80) == 0
     }
 
     fn read_window_8k(&self, reg: u8, addr: u16, base: u16) -> u8 {
@@ -1049,7 +1062,7 @@ impl Mapper for MMC5Mapper {
     }
 
     fn read_prg_open_bus(&self, addr: u16, open_bus: u8) -> u8 {
-        if addr < 0x5000 {
+        if addr < 0x5000 || (self.prg_ram.is_empty() && self.selects_prg_ram(addr)) {
             open_bus
         } else if (0x5C00..=0x5FFF).contains(&addr) {
             let mode = self.ex_ram_mode & 0x03;
@@ -2300,6 +2313,86 @@ mod tests {
         // PRG ROM: 16KB.
         rom.extend(vec![0u8; 16 * 1024]);
         rom
+    }
+
+    type ContextAdjust = fn(MapperContext) -> MapperContext;
+
+    fn mmc5_from_context(adjust: ContextAdjust) -> MMC5Mapper {
+        MMC5Mapper::new(adjust(MapperContext::new_for_test(
+            5,
+            banked_data(8 * 1024, 8),
+            banked_data(1024, 8),
+            NametableLayout::Horizontal,
+        )))
+    }
+
+    #[test]
+    fn test_mmc5_prg_ram_size_follows_the_header_up_to_64k() {
+        let cases: [(ContextAdjust, usize); 5] = [
+            (|c| c.with_prg_ram_banks(0), 0),
+            (MapperContext::with_unspecified_prg_ram_size, 0),
+            (|c| c.with_prg_ram_banks(1), 8 * 1024),
+            (|c| c.with_prg_ram_banks(2), 16 * 1024),
+            (|c| c.with_prg_ram_banks(16), 64 * 1024),
+        ];
+        for (i, (adjust, expected)) in cases.into_iter().enumerate() {
+            assert_eq!(mmc5_from_context(adjust).wram_size(), expected, "case {i}");
+        }
+    }
+
+    /// NESdev MMC5, "PRG-RAM configurations": ELROM (0K) reads open bus wherever a
+    /// register selects RAM, while the ROM windows still read ROM.
+    #[test]
+    fn test_mmc5_without_prg_ram_leaves_every_ram_window_open_bus() {
+        // (PRG mode, addresses selecting RAM, addresses that are ROM whatever $5114-$5116 say)
+        let cases: [(u8, &[u16], &[u16]); 4] = [
+            (0, &[0x6000, 0x7FFF], &[0x8000, 0xA000, 0xC000, 0xE000]),
+            (1, &[0x6000, 0x8000, 0xA000, 0xBFFF], &[0xC000, 0xE000]),
+            (2, &[0x6000, 0x8000, 0xA000, 0xC000, 0xDFFF], &[0xE000]),
+            (3, &[0x6000, 0x8000, 0xA000, 0xC000, 0xDFFF], &[0xE000]),
+        ];
+        for (mode, ram_addresses, rom_addresses) in cases {
+            let mut mapper = mmc5_from_context(|c| c.with_prg_ram_banks(0));
+            mapper.write_prg(0x5100, mode);
+            mapper.write_prg(0x5102, 0x02);
+            mapper.write_prg(0x5103, 0x01);
+            for reg in 0x5113..=0x5116 {
+                mapper.write_prg(reg, 0x00);
+            }
+            for &addr in ram_addresses {
+                mapper.write_prg(addr, 0x42);
+                assert_eq!(
+                    mapper.read_prg_open_bus(addr, 0x7E),
+                    0x7E,
+                    "mode {mode}: ${addr:04X} has no RAM"
+                );
+            }
+            for &addr in rom_addresses {
+                assert_eq!(
+                    mapper.read_prg_open_bus(addr, 0x7E),
+                    mapper.read_prg(addr),
+                    "mode {mode}: ${addr:04X} reads ROM"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_mmc5_without_prg_ram_still_reads_rom_in_switchable_windows() {
+        for mode in 0..=3u8 {
+            let mut mapper = mmc5_from_context(|c| c.with_prg_ram_banks(0));
+            mapper.write_prg(0x5100, mode);
+            for reg in 0x5114..=0x5116 {
+                mapper.write_prg(reg, 0x82);
+            }
+            for addr in [0x8000, 0xA000, 0xC000] {
+                assert_eq!(
+                    mapper.read_prg_open_bus(addr, 0x7E),
+                    mapper.read_prg(addr),
+                    "mode {mode}: ${addr:04X} reads ROM"
+                );
+            }
+        }
     }
 
     #[test]
