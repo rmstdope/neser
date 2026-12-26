@@ -47,6 +47,8 @@ Use this skill every time you create or update a ROM under `roms/nes/automated_t
 8. Keep Rust runner wiring in sync.
    - Update `src/nes/integration_tests/mapper_tests.rs` with `setup_rom_test!` or `setup_rom_console_test!` when ROM coverage changes.
    - Build the affected ROMs and keep committed `bin/` outputs up to date for CI.
+   - `make -j` is safe: each ROM has its own directory under `bin/obj/`. Keep it so: a recipe writes nothing another recipe reads (`scripts/test_mapper_rom_makefile.py`).
+   - After a rebuild, run `integration_tests::mapper_tests`: the committed ROMs run nowhere else.
 
 9. Bias toward reusable assembly.
    - Do not write mapper-specific assembly when a mapper-specific defs/config pair plus small generic hooks will do.

@@ -99,6 +99,8 @@ jobs:
               - '.github/workflows/ci.yml'
               # scripts/test_release_workflow.py and test_workflow_action_runtimes.py read it.
               - '.github/workflows/release.yml'
+              # scripts/test_mapper_rom_makefile.py dry-runs it (nr-q969).
+              - 'roms/nes/automated_tests/mapper_verification/Makefile'
             shader_assets:
               # Release packaging only ships shader files reachable from the
               # presets in src/platform/shaders.rs, so anything that can change

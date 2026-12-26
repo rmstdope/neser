@@ -307,7 +307,11 @@ make              # Build all ROMs (combined + singles)
 make clean        # Remove all built ROMs and intermediate files
 make combined     # Build only combined ROMs
 make singles      # Build only individual test ROMs
+make -j8          # Any of the above in parallel; the ROMs are the same
 ```
+
+`make` rebuilds by timestamp. To rebuild a ROM whatever its timestamp, use `make -B <target>`;
+`make BIN_DIR=<dir>` builds the whole set into another directory, for comparing with `bin/`.
 
 ### How It Works
 
@@ -320,7 +324,7 @@ $(eval $(call ROM_RULE,$(SINGLES_DIR)/m004.0_prg_banking.nes,prg_banking,m004.0)
 
 Each invocation:
 
-1. **Generates `mapper_config.inc`** — a one-line file that includes the mapper's definition file:
+1. **Generates `mapper_config.inc`** — a one-line file that includes the mapper's definition file, written to the ROM's own directory under `bin/obj/` (for example `bin/obj/rom_singles/m004.0_prg_banking/`), where its object files go too, so no two recipes share a file:
    ```asm
    .include "m004.0_defs.inc"
    ```

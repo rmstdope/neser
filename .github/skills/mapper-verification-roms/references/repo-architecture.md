@@ -44,7 +44,7 @@ make bin/rom_singles/m041.0_prg_banking.nes
 make bin/m041.0.nes
 ```
 
-The Makefile writes `bin/obj/mapper_config.inc` dynamically so shared test code can include the current mapper defs file as `mapper_config.inc`.
+The Makefile writes a `mapper_config.inc` for each ROM so shared test code can include the current mapper defs file under that name. The include and the ROM's object files live in that ROM's own directory under `bin/obj/`, so `make -j` is safe.
 
 ## Normal workflow for adding a mapper
 
