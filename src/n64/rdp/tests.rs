@@ -1540,3 +1540,55 @@ fn alpha_cvg_select_alpha_is_not_dithered() {
     run(&mut rdp, &mut rdram, &list);
     assert_eq!(pixel32(&rdram, 5, 2), [0; 4]);
 }
+
+/// A fill of the 4x2 pixels at FB with 0xFFFF, then Sync Full.
+fn fill_list() -> [u64; 6] {
+    [
+        set_image(0x3F, 2, 4, u64::from(FB)),
+        scissor(0, 0, 16, 8),
+        modes(3, 0),
+        0x37 << 56 | 0xFFFF_FFFF,
+        rect_word(0x36, 12, 4, 0, 0, 0),
+        0x29 << 56,
+    ]
+}
+
+#[test]
+fn a_capture_holds_rdram_from_before_the_first_command_and_from_after_sync_full() {
+    let (mut rdp, mut rdram) = setup();
+    rdp.capture_first_list();
+    run(&mut rdp, &mut rdram, &fill_list());
+    let capture = rdp.take_capture().expect("a Sync Full ran");
+    assert_eq!(capture.commands, fill_list());
+    assert_eq!(pixel16(&capture.rdram_before, 0, 0, 4), 0);
+    assert_eq!(pixel16(&capture.rdram_after, 0, 0, 4), 0xFFFF);
+    assert_eq!(capture.rdram_after.len(), rdram.len());
+}
+
+#[test]
+fn a_capture_records_every_word_of_a_command_that_has_several() {
+    let (mut rdp, mut rdram) = setup();
+    rdp.capture_first_list();
+    // A Texture Rectangle is two words.
+    let commands = [
+        rect_word(0x24, 0, 0, 0, 0, 0),
+        0x0123_4567_89AB_CDEF,
+        0x29 << 56,
+    ];
+    run(&mut rdp, &mut rdram, &commands);
+    assert_eq!(
+        rdp.take_capture().expect("a Sync Full ran").commands,
+        commands
+    );
+}
+
+#[test]
+fn a_capture_is_not_given_out_before_a_sync_full_and_ends_at_the_first_one() {
+    let (mut rdp, mut rdram) = setup();
+    rdp.capture_first_list();
+    run(&mut rdp, &mut rdram, &[0x27 << 56]);
+    assert!(rdp.take_capture().is_none());
+    run(&mut rdp, &mut rdram, &[0x29 << 56, 0x28 << 56, 0x29 << 56]);
+    let capture = rdp.take_capture().expect("a Sync Full ran");
+    assert_eq!(capture.commands, [0x27 << 56, 0x29 << 56]);
+}

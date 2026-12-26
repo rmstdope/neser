@@ -633,14 +633,26 @@ NESER as in ares's renderer. n64brew does not say what a CPU write does to them 
 
 #### The tie-break
 
-angrylion has no command-line mode, so nr-iyau replayed each ROM through its core with a
-throwaway harness that is not in the tree. To redo it: dump from NESER the RDRAM as it is at the
-first RDP command, every command up to the first Sync Full, and the VI registers; build
-`src/core/n64video.c` and `parallel.cpp` with a `main` that byte-swaps RDRAM to host-order 32-bit
-words, feeds the commands one at a time from DMEM (DPC_STATUS XBUS, so RDRAM is untouched), then
-reads the colour image back and calls `n64video_update_screen` (`parallel = false`,
-`VI_MODE_NORMAL`). Its VI output equals the ares capture with 0 differing pixels on the three
-copy rectangles, both fill rectangles, CombinerOverflow, CopyTextureTriangle, FillTriangle, the
-Cycle1 fill, Z buffer and shade triangles and YUV16B, which is the check that the replay is sound.
-RDPTestCPU's text is written by the CPU after the dump, so the replay cannot judge it; there NESER's
-VI output differs from ares only in the CLOCK value.
+angrylion-rdp-plus settles whose pixel is right. From the repository root, one command replays a
+ROM's RDP commands through it and lists the pixels that differ from NESER's frame buffer (nr-yhds):
+
+```bash
+python -m scripts.reference_capture.compare_angrylion_n64 Cycle1TextureTriangle16BPPYUV16B320X240
+```
+
+Name a Krom RDP ROM or give a ROM file; with neither, every ROM in
+`roms/n64/automated_tests/krom_rdp` runs (about 15 s once built). `--pixels N` lists more than the
+first 10 differing pixels of an image. It needs `git`, `cc`, `c++` and `cargo`; the first run
+fetches angrylion at the pinned commit into `target/angrylion/` (its source is not in this tree: it
+carries the MAME licence, which forbids commercial use). Exit status 0 means every pixel agrees.
+
+NESER runs the ROM up to the first Sync Full and dumps the commands, with RDRAM before and after
+them (`n64_run <rom> --rdp-dump <dir>`); `angrylion_replay.c` runs the same commands on the same
+RDRAM, and every colour image the list draws into is compared, the Z buffer included when the list
+clears it as one. The comparison is of the frame buffer before the VI, and of RDRAM's visible bits,
+not the hidden coverage bits. What it cannot judge: anything after the first Sync Full, what the
+CPU writes afterwards (RDPTestCPU's text), and a list whose data the CPU or RSP rewrites between
+its parts. Pixels the RDP draws from noise differ without a fault (AlphaCompare's rows 128-131).
+
+As of nr-yhds the other differences are YUV16B's 209 pixels (above) and the low two bits of 854
+words of Cycle1FillZBufferTriangle's Z buffer.

@@ -19,7 +19,8 @@ specification authority, implementation references, one screenshot reference.
 4. **ares** (first): `https://github.com/ares-emulator/ares`, `ares/n64/`: `cpu/` (VR4300, TLB,
    FPU), `rsp/`, `rdp/`, `vi/`, `ai/`, `pi/`, `si/`, `mi/`, `pif/`, `memory/`, `cartridge/`.
 5. **angrylion-rdp-plus** (RDP pixels): `https://github.com/ata4/angrylion-rdp-plus`. The bit-exact
-   software rasterizer; settles rounding, blending, dithering and combiner questions.
+   software rasterizer; settles rounding, blending, dithering and combiner questions. To run it on a
+   ROM: `python -m scripts.reference_capture.compare_angrylion_n64 <ROM>`.
 6. **Gopher64** (second, independent): `https://github.com/gopher64/gopher64` (GPL-3.0), with
    Granite's parallel-rdp (`https://github.com/Themaister/parallel-rdp-standalone`). Read for
    behaviour only. Consult when ares has no model, or to settle a question by two agreeing
