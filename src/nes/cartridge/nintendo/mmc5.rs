@@ -483,7 +483,7 @@ impl MMC5Mapper {
     // - $5113: PRG-RAM bank at $6000-$7FFF
     // - $5114-$5117: PRG banks (interpretation depends on mode)
     //
-    // Bank register bit 7: 0=ROM, 1=RAM
+    // Bank register bit 7: 0=RAM, 1=ROM
     //
     // See: https://www.nesdev.org/wiki/MMC5#PRG_Bankswitching
 
@@ -2344,14 +2344,14 @@ mod tests {
     /// register selects RAM, while the ROM windows still read ROM.
     #[test]
     fn test_mmc5_without_prg_ram_leaves_every_ram_window_open_bus() {
-        // (PRG mode, addresses selecting RAM)
-        let cases: [(u8, &[u16]); 4] = [
-            (0, &[0x6000, 0x7FFF]),
-            (1, &[0x6000, 0x8000, 0xA000, 0xBFFF]),
-            (2, &[0x6000, 0x8000, 0xA000, 0xC000, 0xDFFF]),
-            (3, &[0x6000, 0x8000, 0xA000, 0xC000, 0xDFFF]),
+        // (PRG mode, addresses selecting RAM, addresses that are ROM whatever $5114-$5116 say)
+        let cases: [(u8, &[u16], &[u16]); 4] = [
+            (0, &[0x6000, 0x7FFF], &[0x8000, 0xA000, 0xC000, 0xE000]),
+            (1, &[0x6000, 0x8000, 0xA000, 0xBFFF], &[0xC000, 0xE000]),
+            (2, &[0x6000, 0x8000, 0xA000, 0xC000, 0xDFFF], &[0xE000]),
+            (3, &[0x6000, 0x8000, 0xA000, 0xC000, 0xDFFF], &[0xE000]),
         ];
-        for (mode, ram_addresses) in cases {
+        for (mode, ram_addresses, rom_addresses) in cases {
             let mut mapper = mmc5_from_context(|c| c.with_prg_ram_banks(0));
             mapper.write_prg(0x5100, mode);
             mapper.write_prg(0x5102, 0x02);
@@ -2367,11 +2367,13 @@ mod tests {
                     "mode {mode}: ${addr:04X} has no RAM"
                 );
             }
-            assert_eq!(
-                mapper.read_prg_open_bus(0xE000, 0x7E),
-                mapper.read_prg(0xE000),
-                "mode {mode}: $E000 reads ROM"
-            );
+            for &addr in rom_addresses {
+                assert_eq!(
+                    mapper.read_prg_open_bus(addr, 0x7E),
+                    mapper.read_prg(addr),
+                    "mode {mode}: ${addr:04X} reads ROM"
+                );
+            }
         }
     }
 
