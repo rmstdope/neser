@@ -4,7 +4,7 @@
 //! A plan is built for every 1-cycle and 2-cycle primitive and dropped with it, so no register
 //! write can leave one stale.
 
-use super::pipeline::Regs;
+use super::pipeline::{Dz, Regs, dz_compress};
 
 /// The combiner's inputs, as indices into one table per pixel; each holds r, g, b, a.
 pub(super) const COMBINED: u8 = 0;
@@ -201,8 +201,8 @@ pub(super) struct Plan {
     pub z_compare: bool,
     pub z_update: bool,
     pub z_mode: u32,
-    /// The primitive depth and its step, in place of the pixel's, when Set Other Modes says so.
-    pub prim_depth: Option<(i32, i32)>,
+    /// The primitive depth and its slope, in place of the pixel's, when Set Other Modes says so.
+    pub prim_depth: Option<(i32, Dz)>,
     pub force_blend: bool,
     pub color_on_cvg: bool,
     pub cvg_dest: u32,
@@ -291,7 +291,10 @@ impl Plan {
             prim_depth: bit(2).then(|| {
                 (
                     (regs.prim_z as i32 & 0x7FFF) << 3,
-                    (1 << regs.prim_dz.max(1).ilog2()) << 3,
+                    Dz {
+                        step: (1 << regs.prim_dz.max(1).ilog2()) << 3,
+                        code: dz_compress(regs.prim_dz as u16),
+                    },
                 )
             }),
             force_blend: bit(14),
