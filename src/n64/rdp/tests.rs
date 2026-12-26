@@ -1378,31 +1378,67 @@ fn a_decal_surface_draws_only_within_dz_of_the_buffer_either_side() {
     );
 }
 
-#[test]
-fn a_z_update_stores_the_compressed_depth_and_the_low_bits_of_log2_dz() {
+/// The low two bits of the Z buffer word a depth triangle with these slopes (s15.16) leaves at
+/// (2, 2): the high half of its 4-bit dz code (angrylion-rdp-plus `z_store`; the low half goes to
+/// the hidden bits, which NESER does not keep for the Z buffer).
+fn stored_dz_bits(dzdx: i32, dzdy: i32) -> u16 {
     let (mut rdp, mut rdram) = setup();
-    // z 100 is 800 in 15.3 (18 bits): band 0, mantissa 800 >> 6 = 12. dzdy 4.0 is dz 32 in 15.3,
-    // 4 in the integer unit the hardware logs: log2 = 2.
     let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5);
     list.push(0x3E << 56 | 0x6000);
     list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
-    list.extend([100u64 << 48, 0x4_0000]);
+    list.extend([
+        100u64 << 48 | u64::from(dzdx as u32),
+        u64::from(dzdy as u32),
+    ]);
     run(&mut rdp, &mut rdram, &list);
     let at = 0x6000 + (2 * 16 + 2) * 2;
-    assert_eq!(u16::from_be_bytes([rdram[at], rdram[at + 1]]), 12 << 2 | 2);
+    u16::from_be_bytes([rdram[at], rdram[at + 1]]) & 3
+}
+
+#[test]
+fn a_z_update_stores_the_high_bits_of_a_triangles_dz_code() {
+    // The code is the bit length of |dzdx| + |dzdy| in whole depth units, at most 15; a negative
+    // slope's integer part is complemented, not negated (angrylion-rdp-plus `normalize_dzpix`).
+    assert_eq!(stored_dz_bits(0, 0), 0, "code 0");
+    assert_eq!(stored_dz_bits(0, 4 << 16), 0, "sum 4, code 3");
+    assert_eq!(stored_dz_bits(8 << 16, 0), 1, "sum 8, code 4");
+    assert_eq!(stored_dz_bits(-8 << 16, 0), 0, "sum 7, code 3");
+    assert_eq!(stored_dz_bits(0, 0x80 << 16), 2, "sum 128, code 8");
+    assert_eq!(stored_dz_bits(0, 0x800 << 16), 3, "sum 2048, code 12");
+}
+
+#[test]
+fn a_z_update_stores_the_compressed_depth() {
+    let (mut rdp, mut rdram) = setup();
+    // z 100 is 800 in 15.3 (18 bits): band 0, mantissa 800 >> 6 = 12.
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5);
+    list.push(0x3E << 56 | 0x6000);
+    list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend([100u64 << 48, 0]);
+    run(&mut rdp, &mut rdram, &list);
+    let at = 0x6000 + (2 * 16 + 2) * 2;
+    assert_eq!(u16::from_be_bytes([rdram[at], rdram[at + 1]]), 12 << 2);
 }
 
 #[test]
 fn a_primitive_depth_is_a_15_3_depth_with_its_dz_in_integer_units() {
-    let (mut rdp, mut rdram) = setup();
-    // Z source primitive (bit 2), Z update. Set Primitive Depth: z 100, dz 4.
-    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
-    list.push(0x3E << 56 | 0x6000);
-    list.push(0x2E << 56 | 100 << 16 | 4);
-    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
-    run(&mut rdp, &mut rdram, &list);
-    let at = 0x6000 + (2 * 16 + 2) * 2;
-    assert_eq!(u16::from_be_bytes([rdram[at], rdram[at + 1]]), 12 << 2 | 2);
+    // Z source primitive (bit 2), Z update. Set Primitive Depth: z 100 and a dz.
+    let word = |dz: u64| {
+        let (mut rdp, mut rdram) = setup();
+        let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+        list.push(0x3E << 56 | 0x6000);
+        list.push(0x2E << 56 | 100 << 16 | dz);
+        list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+        run(&mut rdp, &mut rdram, &list);
+        let at = 0x6000 + (2 * 16 + 2) * 2;
+        u16::from_be_bytes([rdram[at], rdram[at + 1]])
+    };
+    // dz 4 is code 2, whose high bits are 0; dz 16 is code 4.
+    assert_eq!(word(4), 12 << 2);
+    assert_eq!(word(16), 12 << 2 | 1);
+    // A dz that is no power of two: the code is the OR of its set bits' positions, here 8 | 4
+    // (angrylion-rdp-plus `dz_compress`).
+    assert_eq!(word(0x110), 12 << 2 | 3);
 }
 
 #[test]
