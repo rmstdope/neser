@@ -47,6 +47,9 @@ pub(super) fn handle_snes_key_pressed(
     handle_single_joypad_key_pressed(console, key_code, app_state, audio)
 }
 
+/// What F5 shows on a Nintendo 64 instead of opening the debugger.
+const N64_DEBUGGER_NOTICE: &str = "The debugger isn't available for the N64 yet.";
+
 /// A key press on a Nintendo 64: the common hotkeys and F6/F7 work as on every console, F5 shows
 /// a notice instead of acting (F8's is the console's own, through the palette outcome), and the
 /// controller keys press the controller's buttons.
@@ -67,12 +70,12 @@ pub(super) fn handle_n64_key_pressed(
             console
                 .app_context()
                 .borrow_mut()
-                .add_toast(super::n64_keys::DEBUGGER_NOTICE);
+                .add_toast(N64_DEBUGGER_NOTICE);
         }
         KeyCode::F6 | KeyCode::F7 => handle_save_state_key(console, key_code, audio),
         KeyCode::F8 => return KeyOutcome::CyclePalette,
         _ => {
-            if let Some(btn_id) = super::n64_keys::button_id(key_code) {
+            if let Some(btn_id) = controller_mapping::pad_button_id(SystemType::N64, key_code) {
                 console.set_button(0, btn_id, true);
             }
         }
