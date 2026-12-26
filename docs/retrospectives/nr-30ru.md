@@ -1,4 +1,8 @@
-# nr-30ru
+# nr-30ru — retrospective
+
+- **Implementer:** Wolverine
+- **Date:** 2026-12-26
+- **PR:** #3796
 
 ## A spec red on `main` sent the pull request back from shipping
 
