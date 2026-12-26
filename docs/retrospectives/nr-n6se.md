@@ -6,13 +6,14 @@
 ## What happened
 
 Rebuilding the 210 stale mapper verification ROMs turned `m009.0` red: `test_prg_banking.s` checks
-a second switchable 8 KiB slot by default, and MMC2 has one. nr-x0zt had seen the failure and read
-it as a committed ROM that could not be reproduced.
+a second switchable 8 KiB slot unless a defs file says otherwise, and MMC2 has one slot. nr-x0zt
+had seen the failure and read it as a committed ROM that could not be reproduced.
 
 ## Why
 
-A change to a shared source under `tests/` added checks for every 8 KiB mapper, and only the ROMs
-rebuilt with it ever ran them. The others kept passing on their old binaries.
+`be3fd64e` (2026-03-18) replaced the test's `.if MAPPER_NUM <> 9` guard with the flag
+`SKIP_SECOND_PRG_8K_SLOT_TESTS` and did not set it in `m009.0_defs.inc`. The `m009.0` ROMs were
+last built the day before, so they kept passing.
 
 ## Cost
 
