@@ -63,7 +63,8 @@ def check(suite: Path = SUITE, tools: Sequence[str] = TOOLS) -> int:
         print(
             f"check_mapper_roms: {len(problems)} ROM(s) do not match. Rebuild them with "
             f"`make -B -C {os.path.relpath(suite)}`, run nes::integration_tests::mapper_tests and "
-            "commit bin/. If only CI says so, its cc65 assembles differently from yours."
+            "commit bin/. A ROM that is in bin/ but not built needs deleting, or its Makefile target "
+            "back. If only CI says so, its cc65 assembles differently from yours."
         )
         return 1
     print("check_mapper_roms: bin/ matches a build of the sources")

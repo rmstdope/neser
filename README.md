@@ -388,6 +388,7 @@ versions. The fix is a matching ChromeDriver first on `PATH`, e.g. from
 The gate and CI also rebuild the mapper verification ROMs (`scripts/check_mapper_roms.py`, needs
 [cc65](https://cc65.github.io/)) and fail when one does not assemble or differs from the committed
 file in `roms/nes/automated_tests/mapper_verification/bin/`.
+
 Useful checks on their own:
 
 ```bash
