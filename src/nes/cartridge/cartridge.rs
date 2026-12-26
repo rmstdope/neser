@@ -1161,7 +1161,7 @@ mod tests {
         cart.mapper_mut().write_prg(0x7FFF, 0xBB);
 
         // Write to bank 1 at $6000-$7FFF
-        cart.mapper_mut().write_prg(0x5113, 1); // Select bank 1
+        cart.mapper_mut().write_prg(0x5113, 4); // Select the second chip (bank bit 2)
         cart.mapper_mut().write_prg(0x6000, 0xCC);
         cart.mapper_mut().write_prg(0x7FFF, 0xDD);
 
@@ -1211,7 +1211,7 @@ mod tests {
         assert_eq!(cart.mapper().read_prg(0x7FFF), 0xBB);
 
         // Verify bank 1 data
-        cart.mapper_mut().write_prg(0x5113, 1); // Select bank 1
+        cart.mapper_mut().write_prg(0x5113, 4); // Select the second chip (bank bit 2)
         assert_eq!(cart.mapper().read_prg(0x6000), 0xCC);
         assert_eq!(cart.mapper().read_prg(0x7FFF), 0xDD);
 

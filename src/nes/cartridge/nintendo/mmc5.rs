@@ -510,6 +510,12 @@ impl MMC5Mapper {
     fn prg_ram_bank_index_8k(&self, bank: u8) -> usize {
         // $5113 ignores bits 7..4; for $5114-$5116, bit 7 selects ROM/RAM.
         let num_banks = self.prg_ram_bank_count_8k();
+        // Bit 2 selects between two chips (NESdev MMC5, "PRG-RAM configurations"). 16K is
+        // two 8K chips (ETROM), so that bit alone picks the bank and bits 1..0 reach
+        // nothing.
+        if num_banks == 2 {
+            return ((bank >> 2) & 0x01) as usize;
+        }
         ((bank & 0x07) as usize) % num_banks
     }
 
@@ -3859,29 +3865,40 @@ mod tests {
         assert_eq!(mapper.read_prg(0x6000), 0xBB);
     }
 
-    #[test]
-    fn test_mmc5_prg_ram_size_16k_from_ines_header_wraps_banks() {
-        // With 16KB PRG-RAM (2 x 8KB), bank 2 must wrap back to bank 0.
-
-        let rom = make_mmc5_ines_rom_with_prg_ram_banks(2);
-        let mut cart = Cartridge::load_from_file(&rom, "mmc5-prg-ram-16k-test.nes", None)
-            .expect("ROM should parse");
+    /// NESdev MMC5, "PRG-RAM configurations", ETROM: 16K is two 8K chips, bank values 0-3
+    /// reach the first and 4-7 the second.
+    fn assert_etrom_chip_select(rom: &[u8]) {
+        let mut cart =
+            Cartridge::load_from_file(rom, "mmc5-etrom-test.nes", None).expect("ROM should parse");
         let mapper = cart.mapper_mut();
+        mapper.write_prg(0x5102, 0x02);
+        mapper.write_prg(0x5103, 0x01);
 
         mapper.write_prg(0x5113, 0);
         mapper.write_prg(0x6000, 0x11);
-
-        mapper.write_prg(0x5113, 1);
+        mapper.write_prg(0x5113, 4);
         mapper.write_prg(0x6000, 0x22);
 
-        mapper.write_prg(0x5113, 2);
-        mapper.write_prg(0x6000, 0x33);
+        for (bank, expected) in (0u8..8).zip([0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x22, 0x22]) {
+            mapper.write_prg(0x5113, bank);
+            assert_eq!(mapper.read_prg(0x6000), expected, "$5113 = {bank}");
+        }
+        assert_eq!(mapper.wram_size(), 16 * 1024);
+    }
 
-        mapper.write_prg(0x5113, 0);
-        assert_eq!(mapper.read_prg(0x6000), 0x33);
+    #[test]
+    fn test_mmc5_etrom_nes2_header_has_two_8k_prg_ram_chips() {
+        let mut rom = make_mmc5_ines_rom_with_prg_ram_banks(0);
+        rom[6] |= 0x02; // battery
+        rom[7] = 0x08; // NES 2.0
+        rom[10] = 0x77; // 8K PRG-RAM + 8K PRG-NVRAM
+        rom[11] = 0x07; // 8K CHR-RAM
+        assert_etrom_chip_select(&rom);
+    }
 
-        mapper.write_prg(0x5113, 1);
-        assert_eq!(mapper.read_prg(0x6000), 0x22);
+    #[test]
+    fn test_mmc5_16k_from_ines_header_selects_the_chip_by_bank_bit_2() {
+        assert_etrom_chip_select(&make_mmc5_ines_rom_with_prg_ram_banks(2));
     }
 
     #[test]

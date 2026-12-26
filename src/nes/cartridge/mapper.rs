@@ -415,9 +415,9 @@ impl MapperContext {
         if prg_ram_size_bytes.is_none() && prg_nvram_size_bytes.is_none() {
             return DEFAULT_PRG_RAM_BANKS_8K;
         }
-        let bytes = prg_ram_size_bytes
-            .unwrap_or(0)
-            .max(prg_nvram_size_bytes.unwrap_or(0));
+        // NES 2.0 states the two separately because they are separate memory: a board with
+        // both (MMC5 ETROM, MMC1 SOROM) carries the sum.
+        let bytes = prg_ram_size_bytes.unwrap_or(0) + prg_nvram_size_bytes.unwrap_or(0);
         bytes.div_ceil(PRG_RAM_BANK_SIZE).min(u8::MAX as usize) as u8
     }
 
@@ -2374,7 +2374,7 @@ mod tests {
     }
 
     #[test]
-    fn from_parsed_rom_uses_larger_of_volatile_and_nvram_when_both_present() {
+    fn from_parsed_rom_adds_volatile_and_nvram_when_both_present() {
         use crate::nes::cartridge::ines::{ConsoleType, InesHeader, ParsedRom, TimingMode};
 
         // Given: a ROM with both volatile RAM (8KB) and NVRAM (16KB)
@@ -2410,10 +2410,10 @@ mod tests {
         // When: creating MapperContext from the parsed NES 2.0 ROM
         let ctx = MapperContext::from_parsed_rom(&parsed);
 
-        // Then: should allocate enough banks for the larger (NVRAM = 16KB = 2 banks)
+        // Then: should allocate both (8KB + 16KB = 24KB = 3 banks), separate chips
         assert_eq!(
-            ctx.prg_ram_banks_8k, 2,
-            "Should allocate banks for max(volatile, nvram)"
+            ctx.prg_ram_banks_8k, 3,
+            "Should allocate banks for volatile + nvram"
         );
         assert!(
             ctx.prg_ram_size_specified,
