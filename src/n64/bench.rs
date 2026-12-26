@@ -360,8 +360,7 @@ fn is_function(symbol: &str, name: &str) -> bool {
     })
 }
 
-/// Whether `text` is one `<...>` and nothing after it. The `>` of a `->` closes nothing (the
-/// function map may write the `-` as it is or the space before it escaped).
+/// Whether `text` is one `<...>` and nothing after it. The `>` of a `->` closes nothing.
 fn is_one_generic_list(text: &str) -> bool {
     let mut depth = 0;
     let mut previous = ' ';
@@ -575,7 +574,7 @@ mod tests {
         );
     }
 
-    /// A line of `wasm-opt --print-function-map`, whose names escape some characters.
+    /// The output of `wasm-opt --print-function-map` for these names.
     fn map_of(names: &[&str]) -> String {
         names
             .iter()
@@ -616,7 +615,7 @@ mod tests {
     fn a_generic_instance_or_a_hashed_name_is_a_frame() {
         for frame in [
             r"<neser::n64::cpu::Vr4300>::run_steps::<neser::Bus\2c\20<neser::N64>::run::\7bclosure#0\7d>",
-            r"<neser::n64::cpu::Vr4300>::run_steps::<fn(u64)\20->\20u64>",
+            r"<neser::n64::cpu::Vr4300>::run_steps::<fn\28u64\29\20->\20u64>",
             "neser::n64::cpu::Vr4300::run_steps::h0123456789abcdef",
         ] {
             let mut names = map_without("run_steps");
