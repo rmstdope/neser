@@ -2,10 +2,25 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { loadRomFromFileInput, startFromBundledRom, waitForIdleState, waitForPausedState, waitForRunningState } from "../helpers/lifecycle.helpers";
-import { makeDspSnesRomBytes } from "../helpers/snes_rom.helpers";
+import { makeDspSnesRomBytes, makeMinimalSnesRomBytes } from "../helpers/snes_rom.helpers";
 import { recordToasts, toastsShown } from "../helpers/toast.helpers";
 
 const ESSENTIAL_CONTROL_SELECTORS = ["#library", "#library-choose", "#library-open", "#settings-open"];
+
+/** Serves a library list of exactly `roms`, each with its bytes. */
+async function serveBundledList(page: Page, roms: Record<string, Buffer>) {
+    await page.route("**/roms/roms.json", (route) => route.fulfill({ json: { roms: Object.keys(roms) } }));
+    for (const [name, body] of Object.entries(roms)) {
+        await page.route(`**/roms/${name}`, (route) => route.fulfill({ body }));
+    }
+}
+
+/**
+ * A window tall enough that the card's "Last game" row, under an error or a recent game, is in view.
+ * Where the page has to scroll to it first, CI's software-rendered Chromium can hit-test the click
+ * against the scroll position of before, and reports Start covered by its own card (nr-30ru).
+ */
+const showLastGameWithoutScrolling = (page: Page) => page.setViewportSize({ width: 1280, height: 960 });
 
 const notAGame = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a game") };
 
@@ -139,6 +154,7 @@ test.describe("web app shell", () => {
     });
 
     test("Given an ejected game, when a file that fails to load is picked, then Last game still names the game that loaded", async ({ page }) => {
+        await showLastGameWithoutScrolling(page);
         await page.goto("/");
         await loadRomFromFileInput(page);
         await waitForRunningState(page);
@@ -455,6 +471,7 @@ test.describe("errors where you are", () => {
         await expect.poll(() => toastsShown(page), { timeout: 15_000 }).toContainEqual(expect.stringMatching(/^Not started: .* needs the DSP-1 firmware$/));
         await expect(page.locator("#library")).toBeVisible();
         await expect(page.locator("#library-error")).toBeHidden();
+        await expect(page.locator("#library-again")).toBeHidden();
     });
 
     // nr-if7p: Cancel costs nothing, wherever the game was when the other one was picked.
@@ -507,6 +524,99 @@ test.describe("errors where you are", () => {
             await expect(modal).toBeVisible();
         });
     }
+
+    // nr-30ru: a recent or bundled game is opened as safely as a chosen file is.
+    const junk = Buffer.alloc(100);
+
+    test("Given a running game, when a bundled game that fails to load is picked, then the game is still running and the error is shown", async ({ page }) => {
+        await serveBundledList(page, { "test/junk.sfc": junk });
+        await page.goto("/");
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+        await page.locator("#library-open").click();
+
+        await page.locator('.library-item[data-path="test/junk.sfc"]').click();
+
+        await expect(page.locator("#library-error-title")).toContainText("can't start.");
+        await page.locator("#library-back").click();
+        await expect(page.locator("#library")).toBeHidden();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).toHaveText("cpu");
+    });
+
+    test("Given a running game, when a recent game that fails to load is picked, then the game is still running and the error is shown", async ({ page }) => {
+        await page.goto("/");
+        await page.locator("#rom").setInputFiles({ name: "tiny.sfc", mimeType: "application/octet-stream", buffer: makeMinimalSnesRomBytes() });
+        await waitForRunningState(page);
+        const card = page.getByRole("button", { name: "Play tiny again" });
+        await page.locator("#stop").click();
+        await waitForIdleState(page);
+        await expect(card).toBeVisible();
+        // The kept bytes no longer load, as when a later build refuses what an earlier one kept.
+        await page.evaluate(
+            () =>
+                new Promise<void>((resolve, reject) => {
+                    const request = indexedDB.open("neser-recent");
+                    request.onerror = () => reject(request.error);
+                    request.onsuccess = () => {
+                        const write = request.result.transaction("bytes", "readwrite");
+                        write.objectStore("bytes").put(new Uint8Array(100), "tiny.sfc");
+                        write.oncomplete = () => resolve();
+                        write.onerror = () => reject(write.error);
+                    };
+                })
+        );
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+        await page.locator("#library-open").click();
+
+        await card.click();
+
+        await expect(page.locator("#library-error-title")).toHaveText("tiny can't start.");
+        await page.locator("#library-back").click();
+        await expect(page.locator("#library")).toBeHidden();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).toHaveText("cpu");
+    });
+
+    test("Given a running game, when a bundled game that needs firmware is picked and the dialog cancelled, then that game is back as it was", async ({ page }) => {
+        await recordToasts(page);
+        await serveBundledList(page, { "test/Pilotwings.sfc": makeDspSnesRomBytes() });
+        await page.goto("/");
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+        await page.locator("#library-open").click();
+
+        await page.locator('.library-item[data-path="test/Pilotwings.sfc"]').click();
+        await expect(page.locator("#snes-firmware-modal")).toBeVisible({ timeout: 15_000 });
+        await page.keyboard.press("Escape");
+
+        await expect.poll(() => toastsShown(page), { timeout: 15_000 }).toContainEqual(expect.stringMatching(/^Not started: .* needs the DSP-1 firmware$/));
+        await waitForRunningState(page);
+        await expect(page.locator("#library")).toBeHidden();
+        await expect(page.locator("#game-name")).toHaveText("cpu");
+    });
+
+    test("Given an ejected game, when a game's firmware dialog is cancelled, then Last game still names it and the same file can be chosen again", async ({ page }) => {
+        await showLastGameWithoutScrolling(page);
+        await page.goto("/");
+        await loadRomFromFileInput(page);
+        await waitForRunningState(page);
+        await page.locator("#stop").click();
+        await waitForIdleState(page);
+        const modal = page.locator("#snes-firmware-modal");
+
+        await page.locator("#rom").setInputFiles({ name: "Pilotwings.sfc", mimeType: "application/octet-stream", buffer: makeDspSnesRomBytes() });
+        await expect(modal).toBeVisible({ timeout: 15_000 });
+        await page.keyboard.press("Escape");
+
+        await expect(modal).toBeHidden();
+        await expect(page.locator("#library-again-name")).toHaveText("cpu");
+        await expect(page.locator("#rom")).toHaveValue("");
+        await page.locator("#start").click();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).toHaveText("cpu");
+    });
 
     test("Given a browser that cannot draw games, then the library says so of the browser and offers no other file", async ({ page }) => {
         await page.addInitScript(() => {

@@ -187,7 +187,7 @@ test.describe("Opening another game while a run records", () => {
 
         await chooseGbFile(page);
 
-        await expect(page.locator("#game-name")).toHaveText("dmg-acid2");
+        await expect(page.locator("#game-name")).toHaveText("dmg-acid2", { timeout: LOADED_MACHINE });
         await expect(page.locator(WINDOW)).toBeHidden();
         await expect(page.locator(RECORD_BUTTON)).toHaveText("Record");
     });
