@@ -60,6 +60,9 @@ echo "==> py scripts/chromedriver_match.py"
 chromedriver=$(py scripts/chromedriver_match.py)
 echo "$chromedriver"
 
+# The mapper verification ROMs in bin/ are what the tests run, so rebuild them into a temporary
+# directory and compare: a source that does not assemble, or a stale ROM, stops the gate (nr-n6se).
+step py scripts/check_mapper_roms.py
 step cargo test --all-features --lib --bins
 step cargo test --doc
 step cargo clippy --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings
