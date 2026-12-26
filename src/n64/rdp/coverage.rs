@@ -86,6 +86,21 @@ pub fn bit(mask: u8) -> bool {
     mask & 0x80 != 0
 }
 
+/// Where a pixel's first covered sample is, in quarters of a pixel (across, down): the first
+/// sub-scanline with a sample, and the leftmost sample on it. (0, 0) for a full pixel, whose first
+/// sample is its corner, and for an empty one.
+#[inline(always)]
+pub fn first_sample(mask: u8) -> (i32, i32) {
+    // Each sub-scanline's two samples, the higher bit the left one.
+    for (down, row) in [0xA0, 0x50, 0x0A, 0x05].into_iter().enumerate() {
+        let samples = mask & row;
+        if samples != 0 {
+            return (((7 - samples.ilog2()) & 3) as i32, down as i32);
+        }
+    }
+    (0, 0)
+}
+
 /// What is stored (0..=7) given CVG_DEST (0 clamp, 1 wrap, 2 zap, 3 save), whether the pixel was
 /// blended, the new count and the stored count.
 pub fn finalize(cvg_dest: u32, blend_en: bool, cvg: u32, mem: u32) -> u32 {
@@ -193,6 +208,29 @@ mod tests {
         let (_, m) = masks([Some((e(2, 2), e(2, 6))); 4]).unwrap();
         assert_eq!(m.len(), 1);
         assert_eq!(count(m[0]), 4);
+    }
+
+    #[test]
+    fn each_sample_has_its_place_in_the_pixel() {
+        // Sub-scanlines 0 and 2 sample at the left side and the middle of a pixel, 1 and 3 a
+        // quarter further right.
+        let places = [
+            (0, 0),
+            (1, 1),
+            (2, 0),
+            (3, 1),
+            (0, 2),
+            (1, 3),
+            (2, 2),
+            (3, 3),
+        ];
+        for (n, place) in places.into_iter().enumerate() {
+            assert_eq!(first_sample(0x80 >> n), place, "bit {}", 7 - n);
+        }
+        // The highest sub-scanline wins over a sample further left on a lower one.
+        assert_eq!(first_sample(0x20 | 0x08), (2, 0));
+        assert_eq!(first_sample(0xFF), (0, 0));
+        assert_eq!(first_sample(0), (0, 0));
     }
 
     #[test]

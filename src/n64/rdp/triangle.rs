@@ -234,6 +234,21 @@ impl Interp {
             & !0x3FF
     }
 
+    /// The 18-bit (15.3) depth of a pixel whose depth at its corner is `z` (s15.16), taken
+    /// `across` and `down` quarters of a pixel into it, where its first covered sample is
+    /// (angrylion-rdp-plus `z_correct`). Out of range, the top two of 19 bits say which way it
+    /// left: 10 saturates at the largest depth and 11 is below zero.
+    #[inline(always)]
+    pub fn depth_of_sample(&self, z: i32, (across, down): (i32, i32)) -> i32 {
+        let moved = across * (self.dx[0] >> 10) + down * (self.dy[0] >> 10);
+        let z = ((((z >> 10) & 0x3F_FFFF) << 2) + moved) >> 5;
+        match z >> 17 & 3 {
+            2 => 0x3FFFF,
+            3 => 0,
+            _ => z & 0x3FFFF,
+        }
+    }
+
     fn line(&self, o: &SpanOrigin, step: [i32; 4]) -> Line {
         Line {
             x: o.x,
