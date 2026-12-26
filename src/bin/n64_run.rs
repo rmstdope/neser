@@ -242,5 +242,20 @@ mod tests {
         assert_eq!(dump_conflict(&plain, false, false), None);
         assert_eq!(dump_conflict(&plain, true, false), Some("--screenshot"));
         assert_eq!(dump_conflict(&plain, false, true), Some("--speed"));
+        let until = RunOptions {
+            until: Some("ok".into()),
+            ..RunOptions::default()
+        };
+        assert_eq!(dump_conflict(&until, false, false), Some("--until"));
+        let pressed = RunOptions {
+            presses: vec![neser::n64::headless::Press::parse("A@1-2").unwrap()],
+            ..RunOptions::default()
+        };
+        assert_eq!(dump_conflict(&pressed, false, false), Some("--press"));
+        let watched = RunOptions {
+            watch_every: Some(1),
+            ..RunOptions::default()
+        };
+        assert_eq!(dump_conflict(&watched, false, false), Some("--every"));
     }
 }

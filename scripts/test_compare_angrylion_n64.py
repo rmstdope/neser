@@ -6,8 +6,13 @@ The end-to-end class needs a network fetch, a C/C++ compiler and a cargo build, 
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import subprocess
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from scripts.reference_capture import compare_angrylion_n64 as angrylion
 
@@ -52,6 +57,33 @@ class TargetsTest(unittest.TestCase):
         self.assertEqual(angrylion.targets(commands), [angrylion.Target(0x2000, 4, 2, 8)])
 
 
+class MainTest(unittest.TestCase):
+    """``main`` with the fetch, the build and the emulators replaced."""
+
+    def run_main(self, outcomes: list[object], argv: list[str]) -> tuple[int, str, mock.Mock]:
+        out = io.StringIO()
+        with (
+            mock.patch.object(angrylion, "build_replay", return_value=Path("replay")),
+            mock.patch.object(angrylion, "rom_path", side_effect=lambda name: Path(f"{name}.N64")),
+            mock.patch.object(angrylion, "compare", side_effect=outcomes) as compare,
+            contextlib.redirect_stdout(out),
+        ):
+            status = angrylion.main(argv)
+        return status, out.getvalue(), compare
+
+    def test_a_rom_that_cannot_be_judged_is_one_line_and_the_next_one_still_runs(self) -> None:
+        agreeing = [(angrylion.Target(0, 2, 2, 2), [])]
+        for failure in (subprocess.CalledProcessError(1, ["n64_run"]), ValueError("a 4 bpp colour image")):
+            status, output, _ = self.run_main([failure, agreeing], ["Bad", "Good"])
+            self.assertEqual(status, 1)
+            self.assertIn("Bad: not compared: ", output)
+            self.assertIn("Good: 0 of 4 pixels differ", output)
+
+    def test_the_step_budget_is_passed_on(self) -> None:
+        _, _, compare = self.run_main([[]], ["--steps", "7", "A"])
+        self.assertEqual(compare.call_args.args[3], 7)
+
+
 class DifferencesTest(unittest.TestCase):
     def test_a_differing_16_bit_pixel_is_reported_with_its_place_and_both_values(self) -> None:
         neser = bytearray(64)
@@ -69,6 +101,10 @@ class DifferencesTest(unittest.TestCase):
     def test_nothing_outside_the_image_is_compared(self) -> None:
         neser = bytes(8) + b"\xff" * 8
         self.assertEqual(angrylion.differences(neser, bytes(16), angrylion.Target(0, 2, 2, 2)), [])
+
+    def test_an_image_with_no_rows_is_refused_rather_than_found_equal(self) -> None:
+        with self.assertRaises(ValueError):
+            angrylion.differences(bytes(16), bytes(16), angrylion.Target(0, 2, 2, 0))
 
     def test_an_image_past_the_end_of_rdram_is_refused(self) -> None:
         with self.assertRaises(ValueError):

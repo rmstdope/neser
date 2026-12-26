@@ -14,7 +14,8 @@ Usage::
     python -m scripts.reference_capture.compare_angrylion_n64 [--pixels N] [NAME|ROM ...]
 
 NAME is a Krom RDP ROM in ``roms/n64/automated_tests/krom_rdp``; without one, all of them run.
-Exit status 0 when NESER and angrylion agree on every pixel, 1 otherwise.
+Exit status 0 when NESER and angrylion agree on every pixel, 1 when they differ or a ROM could not
+be compared.
 """
 
 from __future__ import annotations
@@ -94,6 +95,8 @@ def differences(neser: bytes, angrylion: bytes, target: Target) -> list[Differen
     """The pixels of ``target`` on which two big-endian RDRAM images differ."""
     if target.size == 0:
         raise ValueError("a 4 bpp colour image")
+    if target.rows == 0:
+        raise ValueError(f"drawn with no scissor set, so no pixel to compare: {target}")
     step = 1 << (target.size - 1)
     end = target.address + target.width * target.rows * step
     if end > min(len(neser), len(angrylion)):
@@ -132,14 +135,28 @@ def build_replay(build_dir: Path = BUILD_DIR) -> Path:
     return binary
 
 
-def dump(rom: Path, out: Path) -> None:
+def dump(rom: Path, out: Path, steps: int | None = None) -> None:
     """Have NESER run ``rom`` up to its first Sync Full and write the list and RDRAM into ``out``."""
-    run(["cargo", "run", "--release", "--quiet", "--bin", "n64_run", "--", rom, "--rdp-dump", out], cwd=ROOT)
+    command: list[str | Path] = [
+        "cargo",
+        "run",
+        "--release",
+        "--quiet",
+        "--bin",
+        "n64_run",
+        "--",
+        rom,
+        "--rdp-dump",
+        out,
+    ]
+    if steps is not None:
+        command += ["--steps", str(steps)]
+    run(command, cwd=ROOT)
 
 
-def compare(replay: Path, rom: Path, work: Path) -> list[tuple[Target, list[Difference]]]:
+def compare(replay: Path, rom: Path, work: Path, steps: int | None = None) -> list[tuple[Target, list[Difference]]]:
     """Each colour image ``rom``'s first list draws into, with the pixels that differ."""
-    dump(rom, work)
+    dump(rom, work, steps)
     run([replay, work / "rdram-before.bin", work / "commands.bin", work / "angrylion.bin"])
     raw = (work / "commands.bin").read_bytes()
     commands = [int.from_bytes(raw[at : at + 8]) for at in range(0, len(raw), 8)]
@@ -164,6 +181,7 @@ def rom_path(name: str) -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--pixels", type=int, default=10, help="differing pixels to list for each image")
+    parser.add_argument("--steps", type=int, help="CPU steps to reach the first Sync Full in (n64_run's --steps)")
     parser.add_argument("roms", nargs="*", help="Krom RDP ROM names or ROM files")
     args = parser.parse_args(argv)
     roms = [rom_path(name) for name in args.roms or sorted(p.stem for p in RDP_DIR.glob("*.N64"))]
@@ -171,7 +189,13 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     for rom in roms:
         with tempfile.TemporaryDirectory() as tmp:
-            for target, found in compare(replay, rom, Path(tmp)):
+            try:
+                images = compare(replay, rom, Path(tmp), args.steps)
+            except (subprocess.CalledProcessError, RuntimeError, ValueError) as error:
+                print(f"{rom.stem}: not compared: {error}")
+                status = 1
+                continue
+            for target, found in images:
                 bits = 8 << (target.size - 1)
                 print(
                     f"{rom.stem}: {len(found)} of {target.width * target.rows} pixels differ "

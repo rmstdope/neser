@@ -642,9 +642,11 @@ python -m scripts.reference_capture.compare_angrylion_n64 Cycle1TextureTriangle1
 
 Name a Krom RDP ROM or give a ROM file; with neither, every ROM in
 `roms/n64/automated_tests/krom_rdp` runs (about 15 s once built). `--pixels N` lists more than the
-first 10 differing pixels of an image. It needs `git`, `cc`, `c++` and `cargo`; the first run
+first 10 differing pixels of an image, and `--steps N` gives a ROM longer to reach its first Sync
+Full. It needs `git`, `cc`, `c++` and `cargo`; the first run
 fetches angrylion at the pinned commit into `target/angrylion/` (its source is not in this tree: it
-carries the MAME licence, which forbids commercial use). Exit status 0 means every pixel agrees.
+carries the MAME licence, which forbids commercial use). Exit status 0 means every pixel agrees; a ROM that cannot be compared gets one line saying so and
+exit status 1.
 
 NESER runs the ROM up to the first Sync Full and dumps the commands, with RDRAM before and after
 them (`n64_run <rom> --rdp-dump <dir>`); `angrylion_replay.c` runs the same commands on the same
@@ -655,4 +657,5 @@ CPU writes afterwards (RDPTestCPU's text), and a list whose data the CPU or RSP 
 its parts. Pixels the RDP draws from noise differ without a fault (AlphaCompare's rows 128-131).
 
 As of nr-yhds the other differences are YUV16B's 209 pixels (above) and the low two bits of 854
-words of Cycle1FillZBufferTriangle's Z buffer.
+words of Cycle1FillZBufferTriangle's Z buffer, which is open (nr-7xqo): which side is right is not
+established.
