@@ -15,6 +15,13 @@ async function serveBundledList(page: Page, roms: Record<string, Buffer>) {
     }
 }
 
+/**
+ * A window tall enough that the card's "Last game" row, under an error or a recent game, is in view.
+ * Where the page has to scroll to it first, CI's software-rendered Chromium can hit-test the click
+ * against the scroll position of before, and reports Start covered by its own card (nr-30ru).
+ */
+const showLastGameWithoutScrolling = (page: Page) => page.setViewportSize({ width: 1280, height: 960 });
+
 const notAGame = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a game") };
 
 test.describe("web app shell", () => {
@@ -147,6 +154,7 @@ test.describe("web app shell", () => {
     });
 
     test("Given an ejected game, when a file that fails to load is picked, then Last game still names the game that loaded", async ({ page }) => {
+        await showLastGameWithoutScrolling(page);
         await page.goto("/");
         await loadRomFromFileInput(page);
         await waitForRunningState(page);
@@ -590,6 +598,7 @@ test.describe("errors where you are", () => {
     });
 
     test("Given an ejected game, when a game's firmware dialog is cancelled, then Last game still names it and the same file can be chosen again", async ({ page }) => {
+        await showLastGameWithoutScrolling(page);
         await page.goto("/");
         await loadRomFromFileInput(page);
         await waitForRunningState(page);
