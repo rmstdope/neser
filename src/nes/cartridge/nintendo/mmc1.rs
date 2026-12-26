@@ -94,7 +94,8 @@ pub struct MMC1Mapper {
 
     // SxROM board variant flags (detected from ROM metadata at construction)
     surom: bool, // SUROM: 512KB PRG-ROM; chr_bank_0[4] selects 256KB outer bank
-    sorom: bool, // SOROM/SXROM: >8KB PRG-RAM; chr_bank_0[3] selects 8KB PRG-RAM bank
+    sorom: bool, // SOROM/SZROM/SXROM: >8KB PRG-RAM, banked by a CHR register bit
+    szrom: bool, // SZROM: 16KB PRG-RAM with >=16KB CHR-ROM; bit 4 banks it, not bit 3
     snrom: bool, // SNROM: CHR-RAM + 8KB PRG-RAM; chr_bank bit 4 gates PRG-RAM /CE
     submapper: u8,
     hardwired_mirroring: Option<NametableLayout>,
@@ -136,6 +137,8 @@ impl MMC1Mapper {
         let prg_ram_size = (prg_ram_banks_8k as usize) * 8192;
         let surom = ctx.prg_rom.len() > 256 * 1024;
         let sorom = prg_ram_banks_8k >= 2;
+        // NESdev MMC1, "SZROM": SOROM's two chips on a board with enough CHR to need bit 3.
+        let szrom = prg_ram_banks_8k == 2 && ctx.chr_rom.len() >= 16 * 1024;
         // SNROM: CHR is RAM (no CHR ROM), PRG-ROM <= 256KB, single 8KB PRG-RAM bank.
         // On SNROM, CHR A16 (bit 4 of CHR bank register) gates PRG-RAM /CE.
         let snrom = ctx.chr_rom.is_empty() && !surom && !sorom && prg_ram_size > 0;
@@ -166,6 +169,7 @@ impl MMC1Mapper {
             revision,
             surom,
             sorom,
+            szrom,
             snrom,
             submapper: ctx.submapper,
             hardwired_mirroring: Self::hardwired_mirroring_from_header(
@@ -220,6 +224,7 @@ impl MMC1Mapper {
             revision,
             surom,
             sorom: false,
+            szrom: false,
             snrom: ctx.chr_rom.is_empty() && !surom,
             submapper: 0,
             hardwired_mirroring: None,
@@ -421,7 +426,8 @@ impl MMC1Mapper {
     fn prg_ram_bank_offset(&self, addr: u16) -> usize {
         let base = (addr - 0x6000) as usize;
         if self.sorom {
-            let bank = ((self.get_extra_chr_reg() >> 3) & 1) as usize;
+            let bank_bit = if self.szrom { 4 } else { 3 };
+            let bank = ((self.get_extra_chr_reg() >> bank_bit) & 1) as usize;
             bank * 8192 + base
         } else {
             base
@@ -580,6 +586,11 @@ impl Mapper for MMC1Mapper {
     fn load_wram_snapshot(&mut self, data: &[u8]) {
         let to_copy = data.len().min(self.prg_ram.len());
         self.prg_ram[..to_copy].copy_from_slice(&data[..to_copy]);
+        // An 8K save of a 16K board predates its second chip. SOROM and SZROM battery back
+        // that second chip, so the save goes into both.
+        if self.prg_ram.len() == 2 * to_copy && to_copy == 8 * 1024 {
+            self.prg_ram.copy_within(..to_copy, to_copy);
+        }
     }
 
     fn initialize_ram(&mut self, mode: crate::nes::console::RamInitMode) {
@@ -1820,6 +1831,77 @@ mod tests {
             0xBB,
             "PRG-RAM bank 1 should hold 0xBB independently of bank 0"
         );
+    }
+
+    /// A battery MMC1 cartridge as a NES 2.0 header with 8K PRG-RAM + 8K PRG-NVRAM loads it.
+    fn mmc1_8k_plus_8k_cartridge(chr_rom_8k_units: u8) -> crate::nes::cartridge::Cartridge {
+        let mut rom = vec![0u8; 16];
+        rom[..4].copy_from_slice(b"NES\x1A");
+        rom[4] = 8; // 128K PRG-ROM
+        rom[5] = chr_rom_8k_units;
+        rom[6] = 0x12; // mapper 1, battery
+        rom[7] = 0x08; // NES 2.0
+        rom[10] = 0x77;
+        rom[11] = if chr_rom_8k_units == 0 { 0x07 } else { 0 };
+        rom.resize(16 + 128 * 1024 + chr_rom_8k_units as usize * 8 * 1024, 0);
+        crate::nes::cartridge::Cartridge::load_from_file(&rom, "mmc1-8k-8k-test.nes", None)
+            .expect("ROM should parse")
+    }
+
+    /// Write `value` to the CHR bank 0 register, one serial bit per write.
+    fn select_chr_bank_0(mapper: &mut dyn Mapper, value: u8) {
+        for bit in 0..5 {
+            mapper.cpu_cycle();
+            mapper.cpu_cycle();
+            mapper.write_prg(0xA000, (value >> bit) & 1);
+        }
+    }
+
+    fn read_after_selecting(mapper: &mut dyn Mapper, chr_bank_0: u8) -> u8 {
+        select_chr_bank_0(mapper, chr_bank_0);
+        mapper.read_prg(0x6000)
+    }
+
+    /// NESdev MMC1, "SZROM": 8K + 8K with 16K or more of CHR selects the PRG-RAM chip with
+    /// CHR bank bit 4; bit 3 is a CHR bank bit there.
+    #[test]
+    fn test_mmc1_szrom_selects_the_prg_ram_chip_with_chr_bit_4() {
+        let mut cart = mmc1_8k_plus_8k_cartridge(8);
+        let mapper = cart.mapper_mut();
+        select_chr_bank_0(mapper, 0x00);
+        mapper.write_prg(0x6000, 0x11);
+        select_chr_bank_0(mapper, 0x10);
+        mapper.write_prg(0x6000, 0x22);
+
+        assert_eq!(read_after_selecting(mapper, 0x08), 0x11);
+        assert_eq!(read_after_selecting(mapper, 0x18), 0x22);
+    }
+
+    #[test]
+    fn test_mmc1_sorom_nes2_header_has_two_prg_ram_chips() {
+        let mut cart = mmc1_8k_plus_8k_cartridge(0);
+        let mapper = cart.mapper_mut();
+        select_chr_bank_0(mapper, 0x00);
+        mapper.write_prg(0x6000, 0x11);
+        select_chr_bank_0(mapper, 0x08);
+        mapper.write_prg(0x6000, 0x22);
+
+        assert_eq!(read_after_selecting(mapper, 0x00), 0x11);
+        assert_eq!(read_after_selecting(mapper, 0x08), 0x22);
+    }
+
+    /// An 8K save written while these boards had one chip reaches the battery chip, which
+    /// is the second one (NESdev MMC1, "SOROM").
+    #[test]
+    fn test_mmc1_16k_board_loads_an_8k_save_into_both_chips() {
+        for (chr_rom_8k_units, second_chip) in [(0, 0x08), (8, 0x10)] {
+            let mut cart = mmc1_8k_plus_8k_cartridge(chr_rom_8k_units);
+            let mapper = cart.mapper_mut();
+            mapper.load_wram_snapshot(&[0x5A; 8 * 1024]);
+
+            assert_eq!(read_after_selecting(mapper, second_chip), 0x5A);
+            assert_eq!(read_after_selecting(mapper, 0x00), 0x5A);
+        }
     }
 
     #[test]
