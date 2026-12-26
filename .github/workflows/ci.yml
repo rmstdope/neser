@@ -116,6 +116,8 @@ jobs:
               - '.github/workflows/ci.yml'
             rust:
               - 'src/**'
+              # n64_bench embeds it (include_str!).
+              - 'scripts/n64_bench_browser.mjs'
               - 'build.rs'
               - 'Cargo.toml'
               - 'Cargo.lock'

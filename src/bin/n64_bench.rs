@@ -106,6 +106,7 @@ fn refuse_ignored(args: &Args) -> Result<(), String> {
     for (given, option) in [
         (args.mario.is_some(), "--mario"),
         (args.keep.is_some(), "--keep"),
+        (args.rsp, "--rsp"),
         (args.json.is_some(), "--json"),
         (args.idle_loops, "--idle-loops"),
     ] {
@@ -168,6 +169,25 @@ fn saved_binary(dir: &Path) -> PathBuf {
 fn saved_package(binary: &Path) -> Option<PathBuf> {
     let package = binary.parent()?.join("pkg");
     package.join("neser_bg.wasm").is_file().then_some(package)
+}
+
+/// Refuses a `--save-build` folder whose build would not stay what was saved: the one holding
+/// `default_package`, which every unsaved run builds into again, and `binary`'s own, where a
+/// package would turn each later build of it into a saved one.
+fn refuse_folder(dir: &Path, binary: &Path, default_package: &Path) -> Result<(), String> {
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let is = |other: Option<&Path>| other.is_some_and(|other| real(dir) == real(other));
+    let why = if is(default_package.parent()) {
+        "every run builds its browser half there"
+    } else if is(binary.parent()) {
+        "this n64_bench runs from there"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "{}: {why}; save into a folder of its own, such as target/n64-bench/before",
+        dir.display()
+    ))
 }
 
 /// Saves a build in `dir`: `build` makes the browser build in the folder given it, then `binary`
@@ -316,7 +336,9 @@ fn main() {
         if !browser.build {
             fail("this is a saved build: save from the source with cargo run");
         }
-        save_build(Path::new(dir), &binary, build_browser_bench).unwrap_or_else(|e| fail(&e));
+        refuse_folder(Path::new(dir), &binary, &browser.package)
+            .and_then(|()| save_build(Path::new(dir), &binary, build_browser_bench))
+            .unwrap_or_else(|e| fail(&e));
         println!(
             "Saved this build. {} runs it, building nothing.",
             saved_binary(Path::new(dir)).display()
@@ -566,6 +588,7 @@ fn run_scenes(args: &Args, browser: &Browser) {
         }
         progress.show(&rows, &rsp_rows);
     }
+    let mut unkept = false;
     for index in 0..rsp_rows.len() {
         if rsp_rows[index].missing.is_some() {
             continue;
@@ -587,7 +610,13 @@ fn run_scenes(args: &Args, browser: &Browser) {
         if (args.keep.is_some() || in_browser.is_some())
             && let Err(e) = keep_recording(&file, &recording)
         {
-            notes.push(e);
+            if args.keep.is_some() {
+                unkept = true;
+                let _ = std::fs::remove_file(&file);
+                notes.push(format!("The recording was not kept: {e}"));
+            } else {
+                notes.push(e);
+            }
             rsp_rows[index].browser = RspCell::NotRun;
             in_browser = None;
         }
@@ -624,6 +653,9 @@ fn run_scenes(args: &Args, browser: &Browser) {
     if let Some(file) = &args.json {
         std::fs::write(file, check_json(&rows) + "\n")
             .unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+    }
+    if unkept {
+        std::process::exit(1);
     }
 }
 
@@ -1028,6 +1060,7 @@ mod tests {
         for list in [
             &["--replay", "a.rsp", "--mario", "m.z64"][..],
             &["--replay", "a.rsp", "--keep", "kept"],
+            &["--replay", "a.rsp", "--rsp"],
             &["--replay", "a.rsp", "--json", "out.json"],
             &["--replay", "a.rsp", "--idle-loops"],
             &["--against", "old"],
@@ -1089,6 +1122,28 @@ mod tests {
         let error = save_build(&saved, &exe, |_| Err("no wasm".to_string()));
         assert_eq!(error, Err("no wasm".to_string()));
         assert!(!binary.exists() && !saved.join("pkg").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_would_not_keep_its_build_is_refused() {
+        let dir = temp_dir("refuse");
+        let binary = dir.join("release/n64_bench");
+        let package = dir.join("n64-bench/pkg");
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, "bin").unwrap();
+        // Every unsaved run builds into the package of this folder again.
+        let error = refuse_folder(&dir.join("n64-bench"), &binary, &package).unwrap_err();
+        assert!(error.contains("every run builds"), "{error}");
+        // A package beside the running binary would make the next build a saved one.
+        for own in [dir.join("release"), dir.join("release/../release")] {
+            let error = refuse_folder(&own, &binary, &package).unwrap_err();
+            assert!(error.contains("runs from"), "{error}");
+        }
+        assert_eq!(
+            refuse_folder(&dir.join("n64-bench/before"), &binary, &package),
+            Ok(())
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

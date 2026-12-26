@@ -153,7 +153,9 @@ cargo run --release --bin n64_bench -- --save-build target/n64-bench/before
 ```
 
 `target/n64-bench/before/n64_bench` takes the same options and builds nothing, so its figures are
-that build's whatever the source says by then. Do not edit while the save itself runs. For a change
+that build's whatever the source says by then. Save with `cargo run`, as above, since an already
+built binary would be paired with a browser build of the source as it is now, and do not edit while
+the save runs. For a change
 to the RSP, keep the recorded tasks once and replay them in both builds, which takes no scene and
 no ROM and suffers far less from the machine's load than two full runs:
 
