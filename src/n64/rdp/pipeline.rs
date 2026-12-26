@@ -101,6 +101,25 @@ pub(super) fn z_decompress(code: u16) -> u32 {
     ((code as u32 & 0x7FF) << shift) + add
 }
 
+/// A halfword of hidden bits the RDP never wrote. It reads 3 where only the low two bits are
+/// looked at (the colour image and the video interface, as parallel-rdp's hidden RDRAM starts
+/// out); the depth test takes the bits from the Z word instead.
+const UNWRITTEN: u8 = 7;
+
+/// The hidden bits of the Z word `word` at `at`. Ones the RDP never wrote, a CPU-cleared buffer's,
+/// are both the word's lowest bit (angrylion-rdp-plus `rdram_read_pair16`).
+fn z_hidden(hidden: &RefCell<Vec<u8>>, at: usize, word: u16) -> u8 {
+    match hidden.borrow().get(at >> 1) {
+        Some(&bits) if bits != UNWRITTEN => bits,
+        _ => bits_of_lowest_bit(word),
+    }
+}
+
+/// The hidden bits a write that carries no coverage or dz of its own leaves on a halfword.
+fn bits_of_lowest_bit(halfword: u16) -> u8 {
+    if halfword & 1 == 1 { 3 } else { 0 }
+}
+
 /// A pixel's depth slope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Dz {
@@ -619,7 +638,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             };
             let old = Stored {
                 word,
-                hidden: tg.hidden.borrow().get(z_at >> 1).copied().unwrap_or(3),
+                hidden: z_hidden(tg.hidden, z_at, word),
             };
             // CVG_TIMES_ALPHA settles the coverage only after the combiner; until then the test
             // that rejects the fewest pixels, the one without overflow, decides.
@@ -885,21 +904,21 @@ fn read_pixel(rdram: &Rdram, hidden: &RefCell<Vec<u8>>, at: usize, bytes: usize)
     }
 }
 
-/// After a fill or copy wrote the 16-bit pixel at `at`: its hidden coverage bits are 3 when its
-/// lowest bit (the high coverage bit) is set and 0 otherwise, as the console writes them.
+/// After a fill or copy wrote the halfword at `at`: its hidden bits are 3 when its lowest bit (in
+/// a 16-bit pixel the high coverage bit) is set and 0 otherwise, as the console writes them.
 pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &Rdram, at: usize) {
     let Some(px) = rdram.get16(at) else {
         return;
     };
-    put_hidden(hidden, at, if px & 1 == 1 { 3 } else { 0 });
+    put_hidden(hidden, at, bits_of_lowest_bit(px));
 }
 
-/// Sets the hidden bits of the halfword at `at`. One never written has both set.
+/// Sets the hidden bits of the halfword at `at`.
 #[inline(always)]
 fn put_hidden(hidden: &RefCell<Vec<u8>>, at: usize, bits: u8) {
     let mut h = hidden.borrow_mut();
     if h.len() <= at >> 1 {
-        h.resize((at >> 1) + 1, 3);
+        h.resize((at >> 1) + 1, UNWRITTEN);
     }
     h[at >> 1] = bits;
 }
@@ -924,7 +943,13 @@ fn write_pixel(
         put_hidden(hidden, at, cvg & 3);
     } else {
         let pixel = [c[0] as u8, c[1] as u8, c[2] as u8, cvg << 5];
-        rdram.set32(at, u32::from_be_bytes(pixel));
+        if !rdram.set32(at, u32::from_be_bytes(pixel)) {
+            return;
+        }
+        // The upper halfword ends in green, the lower in the coverage's zeros
+        // (angrylion-rdp-plus `fbwrite_32`).
+        put_hidden(hidden, at, bits_of_lowest_bit(c[1] as u16));
+        put_hidden(hidden, at + 2, 0);
     }
 }
 
@@ -1029,6 +1054,18 @@ mod tests {
             let hidden = RefCell::new(Vec::new());
             write_pixel(&mut rdram, &hidden, 4, 4, [1, 2, 3], cvg);
             assert_eq!(read_pixel(&rdram, &hidden, 4, 4), ([1, 2, 3], cvg as u32));
+        }
+    }
+
+    #[test]
+    fn a_32_bit_pixel_sets_the_hidden_bits_of_both_its_halfwords() {
+        // angrylion-rdp-plus `fbwrite_32`: the upper halfword's lowest bit is green's, the lower
+        // one's is 0 (coverage in bits 7..5).
+        for (green, upper) in [(2, 0), (3, 3)] {
+            let mut rdram = Rdram::new(16);
+            let hidden = RefCell::new(vec![1; 8]);
+            write_pixel(&mut rdram, &hidden, 4, 4, [1, green, 3], 7);
+            assert_eq!(hidden.borrow()[2..4], [upper, 0], "green {green}");
         }
     }
 }
