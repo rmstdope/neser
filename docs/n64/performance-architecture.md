@@ -145,6 +145,30 @@ scripts/fetch_n64_homebrew.sh                                  # once, for 64Bea
 cargo run --release --bin n64_bench -- --mario <Super Mario 64 (USA)>
 ```
 
+**Before you measure** (nr-yt7b). Fetch the game jam, then save the build you compare against
+before touching the source:
+
+```bash
+cargo run --release --bin n64_bench -- --save-build target/n64-bench/before
+```
+
+`target/n64-bench/before/n64_bench` takes the same options and builds nothing, so its figures are
+that build's whatever the source says by then. Save with `cargo run`, as above, since an already
+built binary would be paired with a browser build of the source as it is now, and do not edit while
+the save runs. For a change
+to the RSP, keep the recorded tasks once and replay them in both builds, which takes no scene and
+no ROM and suffers far less from the machine's load than two full runs:
+
+```bash
+target/n64-bench/before/n64_bench --mario <file> --keep target/n64-bench/rsp
+cargo run --release --bin n64_bench -- --replay target/n64-bench/rsp/64beats.rsp \
+    --replay target/n64-bench/rsp/mario.rsp --against target/n64-bench/before
+```
+
+A kept file is read only while the recorded RSP state keeps its layout: a change that adds or moves
+a serialized field needs a new recording and cannot be compared this way. A native difference of a
+few percent can come from how the binary was compiled (nr-99pa.15), so confirm it in the browser.
+
 - **The scenes.** *64Beats* is the game jam's test path to 64Beats and then playing it, with the
   presses of `the_game_jam_plays_a_minigame`; *Mario, castle grounds* is Super Mario 64 (USA) with
   the presses in 2.1. Both run 80 s of console time from the end of the boot, as in 2.1, and are
@@ -1815,6 +1839,8 @@ second scene).
   the RSP time is its count × its time each over the scenes' total replay time. It times the
   vector unit's own work, not the interpreter's fetch and decode, which is what a SIMD route
   changes.
+- **Keeping and replaying.** `--keep <dir>` is `--rsp` that keeps `64beats.rsp` and `mario.rsp`,
+  and `--replay <file>` replays a kept one without playing its scene (2.4, *Before you measure*).
 - **In the browser** the page receives the recording in 16 MB pieces (a single response of 100 MB
   or more closes Chrome under Playwright) and replays it through the same Rust, timed with
   `performance.now()`.
