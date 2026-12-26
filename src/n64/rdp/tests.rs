@@ -1405,6 +1405,8 @@ fn a_z_update_stores_the_high_bits_of_a_triangles_dz_code() {
     assert_eq!(stored_dz_bits(-8 << 16, 0), 0, "sum 7, code 3");
     assert_eq!(stored_dz_bits(0, 0x80 << 16), 2, "sum 128, code 8");
     assert_eq!(stored_dz_bits(0, 0x800 << 16), 3, "sum 2048, code 12");
+    let steepest = 0x7FFF << 16;
+    assert_eq!(stored_dz_bits(steepest, steepest), 3, "capped at code 15");
 }
 
 #[test]

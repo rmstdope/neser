@@ -102,7 +102,9 @@ pub(super) fn z_decompress(code: u16) -> u32 {
 /// A pixel's depth slope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Dz {
-    /// The step the depth comparison tolerates, in 15.3 units.
+    /// The step the depth comparison tolerates, in 15.3 units: the highest power of two in the
+    /// slope sum. angrylion-rdp-plus compares with the normalised value `code` comes from, which
+    /// is not followed here (nr-lvfj).
     pub step: i32,
     /// The 4-bit code the Z buffer stores.
     pub code: u8,

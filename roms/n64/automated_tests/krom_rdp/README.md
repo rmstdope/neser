@@ -173,8 +173,9 @@ one owner. The unit test `shared_edge_under_force_blend_is_blended_once` pins it
 ## Z compression and z_mode
 
 The Z buffer holds the console's format (18-bit depth compressed to a 3-bit exponent and 11-bit
-mantissa, the high two bits of the 4-bit dz code beside it) and z_mode (opaque, interpenetrating, transparent, decal) is
-honoured (transparent compares as opaque does). The depth is the triangle's z as 15.3 fixed point.
+mantissa, the high two bits of the 4-bit dz code beside it) and z_mode (opaque, interpenetrating,
+transparent, decal) is honoured (transparent compares as opaque does). The depth is the triangle's
+z as 15.3 fixed point.
 No vendored suite (Krom's RDP demos, nemu64-test) draws with interpenetrating or decal z_mode or
 reads a compressed Z buffer back with the CPU, so z_mode and the format are pinned by unit tests from
 the n64brew spec only. The dz code is the exception: n64brew does not say which of its bits the
