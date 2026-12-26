@@ -25,6 +25,6 @@ describe("followsFrameSize", () => {
     });
 
     it("is false for the consoles whose frame keeps one size", () => {
-        for (const kind of ["nes", "gb", "gba", undefined]) expect(followsFrameSize(kind)).toBe(false);
+        for (const kind of ["nes", "gb", "gba", undefined] as const) expect(followsFrameSize(kind)).toBe(false);
     });
 });

@@ -21,6 +21,16 @@ vi.mock("./consoles", async (importOriginal) => {
         freshInstanceOnStart: true,
         paletteButton: true,
         colorCorrection: "always",
+        label: "NXT",
+        badgeColor: "#010203",
+        colorVariant: null,
+        fullName: "Next Console",
+        experimentalNote: "Next Console support is experimental.",
+        runSystem: null,
+        playTogetherNotYet: true,
+        keepsCartridgeSave: true,
+        frameSizeFollowsPicture: true,
+        keyListInSettings: true,
     };
     const kinds = [...real.CONSOLE_KINDS, "next"];
     const consoles = { ...real.CONSOLES, next };
@@ -95,5 +105,36 @@ describe("a console added as one table row", () => {
         const { monoSampleNormalizer } = await import("../audio/audio_normalizer");
         // "gba" scale: bipolar with the output gain (0.75), not the NES unipolar or the plain Game Boy clamp.
         expect(monoSampleNormalizer(NEXT, 1.177)(-0.5)).toBeCloseTo(-0.375);
+    });
+
+    it("is filtered to by its own library button, named by its row", async () => {
+        const { appendConsoleButtons } = await import("../ui/console_buttons");
+        const { filterLibrary, groupLibrary, renderLibrary } = await import("../ui/library");
+        const group = document.createElement("div");
+        appendConsoleButtons(group, "system", [NEXT]);
+        expect([...group.querySelectorAll("button")].map((b) => [b.textContent, b.dataset.system])).toEqual([["NXT", "next"]]);
+        const groups = groupLibrary([{ path: "a.nxt", url: "u" }, { path: "b.nes", url: "v" }], (name) =>
+            name.endsWith(".nxt") ? NEXT : "nes"
+        );
+        const shown = filterLibrary(groups, { query: "", system: NEXT });
+        expect(shown.flatMap((g) => g.roms.map((r) => r.title))).toEqual(["a"]);
+        const list = document.createElement("div");
+        renderLibrary(list, shown, "", NEXT, () => {});
+        const badge = list.querySelector<HTMLElement>(".sys-badge")!;
+        expect([badge.textContent, badge.dataset.system, badge.style.backgroundColor]).toEqual(["NXT", "NXT", "rgb(1, 2, 3)"]);
+        expect(list.querySelector(".library-item-console")!.textContent).toBe("Next Console");
+        renderLibrary(list, [], "", NEXT, () => {});
+        expect(list.textContent).toBe("No NXT test ROMs are bundled with this build.");
+    });
+
+    it("has a chip on the keys and controls panel", async () => {
+        const { helpChips } = await import("../ui/help_panel");
+        expect(helpChips("nes", 0, 1).map((c) => c.label)).toEqual(["NES · Player 1", "GB", "GBA", "SNES", "N64", "NXT"]);
+        expect(helpChips(NEXT, 0, 1)[0].label).toBe("NXT · Player 1");
+    });
+
+    it("follows its frame's size when its row says so", async () => {
+        const { followsFrameSize } = await import("../display/frame_size");
+        expect(followsFrameSize(NEXT)).toBe(true);
     });
 });

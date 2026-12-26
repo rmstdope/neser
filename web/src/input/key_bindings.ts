@@ -14,7 +14,7 @@ export type KeyBindingInput = "pad" | "snesPad" | "vsCoin" | "scopeTurbo" | "sco
 export interface KeyBindingRow {
     /** The lower-cased `KeyboardEvent.key`. */
     key: string;
-    /** The web console kind: "nes", "gb", "gba", "snes" or "n64". */
+    /** The web console kind: a `ConsoleKind` of the console table. */
     console: string;
     input: KeyBindingInput;
     /** The keyboard player, routed to the first or second keyboard port. */

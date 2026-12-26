@@ -1,4 +1,4 @@
-import type { ConsoleKind } from "../console/consoles";
+import { CONSOLE_KINDS, CONSOLES, type ConsoleKind } from "../console/consoles";
 import { playerKeyBindings } from "../console/player_keys";
 import { keyBindingRows } from "./settings_panel";
 
@@ -21,33 +21,23 @@ export const HELP_SHORTCUTS: readonly { keys: string[]; action: string }[] = [
     { keys: ["F10", "F11"], action: "Step over / into" },
 ];
 
-/** The systems the chips name, in the order they follow the one in view. */
-const HELP_SYSTEMS: readonly { console: ConsoleKind; label: string }[] = [
-    { console: "nes", label: "NES" },
-    { console: "gb", label: "GB" },
-    { console: "gba", label: "GBA" },
-    { console: "snes", label: "SNES" },
-    { console: "n64", label: "N64" },
-];
-
 export type HelpChip = { label: string; console: ConsoleKind; player: number; pressed: boolean; separated: boolean };
 
 /**
  * The one row of chips above the pad, as drawn: the system in view with its first player
- * ("NES · Player 1"), its other players, then the other systems after a gap.
+ * ("NES · Player 1"), its other players, then the other systems, in the console table's order, after a gap.
  */
 export function helpChips(inView: ConsoleKind, player: number, playerCount: number): HelpChip[] {
-    const own = HELP_SYSTEMS.find((s) => s.console === inView)!;
     const players = Array.from({ length: playerCount }, (_, index) => ({
-        label: index === 0 ? `${own.label} · Player 1` : `Player ${index + 1}`,
+        label: index === 0 ? `${CONSOLES[inView].label} · Player 1` : `Player ${index + 1}`,
         console: inView,
         player: index,
         pressed: index === player,
         separated: false,
     }));
-    const others = HELP_SYSTEMS.filter((s) => s.console !== inView).map((s, index) => ({
-        label: s.label,
-        console: s.console,
+    const others = CONSOLE_KINDS.filter((kind) => kind !== inView).map((kind, index) => ({
+        label: CONSOLES[kind].label,
+        console: kind,
         player: 0,
         pressed: false,
         separated: index === 0,
