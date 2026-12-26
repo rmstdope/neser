@@ -1,19 +1,22 @@
 // The browser half of `n64_bench` (nr-99pa.1). `n64_bench` runs it; it is not meant to be run
 // by hand, and it does no arithmetic: the Rust side turns its times and samples into the report.
+// `n64_bench` carries this file in its binary and feeds it to `node --input-type=module -` from
+// the repository root, so a saved build keeps its own (nr-yt7b). Every command takes
+// `--pkg <dir>`, the folder of the web build to make or play.
 //
-//   node scripts/n64_bench_browser.mjs build --framed <name,...>
-//       Builds the web build into target/n64-bench/pkg as `pnpm run build:wasm` does, except that
+//   build --framed <name,...>
+//       Builds the web build into the folder as `pnpm run build:wasm` does, except that
 //       wasm-opt keeps the function names (-g), so the profile can say which part of the console
 //       each sample was in, and keeps the named functions out of line. Then prints the built
 //       wasm's function map, in which `n64_bench` checks that each has a frame.
 //
-//   node scripts/n64_bench_browser.mjs run --chrome <path> --rom <file> --scene <name>
+//   run --chrome <path> --rom <file> --scene <name>
 //       Opens a hidden Chrome, boots the cartridge in the page, then plays the scene a console
 //       second at a time with the profiler sampling every millisecond. Prints one JSON line per
 //       console second, {"second": n}, then {"times": [host seconds per console second],
 //       "samples": [[function, samples], ...]}, or {"error": "..."} if it could not.
 //
-//   node scripts/n64_bench_browser.mjs rsp --chrome <path> --tasks <file> --chunks <n>
+//   rsp --chrome <path> --tasks <file> --chunks <n>
 //       Replays a scene's recorded RSP tasks (nr-99pa.3) in the page, in <n> chunks, each checked
 //       and timed by the same Rust as natively. Prints {"task": n} as each chunk starts, then
 //       {"total": host seconds, "vector": [[name, count, host seconds each], ...]}, or
@@ -24,12 +27,11 @@
 
 import { execFileSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { chromium } from "@playwright/test";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PKG = join(ROOT, "target", "n64-bench", "pkg");
+// Read from standard input, the script has no file of its own to find the repository by.
+const ROOT = process.cwd();
 const ORIGIN = "http://n64-bench.invalid";
 
 const PAGE = `<!DOCTYPE html>
@@ -73,6 +75,7 @@ window.n64BenchReady = true;
 </script></body></html>`;
 
 function build(args) {
+    const pkg = option(args, "--pkg");
     const framed = option(args, "--framed").split(",");
     const run = (file, args, env = process.env) =>
         execFileSync(file, args, { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"], env });
@@ -98,13 +101,13 @@ function build(args) {
     run(bindgen, [
         "target/wasm32-unknown-unknown/wasm-release/neser.wasm",
         "--out-dir",
-        PKG,
+        pkg,
         "--target",
         "web",
         "--omit-default-module-path",
     ]);
     const wasmOpt = join(ROOT, "node_modules", ".bin", "wasm-opt");
-    const wasm = join(PKG, "neser_bg.wasm");
+    const wasm = join(pkg, "neser_bg.wasm");
     // -g keeps the names. Binaryen does not honour Rust's #[inline(never)], and a function it
     // inlines has no frame for the profile to find: its time is counted as its caller's. Which
     // functions those are is `bench::FRAMED`'s to say.
@@ -145,7 +148,7 @@ const PIECE = 16 * 1024 * 1024;
  * build, and runs `use(page)`; a page error is thrown once `use` returns. `/tasks/<n>` answers
  * the n-th piece of the `/tasks` file.
  */
-async function withPage(chrome, files, use) {
+async function withPage(chrome, pkg, files, use) {
     const browser = await chromium.launch({ executablePath: chrome, headless: true });
     try {
         const page = await browser.newPage();
@@ -168,7 +171,7 @@ async function withPage(chrome, files, use) {
                 const contentType = file.endsWith(".wasm")
                     ? "application/wasm"
                     : "text/javascript";
-                return route.fulfill({ contentType, body: readFileSync(join(PKG, file)) });
+                return route.fulfill({ contentType, body: readFileSync(join(pkg, file)) });
             }
             return route.fulfill({ status: 404, body: "" });
         });
@@ -191,7 +194,7 @@ async function play(args) {
     const chrome = option(args, "--chrome");
     const files = { "/rom": option(args, "--rom") };
     const scene = option(args, "--scene");
-    await withPage(chrome, files, async (page) => {
+    await withPage(chrome, option(args, "--pkg"), files, async (page) => {
         const seconds = await page.evaluate((name) => window.n64Bench.load(name), scene);
         const cdp = await page.context().newCDPSession(page);
         await cdp.send("Profiler.enable");
@@ -225,7 +228,7 @@ async function replayTasks(args) {
     const chunks = Number(option(args, "--chunks"));
     const bytes = statSync(file).size;
     // The page asks for it in pieces (see PIECE).
-    await withPage(chrome, { "/tasks": file }, async (page) => {
+    await withPage(chrome, option(args, "--pkg"), { "/tasks": file }, async (page) => {
         const tasks = await page.evaluate(
             ([s, p]) => window.n64Bench.loadTasks(s, p),
             [bytes, Math.ceil(bytes / PIECE)],
@@ -260,7 +263,7 @@ try {
         await replayTasks(args);
     } else {
         throw new Error(
-            "usage: n64_bench_browser.mjs build --framed <name,...> | run --chrome <path> --rom <file> --scene <name> | rsp --chrome <path> --tasks <file> --chunks <n>",
+            "usage: n64_bench_browser.mjs (build --framed <name,...> | run --chrome <path> --rom <file> --scene <name> | rsp --chrome <path> --tasks <file> --chunks <n>) --pkg <dir>",
         );
     }
 } catch (error) {

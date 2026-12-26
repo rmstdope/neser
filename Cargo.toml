@@ -12,6 +12,8 @@ repository = "https://github.com/rmstdope/neser"
 include = [
     "/src/",
     "/build.rs",
+    # n64_bench embeds its browser half (nr-yt7b).
+    "/scripts/n64_bench_browser.mjs",
     "/assets/fonts/",
     "/shaders/",
     "/gamecontrollerdb.txt",

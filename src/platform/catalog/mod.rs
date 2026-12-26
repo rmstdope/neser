@@ -881,6 +881,48 @@ mod tests {
         assert!(!entry.genres.is_empty(), "SMB3 should have genres");
     }
 
+    /// Reads the database the repository ships, as it is (nr-fyq9). The image
+    /// cache is filled beforehand, so nothing is downloaded.
+    #[cfg(feature = "native")]
+    #[test]
+    fn shipped_metadata_db_gives_a_nintendo_64_game_metadata_and_artwork() {
+        let db_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("scripts/metadata_scraper/metadata.db");
+
+        let cache_dir = tempfile::TempDir::new().unwrap();
+        let conn = rusqlite::Connection::open_with_flags(
+            &db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT i.filename FROM images i JOIN games g ON g.id = i.game_id \
+                 WHERE g.platform_id = 3 AND g.game_title = 'Super Mario 64'",
+            )
+            .unwrap();
+        for filename in stmt.query_map([], |row| row.get::<_, String>(0)).unwrap() {
+            let cached = cache_dir.path().join(filename.unwrap().replace('/', "_"));
+            std::fs::write(cached, b"image").unwrap();
+        }
+
+        let rom_dir = tempfile::TempDir::new().unwrap();
+        let rom = rom_dir.path().join("Super Mario 64 (USA).z64");
+        std::fs::write(&rom, [0u8; 64]).unwrap();
+        let mut catalog = vec![build_rom_entry(&rom, &RomDb::from_csv_content(""))];
+
+        enrich_catalog(&mut catalog, &db_path, cache_dir.path(), false, |_| {});
+
+        let entry = &catalog[0];
+        assert_eq!(entry.display_name, "Super Mario 64");
+        assert!(entry.genres.iter().any(|genre| genre == "Platform"));
+        assert!(entry.overview.as_deref().unwrap().contains("Mario"));
+        assert!(entry.release_date.is_some());
+        let boxart = entry.boxart_path.as_deref().unwrap();
+        assert!(boxart.starts_with(cache_dir.path()), "{boxart:?}");
+        assert!(!entry.screenshot_paths.is_empty());
+    }
+
     /// Build a minimal metadata DB fixture with one SNES game (no images,
     /// so enrichment never attempts a network download).
     #[cfg(feature = "native")]

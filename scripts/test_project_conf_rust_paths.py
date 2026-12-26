@@ -47,6 +47,8 @@ CARGO_INPUTS = [
     "rust-toolchain.toml",
     ".cargo/config.toml",
     "assets/fonts/NunitoSans-Bold.ttf",
+    # n64_bench embeds it (include_str!).
+    "scripts/n64_bench_browser.mjs",
     "roms/games/mappers/x.nes",
     "roms/automated_tests/mapper_verification/Makefile",
 ]

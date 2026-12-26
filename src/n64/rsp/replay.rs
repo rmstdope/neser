@@ -41,6 +41,14 @@ pub struct VectorTime {
     pub each: f64,
 }
 
+impl Recording {
+    /// A recording as [`Replay::to_bytes`] wrote it.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Recording, String> {
+        postcard::from_bytes(bytes)
+            .map_err(|e| format!("the recorded RSP tasks could not be read: {e}"))
+    }
+}
+
 /// The vector instructions seen while checking, with samples of their operands.
 struct Counter {
     counts: [u64; 64],
@@ -90,9 +98,7 @@ impl Replay {
 
     /// A recording as [`Replay::to_bytes`] wrote it.
     pub fn from_bytes(bytes: &[u8]) -> Result<Replay, String> {
-        postcard::from_bytes(bytes)
-            .map(Replay::new)
-            .map_err(|e| format!("the recorded RSP tasks could not be read: {e}"))
+        Recording::from_bytes(bytes).map(Replay::new)
     }
 
     pub fn to_bytes(recording: &Recording) -> Vec<u8> {

@@ -656,6 +656,4 @@ not the hidden coverage bits. What it cannot judge: anything after the first Syn
 CPU writes afterwards (RDPTestCPU's text), and a list whose data the CPU or RSP rewrites between
 its parts. Pixels the RDP draws from noise differ without a fault (AlphaCompare's rows 128-131).
 
-As of nr-yhds the other differences are YUV16B's 209 pixels (above) and the low two bits of 854
-words of Cycle1FillZBufferTriangle's Z buffer, which is open (nr-7xqo): which side is right is not
-established.
+As of nr-7xqo the other difference is YUV16B's 209 pixels (above).

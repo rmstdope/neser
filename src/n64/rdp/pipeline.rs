@@ -5,9 +5,9 @@
 //! Anti-aliasing coverage (`coverage.rs`) is drawn from per pixel: triangles carry an 8-sample
 //! mask, rectangles full coverage. The coverage is stored with the pixel and read back as the
 //! blender's memory alpha. The Z buffer holds the console's format: 18-bit depth compressed to a
-//! 3-bit exponent and 11-bit mantissa in bits 15..2, with the low two bits of the pixel's dz in
-//! bits 1..0 (the other two bits of dz sit in RDRAM's hidden ninth bits, which are not modelled
-//! for the Z buffer).
+//! 3-bit exponent and 11-bit mantissa in bits 15..2, with the high two bits of the pixel's 4-bit
+//! dz code in bits 1..0 (the low two sit in RDRAM's hidden ninth bits, which are not kept for the
+//! Z buffer; angrylion-rdp-plus `z_store`).
 //!
 //! The registers are decoded once per primitive (`plan.rs`, nr-99pa.11); the span loops are built
 //! once for each of 1-cycle and 2-cycle mode, with and without a texture. A pixel the coverage or
@@ -97,6 +97,43 @@ pub(super) fn z_compress(z: u32) -> u16 {
 pub(super) fn z_decompress(code: u16) -> u32 {
     let (shift, add) = Z_BANDS[(code >> 11 & 7) as usize];
     ((code as u32 & 0x7FF) << shift) + add
+}
+
+/// A pixel's depth slope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Dz {
+    /// The step the depth comparison tolerates, in 15.3 units: the highest power of two in the
+    /// slope sum. angrylion-rdp-plus compares with the normalised value `code` comes from, which
+    /// is not followed here (nr-lvfj).
+    pub step: i32,
+    /// The 4-bit code the Z buffer stores.
+    pub code: u8,
+}
+
+impl Dz {
+    /// Of a primitive with no depth slope: a rectangle, or a triangle with no depth coefficients.
+    const FLAT: Self = Self { step: 8, code: 0 };
+
+    /// Of a triangle whose depth steps by `dzdx` and `dzdy` (s15.16).
+    fn of_slopes(dzdx: i32, dzdy: i32) -> Self {
+        let step = (dzdx.unsigned_abs() as u64 + dzdy.unsigned_abs() as u64) >> 16;
+        // The code is taken from the whole depth units, a negative slope's complemented rather
+        // than negated, and is their bit length (angrylion-rdp-plus `normalize_dzpix`).
+        let whole = |v: i32| (v >> 16 ^ v >> 31) as u32;
+        let sum = whole(dzdx) + whole(dzdy);
+        Self {
+            step: (1 << step.max(1).ilog2().min(15)) << 3,
+            code: (u32::BITS - sum.leading_zeros()).min(15) as u8,
+        }
+    }
+}
+
+/// The 4-bit code of a primitive dz: the OR of the positions of its set bits, which is its log2
+/// when it is a power of two, as n64brew asks of it (angrylion-rdp-plus `dz_compress`).
+pub(super) fn dz_compress(dz: u16) -> u8 {
+    [0xFF00, 0xF0F0, 0xCCCC, 0xAAAA]
+        .iter()
+        .fold(0, |code, mask| code << 1 | u8::from(dz & mask != 0))
 }
 
 /// Whether a new depth passes against the Z buffer's, by z_mode (0 opaque, 1 interpenetrating,
@@ -373,8 +410,8 @@ struct Primitive<'a, 'b> {
     tile: usize,
     /// The mip levels below `tile`.
     max_level: u32,
-    /// The depth step of its pixels, in 15.3 units.
-    dz: i32,
+    /// The depth slope of its pixels.
+    dz: Dz,
     /// The s and t axes of the eight tiles, filled for a textured primitive.
     axes: [[Axis; 2]; 8],
     /// The combiner's inputs; each pixel writes its own rows.
@@ -392,7 +429,7 @@ fn set_input(inputs: &mut plan::Inputs, colour: u8, alpha: u8, value: [i32; 4]) 
 }
 
 impl<'a, 'b> Primitive<'a, 'b> {
-    fn new(tg: &'a Target<'b>, tile: usize, max_level: u32, dz: i32, textured: bool) -> Self {
+    fn new(tg: &'a Target<'b>, tile: usize, max_level: u32, dz: Dz, textured: bool) -> Self {
         let plan = Plan::new(tg.regs);
         let axes = if textured {
             std::array::from_fn(|i| [0, 1].map(|axis| Axis::new(&tg.tiles[i], axis, true)))
@@ -536,7 +573,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
                 return;
             };
             let old = z_decompress(old >> 2) as i32;
-            if !z_passes(p.z_mode, z, old, dz) {
+            if !z_passes(p.z_mode, z, old, dz.step) {
                 return;
             }
             farther = z >= old;
@@ -581,10 +618,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
         let overflow = (memcvg + cvg) & 8 != 0;
 
         if p.z_update {
-            // The stored bits are the low two of log2 of the integer dz; `dz` is that in 15.3
-            // units.
-            let dz_code = (dz >> 3).max(1).ilog2() as u16 & 3;
-            rdram.set16(z_at, (z_compress(z as u32) << 2) | dz_code);
+            rdram.set16(z_at, (z_compress(z as u32) << 2) | u16::from(dz.code >> 2));
         }
         // Only edge pixels blend without force blend: those that do not overflow the stored
         // coverage.
@@ -729,12 +763,10 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
     if tg.color_image.size < 2 {
         return;
     }
-    // dzdx + dzdy in integer depth units as its highest set bit (the hardware's integer log2),
-    // then in the 15.3 units the depth is compared in.
-    let dz = tri.depth.as_ref().map_or(8, |d| {
-        let step = (d.dx[0].unsigned_abs() as u64 + d.dy[0].unsigned_abs() as u64) >> 16;
-        (1 << step.max(1).ilog2().min(15)) << 3
-    });
+    let dz = tri
+        .depth
+        .as_ref()
+        .map_or(Dz::FLAT, |d| Dz::of_slopes(d.dx[0], d.dy[0]));
     let textured = tri.texture.is_some();
     let mut p = Primitive::new(tg, tri.tile, tri.max_level, dz, textured);
     match (p.plan.two_cycle, textured) {
@@ -760,7 +792,7 @@ pub fn draw_rect(
         return;
     }
     let textured = texture.is_some();
-    let mut p = Primitive::new(tg, tile, 0, 8, textured);
+    let mut p = Primitive::new(tg, tile, 0, Dz::FLAT, textured);
     match (p.plan.two_cycle, textured) {
         (false, false) => p.rectangle::<false, false>(rect, texture, rdram),
         (false, true) => p.rectangle::<false, true>(rect, texture, rdram),

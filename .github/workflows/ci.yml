@@ -116,6 +116,8 @@ jobs:
               - '.github/workflows/ci.yml'
             rust:
               - 'src/**'
+              # n64_bench embeds it (include_str!).
+              - 'scripts/n64_bench_browser.mjs'
               - 'build.rs'
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -124,6 +126,9 @@ jobs:
               # wasm::tests reads it to check the Keys and controls panel against the key
               # table, so a PR that changes only the panel must still run the Rust tests (nr-ubcv).
               - 'web/src/console/consoles.ts'
+              # platform::metadata and platform::catalog tests read the shipped database, so a
+              # refresh that changes only this file must still run them (nr-fyq9).
+              - 'scripts/metadata_scraper/metadata.db'
             nes:
               - 'src/nes/**'
             gb:
