@@ -72,5 +72,7 @@ export async function openGame(source: GameSource, steps: OpenGameSteps): Promis
         return;
     }
     steps.leave(source);
-    if ((await steps.start({ name, bytes, fromFile: source.fromFile }, firmware)) !== false) steps.focus();
+    // A game left waiting for its firmware is not the one errors are about.
+    if ((await steps.start({ name, bytes, fromFile: source.fromFile }, firmware)) === false) nameBack();
+    else steps.focus();
 }

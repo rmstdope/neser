@@ -130,6 +130,14 @@ describe("openGame", () => {
         expect(calls.slice(0, 7)).toEqual(["name Test.nes", "read", "picture", "try", "firmware", "may leave", "pointer"]);
     });
 
+    it("drops the pick's name too when the game did not start", async () => {
+        const { calls, open } = setup({}, { start: async () => false });
+
+        await open();
+
+        expect(calls.at(-1)).toBe("name back");
+    });
+
     it("leaves the focus alone when the game did not start", async () => {
         const { calls, open } = setup({}, { start: async () => false });
 
