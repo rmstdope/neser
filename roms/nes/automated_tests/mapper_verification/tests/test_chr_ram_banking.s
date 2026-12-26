@@ -10,14 +10,13 @@
 ; When bank 0 is selected at $1000, it is the SAME physical
 ; memory as $0000-$0FFF (page 0).
 ;
-; Defs flag CHR_RAM_BANK_COUNT controls how many banks are tested.
-; Default is 4; set to 2 for mappers with only 2 CHR-RAM banks (e.g., GTROM).
+; 4 banks are tested unless the defs say the mapper has only 2 (e.g., GTROM).
 
 .include "test_macros.inc"
 .include "mapper_config.inc"
 
-; Default: 4 CHR-RAM banks. Mapper defs can `.define HAS_ONLY_2_CHR_RAM_BANKS 1`
-; to skip banks 2-3 tests (e.g., GTROM).
+; Default: 4 CHR-RAM banks. Mapper defs can set `HAS_ONLY_2_CHR_RAM_BANKS = 1`
+; to skip banks 2-3 tests (e.g., GTROM). A symbol, not `.define`: see `.ifndef` below.
 
 .importzp ppumask_shadow
 

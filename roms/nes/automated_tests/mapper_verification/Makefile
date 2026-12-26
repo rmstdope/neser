@@ -18,8 +18,12 @@ TESTS_DIR   := tests
 CONFIGS_DIR := configs
 DEFS_DIR    := defs
 BIN_DIR     := bin
-SINGLES_DIR := bin/rom_singles
-OBJ_DIR     := bin/obj
+SINGLES_DIR := $(BIN_DIR)/rom_singles
+OBJ_DIR     := $(BIN_DIR)/obj
+
+# Every ROM keeps its generated include and objects in a directory of its own, so
+# that no two recipes share a file and `make -j` writes what a serial make writes.
+rom_obj_dir = $(OBJ_DIR)/$(patsubst $(BIN_DIR)/%.nes,%,$(1))
 
 # Common source files that all ROMs link against
 COMMON_SRCS := $(COMMON_DIR)/shell.s $(COMMON_DIR)/nes_init.s $(COMMON_DIR)/console.s
@@ -436,9 +440,6 @@ check-tools:
 	@which $(CA65) > /dev/null 2>&1 || (echo "Error: ca65 not found. Install cc65: https://cc65.github.io/" && exit 1)
 	@which $(LD65) > /dev/null 2>&1 || (echo "Error: ld65 not found. Install cc65: https://cc65.github.io/" && exit 1)
 
-$(OBJ_DIR):
-	@mkdir -p $(OBJ_DIR)
-
 $(SINGLES_DIR):
 	@mkdir -p $(SINGLES_DIR)
 
@@ -449,22 +450,23 @@ $(SINGLES_DIR):
 
 define ROM_RULE
 $(1): $(TESTS_DIR)/test_$(2).s $(CONFIGS_DIR)/$(3).cfg $(DEFS_DIR)/$(3)_defs.inc \
-      $(COMMON_SRCS) $(COMMON_INCS) $(COMMON_DATA) | $(OBJ_DIR) $(SINGLES_DIR)
+      $(COMMON_SRCS) $(COMMON_INCS) $(COMMON_DATA) | $(SINGLES_DIR)
 	@echo "  ASM  $(notdir $(1))"
-	@echo '.include "$(3)_defs.inc"' > $(OBJ_DIR)/mapper_config.inc
-	$(CA65) -o $(OBJ_DIR)/test_$(2)_$(3).o $(TESTS_DIR)/test_$(2).s \
-		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(OBJ_DIR) --bin-include-dir $(COMMON_DIR)
-	$(CA65) -o $(OBJ_DIR)/shell_$(3).o $(COMMON_DIR)/shell.s \
-		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(OBJ_DIR)
-	$(CA65) -o $(OBJ_DIR)/nes_init_$(3).o $(COMMON_DIR)/nes_init.s \
+	@mkdir -p $(call rom_obj_dir,$(1))
+	@echo '.include "$(3)_defs.inc"' > $(call rom_obj_dir,$(1))/mapper_config.inc
+	$(CA65) -o $(call rom_obj_dir,$(1))/test_$(2)_$(3).o $(TESTS_DIR)/test_$(2).s \
+		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(call rom_obj_dir,$(1)) --bin-include-dir $(COMMON_DIR)
+	$(CA65) -o $(call rom_obj_dir,$(1))/shell_$(3).o $(COMMON_DIR)/shell.s \
+		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(call rom_obj_dir,$(1))
+	$(CA65) -o $(call rom_obj_dir,$(1))/nes_init_$(3).o $(COMMON_DIR)/nes_init.s \
 		-I $(COMMON_DIR)
-	$(CA65) -o $(OBJ_DIR)/console_$(3).o $(COMMON_DIR)/console.s \
-		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(OBJ_DIR) --bin-include-dir $(COMMON_DIR)
+	$(CA65) -o $(call rom_obj_dir,$(1))/console_$(3).o $(COMMON_DIR)/console.s \
+		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(call rom_obj_dir,$(1)) --bin-include-dir $(COMMON_DIR)
 	$(LD65) -o $$@ \
-		$(OBJ_DIR)/test_$(2)_$(3).o \
-		$(OBJ_DIR)/shell_$(3).o \
-		$(OBJ_DIR)/nes_init_$(3).o \
-		$(OBJ_DIR)/console_$(3).o \
+		$(call rom_obj_dir,$(1))/test_$(2)_$(3).o \
+		$(call rom_obj_dir,$(1))/shell_$(3).o \
+		$(call rom_obj_dir,$(1))/nes_init_$(3).o \
+		$(call rom_obj_dir,$(1))/console_$(3).o \
 		-C $(CONFIGS_DIR)/$(3).cfg
 	@echo "  OK   $(notdir $(1))"
 endef
@@ -480,26 +482,27 @@ aspect_to_flag = $(patsubst %,-DHAS_TEST_$(shell echo $(1) | tr 'a-z' 'A-Z')=1,$
 define COMBINED_RULE
 $(1): $(TESTS_DIR)/test_combined.s $(foreach a,$(3),$(TESTS_DIR)/test_$(a).s) \
       $(CONFIGS_DIR)/$(2).cfg $(DEFS_DIR)/$(2)_defs.inc \
-      $(COMMON_SRCS) $(COMMON_INCS) $(COMMON_DATA) | $(OBJ_DIR)
+      $(COMMON_SRCS) $(COMMON_INCS) $(COMMON_DATA)
 	@echo "  ASM  $(notdir $(1)) [combined]"
-	@echo '.include "$(2)_defs.inc"' > $(OBJ_DIR)/mapper_config.inc
-	$(foreach a,$(3),$(CA65) -o $(OBJ_DIR)/test_$(a)_$(2)_c.o $(TESTS_DIR)/test_$(a).s \
-		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(OBJ_DIR) --bin-include-dir $(COMMON_DIR) -DCOMBINED=1 && ) true
-	$(CA65) -o $(OBJ_DIR)/test_combined_$(2).o $(TESTS_DIR)/test_combined.s \
-		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(OBJ_DIR) --bin-include-dir $(COMMON_DIR) \
+	@mkdir -p $(call rom_obj_dir,$(1))
+	@echo '.include "$(2)_defs.inc"' > $(call rom_obj_dir,$(1))/mapper_config.inc
+	$(foreach a,$(3),$(CA65) -o $(call rom_obj_dir,$(1))/test_$(a)_$(2)_c.o $(TESTS_DIR)/test_$(a).s \
+		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(call rom_obj_dir,$(1)) --bin-include-dir $(COMMON_DIR) -DCOMBINED=1 && ) true
+	$(CA65) -o $(call rom_obj_dir,$(1))/test_combined_$(2).o $(TESTS_DIR)/test_combined.s \
+		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(call rom_obj_dir,$(1)) --bin-include-dir $(COMMON_DIR) \
 		$(foreach a,$(3),$(call aspect_to_flag,$(a)))
-	$(CA65) -o $(OBJ_DIR)/shell_$(2).o $(COMMON_DIR)/shell.s \
-		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(OBJ_DIR)
-	$(CA65) -o $(OBJ_DIR)/nes_init_$(2).o $(COMMON_DIR)/nes_init.s \
+	$(CA65) -o $(call rom_obj_dir,$(1))/shell_$(2).o $(COMMON_DIR)/shell.s \
+		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(call rom_obj_dir,$(1))
+	$(CA65) -o $(call rom_obj_dir,$(1))/nes_init_$(2).o $(COMMON_DIR)/nes_init.s \
 		-I $(COMMON_DIR)
-	$(CA65) -o $(OBJ_DIR)/console_$(2).o $(COMMON_DIR)/console.s \
-		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(OBJ_DIR) --bin-include-dir $(COMMON_DIR)
+	$(CA65) -o $(call rom_obj_dir,$(1))/console_$(2).o $(COMMON_DIR)/console.s \
+		-I $(COMMON_DIR) -I $(DEFS_DIR) -I $(call rom_obj_dir,$(1)) --bin-include-dir $(COMMON_DIR)
 	$(LD65) -o $$@ \
-		$(OBJ_DIR)/test_combined_$(2).o \
-		$(foreach a,$(3),$(OBJ_DIR)/test_$(a)_$(2)_c.o) \
-		$(OBJ_DIR)/shell_$(2).o \
-		$(OBJ_DIR)/nes_init_$(2).o \
-		$(OBJ_DIR)/console_$(2).o \
+		$(call rom_obj_dir,$(1))/test_combined_$(2).o \
+		$(foreach a,$(3),$(call rom_obj_dir,$(1))/test_$(a)_$(2)_c.o) \
+		$(call rom_obj_dir,$(1))/shell_$(2).o \
+		$(call rom_obj_dir,$(1))/nes_init_$(2).o \
+		$(call rom_obj_dir,$(1))/console_$(2).o \
 		-C $(CONFIGS_DIR)/$(2).cfg
 	@echo "  OK   $(notdir $(1))"
 endef

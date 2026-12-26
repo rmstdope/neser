@@ -47,7 +47,7 @@ CONSOLE_VERIFICATION = 1
 .define PRG_BANK_COUNT 1         ; 1 × 32KB slot
 .define CHR_BANK_COUNT 2         ; 2 × 8KB CHR-RAM banks (bit 4 of register)
 
-.define HAS_ONLY_2_CHR_RAM_BANKS 1
+HAS_ONLY_2_CHR_RAM_BANKS = 1    ; a symbol, not .define: the test asks with .ifndef
 
 ; ============================================================
 ; Register macros
