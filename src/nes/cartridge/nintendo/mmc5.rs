@@ -2315,7 +2315,9 @@ mod tests {
         rom
     }
 
-    fn mmc5_from_context(adjust: fn(MapperContext) -> MapperContext) -> MMC5Mapper {
+    type ContextAdjust = fn(MapperContext) -> MapperContext;
+
+    fn mmc5_from_context(adjust: ContextAdjust) -> MMC5Mapper {
         MMC5Mapper::new(adjust(MapperContext::new_for_test(
             5,
             banked_data(8 * 1024, 8),
@@ -2326,7 +2328,7 @@ mod tests {
 
     #[test]
     fn test_mmc5_prg_ram_size_follows_the_header_up_to_64k() {
-        let cases: [(fn(MapperContext) -> MapperContext, usize); 5] = [
+        let cases: [(ContextAdjust, usize); 5] = [
             (|c| c.with_prg_ram_banks(0), 0),
             (MapperContext::with_unspecified_prg_ram_size, 0),
             (|c| c.with_prg_ram_banks(1), 8 * 1024),
