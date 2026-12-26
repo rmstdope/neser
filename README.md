@@ -8,7 +8,7 @@ Supported emulation targets:
 - Game Boy and Game Boy Color
 - Game Boy Advance
 - Super Nintendo Entertainment System (SNES)
-- Nintendo 64 (native desktop frontend)
+- Nintendo 64
 
 For emulator-specific options and notes, see:
 
@@ -167,11 +167,9 @@ boot or intro sequence needs a larger `--frames`.
 
 ### Nintendo 64
 
-The Nintendo 64 plays on the native desktop frontend: open a `.z64`, `.n64` or `.v64` file as for
-every other console, with no PIF boot file. The web frontend opens it too, with picture, sound, controls and saves; support there is experimental and games may slow down in places. The homebrew game
-NESER is built to play runs its first minigame with picture, sound and controls (the others have not
-been tried), and the emulator does not run it at full speed yet. See
-[README-N64.md](README-N64.md) for the game, the controls and what is not available yet.
+Open a `.z64`, `.n64` or `.v64` file as for every other console, with no PIF boot file.
+[README-N64.md](README-N64.md) says what works today, on the desktop and in the browser: the game
+NESER is built to play, the controls and what is not available yet.
 
 A headless runner, `cargo run --release --bin n64_run -- game.z64 --until "Finished in"`, runs an
 image with no window and prints what it wrote through ISViewer and where it stopped (`--steps N`

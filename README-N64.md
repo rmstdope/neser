@@ -1,8 +1,8 @@
 # Nintendo 64 support in NESER
 
-This file covers Nintendo 64-specific usage. For installation, generic build/run commands, configuration file locations, and development setup, see [README.md](README.md).
+This file covers Nintendo 64-specific usage. For installation, generic build/run commands, configuration file locations, and development setup, see [README.md](README.md). It is also the one place that says what the Nintendo 64 does today; the other documents link here.
 
-The Nintendo 64 is emulated low-level on the native desktop frontend: the VR4300 processor, the RSP running each game's own microcode, the RDP, and the video, audio and serial interfaces. NESER boots a game without a PIF (boot) file. The web frontend opens Nintendo 64 games (`.z64`, `.v64`, `.n64`) and shows their picture and plays their sound (the sound keeps the game's pitch, in short pieces with quiet gaps while the game runs behind); it is played with the keyboard and a gamepad as on the desktop; save states work and the game's own save is kept in the browser, and the page says the support is experimental and games may slow down in places.
+The Nintendo 64 is emulated low-level: the VR4300 processor, the RSP running each game's own microcode, the RDP, and the video, audio and serial interfaces. NESER boots a game without a PIF (boot) file. The web frontend opens Nintendo 64 games (`.z64`, `.v64`, `.n64`) and shows their picture and plays their sound (the sound keeps the game's pitch, in short pieces with quiet gaps while the game runs behind); it is played with the keyboard and a gamepad as on the desktop; save states work and the game's own save is kept in the browser, and the page says the support is experimental and games may slow down in places.
 
 ## Running Nintendo 64 games
 
@@ -28,7 +28,7 @@ neser roms/n64/homebrew/gamejam2024.z64
 
 The game's program is compressed by libdragon's `n64elfcompress` (lz4, aPLib or Shrinkler); the simulated boot decompresses it as libdragon's IPL3 does, by running the decompression function the ROM carries. The game saves to a 4 Kbit EEPROM, which NESER provides and keeps (a reset keeps it; see above for where). A release-only test plays a "For glory!" round, which the game marks in its EEPROM, and boots again with that save: the game asks whether to restore it (`cargo test --release --lib the_game_jams_eeprom_save`). Tests that need the ROM skip when it is absent.
 
-The game plays: its first minigame, 64Beats, has picture, sound and controls (the others have not been tried). NESER does not run it at full speed yet. From the title to a minigame, with the default keys:
+The game plays: its first minigame, 64Beats, has picture, sound and controls (the others have not been tried). It may slow down in places. From the title to a minigame, with the default keys:
 
 1. `5` (Start) on "Press START".
 2. `T` (A) on "For fun!".
