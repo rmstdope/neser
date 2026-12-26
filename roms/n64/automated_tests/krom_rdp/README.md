@@ -19,7 +19,8 @@ No line demo and no `RDPTestRSP` are vendored here.
 
 Each `.png` is what Krom's real console showed (RGB). `src/n64/integration_tests/krom_rdp.rs` runs
 every ROM headless and requires 0 differing pixels against `golden/<name>.png`, NESER's own frame
-(see "Goldens" below).
+(see "Goldens" below), except `CombinerLongTailConstants`, which has no golden and is held to its
+screenshot only.
 
 ## Goldens
 
@@ -47,7 +48,7 @@ the golden lacks counts, but a 0 is not proof of row-exactness: a picture moved 
 lone edge one scanline off, or an extra golden line in a frame with few edges can be absorbed) and
 dither-tolerant (a channel must be more than 20 levels off; `--tolerance N`).
 
-It counts 0 for every golden except these:
+It counts 0 for every ROM's `golden/<name>.png` except these:
 
 | golden | pixels | why |
 |---|---|---|
