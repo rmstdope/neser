@@ -292,7 +292,7 @@ impl Plan {
                 (
                     (regs.prim_z as i32 & 0x7FFF) << 3,
                     Dz {
-                        step: (1 << regs.prim_dz.max(1).ilog2()) << 3,
+                        pix: regs.prim_dz as u16,
                         code: dz_compress(regs.prim_dz as u16),
                     },
                 )

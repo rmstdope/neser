@@ -591,11 +591,7 @@ fn a_pixel_behind_the_z_buffer_costs_no_combiner_run() {
     let nearer = at_depth(64);
     assert!(nearer > 0);
     assert_eq!(at_depth(128), 0, "every pixel is behind the one drawn");
-    assert_eq!(
-        at_depth(64),
-        nearer,
-        "as near still passes an opaque surface"
-    );
+    assert_eq!(at_depth(32), nearer, "nearer still draws");
 }
 
 #[test]
@@ -1351,20 +1347,13 @@ fn z_mode_draws(mode: u64, old: u32, z: u64, dzdy: u64) -> bool {
 }
 
 #[test]
-fn opaque_and_transparent_surfaces_draw_when_not_farther_than_the_buffer() {
+fn fully_covered_opaque_and_transparent_surfaces_draw_only_in_front_of_the_buffer() {
     // The buffer holds z 100 in 15.3 (800), stored as 768.
-    for mode in [0, 2] {
-        assert!(z_mode_draws(mode, 800, 96, 0), "mode {mode}: nearer");
+    for mode in [0, 1, 2] {
+        assert!(z_mode_draws(mode, 800, 95, 0), "mode {mode}: nearer");
+        assert!(!z_mode_draws(mode, 800, 96, 0), "mode {mode}: as near");
         assert!(!z_mode_draws(mode, 800, 101, 0), "mode {mode}: farther");
     }
-}
-
-#[test]
-fn an_interpenetrating_surface_draws_within_its_own_dz_of_the_buffer() {
-    // dzdy 16.0 per scanline is dz 128 in 15.3 units.
-    assert!(!z_mode_draws(0, 800, 101, 0x10_0000));
-    assert!(z_mode_draws(1, 800, 101, 0x10_0000));
-    assert!(!z_mode_draws(1, 800, 140, 0x10_0000));
 }
 
 #[test]
@@ -1380,7 +1369,7 @@ fn a_decal_surface_draws_only_within_dz_of_the_buffer_either_side() {
 
 /// The low two bits of the Z buffer word a depth triangle with these slopes (s15.16) leaves at
 /// (2, 2): the high half of its 4-bit dz code (angrylion-rdp-plus `z_store`; the low half goes to
-/// the hidden bits, which NESER does not keep for the Z buffer).
+/// the hidden bits).
 fn stored_dz_bits(dzdx: i32, dzdy: i32) -> u16 {
     let (mut rdp, mut rdram) = setup();
     let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5);
@@ -1629,4 +1618,111 @@ fn a_capture_is_not_given_out_before_a_sync_full_and_ends_at_the_first_one() {
     run(&mut rdp, &mut rdram, &[0x29 << 56, 0x28 << 56, 0x29 << 56]);
     let capture = rdp.take_capture().expect("a Sync Full ran");
     assert_eq!(capture.commands, [0x27 << 56, 0x29 << 56]);
+}
+
+/// The 16-bit whole depth the depth-test cases sit at: far enough that the Z buffer's format keeps
+/// it exactly and its stored dz is not widened.
+const BASE_Z: u64 = 0x7800;
+
+/// Writes `old` with the 4-bit dz code `code` to the Z buffer through the RDP, then draws green over
+/// it in `z_mode` with a triangle at depth `z` whose dzdy is `dzdy` (s15.16); true if it drew.
+/// Both triangles fill their pixels on a full memory coverage, so the coverage overflows.
+fn depth_draws(old: u64, code: u32, mode: u64, z: u64, dzdy: u64, extra: u64) -> bool {
+    let (mut rdp, mut rdram) = setup();
+    // Set Primitive Depth with Z update: the buffer's depth and dz.
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | old << 16 | 1 << code);
+    list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend(colors(
+        0x00FF_00FF,
+        combine1(15, 15, 0, 3),
+        1 << 4 | mode << 10 | extra,
+    ));
+    list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend([z << 48, dzdy]);
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 2, 2)[1] == 255
+}
+
+// The cases below are angrylion-rdp-plus `z_compare`'s (nr-lvfj).
+
+#[test]
+fn the_z_buffers_stored_dz_widens_the_tolerance() {
+    // Code 8 is a dz of 256 whole depth units.
+    assert!(depth_draws(BASE_Z, 8, 3, BASE_Z + 200, 0, 0));
+    assert!(!depth_draws(BASE_Z, 0, 3, BASE_Z + 200, 0, 0));
+}
+
+#[test]
+fn a_triangles_compared_dz_is_the_power_of_two_above_its_slope_sum() {
+    // A slope sum of 16 compares with 32.
+    assert!(depth_draws(BASE_Z, 0, 3, BASE_Z + 24, 16 << 16, 0));
+    assert!(!depth_draws(BASE_Z, 0, 3, BASE_Z + 40, 16 << 16, 0));
+}
+
+#[test]
+fn the_low_two_bits_of_the_stored_dz_code_are_read_back() {
+    // Code 5 is 32: the Z buffer word holds its high bits, the hidden bits its low ones.
+    assert!(depth_draws(BASE_Z, 5, 3, BASE_Z + 24, 0, 0));
+    assert!(!depth_draws(BASE_Z, 5, 3, BASE_Z + 40, 0, 0));
+}
+
+#[test]
+fn a_fully_covered_opaque_pixel_must_be_strictly_in_front() {
+    assert!(!depth_draws(BASE_Z, 0, 0, BASE_Z, 0, 0));
+    assert!(depth_draws(BASE_Z, 0, 0, BASE_Z - 1, 0, 0));
+}
+
+#[test]
+fn an_interpenetrating_pixel_keeps_the_coverage_its_depth_in_front_amounts_to() {
+    // Anti-aliasing (bit 3), so a coverage of none draws nothing. In front by one unit, the two
+    // depths divided by the dz of 256 differ by none at BASE_Z + 8 and by one at BASE_Z.
+    assert!(!depth_draws(BASE_Z + 8, 8, 1, BASE_Z + 7, 0, 1 << 3));
+    assert!(depth_draws(BASE_Z, 8, 1, BASE_Z - 1, 0, 1 << 3));
+}
+
+/// A half covered pixel drawn in `mode`, anti-aliased, over a black memory pixel of no coverage, at
+/// depth `z` over BASE_Z stored with dz code `code`. The blender takes the memory colour for a
+/// blended pixel, so a rejected pixel is all zero, a blended one black with a coverage, and one drawn
+/// as it is green.
+fn edge_pixel(mode: u64, code: u32, z: u64) -> [u8; 4] {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | BASE_Z << 16 | 1 << code);
+    list.extend(rect_triangle(1, 14));
+    run(&mut rdp, &mut rdram, &list);
+    rdram[FB as usize..FB as usize + 16 * 16 * 4].fill(0);
+    // Z compare, anti-aliasing, image read, M = memory with an alpha of 0 for the pixel.
+    let modes = 1 << 4 | 1 << 3 | 1 << 6 | 1 << 22 | mode << 10;
+    let mut list = colors(0x00FF_00FF, combine1(15, 15, 0, 3), modes);
+    list.push(0x3E << 56 | 0x6000);
+    let mut edge = rect_triangle(1, 14);
+    edge[2] += 0x8000 << 32;
+    edge[0] |= 0x09 << 56;
+    list.extend(edge);
+    list.extend([z << 48, 0]);
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 1, 2)
+}
+
+/// A flat triangle from column `left` to column `right`, rows 2..6.
+fn rect_triangle(left: i64, right: i64) -> Vec<u64> {
+    triangle(0x08, 1, 24, 24, 8, right, 0, left, 0, right, 0)
+}
+
+#[test]
+fn an_edge_pixel_draws_behind_the_buffer_within_dz_and_blends() {
+    let blended = |p: [u8; 4]| p[1] == 0 && p[3] != 0;
+    for mode in [0, 1] {
+        // Behind by 100 with a stored dz of 256: nearer, and blended with memory.
+        assert!(blended(edge_pixel(mode, 8, BASE_Z + 100)), "mode {mode}");
+        // Behind by more than the dz: rejected.
+        assert_eq!(edge_pixel(mode, 0, BASE_Z + 100), [0; 4], "mode {mode}");
+        // In front by more than the dz: drawn as it is.
+        assert_eq!(edge_pixel(mode, 0, BASE_Z - 100)[1], 255, "mode {mode}");
+    }
+    // In front by one unit, inside the dz: still blended.
+    assert!(blended(edge_pixel(0, 8, BASE_Z - 1)));
 }
