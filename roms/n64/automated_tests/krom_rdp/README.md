@@ -156,10 +156,11 @@ blender's divider; the plain blend of a fully opaque pixel (partial reject) is s
 
 Gaps:
 
-- `farther` in blend_en is `z >= old` and the blender's dz-dependent shifters read as 0;
+- the blender's dz-dependent shifters read as 0 (nr-ybzm);
 - no attribute correction at partial coverage (angrylion's rgba_correct/z_correct), and no scissor
   clamping of the edge x, so coverage at a scissor edge is that of the unclipped triangle;
-- a coverage overflow does not tighten the Z test;
+- a 32-bit colour image write leaves the hidden bits alone, and a word the RDP never wrote has
+  both set, where angrylion takes them from the word's lowest bit; the depth test reads them;
 - the hidden coverage bits follow fill and copy writes (3 when the pixel's lowest bit is set) but are
   not cleared by a CPU write to RDRAM, as in ares's renderer (hardware unverified);
 - rectangles carry full coverage; fill and copy triangles carry none.
@@ -173,20 +174,21 @@ one owner. The unit test `shared_edge_under_force_blend_is_blended_once` pins it
 ## Z compression and z_mode
 
 The Z buffer holds the console's format (18-bit depth compressed to a 3-bit exponent and 11-bit
-mantissa, the high two bits of the 4-bit dz code beside it) and z_mode (opaque, interpenetrating,
-transparent, decal) is honoured (transparent compares as opaque does). The depth is the triangle's
-z as 15.3 fixed point.
-No vendored suite (Krom's RDP demos, nemu64-test) draws with interpenetrating or decal z_mode or
-reads a compressed Z buffer back with the CPU, so z_mode and the format are pinned by unit tests from
-the n64brew spec only. The dz code is the exception: n64brew does not say which of its bits the
-word holds, so it follows angrylion-rdp-plus, whose replay agrees on every Z buffer word of
-`Cycle1FillZBufferTriangle16BPP320X240` (nr-7xqo).
+mantissa, the high two bits of the 4-bit dz code beside it and the low two in the hidden bits) and
+z_mode (opaque, interpenetrating, transparent, decal) is honoured. The depth is the triangle's z as
+15.3 fixed point.
 
-Not checked against a reference: whether a decal passes over a cleared (maximum-depth) buffer,
-whether transparent and opaque are strictly-in-front, and the size of the console's decal tolerance
-(here the pixel's dz, never below the stored depth's own step, on both sides: a stand-in for the
-buffer's stored dz, which is not read back). They stay as built until a reference or a ROM
-decides them.
+The depth test follows angrylion-rdp-plus `z_compare` (nr-lvfj): it compares with the larger of the
+pixel's dz and the stored one, the stored one widened for near depths. A transparent surface draws
+only strictly in front. An opaque one does where the pixel and memory coverage overflow, and
+otherwise also within dz behind. An interpenetrating one is opaque except that an overflowing pixel
+within dz in front keeps only part of its coverage. A decal draws within dz either side, and never
+over a cleared buffer.
+No vendored suite (Krom's RDP demos, nemu64-test) draws with interpenetrating or decal z_mode or
+reads a compressed Z buffer back with the CPU, so z_mode and the format are pinned by unit tests:
+the format from the n64brew spec, the depth test and the dz code from angrylion-rdp-plus, whose
+replay agrees on every Z buffer word of `Cycle1FillZBufferTriangle16BPP320X240` (nr-7xqo). Neither
+is checked on a console.
 
 ## Not built, not proven
 

@@ -1634,9 +1634,10 @@ fn depth_draws(old: u64, code: u32, mode: u64, z: u64, dzdy: u64, extra: u64) ->
     list.push(0x3E << 56 | 0x6000);
     list.push(0x2E << 56 | old << 16 | 1 << code);
     list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    // The combiner's alpha is the primitive's, full.
     list.extend(colors(
         0x00FF_00FF,
-        combine1(15, 15, 0, 3),
+        combine1(15, 15, 0, 3) | 3,
         1 << 4 | mode << 10 | extra,
     ));
     list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
@@ -1680,6 +1681,28 @@ fn an_interpenetrating_pixel_keeps_the_coverage_its_depth_in_front_amounts_to() 
     // depths divided by the dz of 256 differ by none at BASE_Z + 8 and by one at BASE_Z.
     assert!(!depth_draws(BASE_Z + 8, 8, 1, BASE_Z + 7, 0, 1 << 3));
     assert!(depth_draws(BASE_Z, 8, 1, BASE_Z - 1, 0, 1 << 3));
+}
+
+#[test]
+fn the_stored_dz_of_a_near_surface_is_widened() {
+    // At 0x100 the format holds depth coarsely: a stored dz of 1 compares as 16.
+    assert!(depth_draws(0x100, 0, 3, 0x100 + 12, 0, 0));
+    assert!(!depth_draws(0x100, 0, 3, 0x100 + 20, 0, 0));
+}
+
+#[test]
+fn a_decal_draws_nothing_over_a_cleared_z_buffer() {
+    // The largest depth the buffer holds, as a clear leaves it.
+    assert!(!z_mode_draws(3, 0x3FFFF, 0x7FFF, 0));
+    assert!(z_mode_draws(0, 0x3FFFF, 0x7FFF, 0));
+}
+
+#[test]
+fn coverage_times_alpha_settles_the_overflow_the_depth_test_uses() {
+    // CVG_TIMES_ALPHA (bit 12): the coverage, so the overflow, is known after the combiner, and
+    // an equal depth on an overflowing pixel is then rejected.
+    assert!(!depth_draws(BASE_Z, 0, 0, BASE_Z, 0, 1 << 12));
+    assert!(depth_draws(BASE_Z, 0, 0, BASE_Z - 1, 0, 1 << 12));
 }
 
 /// A half covered pixel drawn in `mode`, anti-aliased, over a black memory pixel of no coverage, at

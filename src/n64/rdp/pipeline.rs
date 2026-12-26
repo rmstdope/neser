@@ -66,7 +66,8 @@ pub struct Target<'a> {
     pub tiles: &'a [Tile; 8],
     pub tmem: &'a Tmem,
     pub scissor: [u32; 4],
-    /// The two low coverage bits of every 16-bit pixel: RDRAM's hidden ninth bits, by halfword.
+    /// RDRAM's hidden ninth bits, by halfword: the two low coverage bits of a 16-bit pixel, or
+    /// the two low bits of a Z buffer word's dz code.
     pub hidden: &'a RefCell<Vec<u8>>,
     /// The memory colour and coverage the blender read last, which the first cycle of the next
     /// 2-cycle pixel still sees.
@@ -164,23 +165,18 @@ struct Passed {
 fn z_test(mode: u32, new: i32, pix: u16, stored: Stored, overflow: bool) -> Option<Passed> {
     let old = z_decompress(stored.word >> 2) as i32;
     let code = u32::from(stored.word & 3) << 2 | u32::from(stored.hidden & 3);
-    // The stored dz of a near surface, whose depth the format holds coarsely, is widened, and the
-    // largest one there takes any depth.
+    // The stored dz of a near surface, whose depth the format holds coarsely, is widened. The
+    // largest one needs no widening: it already takes every 18-bit depth.
     let mut dzmem = 1u32 << code;
     let exponent = stored.word >> 13;
-    let mut coplanar = false;
-    if exponent < 3 {
-        if dzmem != 0x8000 {
-            dzmem = (dzmem << 1).max(16 >> exponent);
-        } else {
-            coplanar = true;
-        }
+    if exponent < 3 && dzmem != 0x8000 {
+        dzmem = (dzmem << 1).max(16 >> exponent);
     }
     // Never zero, as `dzmem` is not.
     let largest = 1u32 << (u32::from(pix) | dzmem).ilog2();
     let dz = (largest << 3) as i32;
-    let farther = coplanar || new + dz >= old;
-    let nearer = coplanar || new - dz <= old;
+    let farther = new + dz >= old;
+    let nearer = new - dz <= old;
     let in_front = new < old;
     let empty = old == 0x3FFFF;
     let mut coverage = None;
