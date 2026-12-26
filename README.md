@@ -194,6 +194,11 @@ scene plays natively and replayed with the RSP alone, natively and in Chrome, an
 the time one run of each vector instruction takes and its share of the RSP's time, both scenes
 together. A replayed task that does not end exactly as it did in its scene is reported, never
 timed.
+To compare a change with what was there before, run `cargo run --release --bin n64_bench --
+--save-build target/n64-bench/before` first: `target/n64-bench/before/n64_bench` then measures that
+build, compiling nothing. `--keep <dir>` is `--rsp` that keeps the recorded tasks, and
+`--replay <dir>/64beats.rsp --against target/n64-bench/before` replays them in the saved build and
+the current one and prints both.
 `--idle-loops` plays each scene once more, natively and untimed, and adds *Waiting in idle loops*:
 per frame, on average, the instructions executed inside tight loops that only wait (a backward
 jump whose passes are at most 32 instructions and store nothing), all instructions, and the share.
