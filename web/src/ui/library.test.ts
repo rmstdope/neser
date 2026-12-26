@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { ConsoleKind } from "../console/consoles";
+import { CONSOLE_KINDS, type ConsoleKind } from "../console/consoles";
+import { appendConsoleButtons } from "./console_buttons";
 import { filterLibrary, groupLibrary, NEWS_TEXT, renderLibrary, renderNews } from "./library";
 
 const kindFor = (name: string): ConsoleKind | null =>
@@ -27,8 +28,8 @@ describe("groupLibrary", () => {
         const groups = groupLibrary(entries, kindFor);
         expect(groups.map((g) => g.folder)).toEqual(["", "automated_tests/blargg_apu", "gb/acid", "gba"]);
         expect(groups[1].roms).toEqual([
-            { title: "01.len_ctr", file: "01.len_ctr.nes", path: "automated_tests/blargg_apu/01.len_ctr.nes", url: "u/1", system: "NES" },
-            { title: "02.len_table", file: "02.len_table.nes", path: "automated_tests/blargg_apu/02.len_table.nes", url: "u/2", system: "NES" },
+            { title: "01.len_ctr", file: "01.len_ctr.nes", path: "automated_tests/blargg_apu/01.len_ctr.nes", url: "u/1", kind: "nes", system: "NES" },
+            { title: "02.len_table", file: "02.len_table.nes", path: "automated_tests/blargg_apu/02.len_table.nes", url: "u/2", kind: "nes", system: "NES" },
         ]);
         expect(groups[2].roms.map((r) => r.system)).toEqual(["GBC", "GB"]);
     });
@@ -48,8 +49,8 @@ describe("filterLibrary", () => {
     });
 
     it("Given a system, When filtering, Then only its games remain, and GB includes Game Boy Color games", () => {
-        expect(titles(filterLibrary(groups, { query: "", system: "GB" }))).toEqual(["cgb-acid2", "dmg-acid2"]);
-        expect(titles(filterLibrary(groups, { query: "", system: "SNES" }))).toEqual(["top"]);
+        expect(titles(filterLibrary(groups, { query: "", system: "gb" }))).toEqual(["cgb-acid2", "dmg-acid2"]);
+        expect(titles(filterLibrary(groups, { query: "", system: "snes" }))).toEqual(["top"]);
     });
 
     it("Given nothing matches, When filtering, Then no empty folders remain", () => {
@@ -61,13 +62,13 @@ describe("a Nintendo 64 game in the browser (nr-yjxh.1)", () => {
     const n64 = groupLibrary([{ path: "n64/Mario.z64", url: "u/7" }, ...entries], kindFor);
 
     it("is filtered to by the N64 chip", () => {
-        const titles = filterLibrary(n64, { query: "", system: "N64" }).flatMap((g) => g.roms.map((r) => r.title));
+        const titles = filterLibrary(n64, { query: "", system: "n64" }).flatMap((g) => g.roms.map((r) => r.title));
         expect(titles).toEqual(["Mario"]);
     });
 
     it("has a card whose badge says N64 and which names the Nintendo 64 in words", () => {
         const list = document.createElement("div");
-        renderLibrary(list, filterLibrary(n64, { query: "", system: "N64" }), "", "N64", () => {});
+        renderLibrary(list, filterLibrary(n64, { query: "", system: "n64" }), "", "n64", () => {});
         const badge = list.querySelector<HTMLElement>(".sys-badge")!;
         expect(badge.textContent).toBe("N64");
         expect(list.querySelector(".library-item-console")!.textContent).toBe("Nintendo 64");
@@ -75,7 +76,9 @@ describe("a Nintendo 64 game in the browser (nr-yjxh.1)", () => {
 
     it("has its chip after SNES and its words on the start screen, exactly as agreed", () => {
         const html = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../index.html"), "utf8");
-        expect(html).toMatch(/data-system="SNES"[^>]*>SNES<\/button>\s*<button type="button" data-system="N64"[^>]*>N64<\/button>/);
+        const chips = document.createElement("div");
+        appendConsoleButtons(chips, "system", CONSOLE_KINDS);
+        expect([...chips.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["NES", "GB", "GBA", "SNES", "N64"]);
         expect(html).toContain(
             "NES, Famicom, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo and Nintendo 64 files. Nothing leaves your browser."
         );
@@ -107,19 +110,19 @@ describe("renderLibrary", () => {
         expect(list.textContent).toBe("No test ROMs are bundled with this build.");
     });
 
-    it.each(["NES", "GB", "GBA", "SNES", "N64"] as const)(
+    it.each([["nes", "NES"], ["gb", "GB"], ["gba", "GBA"], ["snes", "SNES"], ["n64", "N64"]] as const)(
         "Given the %s button and no search, When nothing matches, Then the line names that console by the button's word",
-        (system) => {
+        (system, word) => {
             const list = document.createElement("div");
             renderLibrary(list, [], "", system, () => {});
-            expect(list.textContent).toBe(`No ${system} test ROMs are bundled with this build.`);
+            expect(list.textContent).toBe(`No ${word} test ROMs are bundled with this build.`);
             expect(list.querySelector("p.library-empty")).not.toBeNull();
         }
     );
 
     it("Given a console button and a search, When nothing matches, Then the line names the console and the trimmed search", () => {
         const list = document.createElement("div");
-        renderLibrary(list, [], "  mario ", "N64", () => {});
+        renderLibrary(list, [], "  mario ", "n64", () => {});
         expect(list.textContent).toBe("No N64 test ROMs match “mario”.");
     });
 });
@@ -174,7 +177,8 @@ describe("the library's markup", () => {
         expect(library.querySelector("#library-choose")!.textContent).toBe("Choose a file…");
         expect(library.querySelector("#rom")).not.toBeNull();
         expect(library.querySelector("#library-search")!.getAttribute("aria-label")).toBe("Search the bundled test ROMs");
-        expect([...library.querySelectorAll("#library-systems button")].map((b) => b.textContent)).toEqual(["All", "NES", "GB", "GBA", "SNES", "N64"]);
+        // The page holds All; the consoles' buttons are drawn after it from the console table.
+        expect([...library.querySelectorAll("#library-systems button")].map((b) => b.textContent)).toEqual(["All"]);
         expect(library.querySelector("#library-list")).not.toBeNull();
         expect(library.querySelector("#library-back")!.textContent).toBe("Back to the game");
     });

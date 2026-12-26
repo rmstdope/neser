@@ -1,13 +1,13 @@
-import type { ConsoleKind } from "../console/consoles";
+import { CONSOLES, type ConsoleKind } from "../console/consoles";
 import type { RomListEntry } from "../rom/rom_list";
-import { consoleName, gameTitle } from "./game_title";
+import { consoleName, gameTitle, paintBadge } from "./game_title";
 
 /** One bundled game in the library. */
-export type LibraryRom = { title: string; file: string; path: string; url: string; system: string };
+export type LibraryRom = { title: string; file: string; path: string; url: string; kind: ConsoleKind; system: string };
 /** The bundled games of one folder, in name order. */
 export type LibraryGroup = { folder: string; roms: LibraryRom[] };
-/** The library's system chips: everything, or one family (GB includes Game Boy Color). */
-export type LibrarySystem = "all" | "NES" | "GB" | "GBA" | "SNES" | "N64";
+/** The library's system chips: everything, or one console (GB includes Game Boy Color). */
+export type LibrarySystem = "all" | ConsoleKind;
 
 /** Groups the bundled ROMs by folder; a file whose system is unknown is left out. */
 export function groupLibrary(entries: RomListEntry[], kindFor: (name: string) => ConsoleKind | null): LibraryGroup[] {
@@ -19,7 +19,7 @@ export function groupLibrary(entries: RomListEntry[], kindFor: (name: string) =>
         const folder = slash >= 0 ? path.slice(0, slash) : "";
         const { system, title, file } = gameTitle(path, kind);
         const roms = byFolder.get(folder) ?? [];
-        roms.push({ title, file, path, url, system });
+        roms.push({ title, file, path, url, kind, system });
         byFolder.set(folder, roms);
     }
     return [...byFolder.entries()]
@@ -30,7 +30,7 @@ export function groupLibrary(entries: RomListEntry[], kindFor: (name: string) =>
 /** The groups that still hold a game matching the search (name or folder) and the system chip. */
 export function filterLibrary(groups: LibraryGroup[], { query, system }: { query: string; system: LibrarySystem }): LibraryGroup[] {
     const needle = query.trim().toLowerCase();
-    const inSystem = (rom: LibraryRom) => system === "all" || rom.system === system || (system === "GB" && rom.system === "GBC");
+    const inSystem = (rom: LibraryRom) => system === "all" || rom.kind === system;
     return groups
         .map((group) => ({
             folder: group.folder,
@@ -53,7 +53,7 @@ export function renderLibrary(
     if (groups.length === 0) {
         const empty = document.createElement("p");
         empty.className = "library-empty";
-        const roms = system === "all" ? "test ROMs" : `${system} test ROMs`;
+        const roms = system === "all" ? "test ROMs" : `${CONSOLES[system].label} test ROMs`;
         empty.textContent = query.trim() ? `No ${roms} match “${query.trim()}”.` : `No ${roms} are bundled with this build.`;
         list.replaceChildren(empty);
         return;
@@ -75,8 +75,7 @@ export function renderLibrary(
                 item.dataset.path = rom.path;
                 const badge = document.createElement("span");
                 badge.className = "sys-badge";
-                badge.dataset.system = rom.system;
-                badge.textContent = rom.system;
+                paintBadge(badge, rom.system);
                 const consoleLabel = consoleName(rom.system);
                 const name = document.createElement("span");
                 name.className = "library-item-name";

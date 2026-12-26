@@ -62,14 +62,15 @@ import {
     webRomConsoleKindForName,
     webRomExtensionForName
 } from "./rom/rom_extensions";
-import { CONSOLES, type ConsoleKind } from "./console/consoles";
+import { CONSOLE_KINDS, CONSOLES, type ConsoleKind } from "./console/consoles";
+import { appendConsoleButtons } from "./ui/console_buttons";
 import { installPlayerKeyTable, playerKeyBindings } from "./console/player_keys";
 import { createFrameLimiter } from "./audio/frame_limiter";
 import { computePlaybackRate } from "./audio/audio_resampler";
 import { AUDIO_PROFILES, resolveAudioProfileName } from "./audio/audio_profiles";
 import { monoSampleNormalizer, normalizeGbaSample } from "./audio/audio_normalizer";
 import { createAudioFade, fadeSecondsFor, type AudioFade } from "./audio/audio_fade";
-import { gameTitle } from "./ui/game_title";
+import { gameTitle, paintBadge } from "./ui/game_title";
 import { BROWSER_CANNOT_DRAW, errorPlace, libraryAlert, refusalAlert, showLibraryAlert, unsupportedFileMessage } from "./ui/errors";
 import { readDebuggerButton, writeDebuggerButton } from "./debugger/debugger_dock";
 import { closeOpenChoiceMenus, createChoiceMenu } from "./ui/choice_menu";
@@ -248,32 +249,40 @@ function showToasts(toasts: unknown[]) {
     drainNesToasts({ drain_toasts: () => toasts }, toastOverlay);
 }
 
-/** Nintendo 64 support is experimental: each game started says so once, briefly (nr-yjxh.1). */
+/** A console whose support is experimental says so once for each game started, briefly (nr-yjxh.1). */
 const experimentalNote = createExperimentalNote((message, ms) => toastOverlay.show(message, ms));
 
-const PLAY_TOGETHER_N64 = "Play together is not available for Nintendo 64 games yet";
-/** Play together is greyed, with its reason, while a Nintendo 64 game runs; opening it does nothing then. */
+/** What to call a console in a sentence: its full name where the table gives one. */
+function consoleInWords(kind: ConsoleKind): string {
+    return CONSOLES[kind].fullName ?? CONSOLES[kind].label;
+}
+
+/** Play together is greyed, with its reason, while a game of a console without it yet runs; opening it does nothing then. */
 function updatePlayTogetherAvailability() {
     const button = document.getElementById("netplay-open");
     if (!button) return;
-    const unavailable = running && emulator?.kind === "n64";
-    const kept = button.dataset.n64Tip !== undefined;
-    if (unavailable && !kept) {
-        button.dataset.n64Tip = button.dataset.tip ?? "";
+    const reason =
+        running && emulator && CONSOLES[emulator.kind].playTogetherNotYet
+            ? `Play together is not available for ${consoleInWords(emulator.kind)} games yet`
+            : null;
+    const kept = button.dataset.ownTip !== undefined;
+    if (reason !== null) {
+        if (!kept) button.dataset.ownTip = button.dataset.tip ?? "";
         button.setAttribute("aria-disabled", "true");
-        button.dataset.tip = PLAY_TOGETHER_N64;
-    } else if (!unavailable && kept) {
+        button.dataset.tip = reason;
+    } else if (kept) {
         button.removeAttribute("aria-disabled");
-        button.dataset.tip = button.dataset.n64Tip;
-        delete button.dataset.n64Tip;
+        button.dataset.tip = button.dataset.ownTip;
+        delete button.dataset.ownTip;
     }
 }
 document.getElementById("netplay-open")?.addEventListener(
     "click",
     (event) => {
-        if (document.getElementById("netplay-open")?.dataset.n64Tip === undefined) return;
+        const button = document.getElementById("netplay-open");
+        if (button?.dataset.ownTip === undefined) return;
         event.stopImmediatePropagation();
-        toastOverlay.show(PLAY_TOGETHER_N64);
+        toastOverlay.show(button.dataset.tip!);
     },
     true
 );
@@ -1647,8 +1656,7 @@ function updateGameTitle() {
     const isColor = host.facts()?.isColor ?? false;
     const { system, title, file } = gameTitle(romMetadata!.name, emulator!.kind, isColor);
     const systemEl = document.getElementById("game-system")!;
-    systemEl.textContent = system;
-    systemEl.dataset.system = system;
+    paintBadge(systemEl, system);
     document.getElementById("game-name")!.textContent = title;
     document.getElementById("game-file")!.textContent = file;
 }
@@ -1667,7 +1675,7 @@ function updateEmulationButtons() {
         paused: shownPaused(),
     });
     lastShownPaused = shownPaused();
-    experimentalNote.draw({ experimental: emulator?.kind === "n64", playing: running && !shownPaused() });
+    experimentalNote.draw({ note: emulator ? CONSOLES[emulator.kind].experimentalNote : null, playing: running && !shownPaused() });
     updatePlayTogetherAvailability();
     if (emulationControls) emulationControls.dataset.emulationState = states.lifecycle;
     startBtn.disabled = !states.startEnabled;
@@ -1950,11 +1958,12 @@ async function applyRomBytes(bytes: Uint8Array, name: string, received: GamePack
 
 /**
  * Puts the game's kept cartridge save back before it runs, then keeps what it writes (nr-yjxh.4):
- * only a Nintendo 64 game, from a file of this browser's. Nothing is shown about it.
+ * only a game of a console that keeps one (the Nintendo 64), from a file of this browser's. Nothing is shown about it.
  */
-async function keepN64CartridgeSave() {
+async function keepCartridgeSaveOfGame() {
     cartridgeSave = null;
-    if (host.facts()?.kind !== "n64" || !romMetadata || receivedGame) return;
+    const kind = host.facts()?.kind;
+    if (!kind || !CONSOLES[kind].keepsCartridgeSave || !romMetadata || receivedGame) return;
     const generation = coreGeneration;
     try {
         const romKey = await createRomSaveKey({ name: romMetadata.name, size: romMetadata.size, bytes: romMetadata.bytes });
@@ -2413,7 +2422,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array)
         await configureActiveEmulatorAudioSampleRate();
         await host.request({ type: "setMuted", muted: audioMuted });
         await refreshSaveStateController();
-        await keepN64CartridgeSave();
+        await keepCartridgeSaveOfGame();
 
         // Update pointer visibility and Zapper overlay after ROM is loaded
         updateMouseCursorState();
@@ -3868,6 +3877,8 @@ updateMuteButton();
 // ── Settings panel: opened from the top bar; the game pauses while it is open ──
 const settingsKeysEl = document.getElementById("settings-keys") as HTMLElement;
 const settingsGamepadsEl = document.getElementById("settings-gamepads") as HTMLElement;
+const settingsKeySystemGroup = document.getElementById("settings-keys-system") as HTMLElement;
+appendConsoleButtons(settingsKeySystemGroup, "console", CONSOLE_KINDS.filter((kind) => CONSOLES[kind].keyListInSettings));
 const settingsKeySystemButtons = [...document.querySelectorAll<HTMLButtonElement>("#settings-keys-system [data-console]")];
 let settingsKeysConsole: ConsoleKind = "nes";
 let pausedBySettings = false;
@@ -3981,6 +3992,7 @@ resetBtn.addEventListener("click", () => {
 const libraryListEl = document.getElementById("library-list") as HTMLElement;
 const librarySearchEl = document.getElementById("library-search") as HTMLInputElement;
 const libraryCountEl = document.getElementById("library-count") as HTMLElement;
+appendConsoleButtons(document.getElementById("library-systems") as HTMLElement, "system", CONSOLE_KINDS);
 const librarySystemButtons = [...document.querySelectorAll<HTMLButtonElement>("#library-systems [data-system]")];
 let libraryGroups: LibraryGroup[] = [];
 let librarySystem: LibrarySystem = "all";
@@ -4631,19 +4643,22 @@ recordRun = createRecordRun({
     openButton: document.getElementById("record-open") as HTMLButtonElement,
     badge: document.getElementById("rec-overlay") as HTMLElement,
     status: recordStatus,
-    unavailable: () =>
-        (running && host.facts()?.kind === "n64" ? "Recording runs is not available for Nintendo 64 games yet" : null) ??
-        recordUnavailable({
+    unavailable: () => {
+        const kind = running ? host.facts()?.kind : undefined;
+        if (kind && CONSOLES[kind].runSystem === null) return `Recording runs is not available for ${consoleInWords(kind)} games yet`;
+        return recordUnavailable({
             game: running && host.facts() !== null,
             fromFile: romFromFile,
             together: playing() || netplaySession.view().phase === "connected",
-        }),
+        });
+    },
     game: () => {
         const facts = running ? host.facts() : null;
-        if (!facts || facts.kind === "n64" || !romMetadata) return null;
+        const runSystem = facts ? CONSOLES[facts.kind].runSystem : null;
+        if (!facts || !runSystem || !romMetadata) return null;
         const romName = romMetadata.name.slice(romMetadata.name.lastIndexOf("/") + 1);
         // A Game Boy game is a Game Boy Color one when it is shown in colour, as its GBC badge says.
-        const system = facts.kind === "gb" ? (facts.isColor ? "cgb" : "gb") : facts.kind;
+        const system = runSystem === "gb" && facts.isColor ? "cgb" : runSystem;
         const title = gameTitle(romMetadata.name, facts.kind).title;
         return { title, romName, fileBase: autorunFileBase(romMetadata.name), fps: facts.frameRateHz, system };
     },

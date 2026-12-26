@@ -2,6 +2,8 @@
 // its bytes (so it plays again without the file), when it was last played, and a small picture
 // of its last frame. Kept in its own IndexedDB database, like the SNES firmware.
 
+import { paintBadge } from "../ui/game_title";
+
 // Version 2 added the bytes store; a version 1 database (one store) is upgraded in place.
 const DB_VERSION = 2;
 /** What a card shows, one record per game, small enough to list on every visit. */
@@ -225,8 +227,7 @@ export function renderRecentGames(row: HTMLElement, games: RecentGame[], now: Da
             }
             const badge = document.createElement("span");
             badge.className = "sys-badge";
-            badge.dataset.system = game.system;
-            badge.textContent = game.system;
+            paintBadge(badge, game.system);
             const name = document.createElement("span");
             name.className = "recent-card-name";
             name.textContent = title;

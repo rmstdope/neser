@@ -1,3 +1,5 @@
+import { CONSOLES, type ConsoleKind } from "../console/consoles";
+
 /** A core whose frame size can change from one frame to the next (the SNES in hi-res and interlace, the N64 at high resolution). */
 export interface FrameSizeSource {
     frame_width?(): number;
@@ -16,10 +18,10 @@ export function frameSizeChange(
 }
 
 /**
- * Whether a console's frame can change size under the same screen: the SNES (512x448 in hi-res and
- * interlace) and the N64 (640x480 at high resolution, nr-w1pc). The texture follows the frame; the
- * canvas, its shape and the zoom stay on the console's own lines.
+ * Whether a console's frame can change size under the same screen (its row in the console table:
+ * the SNES in hi-res and interlace, the N64 at high resolution, nr-w1pc). The texture follows the
+ * frame; the canvas, its shape and the zoom stay on the console's own lines.
  */
-export function followsFrameSize(kind: string | undefined): boolean {
-    return kind === "snes" || kind === "n64";
+export function followsFrameSize(kind: ConsoleKind | undefined): boolean {
+    return kind !== undefined && CONSOLES[kind].frameSizeFollowsPicture;
 }
