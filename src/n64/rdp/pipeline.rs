@@ -6,8 +6,9 @@
 //! mask, rectangles full coverage. The coverage is stored with the pixel and read back as the
 //! blender's memory alpha. The Z buffer holds the console's format: 18-bit depth compressed to a
 //! 3-bit exponent and 11-bit mantissa in bits 15..2, with the high two bits of the pixel's 4-bit
-//! dz code in bits 1..0 (the low two sit in RDRAM's hidden ninth bits, which are not kept for the
-//! Z buffer; angrylion-rdp-plus `z_store`).
+//! dz code in bits 1..0 and the low two in RDRAM's hidden ninth bits (angrylion-rdp-plus
+//! `z_store`). The depth test compares with the larger of the pixel's dz and the stored one
+//! (angrylion-rdp-plus `z_compare`).
 //!
 //! The registers are decoded once per primitive (`plan.rs`, nr-99pa.11); the span loops are built
 //! once for each of 1-cycle and 2-cycle mode, with and without a texture. A pixel the coverage or
@@ -65,7 +66,8 @@ pub struct Target<'a> {
     pub tiles: &'a [Tile; 8],
     pub tmem: &'a Tmem,
     pub scissor: [u32; 4],
-    /// The two low coverage bits of every 16-bit pixel: RDRAM's hidden ninth bits, by halfword.
+    /// RDRAM's hidden ninth bits, by halfword: the two low coverage bits of a 16-bit pixel, or
+    /// the two low bits of a Z buffer word's dz code.
     pub hidden: &'a RefCell<Vec<u8>>,
     /// The memory colour and coverage the blender read last, which the first cycle of the next
     /// 2-cycle pixel still sees.
@@ -102,28 +104,28 @@ pub(super) fn z_decompress(code: u16) -> u32 {
 /// A pixel's depth slope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Dz {
-    /// The step the depth comparison tolerates, in 15.3 units: the highest power of two in the
-    /// slope sum. angrylion-rdp-plus compares with the normalised value `code` comes from, which
-    /// is not followed here (nr-lvfj).
-    pub step: i32,
+    /// What the depth test compares with, in whole depth units; only its highest bit counts,
+    /// together with the stored dz's.
+    pub pix: u16,
     /// The 4-bit code the Z buffer stores.
     pub code: u8,
 }
 
 impl Dz {
     /// Of a primitive with no depth slope: a rectangle, or a triangle with no depth coefficients.
-    const FLAT: Self = Self { step: 8, code: 0 };
+    const FLAT: Self = Self { pix: 1, code: 0 };
 
     /// Of a triangle whose depth steps by `dzdx` and `dzdy` (s15.16).
     fn of_slopes(dzdx: i32, dzdy: i32) -> Self {
-        let step = (dzdx.unsigned_abs() as u64 + dzdy.unsigned_abs() as u64) >> 16;
-        // The code is taken from the whole depth units, a negative slope's complemented rather
-        // than negated, and is their bit length (angrylion-rdp-plus `normalize_dzpix`).
+        // The sum is of the whole depth units, a negative slope's complemented rather than
+        // negated; the code is its bit length and the compared dz the power of two of that code,
+        // the next one above the sum (angrylion-rdp-plus `normalize_dzpix`).
         let whole = |v: i32| (v >> 16 ^ v >> 31) as u32;
         let sum = whole(dzdx) + whole(dzdy);
+        let code = (u32::BITS - sum.leading_zeros()).min(15) as u8;
         Self {
-            step: (1 << step.max(1).ilog2().min(15)) << 3,
-            code: (u32::BITS - sum.leading_zeros()).min(15) as u8,
+            pix: 1 << code,
+            code,
         }
     }
 }
@@ -136,21 +138,60 @@ pub(super) fn dz_compress(dz: u16) -> u8 {
         .fold(0, |code, mask| code << 1 | u8::from(dz & mask != 0))
 }
 
-/// Whether a new depth passes against the Z buffer's, by z_mode (0 opaque, 1 interpenetrating,
-/// 2 transparent, 3 decal). `dz` is the new pixel's depth step in 15.3 units. A decal's tolerance is
-/// never below the step the buffer's own depth was truncated to.
-fn z_passes(mode: u32, new: i32, old: i32, dz: i32) -> bool {
-    if old == 0x3FFFF {
-        return true;
+/// What the Z buffer holds for a pixel.
+#[derive(Debug, Clone, Copy)]
+struct Stored {
+    /// The compressed depth and the high two bits of the dz code.
+    word: u16,
+    /// The low two bits of the dz code.
+    hidden: u8,
+}
+
+/// A pixel the depth test passes.
+#[derive(Debug, Clone, Copy)]
+struct Passed {
+    /// It is not wholly in front of the buffer's surface, so an anti-aliased edge blends with it.
+    farther: bool,
+    /// The eighths of its coverage an interpenetrating pixel keeps.
+    coverage: Option<u32>,
+}
+
+/// The depth test of a new 18-bit depth with the compared dz `pix` against `stored`, by z_mode
+/// (0 opaque, 1 interpenetrating, 2 transparent, 3 decal); None rejects the pixel. `overflow` says
+/// that the pixel's coverage and the memory's add up to more than a full pixel.
+///
+/// Every pixel that passes with `overflow` also passes without it.
+#[inline(always)]
+fn z_test(mode: u32, new: i32, pix: u16, stored: Stored, overflow: bool) -> Option<Passed> {
+    let old = z_decompress(stored.word >> 2) as i32;
+    let code = u32::from(stored.word & 3) << 2 | u32::from(stored.hidden & 3);
+    // The stored dz of a near surface, whose depth the format holds coarsely, is widened. The
+    // largest one needs no widening: it already takes every 18-bit depth.
+    let mut dzmem = 1u32 << code;
+    let exponent = stored.word >> 13;
+    if exponent < 3 && dzmem != 0x8000 {
+        dzmem = (dzmem << 1).max(16 >> exponent);
     }
-    match mode {
-        1 => new - dz <= old,
-        3 => {
-            let step = 1 << Z_BANDS[(z_compress(old as u32) >> 11) as usize].0;
-            (new - old).abs() <= dz.max(step)
+    // Never zero, as `dzmem` is not.
+    let largest = 1u32 << (u32::from(pix) | dzmem).ilog2();
+    let dz = (largest << 3) as i32;
+    let farther = new + dz >= old;
+    let nearer = new - dz <= old;
+    let in_front = new < old;
+    let empty = old == 0x3FFFF;
+    let mut coverage = None;
+    let passes = match mode {
+        1 if in_front && farther && overflow => {
+            // The two depths in units of the dz: how far in front the surface is.
+            let shift = largest.ilog2();
+            coverage = Some(((old >> shift) - (new >> shift)) as u32 & 0xF);
+            true
         }
-        _ => new <= old,
-    }
+        0 | 1 => empty || if overflow { in_front } else { nearer },
+        2 => empty || in_front,
+        _ => farther && nearer && !empty,
+    };
+    passes.then_some(Passed { farther, coverage })
 }
 
 fn bits(v: u64, hi: u32, lo: u32) -> u32 {
@@ -567,16 +608,27 @@ impl<'a, 'b> Primitive<'a, 'b> {
         // Z buffer: 18-bit (15.3) depth, stored compressed.
         let (z, dz) = p.prim_depth.unwrap_or((frag.z, self.dz));
         let z_at = tg.regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
-        let mut farther = true;
+        let mut stored = None;
+        let mut depth = Passed {
+            farther: true,
+            coverage: None,
+        };
         if p.z_compare {
-            let Some(old) = rdram.get16(z_at) else {
+            let Some(word) = rdram.get16(z_at) else {
                 return;
             };
-            let old = z_decompress(old >> 2) as i32;
-            if !z_passes(p.z_mode, z, old, dz.step) {
+            let old = Stored {
+                word,
+                hidden: tg.hidden.borrow().get(z_at >> 1).copied().unwrap_or(3),
+            };
+            // CVG_TIMES_ALPHA settles the coverage only after the combiner; until then the test
+            // that rejects the fewest pixels, the one without overflow, decides.
+            let overflow = !p.cvg_times_alpha && (memcvg + frag.cvg) & 8 != 0;
+            let Some(passed) = z_test(p.z_mode, z, dz.pix, old, overflow) else {
                 return;
-            }
-            farther = z >= old;
+            };
+            depth = passed;
+            stored = Some(old);
         }
         let mut cc = self
             .combine::<TWO, TEX, C>(x, frag.shade, here, next)
@@ -605,6 +657,20 @@ impl<'a, 'b> Primitive<'a, 'b> {
         }
         let shade_alpha = (frag.shade[3] + alpha_d).min(255);
 
+        // The coverage overflows by what it is before an interpenetrating surface cuts it.
+        let overflow = (memcvg + cvg) & 8 != 0;
+        if p.cvg_times_alpha
+            && let Some(old) = stored
+        {
+            let Some(passed) = z_test(p.z_mode, z, dz.pix, old, overflow) else {
+                return;
+            };
+            depth = passed;
+        }
+        if let Some(coverage) = depth.coverage {
+            cvg = ((coverage * cvg) >> 3) & 0xF;
+        }
+
         // Alpha compare: an alpha just under the threshold survives in the pixels the dither
         // lifts (Krom's AlphaCompare).
         if p.alpha_compare && cc[3] < p.alpha_threshold {
@@ -615,14 +681,12 @@ impl<'a, 'b> Primitive<'a, 'b> {
             return;
         }
 
-        let overflow = (memcvg + cvg) & 8 != 0;
-
-        if p.z_update {
-            rdram.set16(z_at, (z_compress(z as u32) << 2) | u16::from(dz.code >> 2));
+        if p.z_update && rdram.set16(z_at, (z_compress(z as u32) << 2) | u16::from(dz.code >> 2)) {
+            put_hidden(tg.hidden, z_at, dz.code & 3);
         }
         // Only edge pixels blend without force blend: those that do not overflow the stored
         // coverage.
-        let blend_en = p.force_blend || (!overflow && p.aa && farther);
+        let blend_en = p.force_blend || (!overflow && p.aa && depth.farther);
 
         // Blender and write.
         let b = Blend {
@@ -827,11 +891,17 @@ pub(super) fn set_hidden(hidden: &RefCell<Vec<u8>>, rdram: &Rdram, at: usize) {
     let Some(px) = rdram.get16(at) else {
         return;
     };
+    put_hidden(hidden, at, if px & 1 == 1 { 3 } else { 0 });
+}
+
+/// Sets the hidden bits of the halfword at `at`. One never written has both set.
+#[inline(always)]
+fn put_hidden(hidden: &RefCell<Vec<u8>>, at: usize, bits: u8) {
     let mut h = hidden.borrow_mut();
     if h.len() <= at >> 1 {
         h.resize((at >> 1) + 1, 3);
     }
-    h[at >> 1] = if px & 1 == 1 { 3 } else { 0 };
+    h[at >> 1] = bits;
 }
 
 #[inline(always)]
@@ -851,12 +921,7 @@ fn write_pixel(
         if !rdram.set16(at, v) {
             return;
         }
-        let mut h = hidden.borrow_mut();
-        // A pixel never read back has the hidden bits of a full pixel.
-        if h.len() <= at >> 1 {
-            h.resize((at >> 1) + 1, 3);
-        }
-        h[at >> 1] = cvg & 3;
+        put_hidden(hidden, at, cvg & 3);
     } else {
         let pixel = [c[0] as u8, c[1] as u8, c[2] as u8, cvg << 5];
         rdram.set32(at, u32::from_be_bytes(pixel));
