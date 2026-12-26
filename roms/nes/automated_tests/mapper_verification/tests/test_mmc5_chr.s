@@ -93,7 +93,7 @@ ppu_read_result: .res 1
 
     ; --- Test 1: 4KB mode, slot 0, bank 0 → read 8KB bank 0 signature ---
     lda #0
-    sta MMC5_CHR_5123       ; 4KB bank 0 at $0000-$0FFF
+    sta MMC5_CHR_A3         ; 4KB bank 0 at $0000-$0FFF
     start_test 1, "4K sl0 b0"
     lda #$00
     ldx #$00
@@ -110,7 +110,7 @@ ppu_read_result: .res 1
     lda #1
     sta MMC5_CHR_MODE       ; Back to 4KB mode
     lda #2
-    sta MMC5_CHR_5123       ; 4KB bank 2 at $0000-$0FFF
+    sta MMC5_CHR_A3         ; 4KB bank 2 at $0000-$0FFF
     start_test 2, "4K sl0 b2"
     lda #$00
     ldx #$01                ; Read bank_num byte (offset 1)
@@ -187,7 +187,7 @@ ppu_read_result: .res 1
     lda #3
     sta MMC5_CHR_MODE
     lda #16
-    sta MMC5_CHR_5124       ; $5124: 1KB bank 16 at $1000-$13FF
+    sta MMC5_CHR_A4         ; $5124: 1KB bank 16 at $1000-$13FF
     start_test 6, "1K r4 b16"
     lda #$10
     ldx #$01
