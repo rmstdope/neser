@@ -322,6 +322,75 @@ pub fn is_super_mario_64_usa(image: &[u8]) -> bool {
     })
 }
 
+/// The functions that must keep a frame of their own in the browser build, each with the block
+/// its samples count as. Binaryen does not honour `#[inline(never)]`, so `n64_bench` tells
+/// wasm-opt to leave these out of line and fails the build if one has no frame all the same
+/// ([`without_frame`]); inlined, its time would be counted as its caller's.
+pub const FRAMED: [(&str, Block); 5] = [
+    // The CPU's loop.
+    ("run_steps", Block::Cpu),
+    // The bus's ways into the RSP, with the RSP's step inlined into them.
+    ("run_rsp", Block::Rsp),
+    ("run_rsp_step", Block::Rsp),
+    ("run_rsp_lag", Block::Rsp),
+    ("run_rsp_stretch", Block::Rsp),
+];
+
+/// The names in [`FRAMED`] with no function of their own in `function_map`, the output of
+/// `wasm-opt --print-function-map` (a line `index:name` for each function).
+pub fn without_frame(function_map: &str) -> Vec<&'static str> {
+    FRAMED
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| !function_map.lines().any(|line| is_function(line, name)))
+        .collect()
+}
+
+/// Whether `symbol` is the function `name` itself: the name ends it, but for the function's own
+/// generic arguments or hash. A closure inside the function is another function.
+fn is_function(symbol: &str, name: &str) -> bool {
+    let path = format!("::{name}");
+    symbol.match_indices(&path).any(|(at, _)| {
+        let rest = &symbol[at + path.len()..];
+        rest.is_empty()
+            || rest
+                .strip_prefix("::h")
+                .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            || rest.strip_prefix("::").is_some_and(is_one_generic_list)
+    })
+}
+
+/// Whether `text` is one `<...>` and nothing after it. The `>` of a `->` closes nothing (the
+/// function map may write the `-` as it is or the space before it escaped).
+fn is_one_generic_list(text: &str) -> bool {
+    let mut depth = 0;
+    let mut previous = ' ';
+    for (at, c) in text.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' if previous != '-' => {
+                depth -= 1;
+                if depth == 0 {
+                    return text.starts_with('<') && at + 1 == text.len();
+                }
+            }
+            _ => {}
+        }
+        previous = c;
+    }
+    false
+}
+
+/// Whether `function`, a profiled name, is `name` or a closure inside it, demangled or mangled.
+fn is_within(function: &str, name: &str) -> bool {
+    let path = format!("::{name}");
+    let demangled = function.match_indices(&path).any(|(at, _)| {
+        let rest = &function[at + path.len()..];
+        rest.is_empty() || rest.starts_with(':')
+    });
+    demangled || function.contains(&format!("{}{name}", name.len()))
+}
+
 /// A part of the console, as *Where the browser's time goes* names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Block {
@@ -339,12 +408,12 @@ impl Block {
     pub const ALL: [Block; 5] = [Block::Cpu, Block::Glue, Block::Rsp, Block::Rdp, Block::Vi];
 
     /// The block a profiled function belongs to, from its name: demangled
-    /// (`neser::n64::cpu::Vr4300::step`) or mangled (`_ZN5neser3n643cpu...`). As in the native
-    /// profile (performance-architecture.md 2.2), the bus's `run_rsp` counts as the RSP.
+    /// (`neser::n64::cpu::Vr4300::step`) or mangled (`_ZN5neser3n643cpu...`). The functions of
+    /// [`FRAMED`] count as their block there, so that, as in the native profile
+    /// (performance-architecture.md 2.2), the bus's `run_rsp` counts as the RSP.
     pub fn of(function: &str) -> Block {
-        // The bus runs the RSP in a function of its own, with the RSP's step inlined into it.
-        if function.contains("::run_rsp") || function.contains("7run_rsp") {
-            return Block::Rsp;
+        if let Some((_, block)) = FRAMED.iter().find(|(name, _)| is_within(function, name)) {
+            return *block;
         }
         for (module, block) in [
             ("cpu", Block::Cpu),
@@ -489,6 +558,84 @@ mod tests {
         assert_eq!(Block::of("memcpy"), Block::Glue);
         // A module whose name only starts like a block's is not that block.
         assert_eq!(Block::of("neser::n64::view::draw"), Block::Glue);
+    }
+
+    #[test]
+    fn every_framed_function_counts_as_its_block_in_either_form_of_name() {
+        for (name, block) in FRAMED {
+            let demangled = format!("neser[f6a700df]::n64::system::SystemBus::{name}");
+            let mangled = format!("_ZN5neser3n646system9SystemBus{}{name}17h01E", name.len());
+            assert_eq!(Block::of(&demangled), block, "{demangled}");
+            assert_eq!(Block::of(&mangled), block, "{mangled}");
+        }
+        // Only the whole name: an unlisted function that starts like a listed one is not it.
+        assert_eq!(
+            Block::of("neser::n64::system::SystemBus::run_rsp_no"),
+            Block::Glue
+        );
+    }
+
+    /// A line of `wasm-opt --print-function-map`, whose names escape some characters.
+    fn map_of(names: &[&str]) -> String {
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| format!("{i}:{name}\n"))
+            .collect()
+    }
+
+    const BUS: &str = r"<neser\5bb0\5d::n64::system::SystemBus>::";
+
+    /// The map of a build where every listed function has a frame, but for `without`.
+    fn map_without(without: &str) -> Vec<String> {
+        FRAMED
+            .iter()
+            .filter(|(name, _)| *name != without)
+            .map(|(name, _)| format!("{BUS}{name}"))
+            .collect()
+    }
+
+    fn missing_from(names: &[String]) -> Vec<&'static str> {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        without_frame(&map_of(&names))
+    }
+
+    #[test]
+    fn a_build_with_every_frame_is_missing_none() {
+        assert_eq!(missing_from(&map_without("")), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_function_with_no_frame_is_named() {
+        assert_eq!(missing_from(&map_without("run_rsp")), ["run_rsp"]);
+        assert_eq!(missing_from(&map_without("run_steps")), ["run_steps"]);
+        assert_eq!(without_frame("").len(), FRAMED.len());
+    }
+
+    #[test]
+    fn a_generic_instance_or_a_hashed_name_is_a_frame() {
+        for frame in [
+            r"<neser::n64::cpu::Vr4300>::run_steps::<neser::Bus\2c\20<neser::N64>::run::\7bclosure#0\7d>",
+            r"<neser::n64::cpu::Vr4300>::run_steps::<fn(u64)\20->\20u64>",
+            "neser::n64::cpu::Vr4300::run_steps::h0123456789abcdef",
+        ] {
+            let mut names = map_without("run_steps");
+            names.push(frame.to_string());
+            assert_eq!(missing_from(&names), Vec::<&str>::new(), "{frame}");
+        }
+    }
+
+    #[test]
+    fn a_closure_inside_a_function_is_not_its_frame() {
+        for inside in [
+            r"<neser::n64::cpu::Vr4300>::run_steps::\7bclosure#0\7d",
+            r"<neser::n64::cpu::Vr4300>::run_steps::<neser::Bus>::\7bclosure#0\7d",
+            r"core::ptr::drop_in_place::<neser::Vr4300::run_steps::Guard>",
+        ] {
+            let mut names = map_without("run_steps");
+            names.push(inside.to_string());
+            assert_eq!(missing_from(&names), ["run_steps"], "{inside}");
+        }
     }
 
     #[test]
