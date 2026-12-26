@@ -11,6 +11,7 @@
 //! interlaced picture, the line-buffer test registers, the leap pattern, the hardware errata, and
 //! latching of `V_VIDEO` per frame (the picture reads the live register).
 
+use crate::n64::pixel;
 use crate::n64::rdram::Rdram;
 
 const CPU_HZ: u64 = 93_750_000;
@@ -531,31 +532,21 @@ impl Fetch<'_> {
             None => self.rdram.get8((at + i) % self.rdram.len()).unwrap_or(0),
         };
         if self.wide {
-            let [r, g, b, a] = match self.rdram.get32(at) {
-                Some(pixel) => pixel.to_be_bytes(),
-                None => std::array::from_fn(get),
-            };
-            let coverage = if self.aa { a >> 5 } else { 7 };
-            ([r, g, b], coverage)
+            let raw = self
+                .rdram
+                .get32(at)
+                .unwrap_or_else(|| u32::from_be_bytes(std::array::from_fn(get)));
+            let (colour, coverage) = pixel::rgba32(raw);
+            (colour, if self.aa { coverage } else { 7 })
         } else {
             let w = self
                 .rdram
                 .get16(at)
                 .unwrap_or_else(|| u16::from_be_bytes([get(0), get(1)]));
-            let coverage = if self.aa {
-                let low = self.hidden.get(at >> 1).map_or(3, |h| h & 3);
-                (((w & 1) << 2) as u8) | low
-            } else {
-                7
-            };
-            (
-                [
-                    (w >> 8) as u8 & 0xF8,
-                    (w >> 3) as u8 & 0xF8,
-                    (w << 2) as u8 & 0xF8,
-                ],
-                coverage,
-            )
+            // With AA off every pixel counts as fully covered (7): the hidden bits are not looked up.
+            let hidden = self.aa.then(|| self.hidden.get(at >> 1).copied());
+            let (colour, coverage) = pixel::rgba16(w, hidden.flatten());
+            (colour, if self.aa { coverage } else { 7 })
         }
     }
 

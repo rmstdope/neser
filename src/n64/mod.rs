@@ -23,6 +23,7 @@ mod integration_tests;
 pub mod lockstep;
 pub mod mi;
 pub mod pi;
+mod pixel;
 pub mod rdp;
 pub mod rdram;
 pub mod rsp;
