@@ -539,8 +539,8 @@ function requestPointerLockFromUserGesture() {
 }
 
 /**
- * Gives up the mouse: a game did not start, or the player ejected or pressed Escape (nr-80h1). The
- * browser grants a capture in its own time, so one that arrives after this is let go of by
+ * Gives up the mouse: a game did not start, or the player ejected, opened the library or pressed
+ * Escape (nr-80h1). The browser grants a capture in its own time, so one that arrives after this is let go of by
  * `pointerlockchange`. Not for `stop()`, which also makes way for a game that has asked already.
  */
 function releasePointerLock() {
@@ -1523,6 +1523,7 @@ function updateView() {
 
 function openLibraryOverGame() {
     if (refusedWhilePlaying()) return;
+    releasePointerLock();
     // A stopped game has nothing to go back to: the Library is then Back to library.
     if (gameCrashed) {
         clearGameStopped();
@@ -5794,6 +5795,7 @@ document.getElementById("hh-eject")!.addEventListener("click", () => {
     if (!mayLeaveGameForNetplay()) return;
     pausedBySheet = false;
     closeHandheldSheet();
+    releasePointerLock();
     stop();
 });
 // As on the desktop, Palette opens the short list; in the sheet the game is paused, and the chosen

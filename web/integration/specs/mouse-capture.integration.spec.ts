@@ -136,6 +136,16 @@ test.describe("Mouse capture granted late", () => {
         expect(await mouseIsCaptured(page)).toBe(false);
     });
 
+    test("Given the library opened over a game, when the browser grants the capture afterwards, then the mouse stays the player's", async ({ page }) => {
+        await runSnesGame(page, "suite.sfc");
+        await page.locator("#library-open").click();
+        await expect(page.locator("#library")).toBeVisible();
+
+        await grantMouseCapture(page);
+
+        expect(await mouseIsCaptured(page)).toBe(false);
+    });
+
     test("Given a running game, when another is chosen and the capture granted afterwards, then the new game has the mouse", async ({ page }) => {
         await runSnesGame(page, "first.sfc");
         await runSnesGame(page, "second.sfc");
