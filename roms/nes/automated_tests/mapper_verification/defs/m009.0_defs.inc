@@ -42,6 +42,7 @@ CHR_RAM_SHIFT = 0
 .define PRG_BANK_SIZE 8        ; 8KB switchable
 .define CHR_BANK_SIZE 4        ; 4KB CHR latch windows
 .define PRG_BANK_COUNT 1        ; 1 switchable slot (R6 only, no R7)
+SKIP_SECOND_PRG_8K_SLOT_TESTS = 1 ; $A000-$FFFF is fixed to the last three banks
 .define CHR_BANK_COUNT 2        ; 2 latch windows
 
 ; ============================================================

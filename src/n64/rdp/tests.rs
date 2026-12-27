@@ -1367,6 +1367,60 @@ fn a_decal_surface_draws_only_within_dz_of_the_buffer_either_side() {
     );
 }
 
+/// Whether a flat decal at 18-bit depth `0x38010` draws over a Z buffer that `prepare` left holding
+/// `0x38000` (the word `0x6000`, exponent 3, where the stored dz is not widened). It does when the
+/// stored dz code is 3, 16 units being inside 8 dz of 8, and not when the code is 0.
+fn decal_just_behind_draws(prepare: impl FnOnce(&mut Rdp, &mut [u8])) -> bool {
+    let (mut rdp, mut rdram) = setup();
+    prepare(&mut rdp, &mut rdram);
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 4 | 3 << 10);
+    list.push(0x3E << 56 | 0x6000);
+    list.extend(triangle(0x09, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
+    list.extend([0x7002u64 << 48, 0]);
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 2, 2)[0] == 255
+}
+
+/// A Fill Rectangle over the 16x16 Z buffer at 0x6000 taken as a colour image of `size`.
+fn fill_z_buffer(rdp: &mut Rdp, rdram: &mut [u8], size: u64, color: u64) {
+    let width = if size == 3 { 8 } else { 16 };
+    let list = [
+        set_image(0x3F, size, width, 0x6000),
+        scissor(0, 0, 64, 64),
+        modes(3, 0),
+        0x37 << 56 | color,
+        rect_word(0x36, (width - 1) << 2, 15 << 2, 0, 0, 0),
+    ];
+    run(rdp, rdram, &list);
+}
+
+#[test]
+fn a_z_word_the_rdp_never_wrote_takes_its_hidden_bits_from_its_lowest_bit() {
+    // angrylion-rdp-plus `rdram_read_pair16`: the CPU clears the buffer, so the dz code is 0.
+    assert!(!decal_just_behind_draws(|_, rdram| {
+        for px in rdram[0x6000..0x6000 + 16 * 16 * 2].chunks_mut(2) {
+            px.copy_from_slice(&0x6000u16.to_be_bytes());
+        }
+    }));
+}
+
+#[test]
+fn a_32_bit_fill_of_the_z_buffer_sets_the_hidden_bits_of_both_halfwords() {
+    // angrylion-rdp-plus `fbfill_32`: odd words first leave the hidden bits set, then the clear.
+    assert!(!decal_just_behind_draws(|rdp, rdram| {
+        fill_z_buffer(rdp, rdram, 2, 0x0001_0001);
+        fill_z_buffer(rdp, rdram, 3, 0x6000_6000);
+    }));
+}
+
+#[test]
+fn a_32_bit_fill_gives_each_halfword_the_hidden_bits_of_its_own_lowest_bit() {
+    // angrylion-rdp-plus `fbfill_32`.
+    let (mut rdp, mut rdram) = setup();
+    fill_z_buffer(&mut rdp, &mut rdram, 3, 0x6001_6000);
+    assert_eq!(rdp.hidden.borrow()[0x3000..0x3004], [3, 0, 3, 0]);
+}
+
 /// The low two bits of the Z buffer word a depth triangle with these slopes (s15.16) leaves at
 /// (2, 2): the high half of its 4-bit dz code (angrylion-rdp-plus `z_store`; the low half goes to
 /// the hidden bits).

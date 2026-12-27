@@ -628,8 +628,11 @@ four VI-output goldens above pin it; Cycle1ShadeTriangle's since nr-8rpx, once n
 frame buffer right). Before nr-l6u1 the other three differed on 849, 1,665 and 2,490 pixels
 because `src/n64/vi.rs` read a 16 bpp pixel's two hidden coverage bits as 0.
 
-A halfword the RDP never wrote has hidden bits 3, and a CPU write leaves them as they are, in
-NESER as in ares's renderer. n64brew does not say what a CPU write does to them on the console.
+A CPU write leaves the hidden bits as they are, in NESER as in both renderers; n64brew does not say
+what it does to them on the console. A halfword the RDP never wrote is where the renderers differ:
+ares's reads 3, angrylion reads the halfword's lowest bit twice over. NESER's depth test follows
+angrylion, so a Z buffer the CPU cleared holds the dz angrylion reads (nr-zi1w); its colour image and
+video interface reads stay at 3, the value the goldens captured from ares are pinned on.
 
 #### The tie-break
 

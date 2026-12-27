@@ -330,9 +330,10 @@ fn draw(seed: u64, blocks: u32) -> Vec<u64> {
         }
         h = hash(h, &rdram);
         let hidden = rdp.hidden_bits();
-        // A halfword past the end of the store holds 3.
+        // A halfword never written, inside the store or past its end, hashes as the 3 readers of
+        // two bits see.
         let bits: Vec<u8> = (0..RDRAM / 2)
-            .map(|i| hidden.get(i).copied().unwrap_or(3))
+            .map(|i| hidden.get(i).map_or(3, |h| h & 3))
             .collect();
         h = hash(h, &bits);
         hashes.push(h);
@@ -347,24 +348,24 @@ fn random_primitives_draw_as_pinned() {
 }
 
 const PINNED: [u64; 20] = [
-    0xe1f1_3b1e_1375_47c4,
-    0x8a35_1c4f_fbb1_c819,
-    0x60f6_ec9e_68da_00d8,
-    0x256c_ffae_68f6_3e99,
-    0xde11_c95a_8914_d119,
-    0xe1c2_6394_a100_d0a4,
-    0x9261_aceb_ee64_23ca,
-    0xf365_d7fd_932f_bbbf,
-    0x4128_ff63_e9de_b8b3,
-    0xadb5_5737_b0de_0255,
-    0xc594_d57a_1342_39e1,
-    0xcef4_c61b_c939_05bd,
-    0xf72b_b3dc_b54f_776a,
-    0xdde5_a97f_a7bb_515f,
-    0x548e_4d2f_1e10_b010,
-    0x0df5_69bf_d1ab_15fa,
-    0x7d7e_6675_c918_1db5,
-    0x716f_8b42_5425_5f5e,
-    0x45b7_c990_6998_967d,
-    0xb38e_b264_6b29_587b,
+    0xb529_8de6_34fd_eefa,
+    0x074c_f14d_24a8_5acd,
+    0x7c64_b8eb_c1e2_9779,
+    0xafea_f2dd_f9a0_4cb8,
+    0x39be_77cc_ed65_08bf,
+    0x4da2_00fb_2d8e_af1c,
+    0xfc1e_9b5f_446f_87fc,
+    0xb59f_9468_2619_2c8f,
+    0x6912_1ede_375f_c886,
+    0x8a9c_69be_0751_768c,
+    0x2c5c_2789_3acd_6e78,
+    0xf3a0_ef8a_d7fe_a9f2,
+    0x5e02_f4c5_89fa_7663,
+    0x209f_9ffe_e32c_4c9c,
+    0x1b41_381c_cb67_3b69,
+    0x7283_15a7_9765_ea64,
+    0x2a88_9eb7_4f36_a0cf,
+    0x5e7f_43e7_56c9_fe2a,
+    0xaf98_c56e_c2a2_7436,
+    0x80fe_8e30_8721_4556,
 ];

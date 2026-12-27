@@ -429,6 +429,24 @@ jobs:
         # CI is set here, so a missing ROM fails these tests instead of skipping them.
         run: cargo test --release --no-default-features --lib -- n64::integration_tests::homebrew
 
+  # The mapper verification ROMs are committed and the Rust tests run those files, so this builds
+  # the suite from its sources and compares (nr-n6se). No `if:`: it takes under a minute, and a
+  # path filter could miss an input.
+  mapper-roms:
+    runs-on: ubuntu-latest
+    # A slow apt mirror must not hold the PR for six hours (nr-nts2).
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install cc65
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y cc65 && break
+            echo "apt attempt $i failed (transient network); retrying after 15s..." && sleep 15
+          done
+      - name: Build the mapper verification ROMs and compare them with bin/
+        run: python3 scripts/check_mapper_roms.py
+
   wasm:
     runs-on: ubuntu-latest
 
@@ -696,7 +714,7 @@ jobs:
     # Every other check gates publishing, as web-container once did for both (nr-0dac). Path
     # filtering skips some of them, which the implicit success() would treat as a reason to skip
     # this job, so the condition names failure and cancellation instead.
-    needs: [changes, python-tests, rust-test-build, rust-test-run, rust-lint, wasm, web, web-integration, web-container, n64-lockstep]
+    needs: [changes, python-tests, rust-test-build, rust-test-run, rust-lint, wasm, web, web-integration, web-container, n64-lockstep, mapper-roms]
     if: >-
       !cancelled() && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')

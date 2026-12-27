@@ -15,13 +15,6 @@ async function serveBundledList(page: Page, roms: Record<string, Buffer>) {
     }
 }
 
-/**
- * A window tall enough that the card's "Last game" row, under an error or a recent game, is in view.
- * Where the page has to scroll to it first, CI's software-rendered Chromium can hit-test the click
- * against the scroll position of before, and reports Start covered by its own card (nr-30ru).
- */
-const showLastGameWithoutScrolling = (page: Page) => page.setViewportSize({ width: 1280, height: 960 });
-
 const notAGame = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a game") };
 
 test.describe("web app shell", () => {
@@ -154,7 +147,6 @@ test.describe("web app shell", () => {
     });
 
     test("Given an ejected game, when a file that fails to load is picked, then Last game still names the game that loaded", async ({ page }) => {
-        await showLastGameWithoutScrolling(page);
         await page.goto("/");
         await loadRomFromFileInput(page);
         await waitForRunningState(page);
@@ -179,7 +171,7 @@ test.describe("web app shell", () => {
         await expect(page.locator("#library-again")).toBeHidden();
     });
 
-    test("Given a running game, when a refused file is dropped, then Last game names the game, not the file", async ({ page }) => {
+    test("Given a running game, when a file that is no game is dropped, then a message says so and the game runs on (nr-6az1)", async ({ page }) => {
         await page.goto("/");
         await loadRomFromFileInput(page);
         await waitForRunningState(page);
@@ -191,8 +183,27 @@ test.describe("web app shell", () => {
         });
         await page.dispatchEvent("body", "drop", { dataTransfer });
 
-        await expect(page.locator("#library-error-title")).toHaveText("Couldn’t open “notes.txt”");
+        await expect(page.locator(".neser-toast").filter({ hasText: ".txt isn’t a game file NESER knows." })).toBeVisible();
+        await expect(page.locator("#library")).toBeHidden();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).toHaveText("cpu");
+        await page.locator("#stop").click();
         await expect(page.locator("#library-again-name")).toHaveText("cpu");
+    });
+
+    test("Given the library over a running game, when a file that is no game is chosen, then the card says so and Back returns to the game (nr-6az1)", async ({ page }) => {
+        await startFromBundledRom(page);
+        await page.locator("#library-open").click();
+
+        await page.locator("#rom").setInputFiles(notAGame);
+
+        await expect(page.locator("#library-error-title")).toHaveText("Couldn’t open “notes.txt”");
+        // So that choosing the same file again is a change, and says so again.
+        await expect(page.locator("#rom")).toHaveValue("");
+        await page.locator("#library-back").click();
+        await expect(page.locator("#library")).toBeHidden();
+        await waitForRunningState(page);
+        await expect(page.locator("#game-name")).toHaveText("cpu");
     });
 
     test("accepts every supported ROM file in the file picker once start-up installs the wasm table", async ({ page }) => {
@@ -598,7 +609,6 @@ test.describe("errors where you are", () => {
     });
 
     test("Given an ejected game, when a game's firmware dialog is cancelled, then Last game still names it and the same file can be chosen again", async ({ page }) => {
-        await showLastGameWithoutScrolling(page);
         await page.goto("/");
         await loadRomFromFileInput(page);
         await waitForRunningState(page);

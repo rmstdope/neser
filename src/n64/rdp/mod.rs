@@ -89,7 +89,8 @@ pub struct Rdp {
     tiles: [Tile; 8],
     tmem: Tmem,
     /// RDRAM's hidden ninth bits, which hold the low two coverage bits of 16-bit pixels and the
-    /// low two dz code bits of Z buffer words, by halfword. A CPU write does not clear them.
+    /// low two dz code bits of Z buffer words, by halfword. A CPU write does not change them; see
+    /// `pipeline::z_hidden` for one the RDP never wrote.
     hidden: std::cell::RefCell<Vec<u8>>,
     /// The blender's memory colour register (see `pipeline::Target::last_memory`); a primitive's
     /// first pixel sees what the one before it left.
@@ -160,7 +161,7 @@ impl Rdp {
     }
 
     /// The hidden bits by halfword, which the video interface scans out with the frame
-    /// buffer; a halfword past the end holds 3.
+    /// buffer; a halfword past the end, or never written, reads 3 in its low two bits.
     pub(crate) fn hidden_bits(&self) -> std::cell::Ref<'_, Vec<u8>> {
         self.hidden.borrow()
     }

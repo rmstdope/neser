@@ -521,11 +521,14 @@ let superScopeSession = createSuperScopeSession();
 let snesMouseSession = createSnesMouseSession();
 let windowFocused = true;
 let pointerReleasedByEscape = false;
+/** The page asked for the mouse and has not since given it up; the browser may grant it later. */
+let pointerLockWanted = false;
 let lockedPointerX = 0;
 let lockedPointerY = 0;
 
 function requestPointerLockFromUserGesture() {
     pointerReleasedByEscape = false;
+    pointerLockWanted = true;
     if (document.pointerLockElement !== canvas) {
         try {
             const pointerLockResult = canvas.requestPointerLock?.();
@@ -533,6 +536,16 @@ function requestPointerLockFromUserGesture() {
         } catch (_) {
         }
     }
+}
+
+/**
+ * Gives up the mouse: a game did not start, or the player ejected, opened the library or pressed
+ * Escape (nr-80h1). The browser grants a capture in its own time, so one that arrives after this is let go of by
+ * `pointerlockchange`. Not for `stop()`, which also makes way for a game that has asked already.
+ */
+function releasePointerLock() {
+    pointerLockWanted = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
 }
 
 function resetWebGLResources() {
@@ -1510,6 +1523,7 @@ function updateView() {
 
 function openLibraryOverGame() {
     if (refusedWhilePlaying()) return;
+    releasePointerLock();
     // A stopped game has nothing to go back to: the Library is then Back to library.
     if (gameCrashed) {
         clearGameStopped();
@@ -1578,6 +1592,7 @@ document.getElementById("game-error-reset")!.addEventListener("click", async () 
 });
 document.getElementById("game-error-library")!.addEventListener("click", () => {
     clearGameStopped();
+    releasePointerLock();
     stop();
 });
 libraryBackBtn.addEventListener("click", backToGame);
@@ -2131,10 +2146,16 @@ async function refusesToLoad(bytes: Uint8Array, name: string): Promise<boolean> 
     return true;
 }
 
-/** Says in the library that `name` is no game NESER knows; a game under way is left, as for any pick. */
+/** Says that `name` is no game NESER knows: in the library, or over a game under way, which goes on. */
 function refuseFile(name: string) {
-    leaveLibraryForNewGame();
-    if (running) stop();
+    // With none under way, a stopped game's message makes way for this one, and the mouse stays
+    // the player's (nr-80h1). A game under way keeps both.
+    if (!running) {
+        leaveLibraryForNewGame();
+        releasePointerLock();
+    }
+    // The same file can be chosen again, and is refused out loud again.
+    romInput.value = "";
     setStatus(unsupportedFileMessage(webRomExtensionForName(name), supportedRomExtensions()));
     updateEmulationButtons();
 }
@@ -2298,6 +2319,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
     try {
         await ensureRomExtensionTable();
     } catch (err: unknown) {
+        releasePointerLock();
         setStatus(`Failed to load ROM: ${err}`);
         updateEmulationButtons();
         return true;
@@ -2346,6 +2368,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
                 if (next.received) takeGame(next);
                 // The same file can be chosen again.
                 romInput.value = "";
+                releasePointerLock();
                 void refreshSaveStateController();
                 toastOverlay.show(notStartedMessage(firmwareChip, romDisplayName(romName)));
                 updateEmulationButtons();
@@ -2411,6 +2434,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
         // Update pointer visibility and Zapper overlay after ROM is loaded
         updateMouseCursorState();
     } catch (err: unknown) {
+        releasePointerLock();
         const noWebGl = err instanceof Error && err.message.includes("WebGL");
         if (loading && typeof err === "string") sayRefused(romName, err);
         else setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
@@ -3968,7 +3992,9 @@ if (!pauseBtn || !stopBtn || !resetBtn) {
 }
 pauseBtn.addEventListener("click", barPauseResume);
 stopBtn.addEventListener("click", () => {
-    if (mayLeaveGameForNetplay()) stop();
+    if (!mayLeaveGameForNetplay()) return;
+    releasePointerLock();
+    stop();
 });
 resetBtn.addEventListener("click", () => {
     void resetAction();
@@ -4824,9 +4850,7 @@ async function handleKeyDown(event: KeyboardEvent) {
 
     if (event.key === "Escape") {
         pointerReleasedByEscape = true;
-        if (document.pointerLockElement === canvas) {
-            document.exitPointerLock?.();
-        }
+        releasePointerLock();
         updateMouseCursorState();
         return;
     }
@@ -5164,6 +5188,10 @@ window.addEventListener("blur", () => {
     updateMouseCursorState();
 });
 document.addEventListener("pointerlockchange", () => {
+    if (!pointerLockWanted && document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+        return;
+    }
     const session = clickCaptureSession();
     if (session !== null) {
         const locked = document.pointerLockElement === canvas;
@@ -5772,6 +5800,7 @@ document.getElementById("hh-eject")!.addEventListener("click", () => {
     if (!mayLeaveGameForNetplay()) return;
     pausedBySheet = false;
     closeHandheldSheet();
+    releasePointerLock();
     stop();
 });
 // As on the desktop, Palette opens the short list; in the sheet the game is paused, and the chosen

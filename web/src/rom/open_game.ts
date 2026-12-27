@@ -60,6 +60,12 @@ export async function openGame(source: GameSource, steps: OpenGameSteps): Promis
     // Taken now: trying the game builds a console of its own, which can grow the memory the last
     // frame is read from and leave nothing to take (nr-42hg).
     steps.takePicture();
+    // Refused before anything is asked about the game under way, which it has no claim on (nr-6az1).
+    if (!(await steps.isGame(name))) {
+        steps.refuse(name);
+        nameBack();
+        return;
+    }
     if (await steps.refusesToLoad(bytes, name)) return;
     const firmware = await steps.firmwareBeforeLeaving(bytes, name);
     if (firmware === null || !(await steps.mayLeave(name))) {
@@ -67,10 +73,6 @@ export async function openGame(source: GameSource, steps: OpenGameSteps): Promis
         return;
     }
     steps.grabPointer();
-    if (!(await steps.isGame(name))) {
-        steps.refuse(name);
-        return;
-    }
     steps.leave(source);
     // A game left waiting for its firmware is not the one errors are about.
     if ((await steps.start({ name, bytes, fromFile: source.fromFile }, firmware)) === false) nameBack();
