@@ -539,15 +539,20 @@ impl ParsedRom {
         }
         // An iNES 1.0 header cannot say a board has no PRG-RAM (byte 8 = 0 means 8 KiB), so
         // a row that states none (both sizes 0) replaces it; without this such boards
-        // answered $6000-$7FFF from RAM instead of open bus (nr-i2x). Only that case: a row
-        // giving RAM or leaving a size blank keeps the header's size, and a NES 2.0 header
-        // states its own (Mesen2 applies no database to NES 2.0 either).
+        // answered $6000-$7FFF from RAM instead of open bus (nr-i2x). Nor can it say an MMC5
+        // board has two chips (ETROM, 8 KiB + 8 KiB), so such a row replaces it too (nr-gskp).
+        // Only those cases: any other row, or one leaving a size blank, keeps the header's
+        // size, and a NES 2.0 header states its own (Mesen2 applies no database to NES 2.0
+        // either).
         if self.header.header_version != "2.0"
-            && entry.prg_ram_size == Some(0)
-            && entry.prg_nvram_size == Some(0)
+            && let (Some(ram), Some(nvram)) = (entry.prg_ram_size, entry.prg_nvram_size)
         {
-            self.header.prg_ram_size_bytes = Some(0);
-            self.header.prg_nvram_size_bytes = Some(0);
+            let states_none = ram == 0 && nvram == 0;
+            let states_two_mmc5_chips = self.header.mapper == 5 && ram > 0 && nvram > 0;
+            if states_none || states_two_mmc5_chips {
+                self.header.prg_ram_size_bytes = Some(ram as usize);
+                self.header.prg_nvram_size_bytes = Some(nvram as usize);
+            }
         }
         if let Some(timing) = entry.hardware.map(|h| h.timing_mode()) {
             self.header.timing_mode = timing;
@@ -1290,8 +1295,9 @@ mod tests {
         assert_eq!(prg_ram_after_db("0", "0", 0, false), (Some(0), Some(0)));
     }
 
-    /// A row that gives PRG-RAM leaves the header's size alone: 8 KiB work RAM plus 8 KiB
-    /// save RAM is a 16 KiB SOROM board, which a header with byte 8 = 2 states correctly.
+    /// Outside MMC5's two chips, a row that gives PRG-RAM leaves the header's size alone:
+    /// 8 KiB work RAM plus 8 KiB save RAM on mapper 1 is a 16 KiB SOROM board, which a header
+    /// with byte 8 = 2 states correctly.
     #[test]
     fn apply_db_overrides_keeps_the_header_prg_ram_when_the_row_gives_some() {
         assert_eq!(

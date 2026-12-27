@@ -555,6 +555,35 @@ mod tests {
         );
     }
 
+    /// An iNES 1.0 header with byte 8 = 0 cannot say a board has two 8 KiB chips, so the
+    /// database row is what knows an MMC5 ETROM game has both (nr-gskp). NESdev MMC5,
+    /// "PRG-RAM configurations": $5113 bit 2 selects the chip.
+    #[test]
+    fn test_rom_db_gives_an_ines1_mmc5_etrom_both_prg_ram_chips() {
+        let mut rom = create_test_rom_with_mapper(2, 1, 5, false, 0);
+        rom[6] |= 0x02; // battery
+        rom[8] = 0;
+        let crc =
+            crate::nes::cartridge::calculate_rom_crc32(&rom[16..16 + 32768], &rom[16 + 32768..]);
+        let db = RomDb::from_csv_content(&format!(
+            "1,ETROM game,,{crc:08X},0,Licensed,5,0,,32768,,8192,8192,8192,,0,0,1,,,1\n"
+        ));
+        let mut cart = Cartridge::load_from_file(&rom, unique_temp_path("etrom.nes"), Some(&db))
+            .expect("load_from_file should succeed");
+        let mapper = cart.mapper_mut();
+        mapper.write_prg(0x5102, 0x02);
+        mapper.write_prg(0x5103, 0x01);
+
+        mapper.write_prg(0x5113, 0);
+        mapper.write_prg(0x6000, 0x11);
+        mapper.write_prg(0x5113, 4);
+        mapper.write_prg(0x6000, 0x22);
+        mapper.write_prg(0x5113, 0);
+
+        assert_eq!(mapper.read_prg(0x6000), 0x11);
+        assert_eq!(mapper.wram_size(), 16 * 1024);
+    }
+
     /// The mappers that own their PRG-RAM store size it through the same rule as
     /// `BaseMapper` (nr-cniu), so a database row stating no PRG-RAM reaches them too. Each
     /// row names the mapper (the iNES 1 header says 0), and the writes switch the chip's
