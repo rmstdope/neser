@@ -157,7 +157,7 @@ blender's divider; the plain blend of a fully opaque pixel (partial reject) is s
 Gaps:
 
 - the blender's dz-dependent shifters read as 0 (nr-ybzm);
-- no attribute correction at partial coverage (angrylion's rgba_correct/z_correct), and no scissor
+- no shade colour correction at partial coverage (angrylion's rgba_correct; nr-74zz), and no scissor
   clamping of the edge x, so coverage at a scissor edge is that of the unclipped triangle;
 - a colour image or video interface read of a halfword the RDP never wrote finds both hidden bits
   set, as ares's renderer does, where angrylion takes them from the halfword's lowest bit (the depth
@@ -178,7 +178,10 @@ one owner. The unit test `shared_edge_under_force_blend_is_blended_once` pins it
 The Z buffer holds the console's format (18-bit depth compressed to a 3-bit exponent and 11-bit
 mantissa, the high two bits of the 4-bit dz code beside it and the low two in the hidden bits) and
 z_mode (opaque, interpenetrating, transparent, decal) is honoured. The depth is the triangle's z as
-15.3 fixed point.
+15.3 fixed point: that at the pixel's first covered sample, so a partly covered edge pixel's is
+moved into it by the depth's slopes across and down, and a depth out of range wraps or saturates
+by its top two bits (angrylion-rdp-plus `z_correct`, nr-wwqf). Shade colours are still taken at the
+pixel's corner.
 
 The depth test follows angrylion-rdp-plus `z_compare` (nr-lvfj): it compares with the larger of the
 pixel's dz and the stored one, the stored one widened for near depths. A transparent surface draws

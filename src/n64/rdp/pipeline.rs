@@ -773,7 +773,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             };
             let origin = tri.origin(y);
             let shade = tri.shade.as_ref().map(|i| i.line_at(&origin));
-            let depth = tri.depth.as_ref().map(|d| d.depth_line_at(&origin));
+            let depth = tri.depth.as_ref().map(|d| (d, d.depth_line_at(&origin)));
             let here = coords(&origin, self.plan.perspective);
             let next = if TEX && self.need_lod {
                 coords(&tri.origin(y + 1), self.plan.perspective)
@@ -789,9 +789,9 @@ impl<'a, 'b> Primitive<'a, 'b> {
                     shade: shade.as_ref().map_or([0; 4], |l| {
                         [0, 1, 2, 3].map(|c| (l.at(c, x) >> 16).clamp(0, 255))
                     }),
-                    z: depth
-                        .as_ref()
-                        .map_or(0, |d| (d.at(0, x) >> 13).clamp(0, 0x3FFFF)),
+                    z: depth.as_ref().map_or(0, |(d, line)| {
+                        d.depth_of_sample(line.at(0, x), coverage::first_sample(mask))
+                    }),
                     cvg: coverage::count(mask),
                     cvbit: coverage::bit(mask),
                 };

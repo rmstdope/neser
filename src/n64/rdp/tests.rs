@@ -1803,3 +1803,48 @@ fn an_edge_pixel_draws_behind_the_buffer_within_dz_and_blends() {
     // In front by one unit, inside the dz: still blended.
     assert!(blended(edge_pixel(0, 8, BASE_Z - 1)));
 }
+
+/// The depth stored at (`x`, `y`) by an anti-aliased triangle with the edges of
+/// `rect_triangle(1, 14)`, its left one moved half a pixel right and its top at the quarter row
+/// `top`, and the depth `z` (s15.16) stepping by `dzdx` and `dzdy`.
+fn stored_depth(top: u64, [z, dzdx, dzdy]: [u64; 3], (x, y): (usize, usize)) -> u32 {
+    let (mut rdp, mut rdram) = setup();
+    // Anti-aliasing and Z update.
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 3);
+    list.push(0x3E << 56 | 0x6000);
+    let mut edge = rect_triangle(1, 14);
+    edge[0] = edge[0] & !0x3FFF | top | 0x09 << 56;
+    edge[2] += 0x8000 << 32;
+    list.extend(edge);
+    list.extend([z << 32 | dzdx, dzdy]);
+    run(&mut rdp, &mut rdram, &list);
+    let at = 0x6000 + (y * 16 + x) * 2;
+    let word = u16::from_be_bytes([rdram[at], rdram[at + 1]]);
+    super::pipeline::z_decompress(word >> 2)
+}
+
+// angrylion-rdp-plus `z_correct` (nr-wwqf). Stored depths are 15.3.
+
+#[test]
+fn a_partly_covered_pixels_depth_is_taken_at_its_first_covered_sample_across() {
+    // The left edge at 1.5: pixel 1's first sample is half way across it, where the depth is the
+    // one the triangle starts with at its edge.
+    let depth = [BASE_Z << 16, 64 << 16, 0];
+    assert_eq!(stored_depth(8, depth, (1, 3)), (BASE_Z as u32) << 3);
+    // A fully covered pixel keeps the depth at its left side.
+    assert_eq!(stored_depth(8, depth, (2, 3)), (BASE_Z as u32 + 32) << 3);
+}
+
+#[test]
+fn a_partly_covered_pixels_depth_is_taken_at_its_first_covered_sample_down() {
+    // The top at row 2.5: the first sample of row 2's pixels is half way down them.
+    let depth = [BASE_Z << 16, 0, 64 << 16];
+    assert_eq!(stored_depth(10, depth, (3, 2)), (BASE_Z as u32 + 32) << 3);
+}
+
+#[test]
+fn a_depth_out_of_range_saturates_by_its_top_two_bits() {
+    // Past the largest depth it stays the largest, and only below zero is it zero.
+    assert_eq!(stored_depth(8, [0xA000_0000, 0, 0], (2, 3)), 0x3FFFF);
+    assert_eq!(stored_depth(8, [0xE000_0000, 0, 0], (2, 3)), 0);
+}
