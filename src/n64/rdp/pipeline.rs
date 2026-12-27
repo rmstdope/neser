@@ -72,6 +72,9 @@ pub struct Target<'a> {
     /// The memory colour and coverage the blender read last, which the first cycle of the next
     /// 2-cycle pixel still sees.
     pub last_memory: &'a Cell<([u8; 3], u32)>,
+    /// The dz code stored in the Z buffer under the pixel processed before, 0xF without Z compare:
+    /// what the first cycle of a 2-cycle pixel shifts its weights by.
+    pub last_dz: &'a Cell<u8>,
 }
 
 /// The exponent bands of the 14-bit depth code: right shift and the 18-bit value each band starts at.
@@ -166,6 +169,24 @@ struct Stored {
     hidden: u8,
 }
 
+impl Stored {
+    /// The 4-bit dz code.
+    fn code(self) -> u8 {
+        ((self.word & 3) << 2) as u8 | (self.hidden & 3)
+    }
+}
+
+/// How far the blender shifts the pixel's and the memory's weight right when the memory alpha is
+/// one of them, from the pixel's dz code and the one stored under it, None without Z compare
+/// (angrylion-rdp-plus `z_compare`: `blshifta`, `blshiftb`).
+fn dz_shifts(pixel: u8, stored: Option<u8>) -> (u32, u32) {
+    let apart = |from: u8, to: u8| u32::from(from.saturating_sub(to).min(4));
+    match stored {
+        Some(stored) => (apart(pixel, stored), apart(stored, pixel)),
+        None => (0, apart(0xF, pixel)),
+    }
+}
+
 /// A pixel the depth test passes.
 #[derive(Debug, Clone, Copy)]
 struct Passed {
@@ -183,7 +204,7 @@ struct Passed {
 #[inline(always)]
 fn z_test(mode: u32, new: i32, pix: u16, stored: Stored, overflow: bool) -> Option<Passed> {
     let old = z_decompress(stored.word >> 2) as i32;
-    let code = u32::from(stored.word & 3) << 2 | u32::from(stored.hidden & 3);
+    let code = u32::from(stored.code());
     // The stored dz of a near surface, whose depth the format holds coarsely, is widened. The
     // largest one needs no widening: it already takes every 18-bit depth.
     let mut dzmem = 1u32 << code;
@@ -286,6 +307,8 @@ struct Blend {
     memory_alpha: i32,
     cc_alpha: i32,
     shade_alpha: i32,
+    /// `dz_shifts` of the pixel: its own weight's and the memory's.
+    shifts: (u32, u32),
 }
 
 /// The blender's P or M colour input `sel` (bits 31..30 / 23..22 of the other modes).
@@ -352,10 +375,10 @@ fn blend_cycle(cycle: usize, prev: [i32; 3], b: &Blend, p: &Plan, divide: bool) 
         _ => 0,
     };
     if stage.b == 1 {
-        // Memory alpha as the weight: the pixel's weight keeps its top four bits, the memory's
-        // gains the two low ones (the Z comparison's shifters are not modelled).
-        a1 &= 0x3C;
-        a2 |= 3;
+        // Memory alpha as the weight: both shift by how far apart the dz codes are, then the
+        // pixel's weight keeps its top four bits and the memory's gains the two low ones.
+        a1 = (a1 >> b.shifts.0) & 0x3C;
+        a2 = (a2 >> b.shifts.1) | 3;
     }
     let (first, second) = (
         pick(stage.p, cycle, prev, b, p),
@@ -483,6 +506,7 @@ struct Primitive<'a, 'b> {
     /// The LOD is computed per pixel: something reads the tiles or the fraction it picks.
     need_lod: bool,
     last_memory: ([u8; 3], u32),
+    last_dz: u8,
 }
 
 /// Writes `value` as an input and its alpha as that input's alpha row.
@@ -514,6 +538,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             inputs,
             need_lod,
             last_memory: tg.last_memory.get(),
+            last_dz: tg.last_dz.get(),
         }
     }
 
@@ -622,6 +647,24 @@ impl<'a, 'b> Primitive<'a, 'b> {
         let (previous, previous_cvg) = self.last_memory;
         self.last_memory = (if p.image_read { memory } else { previous }, memcvg);
 
+        // The Z buffer word is read with the memory colour: its dz code is the next pixel's too.
+        let z_at = tg.regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
+        let stored = if p.z_compare {
+            rdram.get16(z_at).map(|word| Stored {
+                word,
+                hidden: z_hidden(tg.hidden, z_at, word),
+            })
+        } else {
+            None
+        };
+        let previous_dz = self.last_dz;
+        // A Z buffer past the end of RDRAM reads as 0.
+        self.last_dz = if p.z_compare {
+            stored.map_or(0, Stored::code)
+        } else {
+            0xF
+        };
+
         // Without anti-aliasing only one sample of the mask decides; with it any covered sample
         // (CVG_TIMES_ALPHA cannot raise a coverage of none).
         if if p.aa { frag.cvg == 0 } else { !frag.cvbit } {
@@ -630,19 +673,13 @@ impl<'a, 'b> Primitive<'a, 'b> {
 
         // Z buffer: 18-bit (15.3) depth, stored compressed.
         let (z, dz) = p.prim_depth.unwrap_or((frag.z, self.dz));
-        let z_at = tg.regs.z_image as usize + (y * tg.color_image.width as i32 + x) as usize * 2;
-        let mut stored = None;
         let mut depth = Passed {
             farther: true,
             coverage: None,
         };
         if p.z_compare {
-            let Some(word) = rdram.get16(z_at) else {
+            let Some(old) = stored else {
                 return;
-            };
-            let old = Stored {
-                word,
-                hidden: z_hidden(tg.hidden, z_at, word),
             };
             // CVG_TIMES_ALPHA settles the coverage only after the combiner; until then the test
             // that rejects the fewest pixels, the one without overflow, decides.
@@ -651,7 +688,6 @@ impl<'a, 'b> Primitive<'a, 'b> {
                 return;
             };
             depth = passed;
-            stored = Some(old);
         }
         let mut cc = self
             .combine::<TWO, TEX, C>(x, frag.shade, here, next)
@@ -718,6 +754,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             memory_alpha: (memcvg << 5) as i32,
             cc_alpha: cc[3],
             shade_alpha,
+            shifts: dz_shifts(dz.code, stored.map(Stored::code)),
         };
         let cycle = TWO as usize;
         let mut out = if TWO {
@@ -726,6 +763,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
             let first = Blend {
                 memory: previous.map(i32::from),
                 memory_alpha: (previous_cvg << 5) as i32,
+                shifts: dz_shifts(dz.code, stored.map(|_| previous_dz)),
                 ..b
             };
             blend_cycle(0, b.pixel, &first, p, false)
@@ -868,6 +906,7 @@ pub fn draw(tri: &Triangle, tg: &Target, rdram: &mut Rdram) {
         (true, true) => p.triangle::<true, true>(tri, rdram),
     }
     tg.last_memory.set(p.last_memory);
+    tg.last_dz.set(p.last_dz);
 }
 
 /// A rectangle in 1-cycle or 2-cycle mode: `rect` is xh, yh, xl, yl in u10.2, `st` the texture
@@ -892,6 +931,7 @@ pub fn draw_rect(
         (true, true) => p.rectangle::<true, true>(rect, texture, rdram),
     }
     tg.last_memory.set(p.last_memory);
+    tg.last_dz.set(p.last_dz);
 }
 
 /// The colour and stored coverage (0..=7) of the colour image pixel at `at`; black with full
