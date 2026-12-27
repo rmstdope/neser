@@ -35,7 +35,8 @@ not create a review loop. Unresolved findings, a red or missing check, or a revi
 produce a usable result go to a person.
 
 Every pull request runs the full gate in `scripts/gate-full.sh` (see "Committing and Merging to
-main" below) before it is opened, and is judged by CI on the same commands. Even a failure that
+main" below) before it is opened, and is judged by CI on the same commands and on the ones that
+gate leaves to CI. Even a failure that
 existed before the change is fixed before merging; nothing with a known red check lands on main.
 
 ## Work tracking
@@ -121,10 +122,13 @@ and `bd dolt push`.
 
 ### Committing and Merging to main
 
-`./scripts/gate-full.sh` runs the whole checkpoint below in order and stops at the first failure;
+`./scripts/gate-full.sh` runs the local checkpoint below in order and stops at the first failure;
 `./scripts/gate-full.sh --fast` runs the fmt, host clippy and unit-test subset for quick iteration.
 They are what `.cerebro/project.conf` declares as `gate_full` and `gate_fast`, so a producer runs
-exactly this list before opening a pull request. Before merging to main, every item shall pass:
+exactly this list before opening a pull request. CI runs all of it again, job by job, and also the
+checks under "Left to CI" below. Before merging to main, every item of both lists shall pass.
+
+The local gate runs:
 
 - Run `cargo clippy --all-targets --all-features -- -D warnings` and fix all warnings
 - Run `cargo fmt` and fix any formatting issues
@@ -135,16 +139,23 @@ exactly this list before opening a pull request. Before merging to main, every i
   ```
 - Run `cargo test --all-features --lib --bins` to verify the full test suite passes before creating a PR (`--bins` because the src/bin targets carry unit tests of their own, nr-alt4). It uses the feature set CI archives its tests with, so the native frontend's tests are compiled too; with `--no-default-features` they never were, and a desktop regression turned red only in CI until nr-5ku
 - Run `python3 scripts/check_mapper_roms.py` (needs cc65): it rebuilds the mapper verification ROMs into a temporary directory and fails when one does not assemble or differs from the committed `bin/` (nr-n6se)
-- Run `cargo test --doc` and fix all failures. Doctests are compiled only by this command, so a doc example can rot indefinitely while still looking authoritative: six of them had been failing on main until #3175, three importing the nonexistent path `neser::cartridge` and three being ASCII register diagrams rustdoc tried to compile as Rust. Fence prose blocks as ` ```text `; never silence a real example with `ignore`/`no_run` just to make the gate pass
-- Run `cargo clippy --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings` and fix all findings (the host clippy run above cannot see `#[cfg(target_arch = "wasm32")]` code)
-- Run `cargo clippy --no-default-features --features frontend --all-targets -- -D warnings` and fix all findings (the `neser` binary requires only `frontend`, so this is a buildable configuration, but neither run above covers it — the host one enables `native`, and the wasm one is a different target. Three warnings sat unnoticed in that gap until #3137)
-- Run `wasm-pack test --headless --chrome --no-default-features --features wasm` and fix all warnings and ensure all tests pass
 - Run `source .venv/bin/activate && python -m unittest discover -s scripts -t . -p "test_*.py"` and ensure all tests pass
 - Run `ruff check scripts` and fix all findings (do not add `noqa` without a stated reason)
 - Run `ruff format scripts` and fix any formatting issues
 - Run `mypy --config-file scripts/pyproject.toml scripts` and fix all type errors
-- Run `pnpm run build:wasm && pnpm run typecheck` and fix all type errors (nothing else type-checks `web/`: Vite and Vitest strip types unchecked; the build writes the wasm bindings' own types to the gitignored `web/pkg/neser.d.ts`, which tsc needs)
 - Run `pnpm test` and ensure all tests pass (runs Vitest for web frontend JS unit tests)
+
+Left to CI (nr-g9ab): these build the code in other configurations, which cost more than half of the
+local gate's time, so the local gate does not run them. CI runs each on the pull requests it applies
+to: the first four on every one (the `rust-lint` and `wasm` jobs), the last in `web-integration`,
+which runs when `web/`, `src/` or another input of the wasm build or the type-check changed. Run one
+by hand when your change is likely to break it; a red one in CI is fixed before merging.
+
+- Run `cargo test --doc` and fix all failures. Doctests are compiled only by this command, so a doc example can rot indefinitely while still looking authoritative: six of them had been failing on main until #3175, three importing the nonexistent path `neser::cartridge` and three being ASCII register diagrams rustdoc tried to compile as Rust. Fence prose blocks as ` ```text `; never silence a real example with `ignore`/`no_run` just to make the gate pass
+- Run `cargo clippy --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings` and fix all findings (the host clippy run above cannot see `#[cfg(target_arch = "wasm32")]` code)
+- Run `cargo clippy --no-default-features --features frontend --all-targets -- -D warnings` and fix all findings (the `neser` binary requires only `frontend`, so this is a buildable configuration, but neither run above covers it — the host one enables `native`, and the wasm one is a different target. Three warnings sat unnoticed in that gap until #3137)
+- Run `wasm-pack test --headless --chrome --no-default-features --features wasm` and fix all warnings and ensure all tests pass
+- Run `pnpm run build:wasm && pnpm run typecheck` and fix all type errors (nothing else type-checks `web/`: Vite and Vitest strip types unchecked; the build writes the wasm bindings' own types to the gitignored `web/pkg/neser.d.ts`, which tsc needs)
 
 Note that it is ok to commit to a feature branch that does not pass all checkpoints, but it is NOT ok to merge to main if any checkpoint fails. Always ensure that all checkpoints pass before merging to main.
 
