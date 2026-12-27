@@ -1172,7 +1172,7 @@ fn the_rgb_dither_rounds_a_32_bit_pixel_up_to_a_multiple_of_8() {
     // A channel whose low three bits exceed the pattern's value at the pixel goes up (nr-16vg).
     let magic = [0u8, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0];
     let bayer = [0u8, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2];
-    // Select 2 is noise, which is not modelled; 3 is off.
+    // Select 2 is noise, which is not modelled (its case changes once it is); 3 is off.
     for (sel, pattern) in [(0u64, Some(magic)), (1, Some(bayer)), (2, None), (3, None)] {
         let (mut rdp, mut rdram) = setup();
         // Red is just below the clamp, green goes up where the pattern is under 4.

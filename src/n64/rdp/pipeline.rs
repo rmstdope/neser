@@ -746,6 +746,8 @@ impl<'a, 'b> Primitive<'a, 'b> {
         let d = match p.rgb_dither {
             0 => Some(MAGIC[((y & 3) * 4 + (x & 3)) as usize]),
             1 => Some(BAYER[((y & 3) * 4 + (x & 3)) as usize]),
+            // 2 is noise, which angrylion dithers with random values and NESER does not model;
+            // 3 is off.
             _ => None,
         };
         let c = out.map(|v| v.clamp(0, 255));
