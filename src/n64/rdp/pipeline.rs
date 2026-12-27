@@ -780,7 +780,7 @@ impl<'a, 'b> Primitive<'a, 'b> {
                 continue;
             };
             let origin = tri.origin(y);
-            let shade = tri.shade.as_ref().map(|i| i.line_at(&origin));
+            let shade = tri.shade.as_ref().map(|i| (i, i.line_at(&origin)));
             let depth = tri.depth.as_ref().map(|d| (d, d.depth_line_at(&origin)));
             let here = coords(&origin, self.plan.perspective);
             let next = if TEX && self.need_lod {
@@ -793,13 +793,14 @@ impl<'a, 'b> Primitive<'a, 'b> {
                 let i = if tri.flip { n } else { len - 1 - n };
                 let mask = masks[i];
                 let x = first + i as i32;
+                let sample = coverage::first_sample(mask);
                 let frag = Fragment {
-                    shade: shade.as_ref().map_or([0; 4], |l| {
-                        [0, 1, 2, 3].map(|c| (l.at(c, x) >> 16).clamp(0, 255))
+                    shade: shade.as_ref().map_or([0; 4], |(s, line)| {
+                        s.shade_of_sample(line, x, sample).map(clamp9)
                     }),
-                    z: depth.as_ref().map_or(0, |(d, line)| {
-                        d.depth_of_sample(line.at(0, x), coverage::first_sample(mask))
-                    }),
+                    z: depth
+                        .as_ref()
+                        .map_or(0, |(d, line)| d.depth_of_sample(line.at(0, x), sample)),
                     cvg: coverage::count(mask),
                     cvbit: coverage::bit(mask),
                 };
