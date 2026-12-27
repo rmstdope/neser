@@ -658,7 +658,12 @@ impl<'a, 'b> Primitive<'a, 'b> {
             None
         };
         let previous_dz = self.last_dz;
-        self.last_dz = stored.map_or(0xF, Stored::code);
+        // A Z buffer past the end of RDRAM reads as 0.
+        self.last_dz = if p.z_compare {
+            stored.map_or(0, Stored::code)
+        } else {
+            0xF
+        };
 
         // Without anti-aliasing only one sample of the mask decides; with it any covered sample
         // (CVG_TIMES_ALPHA cannot raise a coverage of none).

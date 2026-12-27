@@ -95,9 +95,8 @@ pub struct Rdp {
     /// The blender's memory colour register (see `pipeline::Target::last_memory`); a primitive's
     /// first pixel sees what the one before it left.
     last_memory: std::cell::Cell<([u8; 3], u32)>,
-    /// The stored dz code of the pixel drawn last (see `pipeline::Target::last_dz`). Left out of
-    /// save states, whose layout it would change: the first pixel after a load sees 0.
-    #[serde(skip)]
+    /// The stored dz code of the pixel drawn last (see `pipeline::Target::last_dz`).
+    #[serde(default)]
     last_dz: std::cell::Cell<u8>,
     /// The command list being recorded, if one was asked for.
     #[serde(skip)]

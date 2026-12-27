@@ -13,4 +13,6 @@ deleting it and linking again did not help. Disk and memory were not short.
 `CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER` to a script that runs `codesign -f -s - "$1"` and then
 `exec "$@"`, and run the gate with it. It changes nothing in the repository.
 
-**Seen before:** not in `docs/retrospectives/`.
+**Seen before:** yes, `nr-n9y3.md`, the second time. There the cause was suspected to be swap
+pressure or the endpoint security agent and the advice was to wait and rerun; re-signing the binary
+is the quicker remedy.

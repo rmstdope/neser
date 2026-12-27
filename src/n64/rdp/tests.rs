@@ -2036,3 +2036,56 @@ fn the_first_blender_cycle_of_2_cycle_mode_shifts_by_the_previous_pixels_stored_
     // Column 5 still sees column 4's equal code; column 6 sees column 5's smaller one.
     assert_eq!(red, [223, 223, 31]);
 }
+
+/// The red of columns 1 and 2 of a 2-cycle memory-alpha primitive with pixel dz code 3, over black
+/// memory and a stored code of 3, drawn after a Z-compared primitive whose last pixel had a stored
+/// code of 1.
+fn first_pixels_after_a_stored_code_of_1(z_compare: bool) -> [u8; 2] {
+    let (mut rdp, mut rdram) = setup();
+    let black = |rdram: &mut [u8]| {
+        for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+            px.copy_from_slice(&[0, 0, 0, 7 << 5]);
+        }
+    };
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+    list.push(0x3E << 56 | 0x6000);
+    for (left, right, code) in [(1, 8, 3), (8, 15, 1)] {
+        list.push(0x2E << 56 | BASE_Z << 16 | 1 << code);
+        list.extend(rect_triangle(left, right));
+    }
+    run(&mut rdp, &mut rdram, &list);
+    black(&mut rdram);
+    let mut list = colors(
+        0xFF00_00FF,
+        combine1(15, 15, 0, 3),
+        1 << 6 | 1 << 4 | 1 << 2,
+    );
+    list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << 3);
+    list.extend(rect_triangle(8, 14));
+    run(&mut rdp, &mut rdram, &list);
+    black(&mut rdram);
+    let modes = 1 << 52 | 1 << 14 | 1 << 6 | u64::from(z_compare) << 4 | 1 << 2 | 1 << 22 | 1 << 18;
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) | 3, modes);
+    list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << 3);
+    list.extend(rect_triangle(1, 6));
+    run(&mut rdp, &mut rdram, &list);
+    [1, 2].map(|x| pixel32(&rdram, x, 2)[0])
+}
+
+#[test]
+fn a_primitives_first_pixel_shifts_by_the_stored_dz_the_one_before_it_ended_on() {
+    assert_eq!(first_pixels_after_a_stored_code_of_1(true), [31, 223]);
+}
+
+#[test]
+fn without_z_compare_the_first_blender_cycle_ignores_the_previous_stored_dz() {
+    assert_eq!(first_pixels_after_a_stored_code_of_1(false), [223, 223]);
+}
+
+#[test]
+fn a_save_state_keeps_the_previous_pixels_stored_dz() {
+    let (rdp, _) = setup();
+    rdp.last_dz.set(5);
+    let back: Rdp = serde_json::from_slice(&serde_json::to_vec(&rdp).unwrap()).unwrap();
+    assert_eq!(back.last_dz.get(), 5);
+}
