@@ -109,6 +109,8 @@ neser path/to/rom
 
 When launched without a ROM path, NESER opens the ROM browser. When launched with a ROM path, it loads that ROM directly.
 
+The ROM browser's game titles and descriptions come from a database built into NESER, so there is nothing to set up. Cover art is downloaded and cached in `~/.neser/image_cache/` as games are found. To use your own database, set `metadata_db_path`.
+
 Use the built-in help for the complete current CLI reference:
 
 ```bash

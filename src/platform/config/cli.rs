@@ -268,7 +268,9 @@ pub(crate) const PLATFORM_CLI_FLAGS: &[CliFlag] = &[
     },
     CliFlag {
         flag: "--metadata-db-path",
-        help: Some("Path to TheGamesDB metadata SQLite database (default: ~/.neser/metadata.db)"),
+        help: Some(
+            "Path to TheGamesDB metadata SQLite database (default: the database built into NESER)",
+        ),
         has_value: true,
     },
     CliFlag {

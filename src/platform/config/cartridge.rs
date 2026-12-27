@@ -74,20 +74,6 @@ pub(super) fn apply_config_value(
 }
 
 impl FrontendConfig {
-    /// Resolve the metadata database path, falling back to the default.
-    ///
-    /// Returns the configured path, or `~/.neser/metadata.db` if not set.
-    pub fn resolved_metadata_db_path(&self) -> std::path::PathBuf {
-        if let Some(ref p) = self.metadata_db_path {
-            std::path::PathBuf::from(p)
-        } else {
-            let home = std::env::var_os("HOME")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_default();
-            home.join(".neser").join("metadata.db")
-        }
-    }
-
     /// Resolve the image cache directory path, falling back to the default.
     ///
     /// Returns the configured path, or `~/.neser/image_cache/` if not set.
@@ -220,28 +206,6 @@ mod tests {
         assert_eq!(
             config.frontend.metadata_db_path.as_deref(),
             Some("/from/cli/metadata.db")
-        );
-    }
-
-    #[test]
-    fn test_resolved_metadata_db_path_uses_configured_value() {
-        let cfg = FrontendConfig {
-            metadata_db_path: Some("/custom/metadata.db".to_string()),
-            ..Default::default()
-        };
-        assert_eq!(
-            cfg.resolved_metadata_db_path(),
-            std::path::PathBuf::from("/custom/metadata.db")
-        );
-    }
-
-    #[test]
-    fn test_resolved_metadata_db_path_falls_back_to_default() {
-        let cfg = FrontendConfig::default();
-        let path = cfg.resolved_metadata_db_path();
-        assert!(
-            path.ends_with(".neser/metadata.db"),
-            "expected path ending with .neser/metadata.db, got: {path:?}"
         );
     }
 

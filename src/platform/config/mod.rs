@@ -158,7 +158,7 @@ pub struct FrontendConfig {
     /// Breakpoints to set on startup (from --breakpoint CLI flag).
     pub breakpoints: Vec<BreakpointKind>,
     /// Path to the TheGamesDB metadata SQLite database.
-    /// Default: `~/.neser/metadata.db`
+    /// Default: the database built into NESER.
     pub metadata_db_path: Option<String>,
     /// Path to the directory where downloaded cover art images are cached.
     /// Default: `~/.neser/image_cache/`

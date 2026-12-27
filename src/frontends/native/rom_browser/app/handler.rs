@@ -28,7 +28,7 @@ impl ApplicationHandler for RomBrowserApp {
                         (
                             config.frontend.cartridge_search_paths.clone(),
                             config.frontend.rebuild_cartridge_catalog,
-                            config.frontend.resolved_metadata_db_path(),
+                            config.frontend.metadata_db_path.clone(),
                             config.frontend.resolved_image_cache_path(),
                             config.frontend.include_unofficial_roms,
                         )
@@ -44,7 +44,7 @@ impl ApplicationHandler for RomBrowserApp {
                                 let tx2 = tx.clone();
                                 crate::platform::catalog::enrich_catalog(
                                     &mut catalog,
-                                    &metadata_db_path,
+                                    metadata_db_path.as_deref().map(std::path::Path::new),
                                     &image_cache_path,
                                     rebuild,
                                     move |progress| {
