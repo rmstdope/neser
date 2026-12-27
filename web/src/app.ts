@@ -2146,11 +2146,16 @@ async function refusesToLoad(bytes: Uint8Array, name: string): Promise<boolean> 
     return true;
 }
 
-/** Says in the library that `name` is no game NESER knows; a game under way is left, as for any pick. */
+/** Says that `name` is no game NESER knows: in the library, or over a game under way, which goes on. */
 function refuseFile(name: string) {
-    leaveLibraryForNewGame();
-    if (running) stop();
-    releasePointerLock();
+    // With none under way, a stopped game's message makes way for this one, and the mouse stays
+    // the player's (nr-80h1). A game under way keeps both.
+    if (!running) {
+        leaveLibraryForNewGame();
+        releasePointerLock();
+    }
+    // The same file can be chosen again, and is refused out loud again.
+    romInput.value = "";
     setStatus(unsupportedFileMessage(webRomExtensionForName(name), supportedRomExtensions()));
     updateEmulationButtons();
 }
