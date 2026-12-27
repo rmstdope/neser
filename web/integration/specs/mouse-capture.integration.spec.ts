@@ -61,7 +61,7 @@ const mouseIsCaptured = (page: Page) => page.evaluate(() => document.pointerLock
 
 const snesFile = (name: string, buffer: Buffer) => ({ name, mimeType: "application/octet-stream", buffer });
 
-test.describe("Mouse capture when the chosen file does not start", () => {
+test.describe("Mouse capture granted late", () => {
     test.beforeEach(async ({ page }) => {
         await holdMouseCaptureGrant(page);
         await openApp(page);
@@ -105,6 +105,40 @@ test.describe("Mouse capture when the chosen file does not start", () => {
     test("Given a game that loads, when the browser grants the capture afterwards, then the game has the mouse", async ({ page }) => {
         await page.locator("#rom").setInputFiles(snesFile("suite.sfc", makeMinimalSnesRomBytes()));
         await expect(page.locator("#emulation-controls")).toHaveAttribute("data-emulation-state", "running", { timeout: 15_000 });
+
+        await grantMouseCapture(page);
+
+        expect(await mouseIsCaptured(page)).toBe(true);
+    });
+
+    const runSnesGame = async (page: Page, name: string) => {
+        await page.locator("#rom").setInputFiles(snesFile(name, makeMinimalSnesRomBytes()));
+        await expect(page.locator("#game-name")).toHaveText(name.replace(".sfc", ""), { timeout: 15_000 });
+        await expect(page.locator("#emulation-controls")).toHaveAttribute("data-emulation-state", "running", { timeout: 15_000 });
+    };
+
+    test("Given an ejected game, when the browser grants the capture afterwards, then the mouse stays the player's", async ({ page }) => {
+        await runSnesGame(page, "suite.sfc");
+        await page.locator("#stop").click();
+        await waitForIdleState(page);
+
+        await grantMouseCapture(page);
+
+        expect(await mouseIsCaptured(page)).toBe(false);
+    });
+
+    test("Given the player pressed Escape, when the browser grants the capture afterwards, then the mouse stays the player's", async ({ page }) => {
+        await runSnesGame(page, "suite.sfc");
+        await page.keyboard.press("Escape");
+
+        await grantMouseCapture(page);
+
+        expect(await mouseIsCaptured(page)).toBe(false);
+    });
+
+    test("Given a running game, when another is chosen and the capture granted afterwards, then the new game has the mouse", async ({ page }) => {
+        await runSnesGame(page, "first.sfc");
+        await runSnesGame(page, "second.sfc");
 
         await grantMouseCapture(page);
 

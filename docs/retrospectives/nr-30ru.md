@@ -40,3 +40,6 @@ well as the branch's.
 traces (`gh run download <run> -n web-integration-test-results-<shard>`).
 
 **Seen before.** Nothing found.
+
+**Later (nr-80h1):** the stale scroll position was not the cause. A captured mouse was: see
+`docs/retrospectives/nr-80h1.md` before acting on the advice above.

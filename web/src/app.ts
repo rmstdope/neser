@@ -539,8 +539,9 @@ function requestPointerLockFromUserGesture() {
 }
 
 /**
- * Gives up the mouse asked for a game that did not start (nr-80h1). The browser grants a capture
- * in its own time, so one that arrives after this is let go of by `pointerlockchange`.
+ * Gives up the mouse: a game did not start, or the player ejected or pressed Escape (nr-80h1). The
+ * browser grants a capture in its own time, so one that arrives after this is let go of by
+ * `pointerlockchange`. Not for `stop()`, which also makes way for a game that has asked already.
  */
 function releasePointerLock() {
     pointerLockWanted = false;
@@ -1590,6 +1591,7 @@ document.getElementById("game-error-reset")!.addEventListener("click", async () 
 });
 document.getElementById("game-error-library")!.addEventListener("click", () => {
     clearGameStopped();
+    releasePointerLock();
     stop();
 });
 libraryBackBtn.addEventListener("click", backToGame);
@@ -3984,7 +3986,9 @@ if (!pauseBtn || !stopBtn || !resetBtn) {
 }
 pauseBtn.addEventListener("click", barPauseResume);
 stopBtn.addEventListener("click", () => {
-    if (mayLeaveGameForNetplay()) stop();
+    if (!mayLeaveGameForNetplay()) return;
+    releasePointerLock();
+    stop();
 });
 resetBtn.addEventListener("click", () => {
     void resetAction();
@@ -4840,9 +4844,7 @@ async function handleKeyDown(event: KeyboardEvent) {
 
     if (event.key === "Escape") {
         pointerReleasedByEscape = true;
-        if (document.pointerLockElement === canvas) {
-            document.exitPointerLock?.();
-        }
+        releasePointerLock();
         updateMouseCursorState();
         return;
     }
