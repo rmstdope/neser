@@ -125,8 +125,9 @@ and `bd dolt push`.
 `./scripts/gate-full.sh` runs the local checkpoint below in order and stops at the first failure;
 `./scripts/gate-full.sh --fast` runs the fmt, host clippy and unit-test subset for quick iteration.
 They are what `.cerebro/project.conf` declares as `gate_full` and `gate_fast`, so a producer runs
-exactly this list before opening a pull request. CI runs all of it again, job by job, and also the
-checks under "Left to CI" below. Before merging to main, every item of both lists shall pass.
+exactly this list before opening a pull request. CI runs these again, job by job, on the pull
+requests they apply to (path filters decide, so keep running them here), and also the checks under
+"Left to CI" below. Before merging to main, every item of both lists shall pass.
 
 The local gate runs:
 

@@ -93,6 +93,13 @@ class LeftToCiTest(unittest.TestCase):
         scripts = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]
         self.assertTrue(scripts["build"].startswith("pnpm run build:wasm && "))
 
+    def test_a_change_to_what_these_tests_read_runs_them(self) -> None:
+        # Otherwise a PR that widens tsconfig's include, or takes build:wasm out of build, skips them.
+        patterns = _filter("python")
+        for path in ("tsconfig.json", "package.json"):
+            with self.subTest(path=path):
+                self.assertIn(path, patterns)
+
     def test_web_integration_filter_covers_the_wasm_build_and_typecheck_inputs(self) -> None:
         patterns = _filter("web_integration")
         tsconfig = json.loads((ROOT / "tsconfig.json").read_text(encoding="utf-8"))
