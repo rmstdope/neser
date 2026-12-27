@@ -2,7 +2,11 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, MAIN_DB, params};
+
+/// The database `scripts/metadata_scraper/` maintains, built into NESER so
+/// that every install has it (nr-n9y3).
+static SHIPPED_DB: &[u8] = include_bytes!("../../../scripts/metadata_scraper/metadata.db");
 
 /// Metadata for a single game from TheGamesDB.
 #[derive(Debug, Clone)]
@@ -44,6 +48,18 @@ impl MetadataDb {
         let conn =
             Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
 
+        Some(Self::from_connection(conn))
+    }
+
+    /// Open the database built into NESER. Reads it where it lies in memory:
+    /// nothing is copied or written to disk.
+    pub fn shipped() -> Option<Self> {
+        let mut conn = Connection::open_in_memory().ok()?;
+        conn.deserialize_bytes(MAIN_DB, SHIPPED_DB).ok()?;
+        Some(Self::from_connection(conn))
+    }
+
+    fn from_connection(conn: Connection) -> Self {
         let medium_base_url = conn
             .query_row(
                 "SELECT url FROM image_base_urls WHERE size = 'medium'",
@@ -52,10 +68,10 @@ impl MetadataDb {
             )
             .unwrap_or_else(|_| "https://cdn.thegamesdb.net/images/medium/".to_string());
 
-        Some(Self {
+        Self {
             conn,
             medium_base_url,
-        })
+        }
     }
 
     /// Return the CDN base URL for medium-sized images.
@@ -264,6 +280,16 @@ mod tests {
             return;
         }
         assert!(MetadataDb::open(&path).is_some());
+    }
+
+    #[test]
+    fn shipped_database_opens_and_knows_a_game() {
+        let db = MetadataDb::shipped().expect("the built-in database opens");
+
+        let titles = db.titles_for_platform(3);
+
+        assert!(titles.iter().any(|(_, title)| title == "Super Mario 64"));
+        assert!(db.medium_base_url().starts_with("https://"));
     }
 
     #[test]

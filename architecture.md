@@ -135,7 +135,7 @@ The table is checked against `Cargo.toml` by `scripts/test_architecture_paths.py
 | `scripts/display_audio_output.py` | Visualizes APU audio output data for debugging audio issues. |
 | `scripts/mappertool/` | A Textual-based TUI application for browsing and managing a ROM database, inspecting mapper assignments, and cross-referencing ROM files with the embedded ROM database. |
 | `scripts/nes_rom_db_scraper/` | Scrapes NES cartridge databases (NesCartDB, NES 2.0 XML) into a local SQLite database for ROM identification and mapper research. |
-| `scripts/metadata_scraper/` | Scrapes game metadata and artwork references from TheGamesDB into `metadata.db`, which the ROM browser uses to enrich catalog entries. |
+| `scripts/metadata_scraper/` | Scrapes game metadata and artwork references from TheGamesDB into `metadata.db`, which the desktop binary embeds and the ROM browser uses to enrich catalog entries. |
 
 ## Directory Structure
 
@@ -182,7 +182,7 @@ The table is checked against `Cargo.toml` by `scripts/test_architecture_paths.py
 | `src/platform/catalog/rom_entry.rs` | `RomEntry` struct — a discovered ROM enriched with iNES header data, ROM DB lookup results, TheGamesDB metadata (genres, overview, rating, etc.), cover art paths, and favorite status. |
 | `src/platform/catalog/favorites.rs` | `Favorites` struct — persistent favorites storage backed by `~/.neser/favorites.json`. Supports load, toggle, save, and contains operations. |
 | `src/platform/metadata/` | TheGamesDB metadata access via SQLite (`rusqlite`). |
-| `src/platform/metadata/db.rs` | `MetadataDb` — opens `metadata.db` and queries game metadata (title, overview, genres, release date, players, rating, image filenames). |
+| `src/platform/metadata/db.rs` | `MetadataDb` — opens the `metadata.db` embedded in the binary (`scripts/metadata_scraper/metadata.db`), or the one `metadata_db_path` names, and queries game metadata (title, overview, genres, release date, players, rating, image filenames). |
 | `src/platform/metadata/matcher.rs` | Fuzzy title matching using `strsim::jaro_winkler` to link ROM DB names to TheGamesDB entries. |
 | `src/platform/image_cache/` | Cover art download and caching system. Downloads front boxart and screenshots from TheGamesDB CDN into `~/.neser/image_cache/` using `reqwest`. |
 

@@ -395,6 +395,9 @@ pub enum EnrichmentPhase {
 /// present in the cache) are fuzzy-matched against the metadata DB and have
 /// their images downloaded.
 ///
+/// `metadata_db_path` names the player's own database; `None` is the one built
+/// into NESER.
+///
 /// When `rebuild` is true, the enrichment cache is cleared and all ROMs are
 /// re-processed from scratch.
 ///
@@ -403,7 +406,7 @@ pub enum EnrichmentPhase {
 #[cfg(feature = "native")]
 pub fn enrich_catalog(
     catalog: &mut [RomEntry],
-    metadata_db_path: &std::path::Path,
+    metadata_db_path: Option<&std::path::Path>,
     image_cache_path: &std::path::Path,
     rebuild: bool,
     mut progress_callback: impl FnMut(EnrichmentProgress),
@@ -451,7 +454,11 @@ pub fn enrich_catalog(
         return;
     }
 
-    let db = match MetadataDb::open(metadata_db_path) {
+    let db = match metadata_db_path {
+        Some(path) => MetadataDb::open(path),
+        None => MetadataDb::shipped(),
+    };
+    let db = match db {
         Some(db) => db,
         None => return,
     };
@@ -865,9 +872,13 @@ mod tests {
         }];
 
         let mut progress_count = 0;
-        enrich_catalog(&mut catalog, &db_path, cache_dir.path(), false, |_| {
-            progress_count += 1
-        });
+        enrich_catalog(
+            &mut catalog,
+            Some(&db_path),
+            cache_dir.path(),
+            false,
+            |_| progress_count += 1,
+        );
 
         assert!(
             progress_count > 0,
@@ -881,11 +892,12 @@ mod tests {
         assert!(!entry.genres.is_empty(), "SMB3 should have genres");
     }
 
-    /// Reads the database the repository ships, as it is (nr-fyq9). The image
-    /// cache is filled beforehand, so nothing is downloaded.
+    /// With no database path, the one built into NESER is used (nr-n9y3), as the
+    /// repository has it (nr-fyq9). The image cache is filled beforehand, so
+    /// nothing is downloaded.
     #[cfg(feature = "native")]
     #[test]
-    fn shipped_metadata_db_gives_a_nintendo_64_game_metadata_and_artwork() {
+    fn without_a_database_path_a_game_gets_metadata_and_artwork_from_the_built_in_one() {
         let db_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("scripts/metadata_scraper/metadata.db");
 
@@ -911,7 +923,7 @@ mod tests {
         std::fs::write(&rom, [0u8; 64]).unwrap();
         let mut catalog = vec![build_rom_entry(&rom, &RomDb::from_csv_content(""))];
 
-        enrich_catalog(&mut catalog, &db_path, cache_dir.path(), false, |_| {});
+        enrich_catalog(&mut catalog, None, cache_dir.path(), false, |_| {});
 
         let entry = &catalog[0];
         assert_eq!(entry.display_name, "Super Mario 64");
@@ -1003,7 +1015,7 @@ mod tests {
         std::fs::write(cache_dir.join("enrichment_cache.json"), cache_json).unwrap();
 
         let mut catalog = vec![snes_stub_entry(rom_path)];
-        enrich_catalog(&mut catalog, &db_path, &cache_dir, false, |_| {});
+        enrich_catalog(&mut catalog, Some(&db_path), &cache_dir, false, |_| {});
 
         assert_eq!(
             catalog[0].metadata_game_id,
@@ -1030,7 +1042,7 @@ mod tests {
         std::fs::write(&rom_path, [0u8; 64]).unwrap();
 
         let mut catalog = vec![snes_stub_entry(rom_path)];
-        enrich_catalog(&mut catalog, &db_path, &cache_dir, false, |_| {});
+        enrich_catalog(&mut catalog, Some(&db_path), &cache_dir, false, |_| {});
 
         assert!(catalog[0].metadata_game_id.is_none());
         let cache_content =
@@ -1068,7 +1080,7 @@ mod tests {
         // Should not panic with a non-existent DB path.
         enrich_catalog(
             &mut catalog,
-            std::path::Path::new("/nonexistent/metadata.db"),
+            Some(std::path::Path::new("/nonexistent/metadata.db")),
             std::path::Path::new("/nonexistent/cache"),
             false,
             |_| {},
