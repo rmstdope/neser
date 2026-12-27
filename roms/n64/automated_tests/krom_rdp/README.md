@@ -159,8 +159,10 @@ Gaps:
 - the blender's dz-dependent shifters read as 0 (nr-ybzm);
 - no attribute correction at partial coverage (angrylion's rgba_correct/z_correct), and no scissor
   clamping of the edge x, so coverage at a scissor edge is that of the unclipped triangle;
-- a 32-bit colour image write leaves the hidden bits alone, and a word the RDP never wrote has
-  both set, where angrylion takes them from the word's lowest bit; the depth test reads them;
+- a colour image or video interface read of a halfword the RDP never wrote finds both hidden bits
+  set, as ares's renderer does, where angrylion takes them from the halfword's lowest bit (the depth
+  test follows angrylion);
+- 8-bit fills leave the hidden bits alone, where angrylion's `fbfill_8` writes them;
 - the hidden coverage bits follow fill and copy writes (3 when the pixel's lowest bit is set) but are
   not cleared by a CPU write to RDRAM, as in ares's renderer (hardware unverified);
 - rectangles carry full coverage; fill and copy triangles carry none.
