@@ -338,23 +338,5 @@ class WebIntegrationJobTest(unittest.TestCase):
         self.assertIn("- 'vite.config.ts'", web_integration_filter.group(1))
 
 
-class GateTypecheckTest(unittest.TestCase):
-    """Given the full gate, when it reaches the web legs, then it type-checks the web TypeScript (nr-n48)."""
-
-    def setUp(self) -> None:
-        self.gate = (SCRIPTS_ROOT / "gate-full.sh").read_text(encoding="utf-8")
-
-    def _line(self, command: str) -> int:
-        lines = self.gate.splitlines()
-        self.assertIn(command, lines)
-        return lines.index(command)
-
-    def test_builds_the_bindings_then_typechecks_before_the_unit_tests(self) -> None:
-        build = self._line("step pnpm run build:wasm")
-        typecheck = self._line("step pnpm run typecheck")
-        self.assertLess(build, typecheck)
-        self.assertLess(typecheck, self._line("step pnpm test"))
-
-
 if __name__ == "__main__":
     unittest.main()

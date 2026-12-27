@@ -61,11 +61,15 @@ jobs:
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
+            # build.rs and .cargo/config.toml are wasm build inputs: the local gate leaves that
+            # build and the type-check to web-integration (nr-g9ab).
             web_integration:
               - 'web/**'
               - 'src/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'build.rs'
+              - '.cargo/config.toml'
               - 'rust-toolchain.toml'
               - 'scripts/find_wasm_bindgen.sh'
               - 'scripts/ensure_playwright_deps.sh'
