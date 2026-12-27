@@ -249,6 +249,18 @@ impl Interp {
         }
     }
 
+    /// The shade channels, before the 9-bit clamp, of the pixel at column `x` of `line`, taken
+    /// `across` and `down` quarters of a pixel into it, where its first covered sample is
+    /// (angrylion-rdp-plus `rgba_correct`, which keeps 13 bits of each slope).
+    #[inline(always)]
+    pub fn shade_of_sample(&self, line: &Line, x: i32, (across, down): (i32, i32)) -> [i32; 4] {
+        let slope = |d: i32| (d >> 14) << 19 >> 19;
+        [0, 1, 2, 3].map(|c| {
+            let moved = across * slope(self.dx[c]) + down * slope(self.dy[c]);
+            (((line.at(c, x) >> 14) << 2) + moved) >> 4
+        })
+    }
+
     fn line(&self, o: &SpanOrigin, step: [i32; 4]) -> Line {
         Line {
             x: o.x,

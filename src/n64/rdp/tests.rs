@@ -1879,3 +1879,52 @@ fn a_depth_out_of_range_saturates_by_its_top_two_bits() {
     assert_eq!(stored_depth(8, [0xA000_0000, 0, 0], (2, 3)), 0x3FFFF);
     assert_eq!(stored_depth(8, [0xE000_0000, 0, 0], (2, 3)), 0);
 }
+
+/// The red of (`x`, `y`) drawn by the triangle of `stored_depth` with its shade, whose red starts
+/// at `r` (s15.16) and steps by `drdx` and `drdy`.
+fn shaded_red(top: u64, [r, drdx, drdy]: [i32; 3], (x, y): (usize, usize)) -> u8 {
+    let (mut rdp, mut rdram) = setup();
+    // Anti-aliasing; the combiner passes the shade colour on.
+    let mut list = colors(0, combine1(15, 15, 0, 4), 1 << 3);
+    let mut edge = rect_triangle(1, 14);
+    edge[0] = edge[0] & !0x3FFF | top | 0x0C << 56;
+    edge[2] += 0x8000 << 32;
+    list.extend(edge);
+    // The red channel is the top 16 bits of each word: integer words, then fraction words.
+    let word = |v: i32, shift: u32| u64::from(v as u32 >> shift & 0xFFFF) << 48;
+    for shift in [16, 0] {
+        list.extend([word(r, shift), word(drdx, shift)]);
+    }
+    for shift in [16, 0] {
+        list.extend([0, word(drdy, shift)]);
+    }
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, x, y)[0]
+}
+
+// angrylion-rdp-plus `rgba_correct` (nr-74zz).
+
+#[test]
+fn a_partly_covered_pixels_shade_is_taken_at_its_first_covered_sample_across() {
+    // The left edge at 1.5: pixel 1's first sample is half way across it, where the colour is the
+    // one the triangle starts with at its edge.
+    let red = [100 << 16, 64 << 16, 0];
+    assert_eq!(shaded_red(8, red, (1, 3)), 100);
+    // A fully covered pixel keeps the colour at its left side.
+    assert_eq!(shaded_red(8, red, (2, 3)), 132);
+}
+
+#[test]
+fn a_partly_covered_pixels_shade_is_taken_at_its_first_covered_sample_down() {
+    // The top at row 2.5: the first sample of row 2's pixels is half way down them.
+    assert_eq!(shaded_red(10, [100 << 16, 0, 64 << 16], (3, 2)), 132);
+}
+
+#[test]
+fn a_shade_out_of_range_clamps_by_its_ninth_bit() {
+    // Above 255 it saturates up to 383 and is zero from there, as the low nine bits say; below
+    // zero it is therefore zero only down to -128.
+    for (red, want) in [(300, 255), (400, 0), (-1, 0), (-200, 255)] {
+        assert_eq!(shaded_red(8, [red << 16, 0, 0], (2, 3)), want, "{red}");
+    }
+}
