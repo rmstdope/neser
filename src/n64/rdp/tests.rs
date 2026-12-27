@@ -1949,7 +1949,7 @@ fn memory_weighted_red(stored: u32, pixel: u32) -> u8 {
     for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
         px[3] = 7 << 5;
     }
-    let modes = 1 << 14 | 1 << 6 | 1 << 4 | 1 << 2 | 1 << 22 | 1 << 18;
+    let modes = 1 << 14 | 1 << 6 | 1 << 4 | 1 << 2 | 1 << 22 | 1 << 18 | NO_RGB_DITHER;
     let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) | 3, modes);
     list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << pixel);
     list.extend(rect_triangle(1, 14));
@@ -1982,7 +1982,8 @@ fn memory_weighted_blue(stored: u32, pixel: u32, z_compare: bool) -> u8 {
     for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
         px.copy_from_slice(&[0, 0, 200, 7 << 5]);
     }
-    let modes = 1 << 14 | 1 << 6 | u64::from(z_compare) << 4 | 1 << 2 | 1 << 22 | 1 << 18;
+    let modes =
+        1 << 14 | 1 << 6 | u64::from(z_compare) << 4 | 1 << 2 | 1 << 22 | 1 << 18 | NO_RGB_DITHER;
     let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) | 3, modes);
     list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << pixel);
     list.extend(rect_triangle(1, 14));
@@ -2027,7 +2028,7 @@ fn the_first_blender_cycle_of_2_cycle_mode_shifts_by_the_previous_pixels_stored_
     for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
         px.copy_from_slice(&[0, 0, 0, 7 << 5]);
     }
-    let modes = 1 << 52 | 1 << 14 | 1 << 6 | 1 << 4 | 1 << 2 | 1 << 22 | 1 << 18;
+    let modes = 1 << 52 | 1 << 14 | 1 << 6 | 1 << 4 | 1 << 2 | 1 << 22 | 1 << 18 | NO_RGB_DITHER;
     let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) | 3, modes);
     list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << 3);
     list.extend(rect_triangle(1, 14));
@@ -2064,7 +2065,14 @@ fn first_pixels_after_a_stored_code_of_1(z_compare: bool) -> [u8; 2] {
     list.extend(rect_triangle(8, 14));
     run(&mut rdp, &mut rdram, &list);
     black(&mut rdram);
-    let modes = 1 << 52 | 1 << 14 | 1 << 6 | u64::from(z_compare) << 4 | 1 << 2 | 1 << 22 | 1 << 18;
+    let modes = 1 << 52
+        | 1 << 14
+        | 1 << 6
+        | u64::from(z_compare) << 4
+        | 1 << 2
+        | 1 << 22
+        | 1 << 18
+        | NO_RGB_DITHER;
     let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) | 3, modes);
     list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << 3);
     list.extend(rect_triangle(1, 6));
