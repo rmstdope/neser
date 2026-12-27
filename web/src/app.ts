@@ -2154,6 +2154,8 @@ function refuseFile(name: string) {
         leaveLibraryForNewGame();
         releasePointerLock();
     }
+    // The same file can be chosen again, and is refused out loud again.
+    romInput.value = "";
     setStatus(unsupportedFileMessage(webRomExtensionForName(name), supportedRomExtensions()));
     updateEmulationButtons();
 }

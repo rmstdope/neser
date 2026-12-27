@@ -198,6 +198,8 @@ test.describe("web app shell", () => {
         await page.locator("#rom").setInputFiles(notAGame);
 
         await expect(page.locator("#library-error-title")).toHaveText("Couldn’t open “notes.txt”");
+        // So that choosing the same file again is a change, and says so again.
+        await expect(page.locator("#rom")).toHaveValue("");
         await page.locator("#library-back").click();
         await expect(page.locator("#library")).toBeHidden();
         await waitForRunningState(page);
