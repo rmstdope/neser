@@ -1,8 +1,9 @@
 //! Metadata enrichment from TheGamesDB SQLite database.
 //!
 //! This module reads game metadata (titles, descriptions, genres, images, etc.)
-//! from a local copy of TheGamesDB metadata database and matches ROM entries
-//! to their metadata using fuzzy title matching.
+//! from the copy of TheGamesDB metadata database built into NESER, or the one
+//! `metadata_db_path` names, and matches ROM entries to their metadata using
+//! fuzzy title matching.
 
 #[cfg(feature = "native")]
 mod db;
