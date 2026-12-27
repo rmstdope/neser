@@ -378,11 +378,15 @@ bd list                                     # see it; bd dolt pull / bd dolt pus
 issues were moved onto the board. GitHub issues remain open as the inbox for bug reports and
 requests from outside.
 
-The full pre-merge gate is one script, `./scripts/gate-full.sh` (`--fast` for the quick subset).
-Before its long legs it runs `scripts/chromedriver_match.py`, which picks a ChromeDriver whose major
-version matches the installed Chrome (any `chromedriver` on `PATH` first, then wasm-pack's cache) and
-hands it to `wasm-pack test --chromedriver`; with none it stops at once with one line naming both
-versions. The fix is a matching ChromeDriver first on `PATH`, e.g. from
+The full local gate is one script, `./scripts/gate-full.sh` (`--fast` for the quick subset). Run it
+before opening a pull request. It leaves the builds of other configurations to CI, which runs them on
+the pull request: doctests, wasm and frontend-only clippy, `wasm-pack test`, and
+`pnpm run build:wasm && pnpm run typecheck`. They are in the list below for running by hand.
+
+If `wasm-pack test` fails with `http status: 404`, its cached ChromeDriver does not match the
+installed Chrome. `python3 scripts/chromedriver_match.py` prints one that does (any `chromedriver`
+on `PATH` first, then wasm-pack's cache) to pass as `--chromedriver`; with none it names both
+versions. Put a matching one first on `PATH`, e.g. from
 [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/).
 
 The gate and CI also rebuild the mapper verification ROMs (`scripts/check_mapper_roms.py`, needs
@@ -397,6 +401,8 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo clippy --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings
 cargo clippy --no-default-features --features frontend --all-targets -- -D warnings
 cargo test --all-features --lib --bins
+cargo test --doc
+wasm-pack test --headless --chrome --no-default-features --features wasm
 python3 scripts/check_mapper_roms.py
 pnpm test
 pnpm run build:wasm && pnpm run typecheck

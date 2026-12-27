@@ -3,13 +3,13 @@
 `wasm-pack test --headless --chrome` uses whatever ChromeDriver it has cached, and when that
 driver's major version differs from Chrome's the run dies before any test with an opaque
 `http status: 404`. Setting `CHROMEDRIVER` does not help: wasm-pack exports its own path over
-it; only its `--chromedriver <path>` flag works. `scripts/gate-full.sh` runs this first and
-passes the path it prints.
+it; only its `--chromedriver <path>` flag works. So when running `wasm-pack test` by hand, pass
+the path this prints; `scripts/gate-full.sh` leaves that test to CI (nr-g9ab).
 
     python scripts/chromedriver_match.py     # prints the matching driver's path, exit 0
                                              # or one line naming the mismatch, exit 1
 
-Standard library only, and Python 3.9 safe: the gate may run it with the system python3.
+Standard library only, and Python 3.9 safe, so the system python3 can run it.
 """
 
 from __future__ import annotations

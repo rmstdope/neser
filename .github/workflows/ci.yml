@@ -61,11 +61,15 @@ jobs:
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
+            # build.rs and .cargo/config.toml are wasm build inputs: the local gate leaves that
+            # build and the type-check to web-integration (nr-g9ab).
             web_integration:
               - 'web/**'
               - 'src/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'build.rs'
+              - '.cargo/config.toml'
               - 'rust-toolchain.toml'
               - 'scripts/find_wasm_bindgen.sh'
               - 'scripts/ensure_playwright_deps.sh'
@@ -92,6 +96,9 @@ jobs:
               - 'src/platform/rom_extensions.rs'
               # scripts/test_build_rs_rerun.py compiles and runs build.rs.
               - 'build.rs'
+              # scripts/test_gate_ci_coverage.py reads both: what tsc checks and what build runs.
+              - 'tsconfig.json'
+              - 'package.json'
               # scripts/test_crate_package.py packages the crate from the manifest's include list.
               # A src-only PR that embeds a file outside that list is not caught here but by the
               # release workflow's ci job, which runs this job before publishing (nr-d2l review).

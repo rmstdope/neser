@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# The full pre-merge gate: every checkpoint CLAUDE.md requires before anything lands on main.
+# The full local gate: what CLAUDE.md requires to pass before a pull request is opened.
 #
 # One definition shared by the Cerebro fleet (.cerebro/project.conf gate_full) and by people
-# running it by hand. CI runs the same commands job by job in .github/workflows/ci.yml.
+# running it by hand. CI (.github/workflows/ci.yml) runs these commands job by job, and also the
+# builds of other configurations that this gate leaves to it (nr-g9ab): doctests, wasm and
+# frontend-only clippy, wasm-pack tests, the wasm-release build and the web type-check.
+# scripts/test_gate_ci_coverage.py pins both lists.
 #
-#   ./scripts/gate-full.sh            run everything, stop at the first failure
+#   ./scripts/gate-full.sh            run the whole local gate, stop at the first failure
 #   ./scripts/gate-full.sh --fast     the fast subset only (fmt, host clippy, unit tests)
 #
 # The Python steps use the project's .venv directly rather than `source .venv/bin/activate`,
@@ -41,41 +44,25 @@ fi
 
 step cargo fmt --all -- --check
 step cargo clippy --all-targets --all-features -- -D warnings
-# Every unit test, under the feature set CI archives its tests with (--all-features, so the native
-# frontend's tests are compiled too; scripts/test_gate_features.py pins the match). The ROM-driven
-# integration_tests modules (97% of runtime) wait for the full gate.
-step cargo test --all-features --lib --bins -- --skip integration_tests
-
+# Tests run under the feature set CI archives its tests with (--all-features, so the native
+# frontend's tests are compiled too; scripts/test_gate_features.py pins the match).
 if [[ $fast_only -eq 1 ]]; then
+  # Every unit test; the ROM-driven integration_tests modules (97% of runtime) wait for the full
+  # gate, whose one run of the whole suite covers these too.
+  step cargo test --all-features --lib --bins -- --skip integration_tests
   echo
   echo "fast gate passed"
   exit 0
 fi
 
-# wasm-pack's cached ChromeDriver dies with an opaque "http status: 404" when its major version
-# differs from Chrome's, and it overrides CHROMEDRIVER, so pick a matching driver now, before the
-# long legs, and hand it over with --chromedriver. A mismatch stops the gate here with one line.
-echo
-echo "==> py scripts/chromedriver_match.py"
-chromedriver=$(py scripts/chromedriver_match.py)
-echo "$chromedriver"
-
 # The mapper verification ROMs in bin/ are what the tests run, so rebuild them into a temporary
 # directory and compare: a source that does not assemble, or a stale ROM, stops the gate (nr-n6se).
 step py scripts/check_mapper_roms.py
 step cargo test --all-features --lib --bins
-step cargo test --doc
-step cargo clippy --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings
-step cargo clippy --no-default-features --features frontend --all-targets -- -D warnings
-step wasm-pack test --headless --chrome --chromedriver "$chromedriver" --no-default-features --features wasm
 step py -m unittest discover -s scripts -t . -p "test_*.py"
 step py -m ruff check scripts
 step py -m ruff format --check scripts
 step py -m mypy --config-file scripts/pyproject.toml scripts
-# tsc types the wasm bindings from web/pkg/neser.d.ts, which wasm-bindgen generates and git
-# ignores, so the pkg is built first; build:wasm stops before vite (nr-n48).
-step pnpm run build:wasm
-step pnpm run typecheck
 step pnpm test
 
 echo
