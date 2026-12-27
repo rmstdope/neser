@@ -1885,7 +1885,7 @@ fn a_depth_out_of_range_saturates_by_its_top_two_bits() {
 fn shaded_red(top: u64, [r, drdx, drdy]: [i32; 3], (x, y): (usize, usize)) -> u8 {
     let (mut rdp, mut rdram) = setup();
     // Anti-aliasing; the combiner passes the shade colour on.
-    let mut list = colors(0, combine1(15, 15, 0, 4), 1 << 3);
+    let mut list = colors(0, combine1(15, 15, 0, 4), 1 << 3 | NO_RGB_DITHER);
     let mut edge = rect_triangle(1, 14);
     edge[0] = edge[0] & !0x3FFF | top | 0x0C << 56;
     edge[2] += 0x8000 << 32;
