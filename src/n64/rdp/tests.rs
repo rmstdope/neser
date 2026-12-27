@@ -1413,6 +1413,14 @@ fn a_32_bit_fill_of_the_z_buffer_sets_the_hidden_bits_of_both_halfwords() {
     }));
 }
 
+#[test]
+fn a_32_bit_fill_gives_each_halfword_the_hidden_bits_of_its_own_lowest_bit() {
+    // angrylion-rdp-plus `fbfill_32`.
+    let (mut rdp, mut rdram) = setup();
+    fill_z_buffer(&mut rdp, &mut rdram, 3, 0x6001_6000);
+    assert_eq!(rdp.hidden.borrow()[0x3000..0x3004], [3, 0, 3, 0]);
+}
+
 /// The low two bits of the Z buffer word a depth triangle with these slopes (s15.16) leaves at
 /// (2, 2): the high half of its 4-bit dz code (angrylion-rdp-plus `z_store`; the low half goes to
 /// the hidden bits).

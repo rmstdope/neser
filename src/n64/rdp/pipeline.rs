@@ -1058,6 +1058,18 @@ mod tests {
     }
 
     #[test]
+    fn a_z_word_never_written_reads_its_lowest_bit_and_a_written_one_what_it_holds() {
+        // Halfword 0 lies before the written one, inside the store; halfword 8 past its end.
+        let hidden = RefCell::new(Vec::new());
+        put_hidden(&hidden, 4, 1);
+        for at in [0, 16] {
+            assert_eq!(z_hidden(&hidden, at, 0x6001), 3, "at {at}");
+            assert_eq!(z_hidden(&hidden, at, 0x6000), 0, "at {at}");
+        }
+        assert_eq!(z_hidden(&hidden, 4, 0x6000), 1);
+    }
+
+    #[test]
     fn a_32_bit_pixel_sets_the_hidden_bits_of_both_its_halfwords() {
         // angrylion-rdp-plus `fbwrite_32`: the upper halfword's lowest bit is green's, the lower
         // one's is 0 (coverage in bits 7..5).
