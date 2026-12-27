@@ -51,11 +51,11 @@ describe("openGame", () => {
             "name Test.nes",
             "read",
             "picture",
+            "is game",
             "try",
             "firmware",
             "may leave",
             "pointer",
-            "is game",
             "leave",
             "start",
             "focus",
@@ -95,7 +95,7 @@ describe("openGame", () => {
 
         await open();
 
-        expect(calls).toEqual(["name Test.nes", "read", "picture"]);
+        expect(calls).toEqual(["name Test.nes", "read", "picture", "is game"]);
     });
 
     it("drops the pick, and its name, when the firmware dialog is cancelled", async () => {
@@ -103,7 +103,7 @@ describe("openGame", () => {
 
         await open();
 
-        expect(calls).toEqual(["name Test.nes", "read", "picture", "try", "name back"]);
+        expect(calls).toEqual(["name Test.nes", "read", "picture", "is game", "try", "name back"]);
     });
 
     it("drops the pick, and its name, when the game under way may not be left", async () => {
@@ -111,15 +111,15 @@ describe("openGame", () => {
 
         await open();
 
-        expect(calls).toEqual(["name Test.nes", "read", "picture", "try", "firmware", "name back"]);
+        expect(calls).toEqual(["name Test.nes", "read", "picture", "is game", "try", "firmware", "name back"]);
     });
 
-    it("refuses a file that is no game without starting it", async () => {
+    it("refuses a file that is no game before anything is tried, asked or left, and drops its name", async () => {
         const { calls, open } = setup({}, { isGame: async () => false });
 
         await open();
 
-        expect(calls.slice(-2)).toEqual(["pointer", "refuse"]);
+        expect(calls).toEqual(["name Test.nes", "read", "picture", "refuse", "name back"]);
     });
 
     it("tries and asks for a kept or bundled game as for a chosen one, before anything is left", async () => {
@@ -127,7 +127,7 @@ describe("openGame", () => {
 
         await open();
 
-        expect(calls.slice(0, 7)).toEqual(["name Test.nes", "read", "picture", "try", "firmware", "may leave", "pointer"]);
+        expect(calls.slice(0, 8)).toEqual(["name Test.nes", "read", "picture", "is game", "try", "firmware", "may leave", "pointer"]);
     });
 
     it("drops the pick's name too when the game did not start", async () => {
