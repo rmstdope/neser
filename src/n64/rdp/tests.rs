@@ -490,6 +490,10 @@ fn pixel32(rdram: &[u8], x: usize, y: usize) -> [u8; 4] {
     rdram[at..at + 4].try_into().unwrap()
 }
 
+/// Other Modes bits for no RGB dither, for the tests that assert exact channel values (the dither
+/// select 0 that `modes` = 0 names is the magic square).
+const NO_RGB_DITHER: u64 = 3 << 38;
+
 fn colors(prim: u32, combine: u64, modes: u64) -> Vec<u64> {
     vec![
         scissor(0, 0, 16 << 2, 16 << 2),
@@ -802,7 +806,7 @@ fn attributes_are_offset_by_the_edge_when_the_major_edge_leans_with_flip() {
     // triangles, angrylion-rdp-plus). r = 96, de = 16 per line, nothing across.
     for (dy, want) in [(0u64, [108u8, 124]), (16, [96, 112])] {
         let (mut rdp, mut rdram) = setup();
-        let mut list = colors(0, combine1(15, 15, 0, 4), 0);
+        let mut list = colors(0, combine1(15, 15, 0, 4), NO_RGB_DITHER);
         list.extend(triangle(0x0C, 1, 24, 8, 8, 10, 0, 6, -1, 10, 0));
         list.extend([96 << 48, 0, 0, 0, 16 << 48, dy << 48, 0, 0]);
         run(&mut rdp, &mut rdram, &list);
@@ -837,7 +841,7 @@ fn the_3_point_filter_mixes_from_the_upper_right_texel_past_the_diagonal() {
     // 255 + ((-255 * 8 + 16) >> 5) = 191.
     let (mut rdp, mut rdram) = setup();
     put16(&mut rdram, TEX, &[0x0001, 0xFFFF, 0x0001, 0xFFFF]);
-    let mut list = colors(0, combine1(6, 15, 1, 15), 1 << 45);
+    let mut list = colors(0, combine1(6, 15, 1, 15), 1 << 45 | NO_RGB_DITHER);
     list.extend([
         set_image(0x3D, 2, 4, TEX as u64),
         set_tile(0, 2, 1, 0, 0, 0),
@@ -873,7 +877,7 @@ fn two_cycle_mode_feeds_the_first_combiner_and_blender_cycle_into_the_second() {
         let mut list = colors(
             0xC8C8_C8FF,
             3 << 15 | 3 << 9,
-            1 << 52 | 1 << 22 | 1 << 20 | force,
+            1 << 52 | 1 << 22 | 1 << 20 | force | NO_RGB_DITHER,
         );
         list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
         run(&mut rdp, &mut rdram, &list);
@@ -905,7 +909,7 @@ fn a_magnified_point_sampled_texture_changes_texel_at_the_texel_edge_not_half_wa
     // texel is s >> 5 (truncated): at 4 pixels per texel, pixels 0..3 read texel 0.
     let (mut rdp, mut rdram) = setup();
     put16(&mut rdram, TEX, &[0xF801, 0x07C1, 0x003F, 0xFFFF]);
-    let mut list = colors(0, combine1(6, 15, 1, 15), 0);
+    let mut list = colors(0, combine1(6, 15, 1, 15), NO_RGB_DITHER);
     list.extend([
         set_image(0x3D, 2, 4, TEX as u64),
         set_tile(0, 2, 1, 0, 0, 0),
@@ -956,7 +960,7 @@ fn a_yuv16_texel_pair_shares_its_chroma_and_converts_through_set_convert() {
     let k = |n: u64| n & 0x1FF;
     let (k0, k1, k2, k3) = (175, k(-43i64 as u64), k(-89i64 as u64), 222);
     let convert = 0x2C << 56 | k0 << 45 | k1 << 36 | k2 << 27 | k3 << 18;
-    let mut list = colors(0, combine1(6, 15, 1, 15), 0);
+    let mut list = colors(0, combine1(6, 15, 1, 15), NO_RGB_DITHER);
     list.extend([
         convert,
         set_image(0x3D, 2, 4, TEX as u64),
@@ -1099,7 +1103,7 @@ fn sharpen_makes_the_fraction_negative_and_min_level_floors_it() {
 /// RGB of its pixel (2, 2).
 fn combined_pixel(extra: &[u64], combine: u64) -> [u8; 3] {
     let (mut rdp, mut rdram) = setup();
-    let mut list = colors(0x0000_00FF, combine, 0);
+    let mut list = colors(0x0000_00FF, combine, NO_RGB_DITHER);
     list.extend_from_slice(extra);
     list.extend(triangle(0x08, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0));
     run(&mut rdp, &mut rdram, &list);
@@ -1163,6 +1167,33 @@ fn a_triangle_stores_its_coverage_in_the_top_alpha_bits_of_a_32_bit_pixel() {
 }
 
 #[test]
+fn the_rgb_dither_rounds_a_32_bit_pixel_up_to_a_multiple_of_8() {
+    // angrylion-rdp-plus `blender_1cycle`: the dither does not look at the colour image's size.
+    // A channel whose low three bits exceed the pattern's value at the pixel goes up (nr-16vg).
+    let magic = [0u8, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0];
+    let bayer = [0u8, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2];
+    // Select 2 is noise, which is not modelled (its case changes once it is); 3 is off.
+    for (sel, pattern) in [(0u64, Some(magic)), (1, Some(bayer)), (2, None), (3, None)] {
+        let (mut rdp, mut rdram) = setup();
+        // Red is just below the clamp, green goes up where the pattern is under 4.
+        let mut list = colors(0xF96C_00FF, combine1(15, 15, 0, 3), sel << 38);
+        // Columns and rows 2..6: all sixteen places of the 4x4 pattern.
+        list.extend(triangle(0x08, 0, 24, 24, 8, 2, 0, 6, 0, 2, 0));
+        run(&mut rdp, &mut rdram, &list);
+        for (x, y) in (2..6).flat_map(|y| (2..6).map(move |x| (x, y))) {
+            let d = pattern.map(|p| p[(y & 3) * 4 + (x & 3)]);
+            let red = if d.is_some_and(|d| d < 1) { 255 } else { 0xF9 };
+            let green = if d.is_some_and(|d| d < 4) { 0x70 } else { 0x6C };
+            assert_eq!(
+                pixel32(&rdram, x, y)[..3],
+                [red, green, 0],
+                "select {sel} ({x}, {y})"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_16_bit_pixel_keeps_its_coverage_in_its_lowest_bit_and_two_hidden_bits() {
     let (mut rdp, mut rdram) = setup();
     let mut list = colors(RED, combine1(15, 15, 0, 3), 0);
@@ -1183,7 +1214,7 @@ fn an_edge_pixel_blends_with_memory_by_the_stored_coverage_under_aa_en() {
         px.copy_from_slice(&[0, 0, 200, 1 << 5]);
     }
     let modes = 1 << 3 | 1 << 6 | 1 << 22 | 1 << 18; // AA_EN, image read, M = memory, B = memory a
-    let mut list = colors(RED, combine1(15, 15, 0, 3) | 3, modes);
+    let mut list = colors(RED, combine1(15, 15, 0, 3) | 3, modes | NO_RGB_DITHER);
     list.extend(slanted());
     run(&mut rdp, &mut rdram, &list);
     // The weights are 28 (pixel) and 8 (memory), divided by 36: red 255 -> 198, blue 200 -> 44.
@@ -1520,7 +1551,7 @@ fn two_cycle_memory_row(flip: u64) -> [u8; 4] {
         px.copy_from_slice(&[(i % 8) as u8 * 32, 0, 0, 0xE0]);
     }
     // 2-cycle, force blend, image read, first cycle M = memory.
-    let modes = 1 << 52 | 1 << 14 | 1 << 6 | 1 << 22;
+    let modes = 1 << 52 | 1 << 14 | 1 << 6 | 1 << 22 | NO_RGB_DITHER;
     let mut list = colors(0x0000_00FF, combine1(15, 15, 0, 3) | 3, modes);
     let (major, minor) = if flip == 1 { (2, 6) } else { (6, 2) };
     list.extend(triangle(
@@ -1589,11 +1620,11 @@ fn without_image_read_the_memory_colour_register_keeps_its_colour() {
 #[test]
 fn the_alpha_dither_is_added_to_the_alpha_the_blender_multiplies_by() {
     // White force-blended over black is (255 * a) >> 5 with `a` the top five bits of the combiner
-    // alpha (A select 0) or shade alpha (2). The magic values of pixels (2, 2) and (3, 2) are 2
-    // and 4.
+    // alpha (A select 0) or shade alpha (2). With RGB dither off the alpha pattern is bayer,
+    // whose values at pixels (2, 2) and (3, 2) are 2 and 6.
     let blend = |alpha: u32, a_sel: u64, extra: u64| {
         let (mut rdp, mut rdram) = setup();
-        let modes = 1 << 14 | 1 << 6 | 1 << 22 | a_sel << 26 | extra;
+        let modes = 1 << 14 | 1 << 6 | 1 << 22 | a_sel << 26 | extra | NO_RGB_DITHER;
         let mut list = colors(0xFFFF_FF00 | alpha, combine1(15, 15, 0, 3) | 3, modes);
         let mut tri = triangle(0x0C, 0, 24, 8, 8, 2, 0, 6, -1, 6, 0);
         tri.extend([alpha as u64, 0, 0, 0, 0, 0, 0, 0]);
@@ -1601,7 +1632,7 @@ fn the_alpha_dither_is_added_to_the_alpha_the_blender_multiplies_by() {
         run(&mut rdp, &mut rdram, &list);
         [pixel32(&rdram, 2, 2)[0], pixel32(&rdram, 3, 2)[0]]
     };
-    // 0x85: + 2 = 0x87 (step 16), + 4 = 0x89 (step 17).
+    // 0x85: + 2 = 0x87 (step 16), + 6 = 0x8B (step 17).
     for a_sel in [0, 2] {
         assert_eq!(blend(0x85, a_sel, 0), [127, 135], "A select {a_sel}");
         assert_eq!(blend(0x85, a_sel, 3 << 36), [127, 127], "A select {a_sel}");

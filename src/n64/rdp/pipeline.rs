@@ -375,12 +375,16 @@ fn blend_cycle(cycle: usize, prev: [i32; 3], b: &Blend, p: &Plan, divide: bool) 
     out
 }
 
+/// Rounds a channel up to the next multiple of 8 (255 at the top) when its low three bits exceed
+/// `d`, and leaves it as it is otherwise, low bits and all: only a 32-bit write keeps those.
 fn dither(v: i32, d: u8) -> i32 {
     let v = v.clamp(0, 255);
-    if v & 7 > d as i32 {
-        if v > 247 { 255 } else { (v & 0xF8) + 8 }
+    if v & 7 <= d as i32 {
+        v
+    } else if v > 247 {
+        255
     } else {
-        v & 0xF8
+        (v & 0xF8) + 8
     }
 }
 
@@ -742,12 +746,16 @@ impl<'a, 'b> Primitive<'a, 'b> {
         let d = match p.rgb_dither {
             0 => Some(MAGIC[((y & 3) * 4 + (x & 3)) as usize]),
             1 => Some(BAYER[((y & 3) * 4 + (x & 3)) as usize]),
+            // 2 is noise, which angrylion dithers with random values and NESER does not model;
+            // 3 is off.
             _ => None,
         };
         let c = out.map(|v| v.clamp(0, 255));
+        // A 32-bit colour image is dithered too (angrylion-rdp-plus `blender_1cycle`). n64brew
+        // only speaks of the 16-bit case, so what the console does is not established (nr-16vg).
         let c = match d {
-            Some(d) if bytes == 2 => c.map(|v| dither(v, d)),
-            _ => c,
+            Some(d) => c.map(|v| dither(v, d)),
+            None => c,
         };
         let stored = coverage::finalize(p.cvg_dest, blend_en, cvg, memcvg);
         write_pixel(rdram, tg.hidden, at, bytes, c, stored as u8);
