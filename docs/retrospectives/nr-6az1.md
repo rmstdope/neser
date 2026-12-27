@@ -13,15 +13,12 @@ with `<header class="app-topbar …">` intercepting pointer events. Both already
 `showLastGameWithoutScrolling`. They passed 15 of 15 locally, and neither runs the code the bead
 changed.
 
-**Why.** Not established. Playwright logs "scrolling into view" before the click, and the top bar
-then covers the point, so the page does still scroll at 1280×960 on the runner, or Playwright
-scrolls it anyway.
+**Why.** A captured mouse: a game that did not start kept the pointer lock it had asked for,
+and CI's Chromium grants it late enough to hit some runs only. Found and fixed by nr-80h1
+(#3802) while this pull request was open; `docs/retrospectives/nr-80h1.md` has the account.
 
 **Cost.** One red CI run and a second one.
 
-**Prevent by.** In `web/integration/specs/app-shell.integration.spec.ts`, the tests that click
-`#start` under an error card should be made independent of where the page is scrolled (for
-example by asserting the button and activating it from the keyboard), rather than relying on the
-window's height.
+**Prevent by.** Done in nr-80h1. Nothing further from this bead.
 
 **Seen before.** nr-30ru (the same button, covered by its own card).
