@@ -9,8 +9,9 @@
 use super::coverage;
 
 /// One interpolated attribute set in s15.16: its value at the major edge's start, its step across
-/// a scanline (`dx`), along the major edge (`de`) and down a column (`dy`, which only corrects the
-/// start of a scanline, see `SpanOrigin`). Up to four channels (r, g, b, a), (s, t, w) or (z).
+/// a scanline (`dx`), along the major edge (`de`) and down a column (`dy`, which corrects the start
+/// of a scanline, see `SpanOrigin`, and moves a partly covered pixel's depth and shade down to its
+/// first covered sample). Up to four channels (r, g, b, a), (s, t, w) or (z).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Interp {
     pub v: [i32; 4],
@@ -251,12 +252,12 @@ impl Interp {
 
     /// The shade channels, before the 9-bit clamp, of the pixel at column `x` of `line`, taken
     /// `across` and `down` quarters of a pixel into it, where its first covered sample is
-    /// (angrylion-rdp-plus `rgba_correct`, which keeps 13 bits of each slope).
+    /// (angrylion-rdp-plus `rgba_correct`, which also keeps only 13 bits of each slope; the 9-bit
+    /// clamp drops whatever that would have changed).
     #[inline(always)]
     pub fn shade_of_sample(&self, line: &Line, x: i32, (across, down): (i32, i32)) -> [i32; 4] {
-        let slope = |d: i32| (d >> 14) << 19 >> 19;
         [0, 1, 2, 3].map(|c| {
-            let moved = across * slope(self.dx[c]) + down * slope(self.dy[c]);
+            let moved = across * (self.dx[c] >> 14) + down * (self.dy[c] >> 14);
             (((line.at(c, x) >> 14) << 2) + moved) >> 4
         })
     }

@@ -181,7 +181,7 @@ z_mode (opaque, interpenetrating, transparent, decal) is honoured. The depth is 
 15.3 fixed point: that at the pixel's first covered sample, so a partly covered edge pixel's is
 moved into it by the depth's slopes across and down, and a depth out of range wraps or saturates
 by its top two bits (angrylion-rdp-plus `z_correct`, nr-wwqf). A partly covered pixel's shade colour
-is moved there the same way, by 13 bits of each colour slope, and every shade value is then clamped
+is moved there the same way, by the colour's slopes, and every shade value is then clamped
 by its low nine bits, as the combiner's output is (`rgba_correct`, nr-74zz).
 
 The depth test follows angrylion-rdp-plus `z_compare` (nr-lvfj): it compares with the larger of the
