@@ -1217,10 +1217,11 @@ fn an_edge_pixel_blends_with_memory_by_the_stored_coverage_under_aa_en() {
     let mut list = colors(RED, combine1(15, 15, 0, 3) | 3, modes | NO_RGB_DITHER);
     list.extend(slanted());
     run(&mut rdp, &mut rdram, &list);
-    // The weights are 28 (pixel) and 8 (memory), divided by 36: red 255 -> 198, blue 200 -> 44.
+    // With no Z compare the memory's weight of 4 is shifted right by 4, leaving the 3 that is
+    // always set: weights 28 (pixel) and 4 (memory), divided by 32 (nr-ybzm).
     let edge = pixel32(&rdram, 5, 2);
-    assert!((edge[0] as i32 - 198).abs() <= 3, "{edge:?}");
-    assert!((edge[2] as i32 - 44).abs() <= 3, "{edge:?}");
+    assert!((edge[0] as i32 - 223).abs() <= 3, "{edge:?}");
+    assert!((edge[2] as i32 - 25).abs() <= 3, "{edge:?}");
     assert_eq!(edge[3], 5 << 5, "the sum of the two coverages is stored");
     // An interior pixel overflows the stored coverage and replaces the memory.
     assert_eq!(pixel32(&rdram, 3, 2), [255, 0, 0, 7 << 5]);
@@ -1927,4 +1928,111 @@ fn a_shade_out_of_range_clamps_by_its_ninth_bit() {
     for (red, want) in [(300, 255), (400, 0), (-1, 0), (-200, 255)] {
         assert_eq!(shaded_red(8, [red << 16, 0, 0], (2, 3)), want, "{red}");
     }
+}
+
+// ---- the blender's dz shifts on the memory alpha weights (nr-ybzm) ----
+
+/// Red over black with M = memory and B = memory alpha, force blended: the weights are the
+/// pixel's 255 >> 3 = 31 and the memory's 7 << 5 >> 3 = 28, each shifted by how far the pixel's
+/// dz code and the stored one differ (angrylion-rdp-plus `z_compare`), then the pixel's cut to
+/// its top four bits and the memory's low two set. Returns the red of an interior pixel, which is
+/// `(255 * a1) >> 5`.
+fn memory_weighted_red(stored: u32, pixel: u32) -> u8 {
+    let (mut rdp, mut rdram) = setup();
+    // Set Primitive Depth with Z update: the buffer's dz.
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | BASE_Z << 16 | 1 << stored);
+    list.extend(rect_triangle(1, 14));
+    run(&mut rdp, &mut rdram, &list);
+    rdram[FB as usize..FB as usize + 16 * 16 * 4].fill(0);
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px[3] = 7 << 5;
+    }
+    let modes = 1 << 14 | 1 << 6 | 1 << 4 | 1 << 2 | 1 << 22 | 1 << 18;
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) | 3, modes);
+    list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << pixel);
+    list.extend(rect_triangle(1, 14));
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 3, 2)[0]
+}
+
+#[test]
+fn equal_dz_codes_leave_the_memory_alpha_weights_alone() {
+    // a1 = 31 & 0x3C = 28.
+    assert_eq!(memory_weighted_red(3, 3), 223);
+}
+
+#[test]
+fn a_pixel_dz_above_the_stored_one_shrinks_the_pixels_weight() {
+    // Two codes apart: a1 = (31 >> 2) & 0x3C = 4.
+    assert_eq!(memory_weighted_red(1, 3), 31);
+    // Never more than four places: a1 = (31 >> 4) & 0x3C = 0.
+    assert_eq!(memory_weighted_red(0, 9), 0);
+}
+
+/// As above, the blue of the memory pixel showing the memory's weight.
+fn memory_weighted_blue(stored: u32, pixel: u32, z_compare: bool) -> u8 {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+    list.push(0x3E << 56 | 0x6000);
+    list.push(0x2E << 56 | BASE_Z << 16 | 1 << stored);
+    list.extend(rect_triangle(1, 14));
+    run(&mut rdp, &mut rdram, &list);
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 200, 7 << 5]);
+    }
+    let modes = 1 << 14 | 1 << 6 | u64::from(z_compare) << 4 | 1 << 2 | 1 << 22 | 1 << 18;
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) | 3, modes);
+    list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << pixel);
+    list.extend(rect_triangle(1, 14));
+    run(&mut rdp, &mut rdram, &list);
+    pixel32(&rdram, 3, 2)[2]
+}
+
+#[test]
+fn a_stored_dz_above_the_pixels_shrinks_the_memorys_weight() {
+    // a2 = 28 | 3 = 31, so 32 parts of blue: (200 * 32) >> 5.
+    assert_eq!(memory_weighted_blue(3, 3, true), 200);
+    // Two codes apart: (28 >> 2) | 3 = 7, so 8 parts.
+    assert_eq!(memory_weighted_blue(5, 3, true), 50);
+    // Four places at most: (28 >> 4) | 3 = 3, so 4 parts.
+    assert_eq!(memory_weighted_blue(15, 0, true), 25);
+}
+
+#[test]
+fn without_z_compare_the_memorys_weight_shifts_by_the_pixels_dz_alone() {
+    // Four places up to a dz code of 11, then 15 less the code.
+    assert_eq!(memory_weighted_blue(3, 0, false), 25);
+    assert_eq!(memory_weighted_blue(3, 11, false), 25);
+    // Code 13: (28 >> 2) | 3 = 7.
+    assert_eq!(memory_weighted_blue(3, 13, false), 50);
+    assert_eq!(memory_weighted_blue(3, 15, false), 200);
+}
+
+/// 2-cycle, force blend: the first cycle weighs the combiner against black memory by memory
+/// alpha, the second passes it on. The pixel's dz code is 3; the Z buffer holds code 3 up to
+/// column 4 and code 1 from column 5 on. The first cycle shifts by the code stored under the pixel
+/// processed before (angrylion-rdp-plus `pastrawdzmem`).
+#[test]
+fn the_first_blender_cycle_of_2_cycle_mode_shifts_by_the_previous_pixels_stored_dz() {
+    let (mut rdp, mut rdram) = setup();
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3), 1 << 5 | 1 << 2);
+    list.push(0x3E << 56 | 0x6000);
+    for (left, right, code) in [(1, 5, 3), (5, 14, 1)] {
+        list.push(0x2E << 56 | BASE_Z << 16 | 1 << code);
+        list.extend(rect_triangle(left, right));
+    }
+    run(&mut rdp, &mut rdram, &list);
+    for px in rdram[FB as usize..FB as usize + 16 * 16 * 4].chunks_mut(4) {
+        px.copy_from_slice(&[0, 0, 0, 7 << 5]);
+    }
+    let modes = 1 << 52 | 1 << 14 | 1 << 6 | 1 << 4 | 1 << 2 | 1 << 22 | 1 << 18;
+    let mut list = colors(0xFF00_00FF, combine1(15, 15, 0, 3) | 3, modes);
+    list.push(0x2E << 56 | (BASE_Z - 0x1000) << 16 | 1 << 3);
+    list.extend(rect_triangle(1, 14));
+    run(&mut rdp, &mut rdram, &list);
+    let red = [4, 5, 6].map(|x| pixel32(&rdram, x, 2)[0]);
+    // Column 5 still sees column 4's equal code; column 6 sees column 5's smaller one.
+    assert_eq!(red, [223, 223, 31]);
 }
