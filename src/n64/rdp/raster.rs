@@ -70,9 +70,11 @@ fn fill_row(
             a += 1;
         }
     }
-    if bytes == 2 {
-        for pixel in 0..pixels {
-            set_hidden(hidden, rdram, at + pixel * 2);
+    // Every halfword of a 16-bit or 32-bit fill takes its hidden bits from the colour
+    // (angrylion-rdp-plus `fbfill_16`, `fbfill_32`).
+    if bytes >= 2 {
+        for halfword in 0..pixels * bytes / 2 {
+            set_hidden(hidden, rdram, at + halfword * 2);
         }
     }
 }

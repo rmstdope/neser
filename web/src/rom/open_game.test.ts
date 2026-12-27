@@ -34,7 +34,6 @@ function setup(source: Partial<GameSource> = {}, answers: Partial<OpenGameSteps>
         name: "Test.nes",
         fromFile: true,
         picked: true,
-        asksFirmwareFirst: true,
         read: note("read", Promise.resolve(BYTES)),
         unreadable: note("unreadable", undefined),
         ...source,
@@ -123,14 +122,20 @@ describe("openGame", () => {
         expect(calls.slice(-2)).toEqual(["pointer", "refuse"]);
     });
 
-    it("skips the trial and the early firmware question for a source that has neither", async () => {
-        const { calls, open } = setup({ picked: false, asksFirmwareFirst: false });
+    it("tries and asks for a kept or bundled game as for a chosen one, before anything is left", async () => {
+        const { calls, open } = setup({ picked: false });
 
         await open();
 
-        expect(calls).not.toContain("try");
-        expect(calls).not.toContain("firmware");
-        expect(calls).toContain("start");
+        expect(calls.slice(0, 7)).toEqual(["name Test.nes", "read", "picture", "try", "firmware", "may leave", "pointer"]);
+    });
+
+    it("drops the pick's name too when the game did not start", async () => {
+        const { calls, open } = setup({}, { start: async () => false });
+
+        await open();
+
+        expect(calls.slice(-1)).toEqual(["name back"]);
     });
 
     it("leaves the focus alone when the game did not start", async () => {

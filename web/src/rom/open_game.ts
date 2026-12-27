@@ -9,13 +9,8 @@ export interface GameSource {
     name: string;
     /** Whether it came from the player's own file, which a recording of a run asks for. */
     fromFile: boolean;
-    /**
-     * The player chose or dropped it just now: it is tried before anything is given up for it, and
-     * the file input keeps naming it.
-     */
+    /** The player chose or dropped it just now: the file input keeps naming it. */
     picked: boolean;
-    /** A game that needs firmware asks for it before the game under way is left. */
-    asksFirmwareFirst: boolean;
     read(): Promise<Uint8Array>;
     /** Says that `read` failed. */
     unreadable(error: unknown): void;
@@ -65,8 +60,8 @@ export async function openGame(source: GameSource, steps: OpenGameSteps): Promis
     // Taken now: trying the game builds a console of its own, which can grow the memory the last
     // frame is read from and leave nothing to take (nr-42hg).
     steps.takePicture();
-    if (source.picked && (await steps.refusesToLoad(bytes, name))) return;
-    const firmware = source.asksFirmwareFirst ? await steps.firmwareBeforeLeaving(bytes, name) : undefined;
+    if (await steps.refusesToLoad(bytes, name)) return;
+    const firmware = await steps.firmwareBeforeLeaving(bytes, name);
     if (firmware === null || !(await steps.mayLeave(name))) {
         nameBack();
         return;
@@ -77,5 +72,7 @@ export async function openGame(source: GameSource, steps: OpenGameSteps): Promis
         return;
     }
     steps.leave(source);
-    if ((await steps.start({ name, bytes, fromFile: source.fromFile }, firmware)) !== false) steps.focus();
+    // A game left waiting for its firmware is not the one errors are about.
+    if ((await steps.start({ name, bytes, fromFile: source.fromFile }, firmware)) === false) nameBack();
+    else steps.focus();
 }

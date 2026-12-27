@@ -521,11 +521,14 @@ let superScopeSession = createSuperScopeSession();
 let snesMouseSession = createSnesMouseSession();
 let windowFocused = true;
 let pointerReleasedByEscape = false;
+/** The page asked for the mouse and has not since given it up; the browser may grant it later. */
+let pointerLockWanted = false;
 let lockedPointerX = 0;
 let lockedPointerY = 0;
 
 function requestPointerLockFromUserGesture() {
     pointerReleasedByEscape = false;
+    pointerLockWanted = true;
     if (document.pointerLockElement !== canvas) {
         try {
             const pointerLockResult = canvas.requestPointerLock?.();
@@ -533,6 +536,16 @@ function requestPointerLockFromUserGesture() {
         } catch (_) {
         }
     }
+}
+
+/**
+ * Gives up the mouse: a game did not start, or the player ejected, opened the library or pressed
+ * Escape (nr-80h1). The browser grants a capture in its own time, so one that arrives after this is let go of by
+ * `pointerlockchange`. Not for `stop()`, which also makes way for a game that has asked already.
+ */
+function releasePointerLock() {
+    pointerLockWanted = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
 }
 
 function resetWebGLResources() {
@@ -1510,6 +1523,7 @@ function updateView() {
 
 function openLibraryOverGame() {
     if (refusedWhilePlaying()) return;
+    releasePointerLock();
     // A stopped game has nothing to go back to: the Library is then Back to library.
     if (gameCrashed) {
         clearGameStopped();
@@ -1578,6 +1592,7 @@ document.getElementById("game-error-reset")!.addEventListener("click", async () 
 });
 document.getElementById("game-error-library")!.addEventListener("click", () => {
     clearGameStopped();
+    releasePointerLock();
     stop();
 });
 libraryBackBtn.addEventListener("click", backToGame);
@@ -2099,7 +2114,6 @@ async function loadRomFile(file: File) {
             name: file.name,
             fromFile: true,
             picked: true,
-            asksFirmwareFirst: true,
             read: async () => new Uint8Array(await file.arrayBuffer()),
             unreadable: (error) => setStatus(`Failed to load ROM: ${error}`),
         },
@@ -2110,7 +2124,7 @@ async function loadRomFile(file: File) {
 /**
  * Whether a game under way must be kept because `bytes` will not load (nr-h9m3): the file is
  * tried on a console of its own, thrown away after, so the running one is not touched. The error
- * is shown and nothing else changes. A game chosen with none under way, and a DSP game whose
+ * is shown and nothing else changes. A game opened with none under way, and a DSP game whose
  * firmware the console is given first, are left to start() as before.
  */
 async function refusesToLoad(bytes: Uint8Array, name: string): Promise<boolean> {
@@ -2136,6 +2150,7 @@ async function refusesToLoad(bytes: Uint8Array, name: string): Promise<boolean> 
 function refuseFile(name: string) {
     leaveLibraryForNewGame();
     if (running) stop();
+    releasePointerLock();
     setStatus(unsupportedFileMessage(webRomExtensionForName(name), supportedRomExtensions()));
     updateEmulationButtons();
 }
@@ -2147,7 +2162,6 @@ async function loadRecentGame(recent: RecentGame) {
             name: recent.name,
             fromFile: recent.fromFile,
             picked: false,
-            asksFirmwareFirst: true,
             read: async () => {
                 const bytes = await recentGames.bytesOf(recent.name).catch(() => null);
                 if (!bytes) throw new Error("this game is no longer kept in this browser");
@@ -2168,7 +2182,6 @@ async function loadBundledRom(url: string, name: string) {
         name,
         fromFile: false,
         picked: false,
-        asksFirmwareFirst: false,
         read: async () => {
             const response = await fetch(url);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -2301,6 +2314,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
     try {
         await ensureRomExtensionTable();
     } catch (err: unknown) {
+        releasePointerLock();
         setStatus(`Failed to load ROM: ${err}`);
         updateEmulationButtons();
         return true;
@@ -2344,9 +2358,12 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
             // A game from the host of a network game brings its firmware; it is not stored here.
             const firmware = next.received ? (next.received.firmware?.image ?? null) : (chosenFirmware ?? (await obtainFirmwareForChip(firmwareChip)));
             if (!firmware) {
-                // As drawn: a brief note, and the game goes back to the library, to start from
-                // there. Nothing is running that it could displace.
-                takeGame(next);
+                // A brief note in the library, and "Last game" stays as it was (nr-30ru). A game
+                // the other player shares is the current one even so.
+                if (next.received) takeGame(next);
+                // The same file can be chosen again.
+                romInput.value = "";
+                releasePointerLock();
                 void refreshSaveStateController();
                 toastOverlay.show(notStartedMessage(firmwareChip, romDisplayName(romName)));
                 updateEmulationButtons();
@@ -2412,6 +2429,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
         // Update pointer visibility and Zapper overlay after ROM is loaded
         updateMouseCursorState();
     } catch (err: unknown) {
+        releasePointerLock();
         const noWebGl = err instanceof Error && err.message.includes("WebGL");
         if (loading && typeof err === "string") sayRefused(romName, err);
         else setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
@@ -2441,7 +2459,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
     return true;
 }
 
-/** `next` is loaded, or waits in the library for its firmware: it is the current game now. */
+/** `next` is loaded, or is another player's still waiting for its firmware: it is the current game now. */
 function takeGame(next: CurrentGame) {
     if (next === game) return;
     game = next;
@@ -3969,7 +3987,9 @@ if (!pauseBtn || !stopBtn || !resetBtn) {
 }
 pauseBtn.addEventListener("click", barPauseResume);
 stopBtn.addEventListener("click", () => {
-    if (mayLeaveGameForNetplay()) stop();
+    if (!mayLeaveGameForNetplay()) return;
+    releasePointerLock();
+    stop();
 });
 resetBtn.addEventListener("click", () => {
     void resetAction();
@@ -4825,9 +4845,7 @@ async function handleKeyDown(event: KeyboardEvent) {
 
     if (event.key === "Escape") {
         pointerReleasedByEscape = true;
-        if (document.pointerLockElement === canvas) {
-            document.exitPointerLock?.();
-        }
+        releasePointerLock();
         updateMouseCursorState();
         return;
     }
@@ -5165,6 +5183,10 @@ window.addEventListener("blur", () => {
     updateMouseCursorState();
 });
 document.addEventListener("pointerlockchange", () => {
+    if (!pointerLockWanted && document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+        return;
+    }
     const session = clickCaptureSession();
     if (session !== null) {
         const locked = document.pointerLockElement === canvas;
@@ -5773,6 +5795,7 @@ document.getElementById("hh-eject")!.addEventListener("click", () => {
     if (!mayLeaveGameForNetplay()) return;
     pausedBySheet = false;
     closeHandheldSheet();
+    releasePointerLock();
     stop();
 });
 // As on the desktop, Palette opens the short list; in the sheet the game is paused, and the chosen
