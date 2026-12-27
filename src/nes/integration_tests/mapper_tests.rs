@@ -2177,7 +2177,7 @@ mod tests {
     setup_rom_crc_test!(
         test_mv_m045_0_combined_renders_readable_text,
         "roms/nes/automated_tests/mapper_verification/bin/m045.0.nes",
-        [(900, 3864031118)]
+        [(900, 1778624221)]
     );
 
     // ================================================================

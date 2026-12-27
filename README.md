@@ -384,6 +384,11 @@ version matches the installed Chrome (any `chromedriver` on `PATH` first, then w
 hands it to `wasm-pack test --chromedriver`; with none it stops at once with one line naming both
 versions. The fix is a matching ChromeDriver first on `PATH`, e.g. from
 [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/).
+
+The gate and CI also rebuild the mapper verification ROMs (`scripts/check_mapper_roms.py`, needs
+[cc65](https://cc65.github.io/)) and fail when one does not assemble or differs from the committed
+file in `roms/nes/automated_tests/mapper_verification/bin/`.
+
 Useful checks on their own:
 
 ```bash
@@ -392,6 +397,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo clippy --target wasm32-unknown-unknown --no-default-features --features wasm --all-targets -- -D warnings
 cargo clippy --no-default-features --features frontend --all-targets -- -D warnings
 cargo test --all-features --lib --bins
+python3 scripts/check_mapper_roms.py
 pnpm test
 pnpm run build:wasm && pnpm run typecheck
 ruff check scripts
