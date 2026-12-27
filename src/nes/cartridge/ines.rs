@@ -1295,8 +1295,9 @@ mod tests {
         assert_eq!(prg_ram_after_db("0", "0", 0, false), (Some(0), Some(0)));
     }
 
-    /// A row that gives PRG-RAM leaves the header's size alone: 8 KiB work RAM plus 8 KiB
-    /// save RAM is a 16 KiB SOROM board, which a header with byte 8 = 2 states correctly.
+    /// Outside MMC5's two chips, a row that gives PRG-RAM leaves the header's size alone:
+    /// 8 KiB work RAM plus 8 KiB save RAM on mapper 1 is a 16 KiB SOROM board, which a header
+    /// with byte 8 = 2 states correctly.
     #[test]
     fn apply_db_overrides_keeps_the_header_prg_ram_when_the_row_gives_some() {
         assert_eq!(
