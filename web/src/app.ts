@@ -521,11 +521,14 @@ let superScopeSession = createSuperScopeSession();
 let snesMouseSession = createSnesMouseSession();
 let windowFocused = true;
 let pointerReleasedByEscape = false;
+/** The page asked for the mouse and has not since given it up; the browser may grant it later. */
+let pointerLockWanted = false;
 let lockedPointerX = 0;
 let lockedPointerY = 0;
 
 function requestPointerLockFromUserGesture() {
     pointerReleasedByEscape = false;
+    pointerLockWanted = true;
     if (document.pointerLockElement !== canvas) {
         try {
             const pointerLockResult = canvas.requestPointerLock?.();
@@ -533,6 +536,15 @@ function requestPointerLockFromUserGesture() {
         } catch (_) {
         }
     }
+}
+
+/**
+ * Gives up the mouse asked for a game that did not start (nr-80h1). The browser grants a capture
+ * in its own time, so one that arrives after this is let go of by `pointerlockchange`.
+ */
+function releasePointerLock() {
+    pointerLockWanted = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
 }
 
 function resetWebGLResources() {
@@ -2135,6 +2147,7 @@ async function refusesToLoad(bytes: Uint8Array, name: string): Promise<boolean> 
 function refuseFile(name: string) {
     leaveLibraryForNewGame();
     if (running) stop();
+    releasePointerLock();
     setStatus(unsupportedFileMessage(webRomExtensionForName(name), supportedRomExtensions()));
     updateEmulationButtons();
 }
@@ -2298,6 +2311,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
     try {
         await ensureRomExtensionTable();
     } catch (err: unknown) {
+        releasePointerLock();
         setStatus(`Failed to load ROM: ${err}`);
         updateEmulationButtons();
         return true;
@@ -2346,6 +2360,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
                 if (next.received) takeGame(next);
                 // The same file can be chosen again.
                 romInput.value = "";
+                releasePointerLock();
                 void refreshSaveStateController();
                 toastOverlay.show(notStartedMessage(firmwareChip, romDisplayName(romName)));
                 updateEmulationButtons();
@@ -2411,6 +2426,7 @@ async function start(run: RunRequest | null = null, chosenFirmware?: Uint8Array,
         // Update pointer visibility and Zapper overlay after ROM is loaded
         updateMouseCursorState();
     } catch (err: unknown) {
+        releasePointerLock();
         const noWebGl = err instanceof Error && err.message.includes("WebGL");
         if (loading && typeof err === "string") sayRefused(romName, err);
         else setStatus(noWebGl ? BROWSER_CANNOT_DRAW : `Failed to load ROM: ${err}`);
@@ -5164,6 +5180,10 @@ window.addEventListener("blur", () => {
     updateMouseCursorState();
 });
 document.addEventListener("pointerlockchange", () => {
+    if (!pointerLockWanted && document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+        return;
+    }
     const session = clickCaptureSession();
     if (session !== null) {
         const locked = document.pointerLockElement === canvas;
